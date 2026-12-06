@@ -1982,7 +1982,9 @@ void RenderProbeMgr::buildLowLodAtlas()
       totalRows = sLowLodAtlasRows;
    }
 
-   const U32 rowCount = getMax(totalRows, (U32)1);
+   //At least two rows: OpenGL makes a texture one texel high a GL_TEXTURE_1D, which the
+   //shaders' sampler2D can't read, so a lone probe would never light anything there.
+   const U32 rowCount = getMax(totalRows, (U32)2);
 
    //new U8[]: DDSFile::SurfaceData frees its mips with delete[]
    U8* buffer = new U8[sProbeAtlasRowBytes * rowCount];
