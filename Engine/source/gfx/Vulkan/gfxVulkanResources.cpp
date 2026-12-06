@@ -54,6 +54,13 @@ void GFXVulkanCardProfiler::setupCardCapabilities()
 {
    // Mips are generated with blits, as D3D11 does with GenerateMips.
    setCapability("autoMipMapLevel", 1);
+
+   // Shadow maps and terrain base textures size themselves from these;
+   // without them they fall back to 2048 and 1024.
+   const U32 maxTexSize = VKDEVICE->getDeviceProperties().limits.maxImageDimension2D;
+   setCapability("maxTextureWidth", maxTexSize);
+   setCapability("maxTextureHeight", maxTexSize);
+   setCapability("maxTextureSize", maxTexSize);
 }
 
 bool GFXVulkanCardProfiler::_queryFormat(const GFXFormat fmt, const GFXTextureProfile* profile, bool& inOutAutogenMips)

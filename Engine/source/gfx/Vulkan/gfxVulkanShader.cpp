@@ -1329,6 +1329,14 @@ U32 GFXVulkanShader::getAlignmentValue(const GFXShaderConstType constType) const
    case GFXSCT_Int2:
    case GFXSCT_Int3:
    case GFXSCT_Int4:
+   case GFXSCT_UInt:
+   case GFXSCT_UInt2:
+   case GFXSCT_UInt3:
+   case GFXSCT_UInt4:
+   case GFXSCT_Bool:
+   case GFXSCT_Bool2:
+   case GFXSCT_Bool3:
+   case GFXSCT_Bool4:
       return rowSize;
    case GFXSCT_Float2x2: return rowSize * 2;
    case GFXSCT_Float3x3: return rowSize * 3;
