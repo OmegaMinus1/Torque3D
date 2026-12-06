@@ -29,6 +29,7 @@
 // vertex format and attachment formats (design doc, Core systems).
 
 #include "platform/platform.h"
+#include <algorithm>
 #include "gfx/Vulkan/gfxVulkanDevice.h"
 #include "gfx/Vulkan/gfxVulkanBuffer.h"
 #include "gfx/Vulkan/gfxVulkanFormats.h"
@@ -37,6 +38,7 @@
 #include "gfx/Vulkan/gfxVulkanTexture.h"
 #include "gfx/Vulkan/gfxVulkanTarget.h"
 #include "gfx/Vulkan/gfxVulkanQueryFence.h"
+#include "gfx/Vulkan/gfxVulkanAccelStructure.h"
 
 #include "gfx/screenshot.h"
 #include "gfx/gfxOcclusionQuery.h"
@@ -539,6 +541,7 @@ void GFXVulkanDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 
    _createBindless();
    _createDummyResources();
+   _createAccel();
 
    Con::printf("Vulkan: %s, %s, %u MB device memory", mDeviceProperties.deviceName, version.c_str(), U32(vram / (1024 * 1024)));
 
@@ -772,6 +775,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
       vkGetPhysicalDeviceProperties2(mPhysicalDevice, &props2);
       mRayTracingCaps.maxInstances = accelProps.maxInstanceCount;
       mRayTracingCaps.maxPrimitives = accelProps.maxPrimitiveCount;
+      mScratchAlignment = std::max<VkDeviceSize>(1, accelProps.minAccelerationStructureScratchOffsetAlignment);
    }
 
    Vector<const char*> extensions;
@@ -952,6 +956,7 @@ void GFXVulkanDevice::_destroy()
       }
       mWindowTargets.clear();
 
+      _destroyAccel();
       _destroyDummyResources();
 
       for (Map<U64, PipelineEntry>::Iterator i = mPipelines.begin(); i != mPipelines.end(); ++i)
@@ -1087,6 +1092,8 @@ void GFXVulkanDevice::_beginFrame()
    mBoundPipeline = VK_NULL_HANDLE;
    mViewportBound = false;
    mBoundStencilRef = U32_MAX;
+
+   _beginAccelFrame(frame);
 }
 
 VkCommandBuffer GFXVulkanDevice::getCommandBuffer()
@@ -1226,10 +1233,11 @@ VkDescriptorPool GFXVulkanDevice::_createDescriptorPool()
       { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4096 },
       { VK_DESCRIPTOR_TYPE_SAMPLER, 4096 },
       { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512 },
+      { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256 }, // last: only with the extension
    };
    VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
    info.maxSets = 1024;
-   info.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]);
+   info.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]) - (mRayTracingCaps.accelerationStructures ? 0 : 1);
    info.pPoolSizes = sizes;
    VkDescriptorPool pool = VK_NULL_HANDLE;
    VK_CHECK(vkCreateDescriptorPool(mDevice, &info, NULL, &pool));

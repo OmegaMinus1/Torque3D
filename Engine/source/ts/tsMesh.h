@@ -478,6 +478,10 @@ protected:
 
    TSMesh();
    virtual ~TSMesh();
+
+   /// Triggered as a mesh is destroyed, for caches keyed by mesh (such as
+   /// the ray tracing BLAS cache).
+   static Signal<void(TSMesh*)>& getDestroySignal() { static Signal<void(TSMesh*)> theSignal; return theSignal; }
    
    Opcode::Model *mOptTree;
    Opcode::MeshInterface* mOpMeshInterface;

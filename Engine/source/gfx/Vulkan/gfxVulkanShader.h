@@ -220,6 +220,7 @@ private:
    Vector<TextureSlot> mTextureSlots;
    Vector<U32> mSamplerUnits;
    Vector<U32> mStorageUnits;
+   Vector<U32> mAccelUnits;   ///< t# (space1) of RaytracingAccelerationStructure resources
    bool mUsesBindless;
    Vector<VertexInput> mVertexInputs;
 

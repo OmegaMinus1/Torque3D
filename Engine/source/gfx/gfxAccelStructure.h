@@ -1,0 +1,105 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#ifndef _GFXACCELSTRUCTURE_H_
+#define _GFXACCELSTRUCTURE_H_
+
+#ifndef _GFXRESOURCE_H_
+#include "gfx/gfxResource.h"
+#endif
+#ifndef _REFBASE_H_
+#include "core/util/refBase.h"
+#endif
+#ifndef _MMATRIX_H_
+#include "math/mMatrix.h"
+#endif
+
+/// A ray tracing acceleration structure.
+///
+/// A bottom-level structure (BLAS) holds triangles in object space; a
+/// top-level structure (TLAS) holds placed instances of bottom-level ones
+/// and is what shaders trace against (RaytracingAccelerationStructure).
+///
+/// Only devices whose getRayTracingCaps().accelerationStructures is true
+/// create these.
+class GFXAccelStructure : public StrongRefBase, public GFXResource
+{
+public:
+   enum Level
+   {
+      Bottom,
+      Top,
+   };
+
+   virtual ~GFXAccelStructure() {}
+
+   virtual Level getLevel() const = 0;
+
+   /// Device memory the structure holds now (after compaction, if any).
+   virtual U64 getMemorySize() const = 0;
+
+   /// Triangles (bottom) or instances (top) in the last build.
+   virtual U32 getPrimitiveCount() const = 0;
+
+   // GFXResource: the device keeps acceleration structures across resets.
+   void zombify() override {}
+   void resurrect() override {}
+};
+
+typedef StrongRefPtr<GFXAccelStructure> GFXAccelStructureRef;
+
+/// One geometry of a bottom-level structure: an indexed triangle list in
+/// object space. The data is copied; the arrays may be freed after the call.
+struct GFXAccelGeometryDesc
+{
+   const Point3F* positions = NULL;
+   U32 positionStride = sizeof(Point3F); ///< Bytes between positions.
+   U32 vertexCount = 0;
+   const U32* indices = NULL;            ///< Three per triangle.
+   U32 indexCount = 0;
+
+   /// False for alpha-tested geometry, which ray queries report as
+   /// candidates for the shader to accept or reject.
+   bool opaque = true;
+};
+
+/// One placed bottom-level structure in a top-level build.
+struct GFXAccelInstance
+{
+   enum Masks
+   {
+      MaskOpaque     = BIT(0),
+      MaskAlphaTest  = BIT(1),
+      MaskShadow     = BIT(2), ///< Casts shadows.
+      MaskReflection = BIT(3), ///< Seen in reflections.
+      MaskTerrain    = BIT(4),
+      MaskAll        = 0xFF,
+   };
+
+   MatrixF transform;               ///< Object to world (scale included).
+   GFXAccelStructure* bottom = NULL;
+   U32 customIndex = 0;             ///< 24 bits, read as CommittedInstanceID().
+   U8 mask = MaskAll;               ///< Tested against the ray's instance mask.
+   bool cullDisable = true;         ///< Hit both faces of every triangle.
+};
+
+#endif // _GFXACCELSTRUCTURE_H_

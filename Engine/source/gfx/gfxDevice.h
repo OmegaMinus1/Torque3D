@@ -58,6 +58,7 @@
 #include "platform/platformTimer.h"
 #endif
 #include "gfxTextureArray.h"
+#include "gfx/gfxAccelStructure.h"
 
 class FontRenderBatcher;
 class GFont;
@@ -856,6 +857,45 @@ public:
    /// shaders that read it as gBindlessTextures[index]; U32_MAX if it has
    /// none or the device has no table.
    virtual U32 getBindlessIndex( GFXTextureObject *texture ) const { return U32_MAX; }
+   /// @}
+
+   /// @name Acceleration structures
+   /// Only devices whose getRayTracingCaps().accelerationStructures is true
+   /// implement these; on the others they return NULL or do nothing.
+   /// Builds are recorded into the current frame and finish before any
+   /// later dispatch or draw reads the structure.
+   /// @{
+
+   /// Builds a bottom-level structure from triangle lists. With
+   /// @a allowCompaction the device shrinks it a few frames later.
+   virtual GFXAccelStructure* createBottomAccel( const GFXAccelGeometryDesc *geometries, U32 count,
+                                                 bool allowCompaction = true ) { return NULL; }
+
+   /// An empty top-level structure, filled by buildTopAccel().
+   virtual GFXAccelStructure* createTopAccel() { return NULL; }
+
+   /// Rebuilds a top-level structure from @a count instances. It may be
+   /// rebuilt every frame; frames still in flight keep the old contents.
+   virtual void buildTopAccel( GFXAccelStructure *top, const GFXAccelInstance *instances, U32 count ) {}
+
+   /// Binds a top-level structure for shaders that declare a
+   /// RaytracingAccelerationStructure at register(t@a slot, space1). NULL
+   /// binds an empty one. The ray tracing scene manager keeps its TLAS at 0.
+   virtual void setAccelStructure( U32 slot, GFXAccelStructure *top ) {}
+
+   struct AccelStats
+   {
+      U32 bottomCount = 0;        ///< Live bottom-level structures.
+      U64 bottomBytes = 0;        ///< Their memory, after compaction.
+      U64 topBytes = 0;           ///< Top-level memory, all frames in flight.
+      U64 scratchBytes = 0;       ///< Build scratch memory held.
+      U64 compactionSaved = 0;    ///< Bytes compaction gave back so far.
+      U32 bottomBuildsLastFrame = 0;
+      U32 topInstancesLastFrame = 0;
+      F32 buildGpuMsLastFrame = 0.0f; ///< GPU time of the frame's builds.
+      F32 buildCpuMsLastFrame = 0.0f; ///< CPU time spent recording them.
+   };
+   virtual const AccelStats& getAccelStats() const { static const AccelStats none; return none; }
    /// @}
 
    /// The parameters to drawIndexedPrimitive are somewhat complicated. From a raw-data stand point

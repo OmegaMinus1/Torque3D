@@ -1199,6 +1199,7 @@ TSMesh::TSMesh() : mMeshType( StandardMeshType )
 
 TSMesh::~TSMesh()
 {
+   getDestroySignal().trigger( this );
    SAFE_DELETE( mOptTree );
    SAFE_DELETE( mOpMeshInterface );
    SAFE_DELETE_ARRAY( mOpTris );

@@ -118,6 +118,8 @@ public:
       MaxTextureUnits = 16,
       StorageImageBindingBase = 32, ///< u# in set 1
       MaxStorageUnits = 8,
+      AccelBindingBase = 40,        ///< RaytracingAccelerationStructure at register(t#, space1)
+      MaxAccelUnits = 4,
       MaxColorAttachments = 6,  ///< GFXTextureTarget::Color0..Color5
       BindlessSet = 2,          ///< Set of the bindless texture table (space2 in HLSL)
    };
@@ -179,6 +181,21 @@ public:
    void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
    const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
    U32 getBindlessIndex(GFXTextureObject* texture) const override;
+   /// @}
+
+   /// @name Acceleration structures (gfxVulkanAccelStructure.cpp)
+   /// @{
+   GFXAccelStructure* createBottomAccel(const GFXAccelGeometryDesc* geometries, U32 count,
+                                        bool allowCompaction = true) override;
+   GFXAccelStructure* createTopAccel() override;
+   void buildTopAccel(GFXAccelStructure* top, const GFXAccelInstance* instances, U32 count) override;
+   void setAccelStructure(U32 slot, GFXAccelStructure* top) override;
+   const AccelStats& getAccelStats() const override { return mAccelStats; }
+
+   /// The structure bound to t@a unit (an empty one if none is).
+   VkAccelerationStructureKHR getBoundAccel(U32 unit) const;
+   /// Called by structures as they come and go, for the stats.
+   void onAccelMemory(bool bottom, S64 bytesDelta, S32 countDelta);
    /// @}
    void drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVertex, U32 minIndex, U32 numVerts,
                              U32 startIndex, U32 primitiveCount) override;
@@ -346,6 +363,17 @@ private:
       Vector<VkDescriptorPool> descriptorPools;
       U32 descriptorPoolIndex = 0;
       std::vector< std::function<void()> > deferred;
+
+      /// @name Acceleration structure builds
+      /// @{
+      VkBuffer scratch = VK_NULL_HANDLE;   ///< Build scratch, bump-allocated per frame.
+      VmaAllocation scratchAllocation = VK_NULL_HANDLE;
+      VkDeviceAddress scratchAddress = 0;
+      VkDeviceSize scratchSize = 0;
+      VkDeviceSize scratchUsed = 0;
+      VkQueryPool timestamps = VK_NULL_HANDLE; ///< Pairs around each build.
+      U32 timestampsUsed = 0;
+      /// @}
    };
 
    bool _createInstance(PlatformWindow* window);
@@ -371,6 +399,17 @@ private:
    VkPipeline _createPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
    void _createDummyResources();
    void _destroyDummyResources();
+   /// @}
+
+   /// @name Acceleration structures
+   /// @{
+   void _createAccel();
+   void _destroyAccel();
+   /// Per frame: reads the last build timings of this slot, resets its
+   /// scratch and compacts structures whose builds have finished.
+   void _beginAccelFrame(FrameSlot& frame);
+   VkDeviceAddress _allocScratch(VkDeviceSize size);
+   void _accelTimestamp(VkCommandBuffer cmd);
    /// @}
 
    static GFXAdapter::CreateDeviceInstanceDelegate mCreateDeviceInstance;
@@ -412,6 +451,25 @@ private:
    bool mSamplerMirrorClamp = false;
    bool mComputeSupported = false;
    RayTracingCaps mRayTracingCaps;
+
+   /// @name Acceleration structures
+   /// @{
+   GFXAccelStructureRef mAccelUnits[MaxAccelUnits];
+   GFXAccelStructureRef mEmptyTop;          ///< Bound where nothing else is.
+   VkQueryPool mCompactionQueries = VK_NULL_HANDLE;
+   Vector<U32> mCompactionFree;
+   struct PendingCompaction
+   {
+      GFXAccelStructureRef accel;
+      U64 frame;  ///< Built in this frame; its size is known once it completes.
+      U32 query;
+   };
+   Vector<PendingCompaction> mPendingCompactions;
+   AccelStats mAccelStats;
+   AccelStats mAccelFrameStats;             ///< Counters for the frame being recorded.
+   F32 mTimestampPeriod = 0.0f;             ///< Nanoseconds per tick; 0 without timestamps.
+   VkDeviceSize mScratchAlignment = 256;    ///< minAccelerationStructureScratchOffsetAlignment
+   /// @}
 
    /// @name Bindless table
    /// @{

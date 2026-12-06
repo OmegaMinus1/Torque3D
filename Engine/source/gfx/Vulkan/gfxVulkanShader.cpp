@@ -385,6 +385,7 @@ bool GFXVulkanShader::_init()
    mTextureSlots.clear();
    mSamplerUnits.clear();
    mStorageUnits.clear();
+   mAccelUnits.clear();
    mUsesBindless = false;
    mVertexInputs.clear();
    mShaderConsts.clear();
@@ -803,6 +804,25 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
          break;
       }
 
+      case SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+      {
+         // Declared at t#, space1 (set 1 to DXC) so it doesn't take a texture register.
+         const U32 unit = binding->set == 1 ? binding->binding : GFXVulkanDevice::MaxAccelUnits;
+         if (unit >= GFXVulkanDevice::MaxAccelUnits || !VKDEVICE->getRayTracingCaps().accelerationStructures)
+         {
+            Con::errorf("GFXVulkanShader - '%s': acceleration structure '%s' needs ray tracing support and "
+                        "register(t0-t%u, space1)",
+                        files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?",
+                        GFXVulkanDevice::MaxAccelUnits - 1);
+            break;
+         }
+         stageCode.code[binding->word_offset.set] = 1;
+         stageCode.code[binding->word_offset.binding] = GFXVulkanDevice::AccelBindingBase + unit;
+         if (mAccelUnits.find_next(unit) == -1)
+            mAccelUnits.push_back(unit);
+         break;
+      }
+
       default:
          Con::warnf("GFXVulkanShader - '%s' uses resource '%s' of a kind the Vulkan backend doesn't bind yet",
                     files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?");
@@ -955,6 +975,16 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
       set1.push_back(b);
    }
 
+   for (U32 i = 0; i < mAccelUnits.size(); i++)
+   {
+      VkDescriptorSetLayoutBinding b = {};
+      b.binding = GFXVulkanDevice::AccelBindingBase + mAccelUnits[i];
+      b.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+      b.descriptorCount = 1;
+      b.stageFlags = set1Stages;
+      set1.push_back(b);
+   }
+
    Vector<VkDescriptorSetLayoutBinding>* sets[2] = { &set0, &set1 };
    for (U32 s = 0; s < 2; s++)
    {
@@ -1041,16 +1071,23 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
    }
 
    // Set 1: textures, samplers and storage images.
-   if (!mTextureSlots.empty() || !mSamplerUnits.empty() || !mStorageUnits.empty())
+   if (!mTextureSlots.empty() || !mSamplerUnits.empty() || !mStorageUnits.empty() || !mAccelUnits.empty())
    {
       static Vector<VkImageView> views;
       static Vector<VkSampler> samplers;
       static Vector<VkImageView> storageViews;
+      static Vector<VkAccelerationStructureKHR> accels;
       views.setSize(mTextureSlots.size());
       samplers.setSize(mSamplerUnits.size());
       storageViews.setSize(mStorageUnits.size());
 
       U64 hash = 1469598103934665603ULL;
+      accels.setSize(mAccelUnits.size());
+      for (U32 i = 0; i < mAccelUnits.size(); i++)
+      {
+         accels[i] = device->getBoundAccel(mAccelUnits[i]);
+         hash = (hash ^ (U64)accels[i]) * 1099511628211ULL;
+      }
       for (U32 i = 0; i < mTextureSlots.size(); i++)
       {
          const TextureSlot& slot = mTextureSlots[i];
@@ -1093,9 +1130,12 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
 
          static Vector<VkDescriptorImageInfo> infos;
          static Vector<VkWriteDescriptorSet> writes;
-         const U32 total = mTextureSlots.size() + mSamplerUnits.size() + mStorageUnits.size();
+         static Vector<VkWriteDescriptorSetAccelerationStructureKHR> accelInfos;
+         const U32 imageCount = mTextureSlots.size() + mSamplerUnits.size() + mStorageUnits.size();
+         const U32 total = imageCount + mAccelUnits.size();
          infos.setSize(total);
          writes.setSize(total);
+         accelInfos.setSize(mAccelUnits.size());
          for (U32 i = 0; i < total; i++)
          {
             VkDescriptorImageInfo& info = infos[i];
@@ -1118,6 +1158,18 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
                info.sampler = samplers[s];
                w.dstBinding = GFXVulkanDevice::SamplerBindingBase + mSamplerUnits[s];
                w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+            }
+            else if (i >= imageCount)
+            {
+               const U32 a = i - imageCount;
+               VkWriteDescriptorSetAccelerationStructureKHR& as = accelInfos[a];
+               as = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR };
+               as.accelerationStructureCount = 1;
+               as.pAccelerationStructures = &accels[a];
+               w.pNext = &as;
+               w.pImageInfo = NULL;
+               w.dstBinding = GFXVulkanDevice::AccelBindingBase + mAccelUnits[a];
+               w.descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
             }
             else
             {

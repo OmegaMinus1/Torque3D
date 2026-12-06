@@ -1,0 +1,64 @@
+// Ray tracing debug view (Vulkan with ray tracing only).
+//
+// Shows one primary ray per pixel traced against the ray tracing scene:
+//    $RTDebug::mode = 0;   // objects in their own colours (default)
+//    $RTDebug::mode = 1;   // compared with the raster G-buffer, see rtDebugC.hlsl
+// Turn it on with toggleRTDebugView(); it switches $pref::Video::RT::enable on.
+
+$RTDebug::mode = 0;
+
+singleton ShaderData( RTDebugShader )
+{
+   DXComputeShaderFile = "./rtDebugC.hlsl";
+};
+
+singleton PostEffect( RTDebugPostFX )
+{
+   enabled = false;
+   allowReflectPass = false;
+
+   // After everything else, so it is what reaches the screen.
+   renderTime = "PFXBeforeBin";
+   renderBin = "EditorBin";
+   renderPriority = 1;
+
+   shader = RTDebugShader;
+   stateBlock = PFX_DefaultStateBlock;
+   texture[0] = "#deferred";
+   target = "$outTex";
+   targetFormat = "GFXFormatR8G8B8A8";
+
+   new PostEffect()
+   {
+      shader = PFX_PassthruShader;
+      stateBlock = PFX_DefaultStateBlock;
+      texture[0] = "$inTex";
+      target = "$backBuffer";
+   };
+};
+
+function RTDebugPostFX::onEnabled( %this )
+{
+   if ( !isRayTracingSupported() )
+   {
+      warn( "RTDebugPostFX: this device can't ray trace (Vulkan with ray tracing support only)" );
+      return false;
+   }
+   $pref::Video::RT::enable = true;
+   return true;
+}
+
+function RTDebugPostFX::setShaderConsts( %this )
+{
+   %this.setShaderConst( "$debugMode", $RTDebug::mode );
+}
+
+function toggleRTDebugView( %mode )
+{
+   if ( %mode !$= "" )
+      $RTDebug::mode = %mode;
+   if ( RTDebugPostFX.isEnabled() && %mode $= "" )
+      RTDebugPostFX.disable();
+   else
+      RTDebugPostFX.enable();
+}

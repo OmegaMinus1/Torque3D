@@ -1,0 +1,107 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+// Ray tracing debug view: one primary ray per pixel against the scene's TLAS.
+//
+// mode 0: each object in its own colour, faceted by triangle; misses black.
+// mode 1: compared with the raster G-buffer -
+//         grey    both hit, at the same depth (within 1%)
+//         yellow  both hit, depths differ
+//         red     only the ray hit
+//         green   only raster drew something
+//         black   neither
+
+Texture2D deferredTex : register(t0);
+RaytracingAccelerationStructure rtScene : register(t0, space1);
+RWTexture2D<float4> outTex : register(u0);
+
+uniform float2 targetSize;
+uniform float3 eyePosWorld;
+uniform float4x4 cameraToWorld;
+uniform float4x4 screenToCamera;
+uniform float2 nearFar;
+uniform float3 camForward;
+uniform int debugMode;
+
+float3 hashColor(uint id)
+{
+   uint h = id * 747796405u + 2891336453u;
+   h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+   h = (h >> 22u) ^ h;
+   return float3(h & 0xFF, (h >> 8) & 0xFF, (h >> 16) & 0xFF) / 255.0 * 0.8 + 0.2;
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   if (id.x >= (uint)targetSize.x || id.y >= (uint)targetSize.y)
+      return;
+
+   // The ray through the pixel centre, as the rasteriser samples it.
+   const float2 uv = (float2(id.xy) + 0.5) / targetSize;
+   const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+   float4 viewPos = mul(screenToCamera, float4(ndc, 0.5, 1.0));
+   viewPos.xyz /= viewPos.w;
+   const float3 dir = normalize(mul(cameraToWorld, float4(viewPos.xyz, 0.0)).xyz);
+
+   // Between the near and far planes, as raster is.
+   const float along = max(dot(dir, normalize(camForward)), 1e-4);
+   RayDesc ray;
+   ray.Origin = eyePosWorld;
+   ray.Direction = dir;
+   ray.TMin = nearFar.x / along;
+   ray.TMax = nearFar.y / along;
+
+   RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.Proceed();
+   const bool rtHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+
+   if (debugMode == 0)
+   {
+      float3 color = 0;
+      if (rtHit)
+      {
+         const float facet = 0.75 + 0.25 * hashColor(query.CommittedPrimitiveIndex()).x;
+         color = hashColor(query.CommittedInstanceID()) * facet;
+      }
+      outTex[id.xy] = float4(color, 1.0);
+      return;
+   }
+
+   // Raster: linear depth in far-plane units, packed in the G-buffer's zw.
+   const float4 gbuffer = deferredTex.Load(int3(id.xy, 0));
+   const float rasterDepth = dot(gbuffer.zw, float2(1.0, 1.0 / 65535.0));
+   const bool rasterHit = rasterDepth < 0.9999;
+
+   float3 color = 0;
+   if (rtHit && rasterHit)
+   {
+      const float rtDepth = query.CommittedRayT() * along / nearFar.y;
+      color = abs(rtDepth - rasterDepth) <= 0.01 * rasterDepth ? float3(0.5, 0.5, 0.5) : float3(1, 1, 0);
+   }
+   else if (rtHit)
+      color = float3(1, 0, 0);
+   else if (rasterHit)
+      color = float3(0, 1, 0);
+   outTex[id.xy] = float4(color, 1.0);
+}
