@@ -20,22 +20,31 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-#include "core/rendering/shaders/gl/torque.glsl"
 #include "core/rendering/shaders/gl/hlslCompat.glsl"
+#include "core/rendering/shaders/gl/torque.glsl"
 #include "shadergen:/autogenConditioners.h"
-#include "core/rendering/shaders/postFX/gl/postFX.glsl"
+#include "core/rendering/shaders/postFX/gl/postFx.glsl"
 
 uniform sampler2D inputTex;
 
-in vec4 modColor;
+uniform float sharpness;
+uniform vec2 targetSize;
 
 out vec4 OUT_col;
 
 void main()
 {
-   vec4 color = texture(inputTex, IN_uv0);
-   
-   color *= modColor;
-   
-   OUT_col = hdrEncode( color );
+   vec2 step = 1.0 / targetSize.xy;
+
+   vec3 texA = texture( inputTex, IN_uv0 + vec2(-step.x, -step.y) * 1.5 ).rgb;
+   vec3 texB = texture( inputTex, IN_uv0 + vec2( step.x, -step.y) * 1.5 ).rgb;
+   vec3 texC = texture( inputTex, IN_uv0 + vec2(-step.x,  step.y) * 1.5 ).rgb;
+   vec3 texD = texture( inputTex, IN_uv0 + vec2( step.x,  step.y) * 1.5 ).rgb;
+
+   vec3 around = 0.25 * (texA + texB + texC + texD);
+   vec3 center  = texture( inputTex, IN_uv0 ).rgb;
+
+   vec3 col = center + (center - around) * sharpness;
+
+   OUT_col = hdrEncode( vec4(col,1.0) );
 }

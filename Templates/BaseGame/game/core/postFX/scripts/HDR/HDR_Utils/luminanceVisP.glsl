@@ -38,5 +38,5 @@ void main()
    float lum = hdrLuminance( _sample.rgb );
 
    // Write the colour to the bright-pass render target
-   OUT_col = ( vec4( lum.rrr, 1 ) );
+   OUT_col = vec4( vec3(lum), 1 );
 }

@@ -568,7 +568,20 @@ bool GFXGLShader::_init()
       Torque::FS::FileNodeRef rawFile = Torque::FS::GetFileNode(mVertexFile);
       Torque::FS::FileNodeRef cachedFile = Torque::FS::GetFileNode(cachePath);
 
-      if (rawFile != NULL && cachedFile != NULL)
+      // The cache is stale if any of the stage files changed after it was
+      // written, not only the vertex shader (post effects share one).
+      bool cacheCurrent = true;
+      const Torque::Path* stageFiles[] = { &mPixelFile, &mGeometryFile };
+      for (U32 i = 0; i < 2 && cachedFile != NULL; i++)
+      {
+         if (stageFiles[i]->isEmpty())
+            continue;
+         Torque::FS::FileNodeRef stageFile = Torque::FS::GetFileNode(*stageFiles[i]);
+         if (stageFile == NULL || cachedFile->getModifiedTime() < stageFile->getModifiedTime())
+            cacheCurrent = false;
+      }
+
+      if (rawFile != NULL && cachedFile != NULL && cacheCurrent)
       {
          if (cachedFile->getModifiedTime() >= rawFile->getModifiedTime())
          {

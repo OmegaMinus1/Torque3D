@@ -59,7 +59,7 @@ function LUTColorGradePostFX::setShaderConsts( %this )
 function LUTColorGradePostFX::preProcess( %this )
 {
    if($PostFX::LUTColorGradePostFX::LUTImage $= "")
-      $PostFX::LUTColorGradePostFX::LUTImage = "core/postFX/images/null_color_ramp.png";
+      $PostFX::LUTColorGradePostFX::LUTImage = "Core_PostFX:null_color_ramp_image";
       
    if ( %this.texture[1] !$= $PostFX::LUTColorGradePostFX::LUTImage )
       %this.setTexture( 1, $PostFX::LUTColorGradePostFX::LUTImage );
