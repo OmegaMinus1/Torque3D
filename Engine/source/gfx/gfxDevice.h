@@ -418,7 +418,8 @@ public:
    {
       switch (getAdapterType())
       {
-         case Direct3D11: return GFXShaderLanguage_HLSL;
+         case Direct3D11:
+         case Vulkan:     return GFXShaderLanguage_HLSL;
          case OpenGL:     return GFXShaderLanguage_GLSL;
          default:         return GFXShaderLanguage_None;
       }

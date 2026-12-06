@@ -78,13 +78,18 @@ set(ENV{VCPKG_KEEP_ENV_VARS} "VCPKG_LIB_SOURCE_ROOT")
 # into themselves.
 set(TORQUE_INCLUDE_DIRECTORIES "")
 if (NOT GIT_IN_USE)
+    # Classic mode ignores vcpkg.json features; mirror the "vulkan" feature here.
+    set(TORQUE_VCPKG_CLASSIC_EXTRA "")
+    if(TORQUE_VULKAN)
+        list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA volk vulkan-headers)
+    endif()
     execute_process(
         COMMAND vcpkg install 
         --classic
         --triplet=${VCPKG_TARGET_TRIPLET}
         --overlay-ports=${VCPKG_OVERLAY_PORTS}
         --overlay-triplets=${VCPKG_OVERLAY_TRIPLETS}
-        libflac libogg libsndfile[external-libs] libtheora libvorbis opus
+        libflac libogg libsndfile[external-libs] libtheora libvorbis opus ${TORQUE_VCPKG_CLASSIC_EXTRA}
         WORKING_DIRECTORY ${VCPKG_ROOT})
 endif()
 # All library binaries to install. Modules should append to this the path of any library binaries (.so, .dylib, .dll)
@@ -143,6 +148,13 @@ advanced_option(TORQUE_OPENGL "Allow OpenGL render" ON) # we need OpenGL to rend
 if(WIN32)
 	advanced_option(TORQUE_D3D11 "Allow Direct3D 11 render" ON)
 	addDef(TORQUE_D3D11)
+endif()
+if(NOT APPLE)
+	# Work in progress: see the Vulkan backend design doc. Off until it reaches parity.
+	advanced_option(TORQUE_VULKAN "Allow Vulkan render (experimental)" OFF)
+	if(TORQUE_VULKAN)
+		list(APPEND VCPKG_MANIFEST_FEATURES "vulkan")
+	endif()
 endif()
 
 #mode

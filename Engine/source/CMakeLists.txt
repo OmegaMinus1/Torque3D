@@ -26,9 +26,10 @@ set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY}
 ################# Helper Function Calls ###################
 forwardDef(TORQUE_OPENGL)
 forwardDef(TORQUE_D3D11)
-# HLSL shader generation is needed by every device that consumes HLSL.
-# Today that is D3D11; the Vulkan backend will turn it on as well.
-if (WIN32 AND TORQUE_D3D11)
+forwardDef(TORQUE_VULKAN)
+# HLSL shader generation is needed by every device that consumes HLSL:
+# D3D11 and Vulkan.
+if ((WIN32 AND TORQUE_D3D11) OR TORQUE_VULKAN)
   set(TORQUE_HLSL_SHADERGEN ON)
 else()
   set(TORQUE_HLSL_SHADERGEN OFF)
@@ -124,6 +125,12 @@ endif (TORQUE_OPENGL)
 if (WIN32 AND TORQUE_D3D11)
   torqueAddSourceDirectories("gfx/D3D11")
 endif (WIN32 AND TORQUE_D3D11)
+
+if (TORQUE_VULKAN)
+  torqueAddSourceDirectories("gfx/Vulkan")
+  find_package(volk CONFIG REQUIRED)
+  set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} volk::volk)
+endif (TORQUE_VULKAN)
 
 # Handle core
 torqueAddSourceDirectories("core" "core/stream" "core/strings" "core/util"

@@ -42,6 +42,7 @@ ImplementEnumType( GFXAdapterType,
    "@ingroup GFX" )
    { OpenGL, "OpenGL", "OpenGL." },
    { Direct3D11, "D3D11", "Direct3D 11." },
+   { Vulkan, "Vulkan", "Vulkan 1.3 (experimental)." },
    { NullDevice, "NullDevice", "Null device for dedicated servers." }
 EndImplementEnumType;
 
