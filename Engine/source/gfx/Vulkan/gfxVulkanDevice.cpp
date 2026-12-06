@@ -522,6 +522,7 @@ void GFXVulkanDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 
    VkPipelineCacheCreateInfo cacheInfo = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
    VK_CHECK(vkCreatePipelineCache(mDevice, &cacheInfo, NULL, &mPipelineCache));
+   GFXVulkanImage::openPool();
 
    // Device-local heap size, for the card profiler.
    VkPhysicalDeviceMemoryProperties memProps;
@@ -959,6 +960,7 @@ void GFXVulkanDevice::_destroy()
       // destructors, later, find nothing to free.
       for (GFXResource* r = mResourceListHead; r; r = r->getNextResource())
          r->zombify();
+      GFXVulkanImage::trimPool(true);
 
       for (U32 i = 0; i < mWindowTargets.size(); i++)
       {
@@ -1073,6 +1075,7 @@ void GFXVulkanDevice::_beginFrame()
 
    frame.transientRing.reset();
    frame.uniformRing.reset();
+   GFXVulkanImage::trimPool();
    for (U32 i = 0; i < frame.descriptorPools.size(); i++)
       vkResetDescriptorPool(mDevice, frame.descriptorPools[i], 0);
    frame.descriptorPoolIndex = 0;

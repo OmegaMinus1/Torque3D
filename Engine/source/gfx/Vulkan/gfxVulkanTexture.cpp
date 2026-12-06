@@ -71,6 +71,11 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    lastUsedFrame = 0;
    attached = false;
 
+   const VkImageUsageFlags fullUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | extraUsage;
+   if (_takeFromPool(fullUsage))
+      return true;
+
    VkImageCreateInfo createInfo = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
    createInfo.imageType = type == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
    createInfo.format = format;
@@ -79,8 +84,7 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    createInfo.arrayLayers = layers;
    createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
    createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-   createInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | extraUsage;
+   createInfo.usage = fullUsage;
    usage = createInfo.usage;
    createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
    createInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -125,10 +129,157 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    return true;
 }
 
+//-----------------------------------------------------------------------------
+// Render target pool
+//-----------------------------------------------------------------------------
+
+struct GFXVulkanImage::Pooled
+{
+   VkImage image;
+   VmaAllocation allocation;
+   VkImageView view;
+   Vector<AttachmentView> attachmentViews;
+   VkImageLayout layout;
+   U32 bindlessIndex;
+   VkFormat format;
+   VkImageViewType viewType;
+   U32 width, height, depth, mipLevels, layers;
+   VkImageUsageFlags usage;
+   U64 releasedFrame;   ///< Reusable once the GPU has finished this frame.
+};
+
+static Vector<GFXVulkanImage::Pooled*>& getImagePool()
+{
+   static Vector<GFXVulkanImage::Pooled*> sPool;
+   return sPool;
+}
+
+static const U32 PoolMaxImages = 32;
+static bool sPoolClosed = false;
+static const U64 PoolMaxIdleFrames = 120;
+
+static void destroyPooled(GFXVulkanDevice* device, GFXVulkanImage::Pooled* p)
+{
+   for (U32 i = 0; i < p->attachmentViews.size(); i++)
+      vkDestroyImageView(device->getDevice(), p->attachmentViews[i].view, NULL);
+   if (p->view)
+      vkDestroyImageView(device->getDevice(), p->view, NULL);
+   if (p->image)
+      vmaDestroyImage(device->getAllocator(), p->image, p->allocation);
+   delete p;
+}
+
+bool GFXVulkanImage::_takeFromPool(VkImageUsageFlags fullUsage)
+{
+   if (!(fullUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
+      return false;
+   GFXVulkanDevice* device = VKDEVICE;
+   const U64 completed = device->getCompletedFrame();
+   Vector<Pooled*>& pool = getImagePool();
+   for (U32 i = 0; i < pool.size(); i++)
+   {
+      Pooled* p = pool[i];
+      if (p->format != format || p->viewType != viewType || p->width != width || p->height != height ||
+          p->depth != depth || p->mipLevels != mipLevels || p->layers != layers || p->usage != fullUsage ||
+          p->releasedFrame > completed)
+         continue;
+      pool.erase(i);
+      image = p->image;
+      allocation = p->allocation;
+      view = p->view;
+      mAttachmentViews = p->attachmentViews;
+      layout = p->layout;
+      bindlessIndex = p->bindlessIndex;
+      usage = fullUsage;
+      delete p;
+      // Old contents stay: a target is written before it is read, and
+      // post effects clear the ones they need clear.
+      return true;
+   }
+   return false;
+}
+
+void GFXVulkanImage::trimPool(bool all)
+{
+   Vector<Pooled*>& pool = getImagePool();
+   if (all)
+      sPoolClosed = true;   // the device is going away: release() destroys from now on
+   if (pool.empty() || !GFX)
+      return;
+   GFXVulkanDevice* device = VKDEVICE;
+   const U64 frame = device->getFrameNumber();
+
+   // Take the expired entries out first: releasing a bindless slot can begin
+   // a frame, which trims the pool again.
+   Vector<Pooled*> expired;
+   for (S32 i = pool.size() - 1; i >= 0; i--)
+   {
+      if (!all && pool[i]->releasedFrame + PoolMaxIdleFrames > frame)
+         continue;
+      expired.push_back(pool[i]);
+      pool.erase(i);
+   }
+   for (U32 i = 0; i < expired.size(); i++)
+   {
+      if (!all)
+         device->releaseBindless(expired[i]->bindlessIndex);
+      // Released long enough ago (or the device is idle) for the GPU to be done.
+      destroyPooled(device, expired[i]);
+   }
+}
+
+void GFXVulkanImage::openPool()
+{
+   sPoolClosed = false;
+}
+
 void GFXVulkanImage::release()
 {
    if (!image && !view)
       return;
+
+   if (GFX && image && !attached && !sPoolClosed && (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
+   {
+      GFXVulkanDevice* device = VKDEVICE;
+      Vector<Pooled*>& pool = getImagePool();
+      if (device->getDevice() && pool.size() >= PoolMaxImages)
+      {
+         // Oldest first; it may still be in flight, so its destruction waits.
+         Pooled* old = pool[0];
+         pool.erase(0U);
+         device->releaseBindless(old->bindlessIndex);
+         device->deferDestroy([device, old]() { destroyPooled(device, old); });
+      }
+      if (device->getDevice())
+      {
+         Pooled* p = new Pooled;
+         p->image = image;
+         p->allocation = allocation;
+         p->view = view;
+         p->attachmentViews = mAttachmentViews;
+         p->layout = layout;
+         p->bindlessIndex = bindlessIndex;
+         p->format = format;
+         p->viewType = viewType;
+         p->width = width;
+         p->height = height;
+         p->depth = depth;
+         p->mipLevels = mipLevels;
+         p->layers = layers;
+         p->usage = usage;
+         p->releasedFrame = device->getFrameNumber();
+         pool.push_back(p);
+
+         mAttachmentViews.clear();
+         image = VK_NULL_HANDLE;
+         allocation = VK_NULL_HANDLE;
+         view = VK_NULL_HANDLE;
+         layout = VK_IMAGE_LAYOUT_UNDEFINED;
+         usage = 0;
+         bindlessIndex = InvalidBindless;
+         return;
+      }
+   }
 
    VkImage oldImage = image;
    VmaAllocation oldAllocation = allocation;

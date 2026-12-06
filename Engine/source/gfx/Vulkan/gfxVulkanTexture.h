@@ -71,8 +71,18 @@ struct GFXVulkanImage
    bool create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U32 depth3D, U32 mips, U32 numLayers,
                VkImageUsageFlags extraUsage = 0);
 
-   /// Destroys the image once the GPU is done with it.
+   /// Destroys the image once the GPU is done with it. Render targets go
+   /// to a pool instead, for create() to hand back when one of the same
+   /// shape is asked for (post effects make and drop them every frame).
    void release();
+
+   /// Destroys pooled images unused for a while (all of them if @p all,
+   /// at device teardown, once the GPU is idle).
+   static void trimPool(bool all = false);
+   /// Lets release() pool again (a new device).
+   static void openPool();
+
+   struct Pooled;   ///< A pooled render target (gfxVulkanTexture.cpp).
 
    bool isValid() const { return image != VK_NULL_HANDLE; }
 
@@ -139,13 +149,16 @@ struct GFXVulkanImage
    /// True if linear blits work on this format (mip generation).
    static bool canBlit(VkFormat format);
 
-private:
    struct AttachmentView
    {
       U32 key;
       VkImageView view;
    };
+
+private:
    Vector<AttachmentView> mAttachmentViews;
+
+   bool _takeFromPool(VkImageUsageFlags fullUsage);
 };
 
 //-----------------------------------------------------------------------------

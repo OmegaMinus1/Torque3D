@@ -59,6 +59,53 @@ uniform sampler2D probeAtlas;
 uniform vec4    probeLowLodList[MAX_LOWLOD_PROBES];
 uniform vec4    probeAtlasRow[MAX_PROBES];
 
+//A probe's weight at P before the blend (its influence times its attenuation, 0 where it
+//doesn't reach), its influence and its packed flags: bit 0 = wetness, bit 1 = Interior probe.
+float probeWeight(int i, vec3 P, out float influence, out int probeFlags)
+{
+   float atten = 0.0;
+   influence = 0.0;
+   probeFlags = 0;
+
+   if (i >= numProbes)
+   {
+      //Early out on the bounds if we can so we can skip texture samples we don't need to do
+      vec4 lowEntry = probeLowLodList[i - numProbes];
+      int lowRow = int(lowEntry.x);
+      atten = lowEntry.y;
+
+      if (probeInfoContains(probeAtlas, lowRow, P))
+      {
+         ProbeInfo lowProbe = loadProbeInfoVolume(probeAtlas, lowRow);
+         influence = defineProbeInfoInfluence(P, lowProbe);
+
+         if (influence * atten > 0.0)
+         {
+            loadProbeInfoColor(probeAtlas, lowRow, lowProbe);
+            probeFlags = lowProbe.flags;
+         }
+      }
+   }
+   else
+   {
+      if (probePosArray[i].w < 0.0)
+         atten = 1.0-(length(eyePosWorld-probePosArray[i].xyz)/maxProbeDrawDistance); //no atlas row to hand over to, so do a plain falloff
+      else
+         atten = probePosArray[i].w;
+      if (probeConfigData[i].r == 0) //box
+      {
+         influence = defineBoxSpaceInfluence(P, worldToObjArray[i], probeConfigData[i].b);
+      }
+      else if (probeConfigData[i].r == 1) //sphere
+      {
+         influence = defineSphereSpaceInfluence(P, probePosArray[i].xyz, probeConfigData[i].g, probeConfigData[i].b);
+      }
+
+      probeFlags = int(refScaleArray[i].w + 0.5);
+   }
+   return max(influence * atten, 0.0);
+}
+
 out vec4 OUT_col;
 
 void main()
@@ -88,148 +135,83 @@ void main()
 #if SKYLIGHT_ONLY == 0
    int i = 0;
    int totalProbes = numProbes + numLowLodProbes;
-   float blendFactor[TOTAL_PROBES];
-   float blendSum = 0;
-   float blendFacSum = 0;
-   float invBlendSum = 0;
+
+   //The blend gives probe i the weight c*c*weightScale (c from probeWeight): its share of the
+   //probes' total, normalized in the range of the highest weight to preserve the blend against
+   //the skylight. Weights are worked out again where they're needed rather than kept in
+   //per-probe arrays, which some compilers keep in registers at a large cost.
    float probehits = 0;
-   //Set up our struct data
-   float contribution[TOTAL_PROBES];
-
    float blendCap = 0;
-   if (alpha > 0)
+   float weightSqSum = 0;
+   for (i = 0; i < totalProbes; i++)
    {
-      //Process prooooobes
-      for (i = 0; i < totalProbes; i++)
-      {
-         contribution[i] = 0;
+      float influence;
+      int probeFlags;
+      float c = probeWeight(i, surface.P, influence, probeFlags);
+      if ((probeFlags & 2) != 0)
+         interiorAmt = max(interiorAmt, influence);
 
-         float atten = 0.0;
-         float influence = 0.0;
-         int probeFlags = 0;
+      if (c > 0.0)
+         probehits++;
 
-         if (i >= numProbes)
-         {
-            //Early out on the bounds if we can so we can skip texture samples we don't need to do
-            vec4 lowEntry = probeLowLodList[i - numProbes];
-            int lowRow = int(lowEntry.x);
-            atten = lowEntry.y;
+      if ((probeFlags & 1) != 0)
+         wetAmmout += c;
+      else
+         wetAmmout -= c;
 
-            if (probeInfoContains(probeAtlas, lowRow, surface.P))
-            {
-               ProbeInfo lowProbe = loadProbeInfoVolume(probeAtlas, lowRow);
-               influence = defineProbeInfoInfluence(surface.P, lowProbe);
+      weightSqSum += c * c;
+      blendCap = max(c, blendCap);
+   }
+   if (wetAmmout<0) wetAmmout =0;
 
-               if (influence * atten > 0.0)
-               {
-                  loadProbeInfoColor(probeAtlas, lowRow, lowProbe);
-                  probeFlags = lowProbe.flags;
-               }
-            }
-         }
-         else
-         {
-            if (probePosArray[i].w < 0.0)
-               atten = 1.0-(length(eyePosWorld-probePosArray[i].xyz)/maxProbeDrawDistance); //no atlas row to hand over to, so do a plain falloff
-            else
-               atten = probePosArray[i].w;
-            if (probeConfigData[i].r == 0) //box
-            {
-               influence = defineBoxSpaceInfluence(surface.P, worldToObjArray[i], probeConfigData[i].b);
-            }
-            else if (probeConfigData[i].r == 1) //sphere
-            {
-               influence = defineSphereSpaceInfluence(surface.P, probePosArray[i].xyz, probeConfigData[i].g, probeConfigData[i].b);
-            }
+   float probeShare = 0;
+   float weightScale = 0;
+   if (probehits > 0.0)
+   {
+      probeShare = lerp(blendCap, 1.0, interiorAmt);
+      weightScale = probeShare / max(weightSqSum, 1e-30);
+   }
 
-            //refScaleArray.w has the packed bits. bit 0 = wetness, bit 1 = Interior probe
-            probeFlags = int(refScaleArray[i].w + 0.5);
-         }
-         contribution[i] = influence*atten;
-         if ((probeFlags & 2) != 0)
-            interiorAmt = max(interiorAmt, influence);
-
-         if (contribution[i]>0.0)
-            probehits++;
-         else
-            contribution[i] = 0;
-
-         if ((probeFlags & 1) != 0)
-            wetAmmout += contribution[i];
-         else
-            wetAmmout -= contribution[i];
-
-         blendSum += contribution[i];
-         blendCap = max(contribution[i],blendCap);
-      }
-      if (wetAmmout<0) wetAmmout =0;
-      
-       if (probehits > 0.0)
-	   {
-         invBlendSum = (probehits - blendSum)/probehits; //grab the remainder
-         //Give a bit of room so we can't div/0
-         invBlendSum = max(invBlendSum, 0.001);
-         for (i = 0; i < totalProbes; i++)
-         {
-               blendFactor[i] = contribution[i]/blendSum; //what % total is this instance
-               blendFactor[i] *= blendFactor[i]/invBlendSum;  //what should we add to sum to 1
-               blendFacSum += blendFactor[i]; //running tally of results
-         }
-
-         float probeShare = lerp(blendCap, 1.0, interiorAmt);
-         for (i = 0; i < totalProbes; i++)
-         {
-            //normalize, but in the range of the highest value applied
-            //to preserve blend vs skylight
-            contribution[i] = blendFactor[i]/blendFacSum*probeShare;
-         }
-      }
-      #if DEBUGVIZ_ATTENUATION == 1
-      float contribAlpha = 0;
-      for (i = 0; i < totalProbes; i++)
-      {
-         contribAlpha += contribution[i];
-      }
-
-      OUT_col = vec4(contribAlpha,contribAlpha,contribAlpha, 1);
-      return;
+#if DEBUGVIZ_ATTENUATION == 1
+   OUT_col = vec4(probeShare,probeShare,probeShare, 1);
+   return;
 #endif
 
 #if DEBUGVIZ_LOD == 1
-      //Red = high LOD, green = high LOD blended into it's ambient, blue = low LOD/ambient color
-      vec3 lodVizColor = vec3(0, 0, 0);
-      for (i = 0; i < totalProbes; i++)
-      {
-         vec3 lodColor = vec3(1, 0, 0);
-         if (i < numProbes)
-            lodColor = lerp(vec3(0, 1, 0), vec3(1, 0, 0), (probePosArray[i].w < 0.0) ? 1.0 : refPosArray[i].w);
-         else
-            lodColor = vec3(0, 0, 1); //the atlas tier is always the flat ambient color
+   //Red = high LOD, green = high LOD blended into it's ambient, blue = low LOD/ambient color
+   vec3 lodVizColor = vec3(0, 0, 0);
+   for (i = 0; i < totalProbes; i++)
+   {
+      float influence;
+      int probeFlags;
+      float c = probeWeight(i, surface.P, influence, probeFlags);
+      vec3 lodColor = vec3(1, 0, 0);
+      if (i < numProbes)
+         lodColor = lerp(vec3(0, 1, 0), vec3(1, 0, 0), (probePosArray[i].w < 0.0) ? 1.0 : refPosArray[i].w);
+      else
+         lodColor = vec3(0, 0, 1); //the atlas tier is always the flat ambient color
 
-         lodVizColor += contribution[i] * lodColor;
-      }
-      OUT_col = vec4(lodVizColor, 1);
-      return;
+      lodVizColor += c * c * weightScale * lodColor;
+   }
+   OUT_col = vec4(lodVizColor, 1);
+   return;
 #endif
 
 #if DEBUGVIZ_CONTRIB == 1
-      vec3 finalContribColor = vec3(0, 0, 0);
-      for (i = 0; i < totalProbes; i++)
-      {
-         finalContribColor += contribution[i] * (0.5 + 0.5 * sin(vec3(0.0, 2.0944, 4.1888) + float(i + 1) * 2.39996));
-      }
-      OUT_col = vec4(finalContribColor, 1);
-      return;
-#endif
-   }
+   vec3 finalContribColor = vec3(0, 0, 0);
    for (i = 0; i < totalProbes; i++)
    {
-      float contrib = contribution[i];
-      if (contrib > 0.0f)
-      {
-         alpha -= contrib;
-      }
+      float influence;
+      int probeFlags;
+      float c = probeWeight(i, surface.P, influence, probeFlags);
+      finalContribColor += c * c * weightScale * (0.5 + 0.5 * sin(vec3(0.0, 2.0944, 4.1888) + float(i + 1) * 2.39996));
    }
+   OUT_col = vec4(finalContribColor, 1);
+   return;
+#endif
+
+   //The probes' weights add up to probeShare.
+   alpha -= probeShare;
 
 #endif
 
@@ -250,7 +232,10 @@ void main()
 #if SKYLIGHT_ONLY == 0
    for (i = 0; i < totalProbes; i++)
    {
-      float contrib = contribution[i];
+      float influence;
+      int probeFlags;
+      float c = probeWeight(i, surface.P, influence, probeFlags);
+      float contrib = c * c * weightScale;
       if (contrib > 0.0f)
       {
          if (i < numProbes)
