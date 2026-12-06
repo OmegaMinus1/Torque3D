@@ -20,10 +20,10 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-#include "../../../../core/rendering/shaders/postFX/postFx.hlsl"
-#include "../../../../core/rendering/shaders/shaderModel.hlsl"
-#include "../../../../core/rendering/shaders/shaderModelAutoGen.hlsl"
-#include "../../../../core/rendering/shaders/lighting.hlsl"
+#include "core/rendering/shaders/postFX/postFx.hlsl"
+#include "core/rendering/shaders/shaderModel.hlsl"
+#include "core/rendering/shaders/shaderModelAutoGen.hlsl"
+#include "core/rendering/shaders/lighting.hlsl"
 
 TORQUE_UNIFORM_SAMPLER2D(deferredBuffer, 0);
 TORQUE_UNIFORM_SAMPLER2D(colorBuffer, 1);

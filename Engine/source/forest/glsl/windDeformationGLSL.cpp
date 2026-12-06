@@ -38,9 +38,9 @@
 #include "core/module.h"
 
 
-static void _onRegisterFeatures( GFXAdapterType type )
+static void _onRegisterFeatures( GFXShaderLanguage language )
 {
-   if ( type != OpenGL )
+   if ( language != GFXShaderLanguage_GLSL )
       return;
 
    FEATUREMGR->registerFeature( MFT_WindEffect, new WindDeformationGLSL );

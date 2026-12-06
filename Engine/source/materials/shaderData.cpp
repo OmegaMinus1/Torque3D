@@ -257,9 +257,9 @@ GFXShader* ShaderData::_createShader( const Vector<GFXShaderMacro> &macros )
       samplers[i] = mSamplerNames[i][0] == '$' ? mSamplerNames[i] : "$"+mSamplerNames[i];
 
    // Initialize the right shader type.
-   switch( GFX->getAdapterType() )
+   switch( GFX->getShaderLanguage() )
    {
-      case Direct3D11:
+      case GFXShaderLanguage_HLSL:
       {
          if (mDXVertexShaderName != StringTable->EmptyString())
             shader->setShaderStageFile(GFXShaderStage::VERTEX_SHADER, mDXVertexShaderName);
@@ -274,7 +274,7 @@ GFXShader* ShaderData::_createShader( const Vector<GFXShaderMacro> &macros )
          break;
       }
 
-      case OpenGL:
+      case GFXShaderLanguage_GLSL:
       {
          if(mOGLVertexShaderName != StringTable->EmptyString())
             shader->setShaderStageFile(GFXShaderStage::VERTEX_SHADER, mOGLVertexShaderName);
@@ -291,7 +291,7 @@ GFXShader* ShaderData::_createShader( const Vector<GFXShaderMacro> &macros )
       }
 
       default:
-         // Other device types are assumed to not support shaders.
+         // Devices without a shading language (NullDevice) don't run shaders.
          success = false;
          break;
    }
@@ -329,7 +329,7 @@ GFXShader* ShaderData::_createShader( const Vector<GFXShaderMacro> &macros )
 
 void ShaderData::setShaderStageFile(GFXShaderStage stage, String fileName)
 {
-   const bool isGL = GFX->getAdapterType() == GFXAdapterType::OpenGL;
+   const bool isGL = GFX->getShaderLanguage() == GFXShaderLanguage_GLSL;
    switch (stage)
    {
    case VERTEX_SHADER:

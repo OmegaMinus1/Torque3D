@@ -246,6 +246,17 @@ enum GFXAdapterType
    GFXAdapterType_Count
 };
 
+/// The shading language a GFXDevice consumes. Code that generates, selects or
+/// loads shader source should test this rather than the adapter type, so that
+/// several devices can share one language (D3D11 and Vulkan both use HLSL).
+enum GFXShaderLanguage
+{
+   GFXShaderLanguage_HLSL = 0,
+   GFXShaderLanguage_GLSL,
+   GFXShaderLanguage_None,    ///< The device does not run shaders (NullDevice).
+   GFXShaderLanguage_Count
+};
+
 enum GFXCullMode
 {
    GFXCull_FIRST = 0,

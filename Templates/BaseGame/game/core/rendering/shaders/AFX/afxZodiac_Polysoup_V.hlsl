@@ -25,9 +25,9 @@ struct ConnectData
 //-----------------------------------------------------------------------------
 // Main
 //-----------------------------------------------------------------------------
-ConnectData main( VertData IN,
-                  uniform float4x4 modelView : register(C0)
-                  )
+uniform float4x4 modelView;
+
+ConnectData main( VertData IN )
 {
    ConnectData OUT;
 

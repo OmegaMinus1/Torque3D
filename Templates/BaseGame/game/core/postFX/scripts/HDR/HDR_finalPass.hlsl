@@ -23,7 +23,7 @@
 #include "core/rendering/shaders/torque.hlsl"
 #include "core/rendering/shaders/postFX/postFx.hlsl"
 #include "core/rendering/shaders/shaderModelAutoGen.hlsl"
-#include "./HDR_Tonemap.hlsl"   
+#include "./HDR_toneMap.hlsl"   
 #include "./HDR_colorUtils.hlsl"
                  
 TORQUE_UNIFORM_SAMPLER2D(sceneTex, 0);

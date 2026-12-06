@@ -31,7 +31,7 @@
 #include "gfx/gfxDevice.h"
 #include "core/util/safeDelete.h"
 
-#if defined( TORQUE_OS_WIN )
+#if defined( TORQUE_HLSL_SHADERGEN )
 #  include "lighting/advanced/hlsl/gBufferConditionerHLSL.h"
 #  include "lighting/advanced/hlsl/advancedLightingFeaturesHLSL.h"
 #endif
@@ -53,7 +53,7 @@ void AdvancedLightingFeatures::registerFeatures( const GFXFormat &deferredTarget
 
    ConditionerFeature *cond = NULL;
 
-   if(GFX->getAdapterType() == OpenGL)
+   if(GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
    {
 #if defined( TORQUE_OPENGL ) 
       cond = new GBufferConditionerGLSL( deferredTargetFormat, GBufferConditionerGLSL::ViewSpace );
@@ -67,7 +67,7 @@ void AdvancedLightingFeatures::registerFeatures( const GFXFormat &deferredTarget
    }
    else
    {
-#if defined( TORQUE_OS_WIN )
+#if defined( TORQUE_HLSL_SHADERGEN )
       cond = new GBufferConditionerHLSL( deferredTargetFormat, GBufferConditionerHLSL::ViewSpace );
       FEATUREMGR->registerFeature(MFT_DeferredConditioner, cond);
       FEATUREMGR->registerFeature(MFT_RTLighting, new DeferredRTLightingFeatHLSL());

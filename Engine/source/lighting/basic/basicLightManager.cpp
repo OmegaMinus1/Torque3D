@@ -158,7 +158,7 @@ void BasicLightManager::activate( SceneManager *sceneManager )
 {
    Parent::activate( sceneManager );
 
-   if( GFX->getAdapterType() == OpenGL )
+   if( GFX->getShaderLanguage() == GFXShaderLanguage_GLSL )
    {
       #if defined( TORQUE_OPENGL ) 
          FEATUREMGR->registerFeature( MFT_LightMap, new LightmapFeatGLSL );
@@ -170,7 +170,7 @@ void BasicLightManager::activate( SceneManager *sceneManager )
    }
    else
    {
-      #if defined( TORQUE_OS_WIN )
+      #if defined( TORQUE_HLSL_SHADERGEN )
          FEATUREMGR->registerFeature( MFT_LightMap, new LightmapFeatHLSL );
          FEATUREMGR->registerFeature( MFT_ToneMap, new TonemapFeatHLSL );
          FEATUREMGR->registerFeature( MFT_NormalMap, new BumpFeatHLSL );

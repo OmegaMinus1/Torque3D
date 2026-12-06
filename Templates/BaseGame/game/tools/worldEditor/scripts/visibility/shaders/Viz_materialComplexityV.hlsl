@@ -20,8 +20,8 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 // Dependencies:
-#include "../../../../core/rendering/shaders/lighting.hlsl"
-#include "../../../../core/rendering/shaders/torque.hlsl"
+#include "core/rendering/shaders/lighting.hlsl"
+#include "core/rendering/shaders/torque.hlsl"
 
 
 struct VertData
@@ -45,11 +45,11 @@ struct ConnectData
 //-----------------------------------------------------------------------------
 // Main
 //-----------------------------------------------------------------------------
-ConnectData main( VertData IN,
-                  uniform float4x4 modelview       : register(C0),
-                  uniform float4x4 worldToObj      : register(C4),
-                  uniform float4x4 objTrans        : register(C8)
-)
+uniform float4x4 modelview;
+uniform float4x4 worldToObj;
+uniform float4x4 objTrans;
+
+ConnectData main( VertData IN )
 {
    ConnectData OUT;
 

@@ -116,7 +116,7 @@ MODULE_BEGIN( ShaderGenGLSL )
    MODULE_INIT
    {
       sInitDelegate.bind( &_initShaderGenGLSL );
-      SHADERGEN->registerInitDelegate(OpenGL, sInitDelegate);   
+      SHADERGEN->registerInitDelegate(GFXShaderLanguage_GLSL, sInitDelegate);   
    }
    
 MODULE_END;

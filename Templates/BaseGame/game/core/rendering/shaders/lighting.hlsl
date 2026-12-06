@@ -68,6 +68,9 @@ uniform float4 albedo;
 #endif
 
 
+#ifndef TORQUE_GET_DISTANCE_VECTOR_TO_PLANE
+#define TORQUE_GET_DISTANCE_VECTOR_TO_PLANE
+
 inline float3 getDistanceVectorToPlane( float3 origin, float3 direction, float4 plane )
 {
    float denum = dot( plane.xyz, direction.xyz );
@@ -84,6 +87,8 @@ inline float3 getDistanceVectorToPlane( float negFarPlaneDotEye, float3 directio
 
    return direction.xyz * t;
 }
+
+#endif // TORQUE_GET_DISTANCE_VECTOR_TO_PLANE
 
 struct Surface
 {

@@ -29,7 +29,7 @@ struct MaterialDecoratorConnectV
    float2 uv0 : TEXCOORD0;
 };
 
-uniform float4x4 modelview : register(C0);
+uniform float4x4 modelview : register(c0);
 
 //-----------------------------------------------------------------------------
 // Main                                                                        

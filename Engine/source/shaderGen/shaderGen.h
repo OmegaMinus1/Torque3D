@@ -134,12 +134,12 @@ public:
    /// Parameter 1 is the ShaderGen instance to initialize.
    typedef Delegate<void (ShaderGen*)> ShaderGenInitDelegate;
 
-   /// Register an initialization delegate for adapterType.  This should setPrinter/ComponentFactory/etc, and register
+   /// Register an initialization delegate for a shading language.  This should setPrinter/ComponentFactory/etc, and register
    /// shader features.
-   void registerInitDelegate(GFXAdapterType adapterType, ShaderGenInitDelegate& initDelegate);
+   void registerInitDelegate(GFXShaderLanguage language, ShaderGenInitDelegate& initDelegate);
 
-   /// Signal used to notify systems to register features.
-   typedef Signal<void(GFXAdapterType type)> FeatureInitSignal;
+   /// Signal used to notify systems to register features for a shading language.
+   typedef Signal<void(GFXShaderLanguage language)> FeatureInitSignal;
 
    /// Returns the signal used to notify systems to register features.
    FeatureInitSignal& getFeatureInitSignal() { return mFeatureInitSignal; }
@@ -188,7 +188,7 @@ protected:
 
    /// Init 
    bool mInit;
-   ShaderGenInitDelegate mInitDelegates[GFXAdapterType_Count];
+   ShaderGenInitDelegate mInitDelegates[GFXShaderLanguage_Count];
    FeatureInitSignal mFeatureInitSignal;
    bool mRegisteredWithGFX;
    Torque::FS::FileSystemRef mMemFS;

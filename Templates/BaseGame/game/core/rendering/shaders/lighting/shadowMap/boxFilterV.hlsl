@@ -27,7 +27,7 @@
 // Structures                                                                  
 //-----------------------------------------------------------------------------
 
-#include "../ShaderModel.hlsl"
+#include "../../shaderModel.hlsl"
 
 struct VertData
 {
@@ -45,8 +45,9 @@ struct ConnectData
 //-----------------------------------------------------------------------------
 // Main                                                                        
 //-----------------------------------------------------------------------------
-ConnectData main( VertData IN,
-                  uniform float4x4 modelview       : register(C0))
+uniform float4x4 modelview;
+
+ConnectData main( VertData IN )
 {
    ConnectData OUT;
 

@@ -412,6 +412,18 @@ public:
    /// Returns active graphics adapter type.
    virtual GFXAdapterType getAdapterType()=0;
 
+   /// The shading language this device consumes. Devices that share a language
+   /// share shaderGen output and ShaderData source files.
+   virtual GFXShaderLanguage getShaderLanguage()
+   {
+      switch (getAdapterType())
+      {
+         case Direct3D11: return GFXShaderLanguage_HLSL;
+         case OpenGL:     return GFXShaderLanguage_GLSL;
+         default:         return GFXShaderLanguage_None;
+      }
+   }
+
    /// Returns the Adapter that was used to create this device
    virtual const GFXAdapter& getAdapter() { return mAdapter; }
 

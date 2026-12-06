@@ -29,8 +29,8 @@
 struct ConnectData
 {
    float4 hpos            : TORQUE_POSITION;
-   float2 texCoord        : TEXCOORD0;
-   float4 tex2            : TEXCOORD1;
+   float4 texCoord        : TEXCOORD0;
+   float2 tex2            : TEXCOORD1;
 };
 
 

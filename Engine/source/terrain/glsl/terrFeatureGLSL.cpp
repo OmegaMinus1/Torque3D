@@ -36,9 +36,9 @@
 
 namespace 
 {
-   void register_glsl_shader_features_for_terrain(GFXAdapterType type)
+   void register_glsl_shader_features_for_terrain(GFXShaderLanguage language)
    {
-      if(type != OpenGL)
+      if(language != GFXShaderLanguage_GLSL)
          return;
 
       FEATUREMGR->registerFeature( MFT_TerrainBaseMap, new TerrainBaseMapFeatGLSL );

@@ -26,6 +26,14 @@ set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY}
 ################# Helper Function Calls ###################
 forwardDef(TORQUE_OPENGL)
 forwardDef(TORQUE_D3D11)
+# HLSL shader generation is needed by every device that consumes HLSL.
+# Today that is D3D11; the Vulkan backend will turn it on as well.
+if (WIN32 AND TORQUE_D3D11)
+  set(TORQUE_HLSL_SHADERGEN ON)
+else()
+  set(TORQUE_HLSL_SHADERGEN OFF)
+endif()
+forwardDef(TORQUE_HLSL_SHADERGEN)
 forwardDef(TORQUE_ADVANCED_LIGHTING)
 forwardDef(TORQUE_BASIC_LIGHTING)
 set(TORQUE_SDL ON) # we need sdl to do our platform interop
@@ -160,16 +168,16 @@ torqueAddSourceDirectories("forest" "forest/ts")
 if(TORQUE_OPENGL)
   torqueAddSourceDirectories("forest" "forest/glsl")
 endif(TORQUE_OPENGL)
-if(TORQUE_D3D11)
+if(TORQUE_HLSL_SHADERGEN)
   torqueAddSourceDirectories("forest" "forest/hlsl")
-endif(TORQUE_D3D11)
+endif(TORQUE_HLSL_SHADERGEN)
 
 # Handle shadergen
 torqueAddSourceDirectories("shaderGen")
 
-if (WIN32 AND TORQUE_D3D11)
+if (TORQUE_HLSL_SHADERGEN)
   torqueAddSourceDirectories("shaderGen/HLSL")
-endif (WIN32 AND TORQUE_D3D11)
+endif (TORQUE_HLSL_SHADERGEN)
 
 if (TORQUE_OPENGL)
   torqueAddSourceDirectories("shaderGen/GLSL")
@@ -184,9 +192,9 @@ if (TORQUE_THEORA)
   torqueAddSourceDirectories("gui/theora")
 endif(TORQUE_THEORA)
 
-if (WIN32 AND TORQUE_D3D11)
+if (TORQUE_HLSL_SHADERGEN)
   torqueAddSourceDirectories("terrain/hlsl")
-endif (WIN32 AND TORQUE_D3D11)
+endif (TORQUE_HLSL_SHADERGEN)
 
 if (TORQUE_OPENGL)
   torqueAddSourceDirectories("terrain/glsl")
@@ -205,9 +213,9 @@ torqueAddSourceDirectories("lighting" "lighting/common"
 if (TORQUE_ADVANCED_LIGHTING)
   torqueAddSourceDirectories("lighting/advanced")
 
-	if (WIN32 AND TORQUE_D3D11)
+	if (TORQUE_HLSL_SHADERGEN)
     torqueAddSourceDirectories("lighting/advanced/hlsl")
-	endif (WIN32 AND TORQUE_D3D11)
+	endif (TORQUE_HLSL_SHADERGEN)
 
 	if (TORQUE_OPENGL)
     torqueAddSourceDirectories("lighting/advanced/glsl")

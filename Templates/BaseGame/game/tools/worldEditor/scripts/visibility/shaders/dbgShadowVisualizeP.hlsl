@@ -20,7 +20,7 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-#include "../../../../core/rendering/shaders/shaderModel.hlsl"
+#include "core/rendering/shaders/shaderModel.hlsl"
 
 struct MaterialDecoratorConnectV
 {

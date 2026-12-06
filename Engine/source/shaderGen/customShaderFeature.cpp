@@ -22,7 +22,7 @@
 
 #include "shaderGen/customShaderFeature.h"
 
-#ifdef TORQUE_D3D11
+#ifdef TORQUE_HLSL_SHADERGEN
 #include "shaderGen/HLSL/customFeatureHLSL.h"
 #endif
 #ifdef TORQUE_OPENGL
@@ -52,7 +52,7 @@ ConsoleDocClass(CustomShaderFeatureData,
 //-----------------------------------------------------------------------------
 CustomShaderFeatureData::CustomShaderFeatureData()
 {
-#ifdef TORQUE_D3D11
+#ifdef TORQUE_HLSL_SHADERGEN
    mFeatureHLSL = NULL;
 #endif
 #ifdef TORQUE_OPENGL
@@ -79,8 +79,8 @@ bool CustomShaderFeatureData::onAdd()
    if (!Parent::onAdd())
       return false;
 
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
    {
       mFeatureHLSL = new CustomFeatureHLSL();
       mFeatureHLSL->mOwner = this;
@@ -88,7 +88,7 @@ bool CustomShaderFeatureData::onAdd()
 #endif
 
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
    {
       mFeatureGLSL = new CustomFeatureGLSL();
       mFeatureGLSL->mOwner = this;
@@ -106,84 +106,84 @@ void CustomShaderFeatureData::onRemove()
 //Shadergen setup functions
 void CustomShaderFeatureData::addVariable(String name, String type, String defaultValue)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->addVariable(name, type, defaultValue);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->addVariable(name, type, defaultValue);
 #endif
 }
 
 void CustomShaderFeatureData::addUniform(String name, String type, String defaultValue, U32 arraySize)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->addUniform(name, type, defaultValue, arraySize);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->addUniform(name, type, defaultValue, arraySize);
 #endif
 }
 
 void CustomShaderFeatureData::addSampler(String name, String type, U32 arraySize)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->addSampler(name, type, arraySize);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->addSampler(name, type, arraySize);
 #endif
 }
 
 void CustomShaderFeatureData::addTexture(String name, String type, String samplerState, U32 arraySize)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->addTexture(name, type, samplerState, arraySize);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->addTexture(name, type, samplerState, arraySize);
 #endif
 }
 
 void CustomShaderFeatureData::addConnector(String name, String type, String elementName)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->addConnector(name, type, elementName);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->addConnector(name, type, elementName);
 #endif
 }
 
 void CustomShaderFeatureData::addVertTexCoord(String name)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->addVertTexCoord(name);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->addVertTexCoord(name);
 #endif
 }
 
 bool CustomShaderFeatureData::hasFeature(String name)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       return mFeatureHLSL->hasFeature(name);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       return mFeatureGLSL->hasFeature(name);
 #endif
 
@@ -192,12 +192,12 @@ bool CustomShaderFeatureData::hasFeature(String name)
 
 void CustomShaderFeatureData::writeLine(String format, S32 argc, ConsoleValue* argv)
 {
-#ifdef TORQUE_D3D11
-   if (GFX->getAdapterType() == GFXAdapterType::Direct3D11)
+#ifdef TORQUE_HLSL_SHADERGEN
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_HLSL)
       mFeatureHLSL->writeLine(format, argc, argv);
 #endif
 #ifdef TORQUE_OPENGL
-   if (GFX->getAdapterType() == GFXAdapterType::OpenGL)
+   if (GFX->getShaderLanguage() == GFXShaderLanguage_GLSL)
       mFeatureGLSL->writeLine(format, argc, argv);
 #endif
 }

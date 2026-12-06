@@ -37,9 +37,9 @@
 
 namespace 
 {
-   void register_hlsl_shader_features_for_terrain(GFXAdapterType type)
+   void register_hlsl_shader_features_for_terrain(GFXShaderLanguage language)
    {
-      if (type != Direct3D11)
+      if (language != GFXShaderLanguage_HLSL)
          return;
 
       FEATUREMGR->registerFeature( MFT_TerrainBaseMap, new TerrainBaseMapFeatHLSL );

@@ -28,8 +28,8 @@
 
 #include "shadergen:/autogenConditioners.h"
 
-uniform sampler2D colorMapG  : register(S0);
-uniform sampler2D deferredMap : register(S1);
+uniform sampler2D colorMapG  : register(s0);
+uniform sampler2D deferredMap : register(s1);
 
 uniform float3 lumaCoefficients;
 uniform float threshold;

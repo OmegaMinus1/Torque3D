@@ -20,8 +20,8 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-#include "../../../../core/rendering/shaders/lighting.hlsl"
-#include "../../../../core/rendering/shaders/torque.hlsl"
+#include "core/rendering/shaders/lighting.hlsl"
+#include "core/rendering/shaders/torque.hlsl"
 
 struct ConnectData
 {

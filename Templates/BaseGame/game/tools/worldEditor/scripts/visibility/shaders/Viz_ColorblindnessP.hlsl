@@ -23,8 +23,8 @@
 //Using calculations and values provided by Alan Zucconi
 // www.alanzucconi.com
 
-#include "../../../../core/rendering/shaders/shaderModelAutoGen.hlsl"
-#include "../../../../core/rendering/shaders/postFX/postFx.hlsl"
+#include "core/rendering/shaders/shaderModelAutoGen.hlsl"
+#include "core/rendering/shaders/postFX/postFx.hlsl"
 
 TORQUE_UNIFORM_SAMPLER2D(backBufferTex,0);
 

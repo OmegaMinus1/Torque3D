@@ -53,7 +53,7 @@ Fragout main( ConnectData IN )
    Fragout OUT;
 
 	float4 alpha = TORQUE_TEX2D(alphaMap, IN.alphaLookup);
-   OUT.col = float4( ambient.rgb * IN.lum.rgb, 1.0 ) * TORQUE_TEX2D(diffuseMap, IN.texCoord);
+   OUT.col = float4( ambient.rgb * IN.color.rgb, 1.0 ) * TORQUE_TEX2D(diffuseMap, IN.outTexCoord);
    OUT.col.a = OUT.col.a * min(alpha, groundAlpha + IN.groundAlphaCoeff.x).x;
    
    return OUT;

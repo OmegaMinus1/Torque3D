@@ -119,7 +119,7 @@ MODULE_BEGIN( ShaderGenHLSL )
    MODULE_INIT
    {
       sInitDelegate.bind(_initShaderGenHLSL);
-      SHADERGEN->registerInitDelegate(Direct3D11, sInitDelegate);
+      SHADERGEN->registerInitDelegate(GFXShaderLanguage_HLSL, sInitDelegate);
    }
    
 MODULE_END;

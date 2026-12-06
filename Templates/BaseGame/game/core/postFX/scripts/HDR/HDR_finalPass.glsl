@@ -24,7 +24,7 @@
 #include "core/rendering/shaders/gl/hlslCompat.glsl"
 #include "core/rendering/shaders/postFX/gl/postFx.glsl"
 #include "shadergen:/autogenConditioners.h"
-#include "HDR_Tonemap.glsl"   
+#include "HDR_toneMap.glsl"   
 #include "HDR_colorUtils.glsl"
 #line 29
 uniform sampler2D sceneTex;

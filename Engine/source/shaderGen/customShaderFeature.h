@@ -26,7 +26,7 @@
 #include "console/simObject.h"
 #endif
 
-#ifdef TORQUE_D3D11
+#ifdef TORQUE_HLSL_SHADERGEN
 class CustomFeatureHLSL;
 #endif
 #ifdef TORQUE_OPENGL
@@ -38,7 +38,7 @@ class CustomShaderFeatureData : public SimObject
 	typedef SimObject Parent;
 
 public:
-#ifdef TORQUE_D3D11
+#ifdef TORQUE_HLSL_SHADERGEN
 	CustomFeatureHLSL* mFeatureHLSL;
 #endif
 #ifdef TORQUE_OPENGL

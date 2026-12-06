@@ -22,7 +22,7 @@
 
 #include "core/rendering/shaders/postFX/postFx.hlsl"
 
-TORQUE_UNIFORM_SAMPLER2D(edgeBuffer);
+TORQUE_UNIFORM_SAMPLER2D(edgeBuffer, 0);
 
 float4 main( PFXVertToPix IN ) : TORQUE_TARGET0
 {

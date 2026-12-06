@@ -344,7 +344,7 @@ void VertexParamsDefHLSL::print( Stream &stream, bool isVerterShader )
             stream.write( dStrlen(nextVar), nextVar );            
 
             U8 varNum[64];
-            dSprintf( (char*)varNum, sizeof(varNum), "register(C%d)", var->constNum );
+            dSprintf( (char*)varNum, sizeof(varNum), "register(c%d)", var->constNum );
 
             U8 output[256];
             if (var->arraySize <= 1)
@@ -382,15 +382,15 @@ void PixelParamsDefHLSL::print( Stream &stream, bool isVerterShader )
 
             if( var->sampler )
             {
-               dSprintf( (char*)varNum, sizeof(varNum), ": register(S%d)", var->constNum );
+               dSprintf( (char*)varNum, sizeof(varNum), ": register(s%d)", var->constNum );
             }
             else if (var->texture)
             {
-               dSprintf((char*)varNum, sizeof(varNum), ": register(T%d)", var->constNum);
+               dSprintf((char*)varNum, sizeof(varNum), ": register(t%d)", var->constNum);
             }
             else
             {
-               dSprintf( (char*)varNum, sizeof(varNum), ": register(C%d)", var->constNum );
+               dSprintf( (char*)varNum, sizeof(varNum), ": register(c%d)", var->constNum );
             }
 
             U8 output[256];

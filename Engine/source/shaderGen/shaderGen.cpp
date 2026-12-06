@@ -32,7 +32,7 @@
 #include "core/module.h"
 #include "console/persistenceManager.h"
 
-#ifdef TORQUE_D3D11
+#ifdef TORQUE_HLSL_SHADERGEN
 #include "shaderGen/HLSL/customFeatureHLSL.h"
 #endif
 #ifdef TORQUE_OPENGL
@@ -105,9 +105,9 @@ ShaderGen::~ShaderGen()
    mProcShaderData.clear();
 }
 
-void ShaderGen::registerInitDelegate(GFXAdapterType adapterType, ShaderGenInitDelegate& initDelegate)
+void ShaderGen::registerInitDelegate(GFXShaderLanguage language, ShaderGenInitDelegate& initDelegate)
 {
-   mInitDelegates[(U32)adapterType] = initDelegate;
+   mInitDelegates[(U32)language] = initDelegate;
 }
 
 bool ShaderGen::_handleGFXEvent(GFXDevice::GFXDeviceEventType event)
@@ -133,15 +133,15 @@ void ShaderGen::initShaderGen()
    if (mInit)
       return;
 
-   const GFXAdapterType adapterType = GFX->getAdapterType();
-   const bool isGl = adapterType == GFXAdapterType::OpenGL;
-   if (!mInitDelegates[adapterType])
+   const GFXShaderLanguage language = GFX->getShaderLanguage();
+   const bool isGl = language == GFXShaderLanguage_GLSL;
+   if (!mInitDelegates[language])
       return;
 
    smCommonShaderPath = String(Con::getVariable("$Core::CommonShaderPath", "shaders/common"));
 
-   mInitDelegates[adapterType](this);
-   mFeatureInitSignal.trigger( adapterType );
+   mInitDelegates[language](this);
+   mFeatureInitSignal.trigger( language );
    mInit = true;
 
    String shaderPath = Con::getVariable( "$shaderGen::cachePath");

@@ -43,10 +43,10 @@ struct Conn
 	float4 color : COLOR0;
 };
 
-uniform float4x4 modelview : register(C0);
-uniform float2 fadeStartEnd : register(C4);
-uniform float3 cameraPos : register(C5);
-uniform float3 ambient : register(C6);
+uniform float4x4 modelview : register(c0);
+uniform float2 fadeStartEnd : register(c4);
+uniform float3 cameraPos : register(c5);
+uniform float3 ambient : register(c6);
 
 //-----------------------------------------------------------------------------
 // Main

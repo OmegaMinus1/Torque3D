@@ -23,7 +23,7 @@
 //*****************************************************************************
 // Box Filter
 //*****************************************************************************
-#include "../ShaderModel.hlsl"
+#include "../../shaderModel.hlsl"
 
 struct ConnectData
 {
@@ -43,9 +43,9 @@ float log_conv ( float x0, float X, float y0, float Y )
 }
 
 TORQUE_UNIFORM_SAMPLER2D(diffuseMap0, 0);
-uniform float texSize : register(C0);
-uniform float2 blurDimension : register(C2);
-uniform float2 blurBoundaries : register(C3);
+uniform float texSize : register(c0);
+uniform float2 blurDimension : register(c2);
+uniform float2 blurBoundaries : register(c3);
 
 float4 main( ConnectData IN ) : TORQUE_TARGET0
 {   
@@ -58,7 +58,7 @@ float4 main( ConnectData IN ) : TORQUE_TARGET0
 
       float2 texCoord = IN.tex0;
       
-      float accum = log_conv(0.3125, TORQUE_TEX2D(diffuseMap0, texCoord - sampleOffset), 0.375, tex2D(diffuseMap0, texCoord));
+      float accum = log_conv(0.3125, TORQUE_TEX2D(diffuseMap0, texCoord - sampleOffset), 0.375, TORQUE_TEX2D(diffuseMap0, texCoord));
       accum = log_conv(1, accum, 0.3125, TORQUE_TEX2D(diffuseMap0, texCoord + sampleOffset));
                
       return accum;
@@ -71,7 +71,7 @@ float4 main( ConnectData IN ) : TORQUE_TARGET0
          //float2 offset = 0.5 * float( blurSamples ) * sampleOffset;
 
          float2 texCoord = IN.tex0;
-         float accum = log_conv(0.5, tex2D(diffuseMap0, texCoord - sampleOffset), 0.5, tex2D(diffuseMap0, texCoord + sampleOffset));
+         float accum = log_conv(0.5, TORQUE_TEX2D(diffuseMap0, texCoord - sampleOffset), 0.5, TORQUE_TEX2D(diffuseMap0, texCoord + sampleOffset));
                   
          return accum;
       } else {
