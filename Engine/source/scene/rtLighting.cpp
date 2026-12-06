@@ -245,7 +245,13 @@ bool RTLighting::_initShaders()
    if (_initPass(mTrace, "RTLightingTraceShader") &&
        _initPass(mTemporal, "RTLightingTemporalShader") &&
        _initPass(mSpatial, "RTLightingSpatialShader"))
+   {
+      GFXStateBlockDesc desc;
+      desc.samplersDefined = true;
+      desc.samplers[0] = GFXSamplerStateDesc::getWrapLinear();
+      mSamplers = GFX->createStateBlock(desc);
       return true;
+   }
    mTrace = mTemporal = mSpatial = Pass();
    mShadersFailed = true;
    return false;
@@ -322,6 +328,7 @@ void RTLighting::_render(const SceneRenderState* state)
    const Point3I groups((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
 
    GFX->beginGpuTimer("RTLighting");
+   GFX->setStateBlock(mSamplers);
 
    // Rays.
    {
@@ -344,6 +351,8 @@ void RTLighting::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$shadowRays"), shadows ? mClamp(smShadowRays, 1, 8) : 0);
       c->setSafe(p.shader->getShaderConstHandle("$aoRays"), ao ? mClamp(smAORays, 1, 8) : 0);
       c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);
+      // Alpha-tested geometry reads its material.
+      RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, deferred);
       GFX->setStorageTexture(0, mRaw);

@@ -32,6 +32,9 @@
 #include "T3D/shapeBase.h"
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
+#include "forest/forest.h"
+#include "forest/forestDataFile.h"
+#include "forest/ts/tsForestItemData.h"
 #include "terrain/terrFile.h"
 #include "ts/tsMaterialList.h"
 #include "materials/matInstance.h"
@@ -47,6 +50,7 @@ bool RTSceneManager::smEnabled = false;
 F32 RTSceneManager::smRadius = 500.0f;
 S32 RTSceneManager::smLodDrop = 0;
 S32 RTSceneManager::smBuildBudget = 32;
+S32 RTSceneManager::smSkinRebuildInterval = 30;
 S32 RTSceneManager::smTerrainStep = 1;
 RTSceneManager* RTSceneManager::smInstance = NULL;
 
@@ -67,6 +71,10 @@ MODULE_BEGIN( RTSceneManager )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::buildBudget", TypeS32, &RTSceneManager::smBuildBudget,
          "Bottom-level acceleration structures built per frame at most.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::skinRebuildInterval", TypeS32, &RTSceneManager::smSkinRebuildInterval,
+         "Refits of a skinned mesh's acceleration structure between full rebuilds; refits get slower "
+         "to trace as the pose strays from the one built.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::terrainStep", TypeS32, &RTSceneManager::smTerrainStep,
          "Terrain squares per ray tracing triangle edge (1 is full resolution).\n"
@@ -128,6 +136,7 @@ void RTSceneManager::clear()
       GFX->setAccelStructure(0, NULL);
    mMeshes.clear();
    mTerrains.clear();
+   mSkins.clear();
    mGroundQuad = NULL;
    mTop = NULL;
    mInstances.clear();
@@ -167,6 +176,8 @@ bool RTSceneManager::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
 void RTSceneManager::_onMeshDestroyed(TSMesh* mesh)
 {
    mMeshes.erase(mesh);
+   for (Map<TSShapeInstance*, SkinMeshes>::Iterator it = mSkins.begin(); it != mSkins.end(); ++it)
+      it->value.erase(mesh);
 }
 
 void RTSceneManager::_onTerrainUpdate(U32 flags, TerrainBlock* terrain, const Point2I& min, const Point2I& max)
@@ -225,7 +236,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mMaterialIndex.clear();
    mTextureMaterialIndex.clear();
    mHitTables = HitTables();
-   mStats.instances = mStats.objects = mStats.pendingBuilds = 0;
+   mStats.instances = mStats.objects = mStats.pendingBuilds = mStats.skinUpdates = 0;
    const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
    const bool hitData = caps.bufferDeviceAddress && caps.int64;
    if (hitData != mHitDataSupported)
@@ -233,6 +244,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       // Structures built without hit data are of no use to hit shading.
       mMeshes.clear();
       mTerrains.clear();
+      mSkins.clear();
       mHitDataSupported = hitData;
    }
 
@@ -259,12 +271,32 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          _addTerrain(terrain, objectIndex);
       else if (dynamic_cast<GroundPlane*>(obj))
          _addGroundPlane(obj, camera, objectIndex);
+      else if (Forest* forest = dynamic_cast<Forest*>(obj))
+         _addForest(forest, box, camera, radius, objectIndex);
 
       if (mInstances.size() > before)
       {
          mInstanceObjects.push_back(obj->getId());
          mStats.objects++;
       }
+   }
+
+   // Shape instances gone for a while (deleted, or long out of range) let
+   // go of their skins. Their keys are never dereferenced.
+   mStats.skinnedBlas = 0;
+   for (Map<TSShapeInstance*, SkinMeshes>::Iterator it = mSkins.begin(); it != mSkins.end();)
+   {
+      Map<TSShapeInstance*, SkinMeshes>::Iterator next = it;
+      ++next;
+      bool seen = false;
+      for (SkinMeshes::Iterator m = it->value.begin(); m != it->value.end(); ++m)
+      {
+         seen = seen || mFrame - m->value.lastSeenFrame <= 300;
+         mStats.skinnedBlas += m->value.blas.isValid();
+      }
+      if (!seen)
+         mSkins.erase(it);
+      it = next;
    }
 
    // Terrains gone for a while (deleted, or long out of range) let go.
@@ -312,7 +344,61 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
 {
    if (!shape || !shape->getShape())
       return;
+   MatrixF objToWorld = obj->getRenderTransform();
+   objToWorld.scale(obj->getScale());
+   _addShapeInstance(objToWorld, shape, _addShapeMaterials(shape), objectIndex);
+}
+
+U32 RTSceneManager::_addShapeMaterials(TSShapeInstance* shape)
+{
+   // The shape's material slots, as its primitives number them.
+   const U32 materialBase = mSlots.size();
+   TSMaterialList* materials = shape ? shape->getMaterialList() : NULL;
+   if (_wantsHitData() && materials)
+      for (U32 m = 0; m < materials->size(); m++)
+         mSlots.push_back(_addMaterial(materials->getMaterialInst(m)));
+   return materialBase;
+}
+
+void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius,
+                                U32 objectIndex)
+{
+   const Resource<ForestData>& data = forest->getData();
+   if (!data)
+      return;
+   Vector<ForestItem> items;
+   data->getItems(box, &items);
+   if (items.empty())
+      return;
+
+   // Items sharing a datablock share its shape and material slots.
+   Map<ForestItemData*, U32> shapeSlots;
+   const F32 radiusSq = radius * radius;
+   for (U32 i = 0; i < items.size(); i++)
+   {
+      const ForestItem& item = items[i];
+      TSForestItemData* itemData = dynamic_cast<TSForestItemData*>(item.getData());
+      if (!itemData || (item.getPosition() - camera).lenSquared() > radiusSq)
+         continue;
+      TSShapeInstance* shape = itemData->getShapeInstance();
+      if (!shape || !shape->getShape())
+         continue;
+      Map<ForestItemData*, U32>::Iterator it = shapeSlots.find(itemData);
+      if (it == shapeSlots.end())
+         it = shapeSlots.insert(itemData, _addShapeMaterials(shape));
+
+      // As TSForestItemData::render places it.
+      MatrixF objToWorld = item.getTransform();
+      objToWorld.scale(item.getScale());
+      _addShapeInstance(objToWorld, shape, it->value, objectIndex);
+   }
+}
+
+void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase,
+                                       U32 objectIndex)
+{
    const TSShape* tsShape = shape->getShape();
+   TSMaterialList* materials = shape->getMaterialList();
 
    // The highest visible detail level, less the LOD drop.
    S32 dl = -1;
@@ -332,27 +418,33 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
    const S32 start = tsShape->subShapeFirstObject[ss];
    const S32 end = start + tsShape->subShapeNumObjects[ss];
 
-   MatrixF objToWorld = obj->getRenderTransform();
-   objToWorld.scale(obj->getScale());
-
-   // The shape's material slots, as its primitives number them.
-   const U32 materialBase = mSlots.size();
-   TSMaterialList* materials = shape->getMaterialList();
-   if (_wantsHitData() && materials)
-      for (U32 m = 0; m < materials->size(); m++)
-         mSlots.push_back(_addMaterial(materials->getMaterialInst(m)));
-
    for (S32 i = start; i < end; i++)
    {
       const TSShapeInstance::MeshObjectInstance& meshObj = shape->mMeshObjects[i];
       if (od >= meshObj.object->numMeshes || meshObj.forceHidden || meshObj.visible <= 0.01f)
          continue;
       TSMesh* mesh = meshObj.getMesh(od);
-      if (!mesh || mesh->getMeshType() != TSMesh::StandardMeshType ||
-          mesh->getFlags(TSMesh::Billboard | TSMesh::BillboardZAxis))
+      if (!mesh || mesh->getFlags(TSMesh::Billboard | TSMesh::BillboardZAxis))
          continue;
 
-      MeshEntry* entry = _getMeshBlas(mesh, meshObj.frame);
+      if (mesh->getMeshType() == TSMesh::SkinMeshType)
+      {
+         SkinEntry* skin = meshObj.mTransforms ? _getSkinBlas(shape, mesh, *meshObj.mTransforms, materials) : NULL;
+         if (!skin)
+            continue;
+         GFXAccelInstance inst;
+         inst.transform.mul(objToWorld, meshObj.getTransform());
+         inst.bottom = skin->blas;
+         inst.customIndex = objectIndex;
+         inst.mask = (skin->alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
+                     GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+         _pushInstance(inst, &skin->hit, materialBase, KindMesh, Point2F(0.0f, 0.0f), skin->vertexAddress);
+         continue;
+      }
+      if (mesh->getMeshType() != TSMesh::StandardMeshType)
+         continue;
+
+      MeshEntry* entry = _getMeshBlas(mesh, meshObj.frame, materials);
       if (!entry)
          continue;
 
@@ -360,12 +452,73 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
       inst.transform.mul(objToWorld, meshObj.getTransform());
       inst.bottom = entry->blas;
       inst.customIndex = objectIndex;
-      inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+      inst.mask = (entry->alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
+                  GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
       _pushInstance(inst, &entry->hit, materialBase, KindMesh);
    }
 }
 
-RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
+static bool isAlphaTested(TSMaterialList* materials, U32 slot)
+{
+   if (!materials || slot >= materials->size())
+      return false;
+   BaseMatInstance* inst = materials->getMaterialInst(slot);
+   Material* mat = inst ? dynamic_cast<Material*>(inst->getMaterial()) : NULL;
+   return mat && mat->mAlphaTest;
+}
+
+/// A mesh's strips and lists as one triangle list over @a vertCount vertices,
+/// read the way TSMesh::buildPolyList reads them, with each triangle's
+/// material slot (when @a hitData) and whether any material alpha tests.
+static void gatherTriangles(TSMesh* mesh, U32 vertCount, TSMaterialList* materials, bool hitData,
+                            Vector<U32>& indices, Vector<U32>& triMaterials, bool& alphaTest)
+{
+   for (S32 p = 0; vertCount && p < mesh->mPrimitives.size(); p++)
+   {
+      const TSDrawPrimitive& draw = mesh->mPrimitives[p];
+      if (!(draw.matIndex & TSDrawPrimitive::Indexed))
+         continue;
+      const U32 start = draw.start;
+      if (start + draw.numElements > (U32)mesh->mIndices.size())
+         continue;
+      const U32* idx = mesh->mIndices.address() + start;
+      // The shape's material slot, or none.
+      const U32 material = (draw.matIndex & TSDrawPrimitive::NoMaterial) ? U32_MAX
+                           : (draw.matIndex & TSDrawPrimitive::MaterialMask);
+      const U32 trisBefore = indices.size() / 3;
+      if (material != U32_MAX && isAlphaTested(materials, material))
+         alphaTest = true;
+
+      if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Triangles)
+      {
+         for (S32 j = 0; j + 2 < draw.numElements; j += 3)
+            if (idx[j] < vertCount && idx[j + 1] < vertCount && idx[j + 2] < vertCount)
+            {
+               indices.push_back(idx[j]);
+               indices.push_back(idx[j + 1]);
+               indices.push_back(idx[j + 2]);
+            }
+      }
+      else if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Strip)
+      {
+         for (S32 j = 2; j < draw.numElements; j++)
+         {
+            const U32 a = idx[j - 2], b = idx[j - 1], c = idx[j];
+            if (a == b || b == c || a == c || a >= vertCount || b >= vertCount || c >= vertCount)
+               continue;
+            // Every other triangle of a strip is wound the other way.
+            indices.push_back(a);
+            indices.push_back((j & 1) ? c : b);
+            indices.push_back((j & 1) ? b : c);
+         }
+      }
+      if (hitData)
+         for (U32 t = trisBefore; t < indices.size() / 3; t++)
+            triMaterials.push_back(material);
+   }
+}
+
+RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame, TSMaterialList* materials)
 {
    Map<TSMesh*, MeshEntry>::Iterator it = mMeshes.find(mesh);
    if (it != mMeshes.end())
@@ -389,6 +542,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
    Vector<Point3F> positions, normals;
    Vector<Point2F> uvs;
    Vector<U32> indices, triMaterials;
+   bool alphaTest = false;
    if (vertsPerFrame > 0)
    {
       positions.setSize(vertsPerFrame);
@@ -426,48 +580,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
          positions.clear();
    }
 
-   const U32 vertCount = positions.size();
-   for (S32 p = 0; vertCount && p < mesh->mPrimitives.size(); p++)
-   {
-      const TSDrawPrimitive& draw = mesh->mPrimitives[p];
-      if (!(draw.matIndex & TSDrawPrimitive::Indexed))
-         continue;
-      const U32 start = draw.start;
-      if (start + draw.numElements > (U32)mesh->mIndices.size())
-         continue;
-      const U32* idx = mesh->mIndices.address() + start;
-      // The shape's material slot, or none.
-      const U32 material = (draw.matIndex & TSDrawPrimitive::NoMaterial) ? U32_MAX
-                           : (draw.matIndex & TSDrawPrimitive::MaterialMask);
-      const U32 trisBefore = indices.size() / 3;
-
-      if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Triangles)
-      {
-         for (S32 j = 0; j + 2 < draw.numElements; j += 3)
-            if (idx[j] < vertCount && idx[j + 1] < vertCount && idx[j + 2] < vertCount)
-            {
-               indices.push_back(idx[j]);
-               indices.push_back(idx[j + 1]);
-               indices.push_back(idx[j + 2]);
-            }
-      }
-      else if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Strip)
-      {
-         for (S32 j = 2; j < draw.numElements; j++)
-         {
-            const U32 a = idx[j - 2], b = idx[j - 1], c = idx[j];
-            if (a == b || b == c || a == c || a >= vertCount || b >= vertCount || c >= vertCount)
-               continue;
-            // Every other triangle of a strip is wound the other way.
-            indices.push_back(a);
-            indices.push_back((j & 1) ? c : b);
-            indices.push_back((j & 1) ? b : c);
-         }
-      }
-      if (hitData)
-         for (U32 t = trisBefore; t < indices.size() / 3; t++)
-            triMaterials.push_back(material);
-   }
+   gatherTriangles(mesh, positions.size(), materials, hitData, indices, triMaterials, alphaTest);
 
    MeshEntry& entry = mMeshes[mesh];
    if (indices.empty())
@@ -481,6 +594,9 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
    geom.vertexCount = positions.size();
    geom.indices = indices.address();
    geom.indexCount = indices.size();
+   // Without hit data the shaders can't read the material, so it stays opaque.
+   entry.alphaTest = alphaTest && hitData;
+   geom.opaque = !entry.alphaTest;
    entry.blas = GFX->createBottomAccel(&geom, 1);
    if (entry.blas && hitData)
    {
@@ -491,6 +607,150 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
    entry.failed = entry.blas.isNull();
    mBuildsThisFrame++;
    return entry.failed ? NULL : &entry;
+}
+
+RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, TSMesh* mesh,
+                                                        const Vector<MatrixF>& transforms, TSMaterialList* materials)
+{
+   TSSkinMesh* skinMesh = static_cast<TSSkinMesh*>(mesh);
+   const TSSkinMesh::BatchData& batch = skinMesh->batchData;
+   if (!batch.initialized || batch.initialVerts.empty())
+      return NULL;
+   const U32 vertCount = batch.initialVerts.size();
+
+   SkinEntry& entry = mSkins[shape][mesh];
+   if (entry.failed)
+      return NULL;
+   entry.lastSeenFrame = mFrame;
+   const bool hitData = _wantsHitData();
+
+   // The bone transforms the renderer uses (TSSkinMesh::updateSkinBones).
+   static Vector<MatrixF> bones;
+   bones.setSize(batch.nodeIndex.size());
+   for (U32 b = 0; b < bones.size(); b++)
+   {
+      const S32 node = batch.nodeIndex[b];
+      if (node < 0 || node >= transforms.size())
+         bones[b] = batch.initialTransforms[b];
+      else
+         bones[b].mul(transforms[node], batch.initialTransforms[b]);
+   }
+   const bool posed = entry.bones.size() == bones.size() &&
+                      dMemcmp(entry.bones.address(), bones.address(), bones.size() * sizeof(MatrixF)) == 0;
+
+   if (!entry.blas)
+   {
+      if (!_canBuild())
+      {
+         mStats.pendingBuilds++;
+         return NULL;
+      }
+      gatherTriangles(mesh, vertCount, materials, hitData, entry.indices, mTempTriMaterials, entry.alphaTest);
+      if (entry.indices.empty())
+      {
+         entry.failed = true;
+         return NULL;
+      }
+      entry.positions.setSize(vertCount);
+      entry.normals.setSize(vertCount);
+      entry.uvs.setSize(vertCount);
+      for (U32 v = 0; v < vertCount; v++)
+      {
+         entry.positions[v] = batch.initialVerts[v];
+         entry.normals[v] = batch.initialNorms[v];
+         entry.uvs[v] = mesh->mVertexData.isReady() && (S32)v < mesh->mVertexData.size()
+                           ? mesh->mVertexData.getBase(v).tvert()
+                           : (v < mesh->mTverts.size() ? mesh->mTverts[v] : Point2F(0, 0));
+      }
+      if (hitData)
+      {
+         entry.hit = _makeHitData(entry.indices, mTempTriMaterials, entry.normals, entry.uvs);
+         mTempTriMaterials.clear();
+         if (!entry.hit.buffer)
+         {
+            entry.failed = true;
+            return NULL;
+         }
+      }
+      entry.alphaTest = entry.alphaTest && hitData;
+   }
+
+   // Skin when the pose moved (or for the first build).
+   const bool skin = !posed || !entry.blas;
+   if (skin)
+   {
+      PROFILE_SCOPE(RTSceneManager_skin);
+      for (U32 v = 0; v < vertCount; v++)
+      {
+         entry.positions[v].zero();
+         entry.normals[v].zero();
+      }
+      Point3F p, n;
+      for (U32 i = 0; i < batch.vertexBatchOperations.size(); i++)
+      {
+         const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
+         const U32 v = bv.vertexIndex;
+         if (v >= vertCount)
+            continue;
+         for (S32 t = 0; t < bv.transformCount; t++)
+         {
+            const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
+            if (op.transformIndex < 0 || op.transformIndex >= bones.size())
+               continue;
+            bones[op.transformIndex].mulP(batch.initialVerts[v], &p);
+            bones[op.transformIndex].mulV(batch.initialNorms[v], &n);
+            entry.positions[v] += p * op.weight;
+            entry.normals[v] += n * op.weight;
+         }
+      }
+      for (U32 v = 0; v < vertCount; v++)
+         entry.normals[v].normalizeSafe();
+      entry.bones = bones;
+   }
+
+   GFXAccelGeometryDesc geom;
+   geom.positions = entry.positions.address();
+   geom.vertexCount = vertCount;
+   geom.indices = entry.indices.address();
+   geom.indexCount = entry.indices.size();
+   geom.opaque = !entry.alphaTest;
+   if (!entry.blas)
+   {
+      entry.blas = GFX->createBottomAccel(&geom, 1, false, true);
+      mBuildsThisFrame++;
+      if (!entry.blas)
+      {
+         entry.failed = true;
+         return NULL;
+      }
+      entry.refits = 0;
+   }
+   else if (skin)
+   {
+      const bool rebuild = ++entry.refits >= (U32)getMax(smSkinRebuildInterval, 1);
+      if (rebuild)
+         entry.refits = 0;
+      GFX->updateBottomAccel(entry.blas, &geom, 1, rebuild);
+      mStats.skinUpdates++;
+   }
+
+   // This frame's normals and uvs for hit shading, once per frame.
+   if (hitData && entry.vertexFrame != mFrame)
+   {
+      entry.vertexFrame = mFrame;
+      static Vector<F32> attrs;
+      attrs.setSize(vertCount * 5);
+      for (U32 v = 0; v < vertCount; v++)
+      {
+         attrs[v * 5 + 0] = entry.normals[v].x;
+         attrs[v * 5 + 1] = entry.normals[v].y;
+         attrs[v * 5 + 2] = entry.normals[v].z;
+         attrs[v * 5 + 3] = entry.uvs[v].x;
+         attrs[v * 5 + 4] = entry.uvs[v].y;
+      }
+      entry.vertexAddress = GFX->allocFrameStorage(attrs.address(), attrs.size() * sizeof(F32));
+   }
+   return &entry;
 }
 
 //-----------------------------------------------------------------------------
@@ -729,7 +989,7 @@ RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices,
 }
 
 void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,
-                                   const Point2F& uvScale)
+                                   const Point2F& uvScale, U64 vertexAddress)
 {
    mInstances.push_back(inst);
    if (!_wantsHitData())
@@ -739,7 +999,7 @@ void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* 
    if (hit && hit->buffer)
    {
       const U64 tris = hit->buffer->getAddress();
-      const U64 verts = tris + hit->vertexOffset;
+      const U64 verts = vertexAddress ? vertexAddress : tris + hit->vertexOffset;
       gpu.triangles[0] = (U32)tris;
       gpu.triangles[1] = (U32)(tris >> 32);
       gpu.vertices[0] = (U32)verts;
@@ -871,10 +1131,12 @@ DefineEngineFunction( getRTStats, String, (), ,
    if (RTSceneManager::isActive())
       scene = RTSceneManager::get()->getStats();
    return String::ToString(
-      "active\t%d\tobjects\t%u\tinstances\t%u\tmeshBlas\t%u\tterrainBlas\t%u\tpendingBuilds\t%u\ttriangles\t%llu\t"
+      "active\t%d\tobjects\t%u\tinstances\t%u\tmeshBlas\t%u\tterrainBlas\t%u\tskinnedBlas\t%u\tskinUpdates\t%u\t"
+      "pendingBuilds\t%u\ttriangles\t%llu\t"
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
       "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f",
-      RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.pendingBuilds,
+      RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
+      scene.skinUpdates, scene.pendingBuilds,
       (unsigned long long)scene.triangles, accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
       accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame);

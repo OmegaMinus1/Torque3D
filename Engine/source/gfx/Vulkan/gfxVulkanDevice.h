@@ -188,7 +188,9 @@ public:
    /// @name Acceleration structures (gfxVulkanAccelStructure.cpp)
    /// @{
    GFXAccelStructure* createBottomAccel(const GFXAccelGeometryDesc* geometries, U32 count,
-                                        bool allowCompaction = true) override;
+                                        bool allowCompaction = true, bool allowUpdate = false) override;
+   bool updateBottomAccel(GFXAccelStructure* bottom, const GFXAccelGeometryDesc* geometries, U32 count,
+                          bool rebuild = false) override;
    GFXAccelStructure* createTopAccel() override;
    void buildTopAccel(GFXAccelStructure* top, const GFXAccelInstance* instances, U32 count) override;
    void setAccelStructure(U32 slot, GFXAccelStructure* top) override;
@@ -428,6 +430,9 @@ private:
    void _destroyGpuTimers();
    void _beginGpuTimerFrame(FrameSlot& frame);
    VkDeviceAddress _allocScratch(VkDeviceSize size);
+   /// Before the frame's first in-place update: earlier frames' rays are done.
+   void _accelUpdateBarrier(VkCommandBuffer cmd);
+   U64 mAccelUpdateBarrierFrame = ~U64(0);
    void _accelTimestamp(VkCommandBuffer cmd);
    /// @}
 

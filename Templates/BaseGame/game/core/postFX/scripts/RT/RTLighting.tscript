@@ -44,7 +44,7 @@ function setRTLighting( %on )
       SSAOPostFx.disable();
       $RTLighting::ssaoWasOn = true;
    }
-   else if ( !%on && $RTLighting::ssaoWasOn )
+   else if ( !( %on && $pref::Video::RT::ao ) && $RTLighting::ssaoWasOn )
    {
       if ( isObject( SSAOPostFx ) )
          SSAOPostFx.enable();

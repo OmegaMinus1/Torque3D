@@ -163,6 +163,48 @@ float4 rtSample(uint tex, float2 uv, float coneWidth, float uvPerMetre)
    return rtTextures[NonUniformResourceIndex(tex)].SampleLevel(RT_SAMPLER, uv, lod);
 }
 
+/// For a candidate hit on non-opaque geometry: true if the material's alpha
+/// test keeps the surface there (or it has no alpha test).
+bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentrics)
+{
+   if (rtTablesValid == 0 || instanceIndex >= (uint)rtInstanceCount)
+      return true;
+   const RTInstance inst = rtLoadInstance(instanceIndex);
+   if (inst.kind != RT_KIND_MESH)
+      return true;
+   const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(primitiveIndex) * 16, 16);
+   if (tri.w == 0xFFFFFFFFu || inst.materialBase + tri.w >= (uint)rtSlotCount)
+      return true;
+   const RTMaterial mat =
+      rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + tri.w) * 4, 4));
+   if ((mat.flags & RT_MAT_ALPHA_TEST) == 0)
+      return true;
+
+   float alpha = mat.baseColor.a;
+   if (mat.diffuseTex != RT_NO_TEXTURE)
+   {
+      const float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
+      float2 uv = 0;
+      [unroll]
+      for (uint k = 0; k < 3; k++)
+         uv += w[k] * vk::RawBufferLoad<float2>(inst.vertices + uint64_t(tri[k]) * 20 + 12, 4);
+      // The top mip: lower ones blur cut-outs away.
+      alpha *= rtTextures[NonUniformResourceIndex(mat.diffuseTex)].SampleLevel(RT_SAMPLER, uv, 0).a;
+   }
+   return alpha >= mat.alphaRef;
+}
+
+/// Runs a RayQuery that may meet non-opaque (alpha-tested) geometry to the
+/// end, committing the candidates whose alpha test passes. Use in place of
+/// a single q.Proceed() when the query isn't RAY_FLAG_FORCE_OPAQUE.
+#define RT_RESOLVE_ALPHA_TEST(q) \
+   while (q.Proceed()) \
+   { \
+      if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \
+          rtAlphaTestPasses(q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) \
+         q.CommitNonOpaqueTriangleHit(); \
+   }
+
 RTSurface rtGetSurface(RTHitInput hit)
 {
    RTSurface s;

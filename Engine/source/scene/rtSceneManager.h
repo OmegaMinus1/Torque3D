@@ -36,6 +36,8 @@ class SceneObject;
 class TSMesh;
 class TSShapeInstance;
 class TerrainBlock;
+class TSMaterialList;
+class Forest;
 class BaseMatInstance;
 class GFXShader;
 class GFXShaderConstBuffer;
@@ -53,8 +55,18 @@ class GFXShaderConstBuffer;
 /// indices, materials and vertex attributes in a storage buffer, and each
 /// frame three tables are uploaded (see HitTables and rtScene.hlsl).
 ///
-/// Not covered yet: skinned meshes (they need GPU skinning), billboards,
-/// forest items and alpha testing (everything is opaque).
+/// Meshes with an alpha-tested material build as non-opaque, and the shaders
+/// that trace test the material's alpha on candidate hits (rtScene.hlsl,
+/// RT_RESOLVE_ALPHA_TEST).
+///
+/// Forest items within the radius are instances of their item shape's BLAS.
+///
+/// Skinned meshes get a BLAS per shape instance, skinned on the CPU with the
+/// bone transforms the renderer uses and refitted when the pose changes
+/// (rebuilt every $pref::Video::RT::skinRebuildInterval refits). The pose is
+/// the one the shape last rendered with, so it trails by up to a frame.
+///
+/// Not covered yet: billboards.
 class RTSceneManager
 {
 public:
@@ -65,6 +77,7 @@ public:
    static S32 smLodDrop;        ///< Detail levels below the highest to trace.
    static S32 smBuildBudget;    ///< BLAS builds per frame; the rest wait.
    static S32 smTerrainStep;    ///< Terrain squares per triangle edge (1 = full).
+   static S32 smSkinRebuildInterval; ///< Refits of a skinned BLAS between rebuilds.
    /// @}
 
    static RTSceneManager* get();
@@ -93,6 +106,8 @@ public:
       U32 instances = 0;
       U32 meshBlas = 0;      ///< Mesh BLAS in the cache.
       U32 terrainBlas = 0;
+      U32 skinnedBlas = 0;   ///< One per skinned mesh of each shape instance.
+      U32 skinUpdates = 0;   ///< Skinned BLAS refitted or rebuilt last frame.
       U32 pendingBuilds = 0; ///< Instances skipped last frame for want of a BLAS.
       U64 triangles = 0;     ///< In all cached BLAS.
    };
@@ -175,8 +190,28 @@ private:
    {
       GFXAccelStructureRef blas;
       HitData hit;
+      bool alphaTest = false; ///< Built non-opaque: some material alpha tests.
       bool failed = false;   ///< No triangles; don't try again.
    };
+
+   /// A skinned mesh of one shape instance.
+   struct SkinEntry
+   {
+      GFXAccelStructureRef blas;
+      HitData hit;                ///< Triangles; vertex attributes come per frame.
+      Vector<U32> indices;
+      Vector<Point3F> positions;  ///< Skinned, shape space.
+      Vector<Point3F> normals;
+      Vector<Point2F> uvs;
+      Vector<MatrixF> bones;      ///< The pose last skinned.
+      U64 vertexAddress = 0;      ///< This frame's normals and uvs.
+      U32 vertexFrame = 0;
+      U32 refits = 0;
+      U32 lastSeenFrame = 0;
+      bool alphaTest = false;
+      bool failed = false;
+   };
+   typedef Map<TSMesh*, SkinEntry> SkinMeshes;
 
    struct TerrainTile
    {
@@ -201,18 +236,27 @@ private:
 
    void _update(SceneManager* scene, const SceneRenderState* state);
    void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex);
+   /// @a materialBase is the shape's first slot, from _addShapeMaterials.
+   void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex);
+   U32 _addShapeMaterials(TSShapeInstance* shape);
+   void _addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius, U32 objectIndex);
    void _addTerrain(TerrainBlock* terrain, U32 objectIndex);
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
 
-   MeshEntry* _getMeshBlas(TSMesh* mesh, S32 frame);
+   /// @a materials numbers the mesh's material slots (may be NULL).
+   MeshEntry* _getMeshBlas(TSMesh* mesh, S32 frame, TSMaterialList* materials);
+   /// Skins @a mesh for @a shape's current pose and refits its BLAS.
+   SkinEntry* _getSkinBlas(TSShapeInstance* shape, TSMesh* mesh, const Vector<MatrixF>& transforms,
+                           TSMaterialList* materials);
    GFXAccelStructure* _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty, HitData& outHit);
 
    /// Uploads triangles (indices and material) and vertex attributes.
    static HitData _makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
                                const Vector<Point3F>& normals, const Vector<Point2F>& uvs);
    bool _wantsHitData() const { return mHitDataSupported; }
+   /// @a vertexAddress, when not 0, replaces the hit data's vertex attributes.
    void _pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,
-                      const Point2F& uvScale = Point2F(0.0f, 0.0f));
+                      const Point2F& uvScale = Point2F(0.0f, 0.0f), U64 vertexAddress = 0);
    U32 _addMaterial(BaseMatInstance* mat);
    U32 _addTextureMaterial(GFXTextureObject* diffuse);
    void _uploadHitTables();
@@ -220,6 +264,8 @@ private:
 
    Map<TSMesh*, MeshEntry> mMeshes;
    Map<SimObjectId, TerrainEntry> mTerrains;
+   Map<TSShapeInstance*, SkinMeshes> mSkins;  ///< Dropped when unseen for a while.
+   Vector<U32> mTempTriMaterials;
    GFXAccelStructureRef mGroundQuad;
    GFXAccelStructureRef mTop;
 

@@ -939,6 +939,165 @@ new SimGroup(VideoSettingsGroup)
          };
       };
    };
+
+   // Shown only where the device can ray trace (Vulkan with ray tracing);
+   // see core/postFX/scripts/RT.
+   new SimGroup(VideoRayTracingSettingsGroup)
+   {
+      class = "SubOptionsGroup";
+      displayName = "Ray Tracing";
+      requiresRayTracing = true;
+
+      new SimGroup(RTEnableOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Tracing";
+         Description = "Ray traced shadows, ambient occlusion and reflections";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::enable"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::enable"] = true;
+         };
+      };
+
+      new SimGroup(RTShadowsOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Traced Shadows";
+         Description = "Sun shadows traced against the scene";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::shadows"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::shadows"] = true;
+         };
+      };
+
+      new SimGroup(RTAOOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Traced Ambient Occlusion";
+         Description = "Replaces SSAO while ray tracing is on";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::ao"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::ao"] = true;
+         };
+      };
+
+      new SimGroup(RTReflectionsOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Traced Reflections";
+         Description = "Reflections on smooth surfaces traced against the scene";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::reflections"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::reflections"] = true;
+         };
+      };
+
+      new SimGroup(RTQualityOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Tracing Quality";
+         Description = "Rays per pixel and how far the ray traced scene reaches";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Low";
+
+            key["$pref::Video::RT::shadowRays"] = 1;
+            key["$pref::Video::RT::aoRays"] = 1;
+            key["$pref::Video::RT::radius"] = 250;
+            key["$pref::Video::RT::reflectDistance"] = 250;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Medium";
+
+            key["$pref::Video::RT::shadowRays"] = 1;
+            key["$pref::Video::RT::aoRays"] = 1;
+            key["$pref::Video::RT::radius"] = 500;
+            key["$pref::Video::RT::reflectDistance"] = 500;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "High";
+
+            key["$pref::Video::RT::shadowRays"] = 2;
+            key["$pref::Video::RT::aoRays"] = 2;
+            key["$pref::Video::RT::radius"] = 1000;
+            key["$pref::Video::RT::reflectDistance"] = 1000;
+         };
+      };
+
+      new SimGroup(RTDenoiseOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Tracing Denoiser";
+         Description = "Blends ray traced results over frames and blurs them";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::denoise"] = false;
+            key["$pref::Video::RT::reflectDenoise"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::denoise"] = true;
+            key["$pref::Video::RT::reflectDenoise"] = true;
+         };
+      };
+   };
 };
 
 function VideoSettingsGroup::populateDisplaySettings(%this)
@@ -1163,6 +1322,11 @@ function PostFXLightRayOptionsGroup::onApply(%this)
    %currentLevel = %this.getCurrentQualityLevel();
    PostFXManager.settingsEffectSetEnabled(LightRayPostFX, %currentLevel.getKey(0));
 }
+
+// Ray tracing options take effect through setRTLighting, which also keeps
+// SSAO off while ray traced AO stands in for it.
+function RTEnableOptionsGroup::onApply(%this) { setRTLighting($pref::Video::RT::enable); }
+function RTAOOptionsGroup::onApply(%this) { setRTLighting($pref::Video::RT::enable); }
 
 function getCurrentQualityLevel(%qualityGroup)
 {

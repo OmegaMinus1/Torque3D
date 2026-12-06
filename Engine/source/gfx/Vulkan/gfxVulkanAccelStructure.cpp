@@ -401,12 +401,20 @@ void GFXVulkanDevice::onAccelMemory(bool bottom, S64 bytesDelta, S32 countDelta)
 // Device: builds and binding
 //-----------------------------------------------------------------------------
 
-GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc* geometries, U32 count, bool allowCompaction)
+/// A bottom-level build's inputs: positions and indices copied into one
+/// host-visible buffer, and the geometry records that point into it.
+struct BottomInput
 {
-   if (!mRayTracingCaps.accelerationStructures || !geometries || !count)
-      return NULL;
-   const auto started = std::chrono::steady_clock::now();
+   VkBuffer buffer = VK_NULL_HANDLE;
+   VmaAllocation allocation = VK_NULL_HANDLE;
+   Vector<VkAccelerationStructureGeometryKHR> geoms;
+   Vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
+   Vector<U32> maxPrims;
+   U32 triangles = 0;
+};
 
+static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count, BottomInput& out)
+{
    // Positions (tightly packed) and indices of every geometry in one buffer.
    VkDeviceSize total = 0;
    Vector<VkDeviceSize> positionOffsets, indexOffsets;
@@ -420,23 +428,13 @@ GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc
       total = (total + 15) & ~VkDeviceSize(15);
    }
    if (total == 0)
-   {
-      return NULL;
-   }
+      return false;
 
-   VkBuffer input = VK_NULL_HANDLE;
-   VmaAllocation inputAllocation = VK_NULL_HANDLE;
    void* mapped = NULL;
-   if (!createInputBuffer(total, input, inputAllocation, mapped))
-   {
-      return NULL;
-   }
-   const VkDeviceAddress inputAddress = bufferAddress(input);
+   if (!createInputBuffer(total, out.buffer, out.allocation, mapped))
+      return false;
+   const VkDeviceAddress inputAddress = bufferAddress(out.buffer);
 
-   Vector<VkAccelerationStructureGeometryKHR> geoms;
-   Vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
-   Vector<U32> maxPrims;
-   U32 triangles = 0;
    for (U32 i = 0; i < count; i++)
    {
       const GFXAccelGeometryDesc& desc = geometries[i];
@@ -461,43 +459,62 @@ GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc
       tri.maxVertex = desc.vertexCount - 1;
       tri.indexType = VK_INDEX_TYPE_UINT32;
       tri.indexData.deviceAddress = inputAddress + indexOffsets[i];
-      geoms.push_back(geom);
+      out.geoms.push_back(geom);
 
       VkAccelerationStructureBuildRangeInfoKHR range = {};
       range.primitiveCount = prims;
-      ranges.push_back(range);
-      maxPrims.push_back(prims);
-      triangles += prims;
+      out.ranges.push_back(range);
+      out.maxPrims.push_back(prims);
+      out.triangles += prims;
    }
-   vmaFlushAllocation(mAllocator, inputAllocation, 0, VK_WHOLE_SIZE);
-   if (geoms.empty())
+   vmaFlushAllocation(VKDEVICE->getAllocator(), out.allocation, 0, VK_WHOLE_SIZE);
+   if (out.geoms.empty())
    {
-      vmaDestroyBuffer(mAllocator, input, inputAllocation);
-      return NULL;
+      vmaDestroyBuffer(VKDEVICE->getAllocator(), out.buffer, out.allocation);
+      out.buffer = VK_NULL_HANDLE;
+      return false;
    }
+   return true;
+}
 
-   allowCompaction = allowCompaction && mCompactionQueries && !mCompactionFree.empty();
+GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc* geometries, U32 count,
+                                                      bool allowCompaction, bool allowUpdate)
+{
+   if (!mRayTracingCaps.accelerationStructures || !geometries || !count)
+      return NULL;
+   const auto started = std::chrono::steady_clock::now();
+
+   BottomInput input;
+   if (!prepareBottomInput(geometries, count, input))
+      return NULL;
+
+   allowCompaction = !allowUpdate && allowCompaction && mCompactionQueries && !mCompactionFree.empty();
    VkAccelerationStructureBuildGeometryInfoKHR build = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
    build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-   build.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-                 (allowCompaction ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0);
+   build.flags = allowUpdate ? (VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR |
+                                VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+                             : (VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                                (allowCompaction ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR : 0));
    build.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-   build.geometryCount = geoms.size();
-   build.pGeometries = geoms.address();
+   build.geometryCount = input.geoms.size();
+   build.pGeometries = input.geoms.address();
 
    VkAccelerationStructureBuildSizesInfoKHR sizes = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
    vkGetAccelerationStructureBuildSizesKHR(mDevice, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build,
-                                           maxPrims.address(), &sizes);
+                                           input.maxPrims.address(), &sizes);
 
    GFXVulkanAccelStructure* accel = new GFXVulkanAccelStructure(GFXAccelStructure::Bottom);
    if (!GFXVulkanAccelStructure::createStorage(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
                                                sizes.accelerationStructureSize, accel->mBottom))
    {
-      vmaDestroyBuffer(mAllocator, input, inputAllocation);
+      vmaDestroyBuffer(mAllocator, input.buffer, input.allocation);
       delete accel;
       return NULL;
    }
-   accel->mPrimitiveCount = triangles;
+   accel->mPrimitiveCount = input.triangles;
+   accel->mAllowUpdate = allowUpdate;
+   accel->mUpdateScratch = sizes.updateScratchSize;
+   accel->mBuildScratch = sizes.buildScratchSize;
    onAccelMemory(true, (S64)accel->mBottom.size, 1);
 
    build.dstAccelerationStructure = accel->mBottom.handle;
@@ -505,7 +522,7 @@ GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc
 
    VkCommandBuffer cmd = getCommandBuffer();
    endRendering();
-   const VkAccelerationStructureBuildRangeInfoKHR* rangePtr = ranges.address();
+   const VkAccelerationStructureBuildRangeInfoKHR* rangePtr = input.ranges.address();
    _accelTimestamp(cmd);
    vkCmdBuildAccelerationStructuresKHR(cmd, 1, &build, &rangePtr);
    _accelTimestamp(cmd);
@@ -527,11 +544,71 @@ GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc
       mPendingCompactions.push_back(pending);
    }
 
-   deferDestroyBuffer(input, inputAllocation);
+   deferDestroyBuffer(input.buffer, input.allocation);
 
    mAccelFrameStats.bottomBuildsLastFrame++;
    mAccelFrameStats.buildCpuMsLastFrame += msSince(started);
    return accel;
+}
+
+void GFXVulkanDevice::_accelUpdateBarrier(VkCommandBuffer cmd)
+{
+   if (mAccelUpdateBarrierFrame == mFrameNumber)
+      return;
+   mAccelUpdateBarrierFrame = mFrameNumber;
+   // Rays of earlier submissions read the structures an update rewrites.
+   VkMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+   barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+   barrier.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT;
+   barrier.dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+   barrier.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+   dep.memoryBarrierCount = 1;
+   dep.pMemoryBarriers = &barrier;
+   vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+bool GFXVulkanDevice::updateBottomAccel(GFXAccelStructure* bottom, const GFXAccelGeometryDesc* geometries, U32 count,
+                                        bool rebuild)
+{
+   GFXVulkanAccelStructure* accel = static_cast<GFXVulkanAccelStructure*>(bottom);
+   if (!mRayTracingCaps.accelerationStructures || !accel || accel->getLevel() != GFXAccelStructure::Bottom ||
+       !accel->mAllowUpdate || !geometries || !count)
+      return false;
+   const auto started = std::chrono::steady_clock::now();
+
+   BottomInput input;
+   if (!prepareBottomInput(geometries, count, input))
+      return false;
+   if (input.triangles != accel->mPrimitiveCount)
+   {
+      // Not the geometry it was built from.
+      deferDestroyBuffer(input.buffer, input.allocation);
+      return false;
+   }
+
+   VkAccelerationStructureBuildGeometryInfoKHR build = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
+   build.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+   build.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
+   build.mode = rebuild ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+   build.srcAccelerationStructure = rebuild ? VK_NULL_HANDLE : accel->mBottom.handle;
+   build.dstAccelerationStructure = accel->mBottom.handle;
+   build.geometryCount = input.geoms.size();
+   build.pGeometries = input.geoms.address();
+   build.scratchData.deviceAddress = _allocScratch(rebuild ? accel->mBuildScratch : accel->mUpdateScratch);
+
+   VkCommandBuffer cmd = getCommandBuffer();
+   endRendering();
+   _accelUpdateBarrier(cmd);
+   const VkAccelerationStructureBuildRangeInfoKHR* rangePtr = input.ranges.address();
+   _accelTimestamp(cmd);
+   vkCmdBuildAccelerationStructuresKHR(cmd, 1, &build, &rangePtr);
+   _accelTimestamp(cmd);
+   deferDestroyBuffer(input.buffer, input.allocation);
+
+   mAccelFrameStats.bottomBuildsLastFrame++;
+   mAccelFrameStats.buildCpuMsLastFrame += msSince(started);
+   return true;
 }
 
 GFXAccelStructure* GFXVulkanDevice::createTopAccel()

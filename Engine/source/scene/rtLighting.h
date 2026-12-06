@@ -32,6 +32,9 @@
 #ifndef _GFXSHADER_H_
 #include "gfx/gfxShader.h"
 #endif
+#ifndef _GFXSTATEBLOCK_H_
+#include "gfx/gfxStateBlock.h"
+#endif
 #ifndef _MATTEXTURETARGET_H_
 #include "materials/matTextureTarget.h"
 #endif
@@ -123,6 +126,7 @@ private:
    Pass mTemporal;
    Pass mSpatial;
    bool mShadersFailed;
+   GFXStateBlockRef mSamplers;   ///< s0: material textures, for alpha tests.
 
    GFXTexHandle mRaw;          ///< This frame's rays: shadow, occlusion, depth.
    GFXTexHandle mHistory[2];   ///< Blended: shadow, occlusion, depth, frames.

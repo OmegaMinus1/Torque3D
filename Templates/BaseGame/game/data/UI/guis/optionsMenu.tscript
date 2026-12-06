@@ -805,6 +805,10 @@ function OptionsMenu::populateVideoSettings(%this)
 
       if(%setting.class $= "SubOptionsGroup")
       {
+         //Ray tracing options only where the device can ray trace
+         if(%setting.requiresRayTracing && !(isFunction("isRayTracingSupported") && isRayTracingSupported()))
+            continue;
+
          %entry = addOptionGroup(%setting.displayName);
 
          if(isObject(%entry))

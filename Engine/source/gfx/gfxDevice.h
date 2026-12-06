@@ -878,9 +878,19 @@ public:
    /// @{
 
    /// Builds a bottom-level structure from triangle lists. With
-   /// @a allowCompaction the device shrinks it a few frames later.
+   /// @a allowCompaction the device shrinks it a few frames later. With
+   /// @a allowUpdate (which rules out compaction) updateBottomAccel() can
+   /// move its vertices later, for skinned meshes.
    virtual GFXAccelStructure* createBottomAccel( const GFXAccelGeometryDesc *geometries, U32 count,
-                                                 bool allowCompaction = true ) { return NULL; }
+                                                 bool allowCompaction = true, bool allowUpdate = false ) { return NULL; }
+
+   /// Moves the vertices of a structure created with allowUpdate: the same
+   /// geometries, vertex counts and indices as it was built with, new
+   /// positions. A refit by default, which keeps the old tree (fast, but it
+   /// fits worse as the shape strays from the build); @a rebuild builds it
+   /// anew in place. Frames still in flight finish with the old contents.
+   virtual bool updateBottomAccel( GFXAccelStructure *bottom, const GFXAccelGeometryDesc *geometries, U32 count,
+                                   bool rebuild = false ) { return false; }
 
    /// An empty top-level structure, filled by buildTopAccel().
    virtual GFXAccelStructure* createTopAccel() { return NULL; }

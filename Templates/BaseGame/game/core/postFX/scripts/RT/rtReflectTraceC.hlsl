@@ -97,9 +97,9 @@ bool sunVisible(float3 origin)
    ray.Direction = sunDir;
    ray.TMin = 0.0;
    ray.TMax = 1.0e5;
-   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
-   query.Proceed();
+   RT_RESOLVE_ALPHA_TEST(query);
    return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
 
@@ -147,9 +147,9 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float sprea
    ray.Direction = dir;
    ray.TMin = tMin;
    ray.TMax = tMax;
-   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
-   query.Proceed();
+   RT_RESOLVE_ALPHA_TEST(query);
    hit = (RTHitInput)0;
    hitT = tMax;
    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)

@@ -78,6 +78,9 @@ private:
    Level mLevel;
    U32 mPrimitiveCount;
    Storage mBottom;
+   bool mAllowUpdate = false;   ///< Built with ALLOW_UPDATE (and no compaction).
+   VkDeviceSize mUpdateScratch = 0;
+   VkDeviceSize mBuildScratch = 0;
    TopSlot mTop[GFXVulkanDevice::FramesInFlight];
    S32 mTopCurrent; ///< Slot built last, -1 before the first build.
 };
