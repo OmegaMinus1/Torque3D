@@ -2510,6 +2510,20 @@ void VisibilityFeatHLSL::processVert( Vector<ShaderComponent*> &componentList,
    addOutVpos( meta, componentList );
 }
 
+/// The visibility uniform can't be written where uniforms are globals (DXC,
+/// for Vulkan), so a fade goes into a local the visibility feature then uses.
+static void multiplyFadeIntoVisibility( MultiLine *meta, Var *visibility, Var *fade )
+{
+   Var *faded = (Var*)LangElement::find( "fadedVisibility" );
+   if ( !faded )
+   {
+      faded = new Var( "fadedVisibility", "float" );
+      meta->addStatement( new GenOp( "   @ = @ * @;\r\n", new DecOp( faded ), visibility, fade ) );
+   }
+   else
+      meta->addStatement( new GenOp( "   @ *= @;\r\n", faded, fade ) );
+}
+
 void VisibilityFeatHLSL::processPix(   Vector<ShaderComponent*> &componentList, 
                                        const MaterialFeatureData &fd )
 {
@@ -2530,6 +2544,10 @@ void VisibilityFeatHLSL::processPix(   Vector<ShaderComponent*> &componentList,
          visibility->constSortPos = cspPotentialPrimitive;  
       }
    }
+
+   // Foliage and imposter fades, if any, were multiplied in earlier.
+   if ( Var *faded = (Var*)LangElement::find( "fadedVisibility" ) )
+      visibility = faded;
 
    MultiLine *meta = new MultiLine;
    output = meta;
@@ -2737,8 +2755,8 @@ void FoliageFeatureHLSL::processPix( Vector<ShaderComponent*> &componentList,
 
    MultiLine *meta = new MultiLine;
 
-   // Multiply foliageFade into visibility.
-   meta->addStatement( new GenOp( "   @ *= @;\r\n", visibility, fade ) );
+   // Multiply the fade into visibility.
+   multiplyFadeIntoVisibility( meta, visibility, fade );
 
    output = meta;
 }
@@ -2930,8 +2948,8 @@ void ImposterVertFeatureHLSL::processPix( Vector<ShaderComponent*> &componentLis
 
    MultiLine *meta = new MultiLine;
 
-   // Multiply foliageFade into visibility.
-   meta->addStatement( new GenOp( "   @ *= @;\r\n", visibility, fade ) );
+   // Multiply the fade into visibility.
+   multiplyFadeIntoVisibility( meta, visibility, fade );
 
    output = meta;
 }

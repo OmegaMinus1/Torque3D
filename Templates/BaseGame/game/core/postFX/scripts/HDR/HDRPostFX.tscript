@@ -663,7 +663,7 @@ singleton PostEffect( HDRPostFX )
          texture[0] = "$inTex";
          texture[1] = "#adaptedLum";
          target = "#adaptedLum";
-         targetFormat = "GFXFormatR16F";
+         targetFormat = "GFXFormatR32F"; // fp16 rounds away the small per-frame step at high frame rates
          targetClear = "PFXTargetClear_OnCreate";
          targetClearColor = "1 1 1 1";
       };
