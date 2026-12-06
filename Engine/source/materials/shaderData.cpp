@@ -76,6 +76,7 @@ ShaderData::ShaderData()
    mDXVertexShaderName = StringTable->EmptyString();
    mDXPixelShaderName = StringTable->EmptyString();
    mDXGeometryShaderName = StringTable->EmptyString();
+   mDXComputeShaderName = StringTable->EmptyString();
 
    mOGLVertexShaderName = StringTable->EmptyString();
    mOGLPixelShaderName = StringTable->EmptyString();
@@ -101,6 +102,11 @@ void ShaderData::initPersistFields()
       "@brief %Path to the DirectX geometry shader file to use for this ShaderData.\n\n"
       "It can be either an HLSL or assembly level shader. HLSL's must have a "
       "filename extension of .hlsl, otherwise its assumed to be an assembly file.");
+
+   addField("DXComputeShaderFile", TypeStringFilename, Offset(mDXComputeShaderName, ShaderData),
+      "@brief %Path to an HLSL compute shader file to use for this ShaderData.\n\n"
+      "A ShaderData with a compute shader has no other stages. It runs through "
+      "GFXDevice::dispatch, only on devices that support compute (Vulkan).");
 
    addField("OGLVertexShaderFile", TypeStringFilename, Offset(mOGLVertexShaderName, ShaderData),
       "@brief %Path to an OpenGL vertex shader file to use for this ShaderData.\n\n"
@@ -241,6 +247,11 @@ GFXShader* ShaderData::getShader( const Vector<GFXShaderMacro> &macros )
 
 GFXShader* ShaderData::_createShader( const Vector<GFXShaderMacro> &macros )
 {
+   // Compute shaders only exist on devices that run them; elsewhere the
+   // caller sees no shader and takes its fallback.
+   if ( mDXComputeShaderName != StringTable->EmptyString() && !GFX->supportsCompute() )
+      return NULL;
+
    F32 pixver = mPixVersion;
    if ( mUseDevicePixVersion )
       pixver = getMax( pixver, GFX->getPixelShaderVersion() );
@@ -267,6 +278,8 @@ GFXShader* ShaderData::_createShader( const Vector<GFXShaderMacro> &macros )
             shader->setShaderStageFile(GFXShaderStage::PIXEL_SHADER, mDXPixelShaderName);
          if (mDXGeometryShaderName != StringTable->EmptyString())
             shader->setShaderStageFile(GFXShaderStage::GEOMETRY_SHADER, mDXGeometryShaderName);
+         if (mDXComputeShaderName != StringTable->EmptyString())
+            shader->setShaderStageFile(GFXShaderStage::COMPUTE_SHADER, mDXComputeShaderName);
          success = shader->init( pixver,
                                  macros,
                                  samplers,
@@ -346,6 +359,8 @@ void ShaderData::setShaderStageFile(GFXShaderStage stage, String fileName)
    case HULL_SHADER:
       break;
    case COMPUTE_SHADER:
+      if (!isGL)
+         mDXComputeShaderName = StringTable->insert(fileName);
       break;
    case ALL_STAGES:
       break;

@@ -820,6 +820,44 @@ public:
 
    virtual void drawPrimitive( GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount ) = 0;
 
+   /// @name Compute
+   /// Only devices where supportsCompute() is true implement these; on the
+   /// others they do nothing. A compute shader is set with setShader() and
+   /// reads the textures, samplers and constants set as for a draw.
+   /// @{
+
+   /// True if compute shaders, storage textures and dispatch() work.
+   virtual bool supportsCompute() const { return false; }
+
+   /// Binds mip @a mip of @a texture as storage image u@a unit for the next
+   /// dispatch(). Its profile must have GFXTextureProfile::UnorderedAccess.
+   /// NULL unbinds.
+   virtual void setStorageTexture( U32 unit, GFXTextureObject *texture, U32 mip = 0 ) {}
+
+   /// Runs the current compute shader over @a groupsX x @a groupsY x
+   /// @a groupsZ thread groups. Its writes are visible to all later work.
+   virtual void dispatch( U32 groupsX, U32 groupsY, U32 groupsZ ) {}
+
+   /// What the device offers for ray tracing; all false without it.
+   struct RayTracingCaps
+   {
+      bool bufferDeviceAddress = false; ///< Buffers can be read by address in shaders.
+      bool bindless = false;            ///< Descriptor indexing over a large texture table.
+      bool accelerationStructures = false;
+      bool rayQuery = false;            ///< RayQuery<> in any shader stage.
+      bool rayTracingPipeline = false;
+      U32 maxBindlessTextures = 0;
+      U64 maxInstances = 0;             ///< Per top-level structure.
+      U64 maxPrimitives = 0;            ///< Per bottom-level geometry.
+   };
+   virtual const RayTracingCaps& getRayTracingCaps() const { static const RayTracingCaps none; return none; }
+
+   /// Index of @a texture in the device's bindless texture table, for
+   /// shaders that read it as gBindlessTextures[index]; U32_MAX if it has
+   /// none or the device has no table.
+   virtual U32 getBindlessIndex( GFXTextureObject *texture ) const { return U32_MAX; }
+   /// @}
+
    /// The parameters to drawIndexedPrimitive are somewhat complicated. From a raw-data stand point
    /// they evaluate to something like the following:
    /// @code

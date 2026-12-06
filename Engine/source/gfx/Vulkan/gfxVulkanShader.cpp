@@ -36,12 +36,13 @@
 
 U32 GFXVulkanShader::smNextPipelineId = 1;
 
-static const U32 kUniformBase[GFXVulkanShader::StageCount] = { 0, 16, 32 };
-static const char* const kProfiles[GFXVulkanShader::StageCount] = { "vs_6_0", "ps_6_0", "gs_6_0" };
-static const GFXShaderStage kGfxStages[GFXVulkanShader::StageCount] = { VERTEX_SHADER, PIXEL_SHADER, GEOMETRY_SHADER };
+static const U32 kUniformBase[GFXVulkanShader::StageCount] = { 0, 16, 32, 48 };
+// Compute uses 6.5 so ray queries (RT1+) need no profile change.
+static const char* const kProfiles[GFXVulkanShader::StageCount] = { "vs_6_0", "ps_6_0", "gs_6_0", "cs_6_5" };
+static const GFXShaderStage kGfxStages[GFXVulkanShader::StageCount] = { VERTEX_SHADER, PIXEL_SHADER, GEOMETRY_SHADER, COMPUTE_SHADER };
 static const VkShaderStageFlags kVkStages[GFXVulkanShader::StageCount] =
 {
-   VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT
+   VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT, VK_SHADER_STAGE_COMPUTE_BIT
 };
 
 /// Bit index of a stage flag: the stage number D3D11 keys constant buffers by.
@@ -322,7 +323,8 @@ GFXVulkanShader::GFXVulkanShader()
      mUniformSet(VK_NULL_HANDLE),
      mTextureSetFrame(0),
      mTextureSetHash(0),
-     mTextureSet(VK_NULL_HANDLE)
+     mTextureSet(VK_NULL_HANDLE),
+     mUsesBindless(false)
 {
    for (U32 i = 0; i < StageCount; i++)
       mModules[i] = VK_NULL_HANDLE;
@@ -382,6 +384,8 @@ bool GFXVulkanShader::_init()
    mUniformBlocks.clear();
    mTextureSlots.clear();
    mSamplerUnits.clear();
+   mStorageUnits.clear();
+   mUsesBindless = false;
    mVertexInputs.clear();
    mShaderConsts.clear();
    mSamplerDescriptions.clear();
@@ -400,15 +404,22 @@ bool GFXVulkanShader::_init()
    macros.last().value = "1";
 
    StageCode stages[StageCount];
-   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mGeometryFile };
+   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mGeometryFile, &mComputeFile };
+   // A compute shader stands alone, as on D3D11.
+   const bool compute = !mComputeFile.isEmpty();
    bool ok = true;
    for (U32 i = 0; i < StageCount && ok; i++)
    {
-      if (files[i]->isEmpty())
+      if (files[i]->isEmpty() || compute != (i == StageCompute))
          continue;
       ok = _loadStage(*files[i], (Stage)i, macros, stages[i]);
    }
-   if (ok && stages[StageVertex].code.empty())
+   if (ok && compute && !VKDEVICE->supportsCompute())
+   {
+      Con::errorf("GFXVulkanShader::_init - the device can't run compute shaders ('%s')", mDescription.c_str());
+      ok = false;
+   }
+   if (ok && !compute && stages[StageVertex].code.empty())
    {
       Con::errorf("GFXVulkanShader::_init - no vertex shader in '%s'", mDescription.c_str());
       ok = false;
@@ -488,7 +499,7 @@ bool GFXVulkanShader::_loadStage(const Torque::Path& path, Stage stage, const Ve
 
    // Cached SPIR-V lives next to the source, like D3D11's .tso files, named
    // by a hash of everything that changes the output.
-   String key = String::ToString("%s;vk2;", kProfiles[stage]);
+   String key = String::ToString("%s;vk3;", kProfiles[stage]);
    for (U32 i = 0; i < macros.size(); i++)
       key += macros[i].name + "=" + macros[i].value + ";";
    Torque::Path cachePath = path;
@@ -611,7 +622,7 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
 {
    SpvReflectShaderModule* module = (SpvReflectShaderModule*)stageCode.reflection;
    const GFXShaderStage gfxStage = kGfxStages[stage];
-   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mGeometryFile };
+   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mGeometryFile, &mComputeFile };
 
    U32 count = 0;
    spvReflectEnumerateDescriptorBindings(module, &count, NULL);
@@ -635,6 +646,8 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
    for (U32 b = 0; b < count; b++)
    {
       SpvReflectDescriptorBinding* binding = bindings[b];
+      if (binding->set == GFXVulkanDevice::BindlessSet)
+         continue;
       const bool tex = binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE && binding->binding < (U32)GFXVulkanShaderCompiler::TextureCompileBase;
       const bool samp = binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER && binding->binding < (U32)GFXVulkanShaderCompiler::SamplerCompileBase;
       if (tex || samp)
@@ -664,6 +677,19 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
    for (U32 b = 0; b < count; b++)
    {
       SpvReflectDescriptorBinding* binding = bindings[b];
+      if (binding->set == GFXVulkanDevice::BindlessSet)
+      {
+         // space2: the device's bindless table, a runtime array of textures.
+         if (binding->binding != 0 || binding->descriptor_type != SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+            Con::errorf("GFXVulkanShader - '%s': space2 holds only the bindless texture array at t0 ('%s')",
+                        files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?");
+         else if (!VKDEVICE->hasBindless())
+            Con::errorf("GFXVulkanShader - '%s' indexes the bindless table, which this device lacks",
+                        files[stage]->getFullPath().c_str());
+         else
+            mUsesBindless = true;
+         continue;
+      }
       switch (binding->descriptor_type)
       {
       case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
@@ -756,6 +782,24 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
          desc.shaderStage = gfxStage;
          desc.arraySize = getMax(binding->count, 1U);
          mSamplerDescriptions.push_back(desc);
+         break;
+      }
+
+      case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+      {
+         const U32 unit = binding->binding >= (U32)GFXVulkanShaderCompiler::UavCompileBase
+                              ? binding->binding - GFXVulkanShaderCompiler::UavCompileBase : 0;
+         if (unit >= GFXVulkanDevice::MaxStorageUnits || binding->image.dim != SpvDim2D || binding->image.arrayed)
+         {
+            Con::errorf("GFXVulkanShader - '%s': storage image '%s' must be an RWTexture2D at u0-u%u",
+                        files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?",
+                        GFXVulkanDevice::MaxStorageUnits - 1);
+            break;
+         }
+         stageCode.code[binding->word_offset.set] = 1;
+         stageCode.code[binding->word_offset.binding] = GFXVulkanDevice::StorageImageBindingBase + unit;
+         if (mStorageUnits.find_next(unit) == -1)
+            mStorageUnits.push_back(unit);
          break;
       }
 
@@ -869,14 +913,18 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
       b.binding = mUniformBlocks[i].binding;
       b.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
       b.descriptorCount = 1;
-      b.stageFlags = kVkStages[mUniformBlocks[i].stageIndex < StageCount ? mUniformBlocks[i].stageIndex : 0];
+      b.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+      for (U32 s = 0; s < StageCount; s++)
+         if (stageIndexOf(kGfxStages[s]) == mUniformBlocks[i].stageIndex)
+            b.stageFlags = kVkStages[s];
       set0.push_back(b);
    }
    if (set0.size() > device->getDeviceProperties().limits.maxDescriptorSetUniformBuffersDynamic)
       Con::errorf("GFXVulkanShader - '%s' has %u constant blocks; the device allows %u", mDescription.c_str(),
                   set0.size(), device->getDeviceProperties().limits.maxDescriptorSetUniformBuffersDynamic);
 
-   // Set 1: textures at t#, samplers at 16 + s#.
+   // Set 1: textures at t#, samplers at 16 + s#, storage images at 32 + u#.
+   const VkShaderStageFlags set1Stages = mModules[StageCompute] ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_ALL_GRAPHICS;
    Vector<VkDescriptorSetLayoutBinding> set1;
    for (U32 i = 0; i < mTextureSlots.size(); i++)
    {
@@ -884,7 +932,7 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
       b.binding = GFXVulkanDevice::TextureBindingBase + mTextureSlots[i].unit;
       b.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
       b.descriptorCount = 1;
-      b.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+      b.stageFlags = set1Stages;
       set1.push_back(b);
    }
    for (U32 i = 0; i < mSamplerUnits.size(); i++)
@@ -893,7 +941,17 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
       b.binding = GFXVulkanDevice::SamplerBindingBase + mSamplerUnits[i];
       b.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
       b.descriptorCount = 1;
-      b.stageFlags = VK_SHADER_STAGE_ALL_GRAPHICS;
+      b.stageFlags = set1Stages;
+      set1.push_back(b);
+   }
+
+   for (U32 i = 0; i < mStorageUnits.size(); i++)
+   {
+      VkDescriptorSetLayoutBinding b = {};
+      b.binding = GFXVulkanDevice::StorageImageBindingBase + mStorageUnits[i];
+      b.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+      b.descriptorCount = 1;
+      b.stageFlags = set1Stages;
       set1.push_back(b);
    }
 
@@ -907,14 +965,18 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
          return false;
    }
 
+   // Set 2 is the device's, shared by every shader that indexes it.
+   VkDescriptorSetLayout layouts[3] = { mSetLayouts[0], mSetLayouts[1], device->getBindlessLayout() };
    VkPipelineLayoutCreateInfo layoutInfo = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
-   layoutInfo.setLayoutCount = 2;
-   layoutInfo.pSetLayouts = mSetLayouts;
+   layoutInfo.setLayoutCount = mUsesBindless ? 3 : 2;
+   layoutInfo.pSetLayouts = layouts;
    return VK_CHECK(vkCreatePipelineLayout(dev, &layoutInfo, NULL, &mPipelineLayout));
 }
 
 void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuffer* constants,
-                                    GFXVulkanImage* const* units, const GFXStateBlockDesc* stateDesc)
+                                    GFXVulkanImage* const* units, const GFXStateBlockDesc* stateDesc,
+                                    VkPipelineBindPoint bindPoint, GFXVulkanImage* const* storageImages,
+                                    const U32* storageMips)
 {
    GFXVulkanDevice* device = VKDEVICE;
    const U64 frame = device->getFrameNumber();
@@ -974,17 +1036,19 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
          vkUpdateDescriptorSets(device->getDevice(), writes.size(), writes.address(), 0, NULL);
       }
 
-      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipelineLayout, 0, 1, &mUniformSet,
+      vkCmdBindDescriptorSets(cmd, bindPoint, mPipelineLayout, 0, 1, &mUniformSet,
                               offsets.size(), offsets.address());
    }
 
-   // Set 1: textures and samplers.
-   if (!mTextureSlots.empty() || !mSamplerUnits.empty())
+   // Set 1: textures, samplers and storage images.
+   if (!mTextureSlots.empty() || !mSamplerUnits.empty() || !mStorageUnits.empty())
    {
       static Vector<VkImageView> views;
       static Vector<VkSampler> samplers;
+      static Vector<VkImageView> storageViews;
       views.setSize(mTextureSlots.size());
       samplers.setSize(mSamplerUnits.size());
+      storageViews.setSize(mStorageUnits.size());
 
       U64 hash = 1469598103934665603ULL;
       for (U32 i = 0; i < mTextureSlots.size(); i++)
@@ -1008,6 +1072,18 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
                                                                                       : GFXSamplerStateDesc());
          hash = (hash ^ (U64)samplers[i]) * 1099511628211ULL;
       }
+      for (U32 i = 0; i < mStorageUnits.size(); i++)
+      {
+         const U32 unit = mStorageUnits[i];
+         GFXVulkanImage* image = storageImages ? storageImages[unit] : NULL;
+         // Unset: the dummy storage image, so the write goes nowhere.
+         storageViews[i] = image ? image->getAttachmentView(storageMips ? storageMips[unit] : 0, 0) : VK_NULL_HANDLE;
+         if (!storageViews[i])
+            storageViews[i] = device->getDummyStorageView();
+         else
+            image->lastUsedFrame = frame;
+         hash = (hash ^ (U64)storageViews[i]) * 1099511628211ULL;
+      }
 
       if (!mTextureSet || mTextureSetFrame != frame || mTextureSetHash != hash)
       {
@@ -1017,7 +1093,7 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
 
          static Vector<VkDescriptorImageInfo> infos;
          static Vector<VkWriteDescriptorSet> writes;
-         const U32 total = mTextureSlots.size() + mSamplerUnits.size();
+         const U32 total = mTextureSlots.size() + mSamplerUnits.size() + mStorageUnits.size();
          infos.setSize(total);
          writes.setSize(total);
          for (U32 i = 0; i < total; i++)
@@ -1036,18 +1112,32 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
                w.dstBinding = GFXVulkanDevice::TextureBindingBase + mTextureSlots[i].unit;
                w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
             }
-            else
+            else if (i < mTextureSlots.size() + mSamplerUnits.size())
             {
                const U32 s = i - mTextureSlots.size();
                info.sampler = samplers[s];
                w.dstBinding = GFXVulkanDevice::SamplerBindingBase + mSamplerUnits[s];
                w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
             }
+            else
+            {
+               const U32 u = i - mTextureSlots.size() - mSamplerUnits.size();
+               info.imageView = storageViews[u];
+               info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+               w.dstBinding = GFXVulkanDevice::StorageImageBindingBase + mStorageUnits[u];
+               w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            }
          }
          vkUpdateDescriptorSets(device->getDevice(), writes.size(), writes.address(), 0, NULL);
       }
 
-      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipelineLayout, 1, 1, &mTextureSet, 0, NULL);
+      vkCmdBindDescriptorSets(cmd, bindPoint, mPipelineLayout, 1, 1, &mTextureSet, 0, NULL);
+   }
+
+   if (mUsesBindless)
+   {
+      VkDescriptorSet set = device->getBindlessSet();
+      vkCmdBindDescriptorSets(cmd, bindPoint, mPipelineLayout, GFXVulkanDevice::BindlessSet, 1, &set, 0, NULL);
    }
 }
 

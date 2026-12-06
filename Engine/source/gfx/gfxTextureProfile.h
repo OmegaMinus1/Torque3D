@@ -104,7 +104,11 @@ public:
       /// This is mainly a depth buffer optimization.
       NoDiscard = BIT(12),
 
-      NoModify = BIT(12)
+      NoModify = BIT(12),
+
+      /// Shaders may write this texture as a storage image (a UAV). Only
+      /// backends that support compute honour it.
+      UnorderedAccess = BIT(13)
 
    };
 
@@ -173,6 +177,7 @@ public:
    inline bool canDiscard() const { return !testFlag(NoDiscard); }
    inline bool isSRGB() const { return testFlag(SRGB); }
    inline bool isCubeMap() const { return testFlag(CubeMap); }
+   inline bool isUnorderedAccess() const { return testFlag(UnorderedAccess); }
    //compare profile flags for equality
    inline bool compareFlags(const GFXTextureProfile& in_Cmp) const{ return (mProfile == in_Cmp.mProfile); }
 private:
@@ -181,7 +186,7 @@ private:
    enum Constants
    {
       TypeBits = 2,
-      FlagBits = 12,
+      FlagBits = 14, // flags are BIT(0) to BIT(13)
       CompressionBits = 3,
    };
 

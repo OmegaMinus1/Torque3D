@@ -137,6 +137,15 @@ GFX_ImplementTextureProfile(  PostFxTargetProfile,
                               GFXTextureProfile::Pooled,
                               GFXTextureProfile::NONE );
 
+// A compute effect writes its target as a storage image.
+GFX_ImplementTextureProfile(  PostFxComputeTargetProfile,
+                              GFXTextureProfile::DiffuseMap,
+                              GFXTextureProfile::PreserveSize |
+                              GFXTextureProfile::RenderTarget |
+                              GFXTextureProfile::UnorderedAccess |
+                              GFXTextureProfile::Pooled,
+                              GFXTextureProfile::NONE );
+
 IMPLEMENT_CONOBJECT(PostEffect);
 
 
@@ -510,6 +519,7 @@ PostEffect::PostEffect()
    dMemset( mTexSizeSC, 0, sizeof( GFXShaderConstHandle* ) * NumTextures );
    dMemset( mRenderTargetParamsSC, 0, sizeof( GFXShaderConstHandle* ) * NumTextures );
    dMemset(mMipCountSC, 0, sizeof(GFXShaderConstHandle*) * NumTextures);
+   dMemset(mTexIndexSC, 0, sizeof(GFXShaderConstHandle*) * NumTextures);
 }
 
 PostEffect::~PostEffect()
@@ -769,6 +779,7 @@ void PostEffect::_setupConstants( const SceneRenderState *state )
          mTexSizeSC[i] = mShader->getShaderConstHandle(String::ToString("$texSize%d", i));
          mRenderTargetParamsSC[i] = mShader->getShaderConstHandle(String::ToString("$rtParams%d",i));
          mMipCountSC[i] = mShader->getShaderConstHandle(String::ToString("$mipCount%d", i));
+         mTexIndexSC[i] = mShader->getShaderConstHandle(String::ToString("$texIndex%d", i));
       }
 
       mTargetViewportSC = mShader->getShaderConstHandle( "$targetViewport" );
@@ -862,6 +873,9 @@ void PostEffect::_setupConstants( const SceneRenderState *state )
       {
          mShaderConsts->set(mMipCountSC[i], (S32)mActiveTextures[i]->getMipLevels());
       }
+
+      if (mTexIndexSC[i]->isValid())
+         mShaderConsts->set(mTexIndexSC[i], (S32)GFX->getBindlessIndex(mActiveTextures[i]));
    }
 
    for ( U32 i = 0; i < NumTextures; i++ )
@@ -1283,8 +1297,9 @@ void PostEffect::_setupTarget( const SceneRenderState *state, bool *outClearTarg
             !mTargetTex ||
             mTargetTex.getWidthHeight() != targetSize )
       {
+         const bool compute = mShader && mShader->isComputeShader();
          mTargetTex.set( targetSize.x, targetSize.y, mTargetFormat,
-            &PostFxTargetProfile, "PostEffect::_setupTarget", mMipCap);
+            compute ? &PostFxComputeTargetProfile : &PostFxTargetProfile, "PostEffect::_setupTarget", mMipCap);
 
          if ( mTargetClear == PFXTargetClear_OnCreate )
             *outClearTarget = true;
@@ -1472,102 +1487,136 @@ void PostEffect::process(  const SceneRenderState *state,
    bool clearTarget = false;
    _setupTarget( state, &clearTarget );
 
-   if ( mTargetTex || mTargetDepthStencil )
+   const bool compute = mShader && mShader->isComputeShader();
+   if ( compute )
    {
-      const RectI &oldViewport = GFX->getViewport();
-      GFXTarget *oldTarget = GFX->getActiveRenderTarget();
-
-      GFX->pushActiveRenderTarget();
-      mTarget->attachTexture( GFXTextureTarget::Color0, mTargetTex );
-
-      // Set the right depth stencil target.
-      if ( !mTargetDepthStencil && mTargetTex.getWidthHeight() == GFX->getActiveRenderTarget()->getSize() )
-         mTarget->attachTexture( GFXTextureTarget::DepthStencil, GFXTextureTarget::sDefaultDepthStencil );
-      else
-         mTarget->attachTexture( GFXTextureTarget::DepthStencil, mTargetDepthStencil );
-
-      // Set the render target but not its viewport.  We'll do that below.
-      GFX->setActiveRenderTarget( mTarget, false );
-
-      if(mNamedTarget.isRegistered())
+      // A compute shader writes the target directly: one thread per pixel
+      // in 8x8 groups ([numthreads(8, 8, 1)]), the target bound as u0.
+      if ( !mTargetTex )
       {
-         // Always use the name target's viewport, if available.  It was set up in _setupTarget().
-         GFX->setViewport(mNamedTarget.getViewport());
-      }
-      else if(mTargetViewport == PFXTargetViewport_GFXViewport)
-      {
-         // Go with the current viewport as scaled against our render target.
-         const Point2I &oldTargetSize = oldTarget->getSize();
-         const Point2I &targetSize = mTarget->getSize();
-         Point2F scale(targetSize.x / F32(oldTargetSize.x), targetSize.y / F32(oldTargetSize.y));
-         GFX->setViewport( RectI( oldViewport.point.x*scale.x, oldViewport.point.y*scale.y, oldViewport.extent.x*scale.x, oldViewport.extent.y*scale.y ) );
-      }
-      else if(mTargetViewport == PFXTargetViewport_NamedInTexture0 && mActiveNamedTarget[0] && mActiveNamedTarget[0]->getTexture())
-      {
-         // Go with the first input texture, if it is named.  Scale the named input texture's viewport to match our target
-         const Point3I &namedTargetSize = mActiveNamedTarget[0]->getTexture()->getSize();
-         const Point2I &targetSize = mTarget->getSize();
-         Point2F scale(targetSize.x / F32(namedTargetSize.x), targetSize.y / F32(namedTargetSize.y));
-
-         const RectI &viewport = mActiveNamedTarget[0]->getViewport();
-
-         GFX->setViewport( RectI( viewport.point.x*scale.x, viewport.point.y*scale.y, viewport.extent.x*scale.x, viewport.extent.y*scale.y ) );
+         Con::errorf( "PostEffect::process - '%s' is a compute effect but has no target texture", getName() );
       }
       else
       {
-         // Default to using the whole target as the viewport
-         GFX->setViewport( RectI( Point2I::Zero, mTarget->getSize() ) );
+         const Point2I size = mTargetTex.getWidthHeight();
+         GFX->setShader( mShader );
+         _setupConstants( state );
+
+         // The effect isn't rendering, so the target sizes come from its texture.
+         if ( mRTSizeSC->isValid() )
+            mShaderConsts->set( mRTSizeSC, Point2F( size.x, size.y ) );
+         if ( mOneOverRTSizeSC->isValid() )
+            mShaderConsts->set( mOneOverRTSizeSC, Point2F( 1.0f / size.x, 1.0f / size.y ) );
+         if ( mRTRatioSC->isValid() )
+            mShaderConsts->set( mRTRatioSC, (F32)size.x / (F32)size.y );
+         GFX->setShaderConstBuffer( mShaderConsts );
+
+         GFX->setStorageTexture( 0, mTargetTex );
+         GFX->dispatch( ( size.x + 7 ) / 8, ( size.y + 7 ) / 8, 1 );
+         GFX->setStorageTexture( 0, NULL );
+
+         PFXVIS->onPFXProcessed( this );
       }
    }
-
-   if ( clearTarget )
-      GFX->clear( GFXClearTarget, mTargetClearColor, 1.f, 0 );
-
-   // Setup the shader and constants.
-   if ( mShader )
-   {
-      GFX->setShader( mShader );
-      _setupConstants( state );
-
-      GFX->setShaderConstBuffer( mShaderConsts );
-   }
-   else
-      GFX->setupGenericShaders();
-
-   Frustum frustum;
-   if ( state )
-      frustum = state->getCameraFrustum();
    else
    {
-      // If we don't have a scene state then setup
-      // a dummy frustum... you better not be depending
-      // on this being related to the camera in any way.
+      if ( mTargetTex || mTargetDepthStencil )
+      {
+         const RectI &oldViewport = GFX->getViewport();
+         GFXTarget *oldTarget = GFX->getActiveRenderTarget();
+
+         GFX->pushActiveRenderTarget();
+         mTarget->attachTexture( GFXTextureTarget::Color0, mTargetTex );
+
+         // Set the right depth stencil target.
+         if ( !mTargetDepthStencil && mTargetTex.getWidthHeight() == GFX->getActiveRenderTarget()->getSize() )
+            mTarget->attachTexture( GFXTextureTarget::DepthStencil, GFXTextureTarget::sDefaultDepthStencil );
+         else
+            mTarget->attachTexture( GFXTextureTarget::DepthStencil, mTargetDepthStencil );
+
+         // Set the render target but not its viewport.  We'll do that below.
+         GFX->setActiveRenderTarget( mTarget, false );
+
+         if(mNamedTarget.isRegistered())
+         {
+            // Always use the name target's viewport, if available.  It was set up in _setupTarget().
+            GFX->setViewport(mNamedTarget.getViewport());
+         }
+         else if(mTargetViewport == PFXTargetViewport_GFXViewport)
+         {
+            // Go with the current viewport as scaled against our render target.
+            const Point2I &oldTargetSize = oldTarget->getSize();
+            const Point2I &targetSize = mTarget->getSize();
+            Point2F scale(targetSize.x / F32(oldTargetSize.x), targetSize.y / F32(oldTargetSize.y));
+            GFX->setViewport( RectI( oldViewport.point.x*scale.x, oldViewport.point.y*scale.y, oldViewport.extent.x*scale.x, oldViewport.extent.y*scale.y ) );
+         }
+         else if(mTargetViewport == PFXTargetViewport_NamedInTexture0 && mActiveNamedTarget[0] && mActiveNamedTarget[0]->getTexture())
+         {
+            // Go with the first input texture, if it is named.  Scale the named input texture's viewport to match our target
+            const Point3I &namedTargetSize = mActiveNamedTarget[0]->getTexture()->getSize();
+            const Point2I &targetSize = mTarget->getSize();
+            Point2F scale(targetSize.x / F32(namedTargetSize.x), targetSize.y / F32(namedTargetSize.y));
+
+            const RectI &viewport = mActiveNamedTarget[0]->getViewport();
+
+            GFX->setViewport( RectI( viewport.point.x*scale.x, viewport.point.y*scale.y, viewport.extent.x*scale.x, viewport.extent.y*scale.y ) );
+         }
+         else
+         {
+            // Default to using the whole target as the viewport
+            GFX->setViewport( RectI( Point2I::Zero, mTarget->getSize() ) );
+         }
+      }
+
+      if ( clearTarget )
+         GFX->clear( GFXClearTarget, mTargetClearColor, 1.f, 0 );
+
+      // Setup the shader and constants.
+      if ( mShader )
+      {
+         GFX->setShader( mShader );
+         _setupConstants( state );
+
+         GFX->setShaderConstBuffer( mShaderConsts );
+      }
+      else
+         GFX->setupGenericShaders();
+
+      Frustum frustum;
+      if ( state )
+         frustum = state->getCameraFrustum();
+      else
+      {
+         // If we don't have a scene state then setup
+         // a dummy frustum... you better not be depending
+         // on this being related to the camera in any way.
       
-      frustum = Frustum();
-   }
+         frustum = Frustum();
+      }
 
-   GFXVertexBufferHandle<PFXVertex> vb;
-   _updateScreenGeometry( frustum, &vb );
+      GFXVertexBufferHandle<PFXVertex> vb;
+      _updateScreenGeometry( frustum, &vb );
 
-   // Draw it.
-   GFX->setVertexBuffer( vb );
-   GFX->drawPrimitive( GFXTriangleStrip, 0, 2 );
+      // Draw it.
+      GFX->setVertexBuffer( vb );
+      GFX->drawPrimitive( GFXTriangleStrip, 0, 2 );
 
-   // Allow PostEffecVis to hook in.
-   PFXVIS->onPFXProcessed( this );
+      // Allow PostEffecVis to hook in.
+      PFXVIS->onPFXProcessed( this );
 
-   if ( mTargetTex || mTargetDepthStencil )
-   {
-      mTarget->resolve();
-      GFX->popActiveRenderTarget();
-   }
-   else
-   {
-      // We wrote to the active back buffer, so release
-      // the current texture copy held by the manager.
-      //
-      // This ensures a new copy is made.
-      PFXMGR->releaseBackBufferTex();
+      if ( mTargetTex || mTargetDepthStencil )
+      {
+         mTarget->resolve();
+         GFX->popActiveRenderTarget();
+      }
+      else
+      {
+         // We wrote to the active back buffer, so release
+         // the current texture copy held by the manager.
+         //
+         // This ensures a new copy is made.
+         PFXMGR->releaseBackBufferTex();
+      }
    }
 
    // Return and release our target texture.

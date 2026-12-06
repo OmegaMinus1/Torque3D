@@ -259,6 +259,10 @@ protected:
    // the geometry shader file.
    Torque::Path mGeometryFile;
 
+   /// The compute shader file. A shader with one runs only through
+   /// GFXDevice::dispatch, on devices that support compute.
+   Torque::Path mComputeFile;
+
    /// The macros to be passed to the shader.
    Vector<GFXShaderMacro> mMacros;
 
@@ -379,6 +383,8 @@ public:
 
    /// Returns the pixel shader file path.
    const String& getPixelShaderFile() const { return mPixelFile.getFullPath(); }
+   const String& getComputeShaderFile() const { return mComputeFile.getFullPath(); }
+   bool isComputeShader() const { return !mComputeFile.isEmpty(); }
 
    // GFXResource
    const String describeSelf() const override { return mDescription; }

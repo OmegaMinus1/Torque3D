@@ -222,6 +222,54 @@ bool GFXVulkanShaderCompiler::isAvailable()
    return loadDXC();
 }
 
+/// Storage images get an Unknown format so an RWTexture2D<float4> binds to
+/// any colour format, as a D3D11 UAV does; DXC otherwise infers one from the
+/// element type (Rgba32f). Newer DXC has -fspv-use-unknown-image-format for
+/// this, but the one linked may predate it.
+static void useUnknownStorageFormats(Vector<U32>& spirv)
+{
+   enum { OpCapability = 17, OpTypeImage = 25 };
+   enum { CapStorageImageReadWithoutFormat = 55, CapStorageImageWriteWithoutFormat = 56 };
+   if (spirv.size() < 5)
+      return;
+
+   bool patched = false, hasRead = false, hasWrite = false;
+   for (U32 i = 5; i < spirv.size();)
+   {
+      const U32 op = spirv[i] & 0xFFFF;
+      const U32 count = spirv[i] >> 16;
+      if (count == 0 || i + count > spirv.size())
+         return; // malformed; leave it to the driver to reject
+      if (op == OpCapability && count == 2)
+      {
+         hasRead |= spirv[i + 1] == CapStorageImageReadWithoutFormat;
+         hasWrite |= spirv[i + 1] == CapStorageImageWriteWithoutFormat;
+      }
+      // OpTypeImage: result, sampled type, dim, depth, arrayed, MS, sampled, format
+      else if (op == OpTypeImage && count >= 9 && spirv[i + 7] == 2 && spirv[i + 8] != 0)
+      {
+         spirv[i + 8] = 0;
+         patched = true;
+      }
+      i += count;
+   }
+   if (!patched)
+      return;
+
+   // Capabilities come first, so they can go right after the header.
+   const U32 capOp = (2 << 16) | OpCapability;
+   if (!hasWrite)
+   {
+      spirv.insert(5, CapStorageImageWriteWithoutFormat);
+      spirv.insert(5, capOp);
+   }
+   if (!hasRead)
+   {
+      spirv.insert(5, CapStorageImageReadWithoutFormat);
+      spirv.insert(5, capOp);
+   }
+}
+
 bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, const Vector<Macro>& macros,
                                       U32 cbufferBase, Vector<U32>& outSpirv, String& outLog)
 {
@@ -244,6 +292,7 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    const String bBase = String::ToString("%u", cbufferBase);
    const String tBase = String::ToString("%u", (U32)TextureCompileBase);
    const String sBase = String::ToString("%u", (U32)SamplerCompileBase);
+   const String uBase = String::ToString("%u", (U32)UavCompileBase);
 
    // std::vector: Torque's Vector moves elements with memcpy, which breaks
    // std::wstring's small-string buffer.
@@ -258,6 +307,7 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    args.push_back(L"-fvk-b-shift"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
    args.push_back(L"-fvk-t-shift"); args.push_back(toWide(tBase.c_str())); args.push_back(L"0");
    args.push_back(L"-fvk-s-shift"); args.push_back(toWide(sBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-u-shift"); args.push_back(toWide(uBase.c_str())); args.push_back(L"0");
    args.push_back(L"-fvk-bind-globals"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
    args.push_back(L"-Wno-ignored-attributes");
 #ifdef TORQUE_DEBUG
@@ -316,6 +366,8 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
          code->Release();
       }
       ok = !outSpirv.empty();
+      if (ok)
+         useUnknownStorageFormats(outSpirv);
    }
    result->Release();
    return ok;

@@ -116,7 +116,10 @@ public:
       TextureBindingBase = 0,
       SamplerBindingBase = 16,
       MaxTextureUnits = 16,
+      StorageImageBindingBase = 32, ///< u# in set 1
+      MaxStorageUnits = 8,
       MaxColorAttachments = 6,  ///< GFXTextureTarget::Color0..Color5
+      BindlessSet = 2,          ///< Set of the bindless texture table (space2 in HLSL)
    };
 
    explicit GFXVulkanDevice(U32 adapterIndex);
@@ -168,6 +171,15 @@ public:
    void endSceneInternal() override;
 
    void drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount) override;
+
+   /// @name Compute
+   /// @{
+   bool supportsCompute() const override { return mComputeSupported; }
+   void setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip = 0) override;
+   void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
+   const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
+   U32 getBindlessIndex(GFXTextureObject* texture) const override;
+   /// @}
    void drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVertex, U32 minIndex, U32 numVerts,
                              U32 startIndex, U32 primitiveCount) override;
 
@@ -269,6 +281,17 @@ public:
    /// Drops the cached pipelines built from a shader that is going away.
    void releaseShaderPipelines(U32 pipelineId);
 
+   /// @name Bindless texture table (descriptor set 2)
+   /// Every sampled 2D image gets a slot when created. A freed slot is
+   /// reused only once the frames that might read it have completed.
+   /// @{
+   bool hasBindless() const { return mBindlessLayout != VK_NULL_HANDLE; }
+   U32 registerBindless(VkImageView view);
+   void releaseBindless(U32 index);
+   VkDescriptorSetLayout getBindlessLayout() const { return mBindlessLayout; }
+   VkDescriptorSet getBindlessSet() const { return mBindlessSet; }
+   /// @}
+
    /// Optional device features that were found and enabled.
    struct Features
    {
@@ -284,6 +307,8 @@ public:
    /// 1x1 black image views used where a shader samples a unit with nothing
    /// bound (D3D11 reads zero there).
    VkImageView getDummyView(VkImageViewType type) const;
+   /// 1x1 storage image standing in for an unset u# register.
+   VkImageView getDummyStorageView() const;
 
    /// Validation messages of error severity since start-up.
    static U32 getValidationErrorCount() { return smValidationErrors; }
@@ -339,6 +364,9 @@ private:
    /// @{
    bool _prepareDraw(GFXPrimitiveType primType);
    bool _beginRendering();
+   VkPipeline _getComputePipeline(GFXVulkanShader* shader);
+   bool _createBindless();
+   void _destroyBindless();
    VkPipeline _getPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
    VkPipeline _createPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
    void _createDummyResources();
@@ -382,6 +410,18 @@ private:
 
    Features mFeatures;
    bool mSamplerMirrorClamp = false;
+   bool mComputeSupported = false;
+   RayTracingCaps mRayTracingCaps;
+
+   /// @name Bindless table
+   /// @{
+   VkDescriptorSetLayout mBindlessLayout = VK_NULL_HANDLE;
+   VkDescriptorPool mBindlessPool = VK_NULL_HANDLE;
+   VkDescriptorSet mBindlessSet = VK_NULL_HANDLE;
+   U32 mBindlessCapacity = 0;
+   U32 mBindlessNext = 0;
+   Vector<U32> mBindlessFree;
+   /// @}
 
    /// @name State tracker
    /// @{
@@ -390,6 +430,8 @@ private:
    const class GFXVulkanVertexDecl* mCurrentDecl;
    class GFXVulkanStateBlock* mCurrentVkState;
    GFXVulkanImage* mUnitImages[MaxTextureUnits];
+   GFXVulkanImage* mStorageImages[MaxStorageUnits];
+   U32 mStorageMips[MaxStorageUnits];
    U32 mDrawInstances;
 
    /// The target the open rendering scope draws into, or NULL.
@@ -413,6 +455,7 @@ private:
       bool usesDummyStream;
    };
    Map<U64, PipelineEntry> mPipelines;
+   Map<U32, VkPipeline> mComputePipelines; ///< By shader pipeline id
    Map<U32, VkSampler> mSamplers;
    Map<String, class GFXVulkanVertexDecl*> mVertexDeclMap;
    /// @}
@@ -420,6 +463,7 @@ private:
    /// Zeroed resources for unbound texture units and vertex inputs a vertex
    /// format doesn't supply (D3D11 reads zero for both).
    GFXVulkanImage* mDummyImages[VK_IMAGE_VIEW_TYPE_CUBE_ARRAY + 1];
+   GFXVulkanImage* mDummyStorageImage;
    VkBuffer mDummyVertexBuffer;
    VmaAllocation mDummyVertexAllocation;
 

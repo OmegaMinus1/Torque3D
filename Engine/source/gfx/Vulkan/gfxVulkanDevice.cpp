@@ -476,8 +476,14 @@ GFXVulkanDevice::GFXVulkanDevice(U32 adapterIndex)
    mScopeExtent.height = 0;
    for (U32 i = 0; i < MaxTextureUnits; i++)
       mUnitImages[i] = NULL;
+   for (U32 i = 0; i < MaxStorageUnits; i++)
+   {
+      mStorageImages[i] = NULL;
+      mStorageMips[i] = 0;
+   }
    for (U32 i = 0; i <= VK_IMAGE_VIEW_TYPE_CUBE_ARRAY; i++)
       mDummyImages[i] = NULL;
+   mDummyStorageImage = NULL;
    for (U32 i = 0; i < GS_COUNT; i++)
       mModelViewProjSC[i] = NULL;
 
@@ -531,6 +537,7 @@ void GFXVulkanDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 
    gScreenShot = new GFXVulkanScreenShot();
 
+   _createBindless();
    _createDummyResources();
 
    Con::printf("Vulkan: %s, %s, %u MB device memory", mDeviceProperties.deviceName, version.c_str(), U32(vram / (1024 * 1024)));
@@ -663,7 +670,19 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    queueInfo.pQueuePriorities = &priority;
 
    // Optional features D3D11 has as a matter of course.
+   // Ray tracing extensions, used when the device has all of them.
+   const bool hasAccelExt = hasDeviceExtension(mPhysicalDevice, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+                            hasDeviceExtension(mPhysicalDevice, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+   const bool hasRayQueryExt = hasAccelExt && hasDeviceExtension(mPhysicalDevice, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+   const bool hasRtPipelineExt = hasAccelExt && hasDeviceExtension(mPhysicalDevice, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+   VkPhysicalDeviceAccelerationStructureFeaturesKHR supportedAccel = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+   VkPhysicalDeviceRayQueryFeaturesKHR supportedRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+   if (hasRayQueryExt)
+      supportedAccel.pNext = &supportedRayQuery;
+
    VkPhysicalDeviceVulkan13Features supported13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+   if (hasAccelExt)
+      supported13.pNext = &supportedAccel;
    VkPhysicalDeviceVulkan12Features supported12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
    supported12.pNext = &supported13;
    VkPhysicalDeviceFeatures2 supported = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
@@ -682,6 +701,36 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    // scalar block layout for vectors that straddle 16-byte boundaries.
    f12.scalarBlockLayout = VK_TRUE;
    f12.uniformBufferStandardLayout = supported12.uniformBufferStandardLayout;
+
+   // Ray tracing groundwork: buffers read by address, and a bindless table
+   // of sampled images that grows while frames that use it are in flight.
+   const bool bindless = supported12.descriptorIndexing && supported12.runtimeDescriptorArray &&
+                         supported12.descriptorBindingPartiallyBound &&
+                         supported12.descriptorBindingSampledImageUpdateAfterBind &&
+                         supported12.descriptorBindingUpdateUnusedWhilePending &&
+                         supported12.shaderSampledImageArrayNonUniformIndexing;
+   if (bindless)
+   {
+      f12.descriptorIndexing = VK_TRUE;
+      f12.runtimeDescriptorArray = VK_TRUE;
+      f12.descriptorBindingPartiallyBound = VK_TRUE;
+      f12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+      f12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+      f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+   }
+   f12.bufferDeviceAddress = supported12.bufferDeviceAddress;
+
+   const bool accel = hasAccelExt && supportedAccel.accelerationStructure && supported12.bufferDeviceAddress;
+   const bool rayQuery = accel && hasRayQueryExt && supportedRayQuery.rayQuery;
+   VkPhysicalDeviceRayQueryFeaturesKHR fRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+   fRayQuery.rayQuery = VK_TRUE;
+   VkPhysicalDeviceAccelerationStructureFeaturesKHR fAccel = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+   fAccel.accelerationStructure = VK_TRUE;
+   if (rayQuery)
+      fAccel.pNext = &fRayQuery;
+   if (accel)
+      f13.pNext = &fAccel;
+
    f12.pNext = &f13;
    VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
    features.pNext = &f12;
@@ -693,6 +742,9 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    features.features.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
    features.features.independentBlend = supported.features.independentBlend;
    features.features.textureCompressionBC = supported.features.textureCompressionBC;
+   // DXC declares RWTexture2D<float4> with an unknown format.
+   features.features.shaderStorageImageWriteWithoutFormat = supported.features.shaderStorageImageWriteWithoutFormat;
+   features.features.shaderStorageImageReadWithoutFormat = supported.features.shaderStorageImageReadWithoutFormat;
 
    mFeatures.fillModeNonSolid = supported.features.fillModeNonSolid;
    mFeatures.depthClamp = supported.features.depthClamp;
@@ -702,14 +754,45 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mFeatures.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
    mSamplerMirrorClamp = supported12.samplerMirrorClampToEdge;
 
-   const char* extensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+   // Compute runs on the graphics queue, so that family must offer it.
+   mComputeSupported = mQueueFamily < familyCount && (families[mQueueFamily].queueFlags & VK_QUEUE_COMPUTE_BIT) &&
+                       supported.features.shaderStorageImageWriteWithoutFormat;
+
+   mRayTracingCaps = RayTracingCaps();
+   mRayTracingCaps.bufferDeviceAddress = supported12.bufferDeviceAddress;
+   mRayTracingCaps.bindless = bindless;
+   mRayTracingCaps.accelerationStructures = accel;
+   mRayTracingCaps.rayQuery = rayQuery;
+   mRayTracingCaps.rayTracingPipeline = false; // not enabled until an effect needs it
+   if (accel)
+   {
+      VkPhysicalDeviceAccelerationStructurePropertiesKHR accelProps = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
+      VkPhysicalDeviceProperties2 props2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+      props2.pNext = &accelProps;
+      vkGetPhysicalDeviceProperties2(mPhysicalDevice, &props2);
+      mRayTracingCaps.maxInstances = accelProps.maxInstanceCount;
+      mRayTracingCaps.maxPrimitives = accelProps.maxPrimitiveCount;
+   }
+
+   Vector<const char*> extensions;
+   extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+   if (accel)
+   {
+      extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+      extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+   }
+   if (rayQuery)
+      extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+   Con::printf("Vulkan: compute %s, bindless %s, device addresses %s, acceleration structures %s, ray query %s%s",
+               mComputeSupported ? "yes" : "no", bindless ? "yes" : "no", supported12.bufferDeviceAddress ? "yes" : "no",
+               accel ? "yes" : "no", rayQuery ? "yes" : "no", hasRtPipelineExt ? " (RT pipelines available, not enabled)" : "");
 
    VkDeviceCreateInfo createInfo = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
    createInfo.pNext = &features;
    createInfo.queueCreateInfoCount = 1;
    createInfo.pQueueCreateInfos = &queueInfo;
-   createInfo.enabledExtensionCount = 1;
-   createInfo.ppEnabledExtensionNames = extensions;
+   createInfo.enabledExtensionCount = extensions.size();
+   createInfo.ppEnabledExtensionNames = extensions.address();
 
    if (!VK_CHECK(vkCreateDevice(mPhysicalDevice, &createInfo, NULL, &mDevice)))
       return false;
@@ -725,6 +808,8 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    if (!VK_CHECK(vmaImportVulkanFunctionsFromVolk(&allocatorInfo, &functions)))
       return false;
    allocatorInfo.pVulkanFunctions = &functions;
+   if (mRayTracingCaps.bufferDeviceAddress)
+      allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
    return VK_CHECK(vmaCreateAllocator(&allocatorInfo, &mAllocator));
 }
 
@@ -778,6 +863,15 @@ void GFXVulkanDevice::_createDummyResources()
       image->create(GFXFormatR8G8B8A8, type, 1, 1, 1, 1, cube ? 6 : 1);
       mDummyImages[type] = image;
    }
+   if (mComputeSupported)
+   {
+      mDummyStorageImage = new GFXVulkanImage();
+      if (!mDummyStorageImage->create(GFXFormatR8G8B8A8, VK_IMAGE_VIEW_TYPE_2D, 1, 1, 1, 1, 1, VK_IMAGE_USAGE_STORAGE_BIT))
+      {
+         delete mDummyStorageImage;
+         mDummyStorageImage = NULL;
+      }
+   }
 
    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
    info.size = kDummyVertexBytes;
@@ -804,6 +898,12 @@ void GFXVulkanDevice::_destroyDummyResources()
          mDummyImages[i] = NULL;
       }
    }
+   if (mDummyStorageImage)
+   {
+      mDummyStorageImage->release();
+      delete mDummyStorageImage;
+      mDummyStorageImage = NULL;
+   }
    if (mDummyVertexBuffer)
       vmaDestroyBuffer(mAllocator, mDummyVertexBuffer, mDummyVertexAllocation);
    mDummyVertexBuffer = VK_NULL_HANDLE;
@@ -815,6 +915,11 @@ VkImageView GFXVulkanDevice::getDummyView(VkImageViewType type) const
    if (!image)
       image = mDummyImages[VK_IMAGE_VIEW_TYPE_2D];
    return image ? image->view : VK_NULL_HANDLE;
+}
+
+VkImageView GFXVulkanDevice::getDummyStorageView() const
+{
+   return mDummyStorageImage ? mDummyStorageImage->getAttachmentView(0, 0) : VK_NULL_HANDLE;
 }
 
 void GFXVulkanDevice::preDestroy()
@@ -852,6 +957,9 @@ void GFXVulkanDevice::_destroy()
       for (Map<U64, PipelineEntry>::Iterator i = mPipelines.begin(); i != mPipelines.end(); ++i)
          vkDestroyPipeline(mDevice, i->value.pipeline, NULL);
       mPipelines.clear();
+      for (Map<U32, VkPipeline>::Iterator i = mComputePipelines.begin(); i != mComputePipelines.end(); ++i)
+         vkDestroyPipeline(mDevice, i->value, NULL);
+      mComputePipelines.clear();
       for (Map<U32, VkSampler>::Iterator i = mSamplers.begin(); i != mSamplers.end(); ++i)
          vkDestroySampler(mDevice, i->value, NULL);
       mSamplers.clear();
@@ -871,6 +979,8 @@ void GFXVulkanDevice::_destroy()
          if (frame.commandPool) vkDestroyCommandPool(mDevice, frame.commandPool, NULL);
          frame = FrameSlot();
       }
+
+      _destroyBindless();
 
       if (mPipelineCache)
          vkDestroyPipelineCache(mDevice, mPipelineCache, NULL);
@@ -1115,6 +1225,7 @@ VkDescriptorPool GFXVulkanDevice::_createDescriptorPool()
       { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2048 },
       { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 4096 },
       { VK_DESCRIPTOR_TYPE_SAMPLER, 4096 },
+      { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 512 },
    };
    VkDescriptorPoolCreateInfo info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
    info.maxSets = 1024;
@@ -1968,6 +2079,15 @@ void GFXVulkanDevice::releaseShaderPipelines(U32 pipelineId)
    }
    for (U32 i = 0; i < keys.size(); i++)
       mPipelines.erase(keys[i]);
+
+   Map<U32, VkPipeline>::Iterator compute = mComputePipelines.find(pipelineId);
+   if (compute != mComputePipelines.end())
+   {
+      VkDevice device = mDevice;
+      VkPipeline pipeline = compute->value;
+      deferDestroy([device, pipeline]() { vkDestroyPipeline(device, pipeline, NULL); });
+      mComputePipelines.erase(pipelineId);
+   }
 }
 
 //-----------------------------------------------------------------------------
@@ -1996,7 +2116,7 @@ bool GFXVulkanDevice::_prepareDraw(GFXPrimitiveType primType)
       setShaderConstBufferInternal(mCurrentShaderConstBuffer);
 
    GFXVulkanShader* shader = static_cast<GFXVulkanShader*>(mCurrentShader.getPointer());
-   if (!shader || !shader->isValid() || !mCurrentDecl || !mCurrentVkState)
+   if (!shader || !shader->isValid() || shader->isCompute() || !mCurrentDecl || !mCurrentVkState)
       return false;
 
    // Vertex streams first: making dynamic data current may record copies.
@@ -2364,4 +2484,226 @@ void GFXVulkanDevice::copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, con
    VkCommandBuffer cmd = dst.beginTransfer(true);
    dst.copyFrom(cmd, src, face, 0, 1, getMin(dst.mipLevels, src.mipLevels));
    dst.endTransfer(cmd);
+}
+
+//-----------------------------------------------------------------------------
+// Compute
+//-----------------------------------------------------------------------------
+
+void GFXVulkanDevice::setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip)
+{
+   if (unit >= MaxStorageUnits)
+      return;
+   GFXVulkanTextureObject* tex = static_cast<GFXVulkanTextureObject*>(texture);
+   GFXVulkanImage* image = tex ? &tex->getImage() : NULL;
+   if (image && (!image->isValid() || !image->canStore() || mip >= image->mipLevels))
+   {
+      Con::errorf("GFXVulkanDevice::setStorageTexture - texture can't be written by compute (needs the UnorderedAccess profile flag)");
+      image = NULL;
+   }
+   mStorageImages[unit] = image;
+   mStorageMips[unit] = image ? mip : 0;
+}
+
+VkPipeline GFXVulkanDevice::_getComputePipeline(GFXVulkanShader* shader)
+{
+   Map<U32, VkPipeline>::Iterator it = mComputePipelines.find(shader->getPipelineId());
+   if (it != mComputePipelines.end())
+      return it->value;
+
+   VkComputePipelineCreateInfo info = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+   info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+   info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+   info.stage.module = shader->getModule(GFXVulkanShader::StageCompute);
+   info.stage.pName = "main";
+   info.layout = shader->getPipelineLayout();
+
+   VkPipeline pipeline = VK_NULL_HANDLE;
+   if (!VK_CHECK(vkCreateComputePipelines(mDevice, mPipelineCache, 1, &info, NULL, &pipeline)))
+      pipeline = VK_NULL_HANDLE;
+   mComputePipelines.insert(shader->getPipelineId(), pipeline);
+   return pipeline;
+}
+
+void GFXVulkanDevice::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
+{
+   GFXVulkanShader* shader = static_cast<GFXVulkanShader*>(mCurrentShader.getPointer());
+   if (!mComputeSupported || !shader || !shader->isCompute())
+   {
+      AssertWarn(false, "GFXVulkanDevice::dispatch - no compute shader is set");
+      return;
+   }
+   if (groupsX == 0 || groupsY == 0 || groupsZ == 0)
+      return;
+
+   // Compute runs outside dynamic rendering, as copies do.
+   endRendering();
+   if (mStateDirty)
+      updateStates();
+   if (mCurrentShaderConstBuffer)
+      setShaderConstBufferInternal(mCurrentShaderConstBuffer);
+
+   VkPipeline pipeline = _getComputePipeline(shader);
+   if (!pipeline)
+      return;
+   VkCommandBuffer cmd = getCommandBuffer();
+   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+
+   // The written mips leave SHADER_READ_ONLY_OPTIMAL for the dispatch. While
+   // they do, any texture unit naming the same image reads the dummy, as a
+   // D3D11 SRV is unbound when the same resource is bound as a UAV.
+   // An unset register writes the dummy storage image.
+   GFXVulkanImage* images[MaxStorageUnits];
+   U32 mips[MaxStorageUnits];
+   for (U32 i = 0; i < MaxStorageUnits; i++)
+   {
+      images[i] = mStorageImages[i] ? mStorageImages[i] : mDummyStorageImage;
+      mips[i] = mStorageImages[i] ? mStorageMips[i] : 0;
+   }
+   const Vector<U32>& storageUnits = shader->getStorageUnits();
+   for (U32 i = 0; i < storageUnits.size(); i++)
+   {
+      GFXVulkanImage* image = images[storageUnits[i]];
+      if (image && !image->attached)
+      {
+         image->beginStorage(cmd, mips[storageUnits[i]]);
+         image->attached = true;
+      }
+   }
+
+   shader->bindResources(cmd, mCurrentConstBuffer, mUnitImages, mCurrentVkState ? &mCurrentVkState->getDesc() : NULL,
+                         VK_PIPELINE_BIND_POINT_COMPUTE, images, mips);
+   vkCmdDispatch(cmd, groupsX, groupsY, groupsZ);
+   mDeviceStatistics.mDrawCalls++;
+
+   for (U32 i = 0; i < storageUnits.size(); i++)
+   {
+      GFXVulkanImage* image = images[storageUnits[i]];
+      if (image && image->attached)
+      {
+         image->endStorage(cmd, mips[storageUnits[i]]);
+         image->attached = false;
+      }
+   }
+}
+
+U32 GFXVulkanDevice::getBindlessIndex(GFXTextureObject* texture) const
+{
+   GFXVulkanTextureObject* tex = static_cast<GFXVulkanTextureObject*>(texture);
+   if (!tex || !tex->getImage().isValid() || tex->getImage().bindlessIndex == GFXVulkanImage::InvalidBindless)
+      return U32_MAX;
+   return tex->getImage().bindlessIndex;
+}
+
+//-----------------------------------------------------------------------------
+// Bindless texture table
+//-----------------------------------------------------------------------------
+
+bool GFXVulkanDevice::_createBindless()
+{
+   if (!mRayTracingCaps.bindless)
+      return false;
+
+   VkPhysicalDeviceVulkan12Properties props12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
+   VkPhysicalDeviceProperties2 props = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+   props.pNext = &props12;
+   vkGetPhysicalDeviceProperties2(mPhysicalDevice, &props);
+   // Plenty for a level's textures; the limit is millions on desktop GPUs.
+   mBindlessCapacity = getMin(16384U, getMin(props12.maxDescriptorSetUpdateAfterBindSampledImages,
+                                              props12.maxPerStageDescriptorUpdateAfterBindSampledImages));
+
+   VkDescriptorSetLayoutBinding binding = {};
+   binding.binding = 0;
+   binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+   binding.descriptorCount = mBindlessCapacity;
+   binding.stageFlags = VK_SHADER_STAGE_ALL;
+   const VkDescriptorBindingFlags bindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                                                 VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+                                                 VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+   VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
+   flagsInfo.bindingCount = 1;
+   flagsInfo.pBindingFlags = &bindingFlags;
+   VkDescriptorSetLayoutCreateInfo layoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+   layoutInfo.pNext = &flagsInfo;
+   layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+   layoutInfo.bindingCount = 1;
+   layoutInfo.pBindings = &binding;
+   if (!VK_CHECK(vkCreateDescriptorSetLayout(mDevice, &layoutInfo, NULL, &mBindlessLayout)))
+   {
+      mBindlessLayout = VK_NULL_HANDLE;
+      return false;
+   }
+
+   VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, mBindlessCapacity };
+   VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+   poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+   poolInfo.maxSets = 1;
+   poolInfo.poolSizeCount = 1;
+   poolInfo.pPoolSizes = &size;
+   VkDescriptorSetAllocateInfo allocInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+   allocInfo.descriptorSetCount = 1;
+   allocInfo.pSetLayouts = &mBindlessLayout;
+   if (!VK_CHECK(vkCreateDescriptorPool(mDevice, &poolInfo, NULL, &mBindlessPool)) ||
+       !((allocInfo.descriptorPool = mBindlessPool), VK_CHECK(vkAllocateDescriptorSets(mDevice, &allocInfo, &mBindlessSet))))
+   {
+      _destroyBindless();
+      return false;
+   }
+
+   mBindlessNext = 0;
+   mBindlessFree.clear();
+   Con::printf("Vulkan: bindless texture table with %u slots", mBindlessCapacity);
+   return true;
+}
+
+void GFXVulkanDevice::_destroyBindless()
+{
+   if (mBindlessPool)
+      vkDestroyDescriptorPool(mDevice, mBindlessPool, NULL);
+   if (mBindlessLayout)
+      vkDestroyDescriptorSetLayout(mDevice, mBindlessLayout, NULL);
+   mBindlessPool = VK_NULL_HANDLE;
+   mBindlessLayout = VK_NULL_HANDLE;
+   mBindlessSet = VK_NULL_HANDLE;
+   mBindlessFree.clear();
+   mBindlessNext = 0;
+}
+
+U32 GFXVulkanDevice::registerBindless(VkImageView view)
+{
+   if (!mBindlessSet || !view)
+      return GFXVulkanImage::InvalidBindless;
+
+   U32 index;
+   if (!mBindlessFree.empty())
+   {
+      index = mBindlessFree.last();
+      mBindlessFree.pop_back();
+   }
+   else if (mBindlessNext < mBindlessCapacity)
+      index = mBindlessNext++;
+   else
+      return GFXVulkanImage::InvalidBindless; // full: the texture just isn't reachable by index
+
+   // The slot is unused by every frame in flight, so it may be written now.
+   VkDescriptorImageInfo imageInfo = {};
+   imageInfo.imageView = view;
+   imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+   write.dstSet = mBindlessSet;
+   write.dstBinding = 0;
+   write.dstArrayElement = index;
+   write.descriptorCount = 1;
+   write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+   write.pImageInfo = &imageInfo;
+   vkUpdateDescriptorSets(mDevice, 1, &write, 0, NULL);
+   return index;
+}
+
+void GFXVulkanDevice::releaseBindless(U32 index)
+{
+   if (index == GFXVulkanImage::InvalidBindless || !mBindlessSet)
+      return;
+   // Frames already recorded may still read the slot.
+   deferDestroy([this, index]() { mBindlessFree.push_back(index); });
 }

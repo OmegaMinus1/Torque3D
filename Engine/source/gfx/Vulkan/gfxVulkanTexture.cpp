@@ -114,6 +114,9 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
       return false;
    }
 
+   if (type == VK_IMAGE_VIEW_TYPE_2D && !info.isDepth)
+      bindlessIndex = device->registerBindless(view);
+
    // Start out zeroed and readable, as D3D11 textures are.
    VkCommandBuffer cmd = beginTransfer();
    if (!info.blockBytes)
@@ -142,6 +145,8 @@ void GFXVulkanImage::release()
       // The open rendering scope may still name this image.
       if (attached)
          device->endRendering();
+      if (bindlessIndex != InvalidBindless)
+         device->releaseBindless(bindlessIndex);
       device->deferDestroy([device, oldImage, oldAllocation, oldViews]()
       {
          for (U32 i = 0; i < oldViews.size(); i++)
@@ -156,6 +161,7 @@ void GFXVulkanImage::release()
    layout = VK_IMAGE_LAYOUT_UNDEFINED;
    usage = 0;
    attached = false;
+   bindlessIndex = InvalidBindless;
 }
 
 static void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
@@ -343,6 +349,24 @@ VkImageView GFXVulkanImage::getAttachmentView(U32 mip, U32 layer)
       return VK_NULL_HANDLE;
    mAttachmentViews.push_back(entry);
    return entry.view;
+}
+
+void GFXVulkanImage::beginStorage(VkCommandBuffer cmd, U32 mip)
+{
+   // Earlier reads of this mip (and writes, from rendering or copies) finish
+   // before compute writes it.
+   imageBarrier(cmd, image, aspect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, mip, 1);
+   lastUsedFrame = VKDEVICE->getFrameNumber();
+}
+
+void GFXVulkanImage::endStorage(VkCommandBuffer cmd, U32 mip)
+{
+   imageBarrier(cmd, image, aspect, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT, mip, 1);
 }
 
 static void attachmentBarrier(VkCommandBuffer cmd, GFXVulkanImage& img, U32 mip, U32 layer, bool toAttachment)
@@ -692,6 +716,17 @@ void GFXVulkanTextureManager::_createImage(GFXVulkanTextureObject* tex, U32 heig
    }
    if (profile->isZTarget())
       extraUsage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+   if (profile->isUnorderedAccess())
+   {
+      const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(format);
+      VkFormatProperties props;
+      vkGetPhysicalDeviceFormatProperties(VKDEVICE->getPhysicalDevice(), info.format, &props);
+      if (props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)
+         extraUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+      else
+         Con::warnf("GFXVulkanTextureManager - format %d can't be a storage image ('%s')", (S32)format,
+                    profile->getName().c_str());
+   }
 
    VkImageViewType viewType;
    U32 layers = getMax(arraySize, 1U);

@@ -138,7 +138,7 @@ public:
    typedef Map<String, GFXVulkanShaderConstHandle*> HandleMap;
    typedef Map<String, GFXShaderConstDesc> BufferMap;
 
-   enum Stage { StageVertex, StagePixel, StageGeometry, StageCount };
+   enum Stage { StageVertex, StagePixel, StageGeometry, StageCompute, StageCount };
 
    struct UniformBlock
    {
@@ -173,7 +173,12 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
-   bool isValid() const { return mModules[StageVertex] != VK_NULL_HANDLE; }
+   bool isValid() const { return mModules[StageVertex] != VK_NULL_HANDLE || mModules[StageCompute] != VK_NULL_HANDLE; }
+   bool isCompute() const { return mModules[StageCompute] != VK_NULL_HANDLE; }
+   /// u# registers the shader writes, bound with GFXDevice::setStorageTexture.
+   const Vector<U32>& getStorageUnits() const { return mStorageUnits; }
+   /// Whether the shader indexes the bindless table (HLSL space2).
+   bool usesBindless() const { return mUsesBindless; }
    VkShaderModule getModule(Stage stage) const { return mModules[stage]; }
    VkPipelineLayout getPipelineLayout() const { return mPipelineLayout; }
    const Vector<VertexInput>& getVertexInputs() const { return mVertexInputs; }
@@ -181,9 +186,12 @@ public:
    /// Changes every time the shader is (re)built; pipelines key on it.
    U32 getPipelineId() const { return mPipelineId; }
 
-   /// Binds descriptor sets 0 (constants) and 1 (textures and samplers).
+   /// Binds descriptor sets 0 (constants), 1 (textures, samplers and storage
+   /// images) and, if the shader uses it, 2 (the bindless table).
    void bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuffer* constants,
-                      GFXVulkanImage* const* units, const GFXStateBlockDesc* stateDesc);
+                      GFXVulkanImage* const* units, const GFXStateBlockDesc* stateDesc,
+                      VkPipelineBindPoint bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      GFXVulkanImage* const* storageImages = NULL, const U32* storageMips = NULL);
 
 protected:
    bool _init() override;
@@ -211,6 +219,8 @@ private:
    Vector<UniformBlock> mUniformBlocks;
    Vector<TextureSlot> mTextureSlots;
    Vector<U32> mSamplerUnits;
+   Vector<U32> mStorageUnits;
+   bool mUsesBindless;
    Vector<VertexInput> mVertexInputs;
 
    HandleMap mHandles;

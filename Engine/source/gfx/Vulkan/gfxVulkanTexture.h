@@ -60,6 +60,11 @@ struct GFXVulkanImage
    /// then read the dummy texture instead (D3D11 unbinds such resources).
    bool attached = false;
 
+   /// Slot in the device's bindless texture table, or InvalidBindless.
+   /// Only 2D images that can be sampled get one.
+   U32 bindlessIndex = InvalidBindless;
+   static const U32 InvalidBindless = 0xFFFFFFFF;
+
    /// @param depth3D     >1 for a volume texture.
    /// @param layers      Array layers (6 per cube).
    /// @param extraUsage  Attachment usage for render and depth targets.
@@ -115,6 +120,16 @@ struct GFXVulkanImage
    /// attachment layout.
    void beginAttachment(VkCommandBuffer cmd, U32 mip, U32 layer);
    void endAttachment(VkCommandBuffer cmd, U32 mip, U32 layer);
+   /// @}
+
+   /// @name Writing the image from compute
+   /// One mip moves to GENERAL for a dispatch and back to
+   /// SHADER_READ_ONLY_OPTIMAL after it, with the writes made visible to
+   /// every later read.
+   /// @{
+   bool canStore() const { return (usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0; }
+   void beginStorage(VkCommandBuffer cmd, U32 mip);
+   void endStorage(VkCommandBuffer cmd, U32 mip);
    /// @}
 
    U32 getLevelWidth(U32 mip) const { return getMax(1U, width >> mip); }

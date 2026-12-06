@@ -36,13 +36,16 @@
 ///   b#  -> cbufferBase + #     ($Globals at cbufferBase)
 ///   t#  -> TextureCompileBase + #
 ///   s#  -> SamplerCompileBase + #
-/// GFXVulkanShader then moves textures and samplers to set 1.
+///   u#  -> UavCompileBase + #
+/// GFXVulkanShader then moves textures, samplers and storage images to set 1.
+/// space2 is left alone: it is the device's bindless table (set 2).
 namespace GFXVulkanShaderCompiler
 {
    enum
    {
       TextureCompileBase = 64,
       SamplerCompileBase = 96,
+      UavCompileBase = 128,
    };
 
    struct Macro

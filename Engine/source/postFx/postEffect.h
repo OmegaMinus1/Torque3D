@@ -135,6 +135,8 @@ protected:
    GFXShaderConstHandle *mTexSizeSC[NumTextures];
    GFXShaderConstHandle *mRenderTargetParamsSC[NumTextures];
    GFXShaderConstHandle* mMipCountSC[NumTextures];
+   /// Slot of each input in the device's bindless table (-1 if it has none).
+   GFXShaderConstHandle* mTexIndexSC[NumTextures];
 
    GFXShaderConstHandle *mViewportOffsetSC;
 
