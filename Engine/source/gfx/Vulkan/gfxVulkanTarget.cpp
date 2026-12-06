@@ -71,6 +71,12 @@ GFXVulkanWindowTarget::~GFXVulkanWindowTarget()
 
 const Point2I GFXVulkanWindowTarget::getSize()
 {
+   // The back buffer's own size, as D3D11 reports it. The window's client
+   // extent can lag a mode change by a few frames (the window system applies
+   // it asynchronously), and render targets sized from it would then keep
+   // the old size while the frame is drawn at the new one.
+   if (mSwapchain != VK_NULL_HANDLE && !mNeedsRecreate)
+      return Point2I(S32(mExtent.width), S32(mExtent.height));
    return mWindow->getClientExtent();
 }
 
@@ -793,6 +799,24 @@ bool GFXVulkanTextureTarget::getAttachments(GFXVulkanAttachment* colors, U32& co
          colorCount = i + 1;
    }
    _fillAttachment(DepthStencil, depth);
+
+   // The default depth buffer is the window's. A target larger than the
+   // window (render targets keep their size when the window shrinks, and
+   // draw into a sub-viewport) would be cut down to it, as the render area
+   // covers only what every attachment covers; it renders without depth
+   // instead.
+   if (mSlots[DepthStencil].defaultDepth && depth.view != VK_NULL_HANDLE)
+   {
+      for (U32 i = 0; i < colorCount; i++)
+      {
+         if (colors[i].view != VK_NULL_HANDLE &&
+             (colors[i].extent.width > depth.extent.width || colors[i].extent.height > depth.extent.height))
+         {
+            depth = GFXVulkanAttachment();
+            break;
+         }
+      }
+   }
    return colorCount > 0 || depth.view != VK_NULL_HANDLE;
 }
 

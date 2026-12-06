@@ -170,7 +170,7 @@ public:
    GFXShaderConstHandle* getShaderConstHandle(const String& name) override;
    GFXShaderConstHandle* findShaderConstHandle(const String& name) override;
    U32 getAlignmentValue(const GFXShaderConstType constType) const override;
-   void zombify() override {}
+   void zombify() override { _destroyVulkanObjects(); }   // the device is going away
    void resurrect() override {}
 
    bool isValid() const { return mModules[StageVertex] != VK_NULL_HANDLE || mModules[StageCompute] != VK_NULL_HANDLE; }

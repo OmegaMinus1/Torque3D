@@ -42,9 +42,16 @@ GFXVulkanBufferStorage::GFXVulkanBufferStorage()
 
 GFXVulkanBufferStorage::~GFXVulkanBufferStorage()
 {
+   release();
+   delete[] mShadow;
+}
+
+void GFXVulkanBufferStorage::release()
+{
    if (mBuffer && GFX)
       VKDEVICE->deferDestroyBuffer(mBuffer, mAllocation);
-   delete[] mShadow;
+   mBuffer = VK_NULL_HANDLE;
+   mAllocation = VK_NULL_HANDLE;
 }
 
 void GFXVulkanBufferStorage::init(GFXBufferType type, U32 size, VkBufferUsageFlags usage)

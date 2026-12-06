@@ -167,7 +167,7 @@ public:
    void updateTextureSlot(const GFXTexHandle& texHandle, const U32 slot, const S32 face = -1) override;
    void copyTo(GFXTextureObject* dstTex) override;
    void generateMipMaps() override;
-   void zombify() override {}
+   void zombify() override { mImage.release(); }   // the device is going away
    void resurrect() override {}
 
    GFXVulkanImage& getImage() { return mImage; }
@@ -217,7 +217,7 @@ public:
    U32 getSize() const override { return mImage.width; }
    GFXFormat getFormat() const override { return mImage.gfxFormat; }
    bool isInitialized() override { return mImage.isValid(); }
-   void zombify() override {}
+   void zombify() override { mImage.release(); }   // the device is going away
    void resurrect() override {}
 
    GFXVulkanImage& getImage() { return mImage; }
@@ -240,7 +240,7 @@ public:
    void init(const U32 cubemapCount, const U32 cubemapFaceSize, const GFXFormat format) override;
    void updateTexture(const GFXCubemapHandle& cubemap, const U32 slot) override;
    void copyTo(GFXCubemapArray* pDstCubemap) override;
-   void zombify() override {}
+   void zombify() override { mImage.release(); }   // the device is going away
    void resurrect() override {}
 
    GFXVulkanImage& getImage() { return mImage; }
@@ -261,7 +261,7 @@ public:
 
    void init() override;
    void setToTexUnit(U32 tuNum) override;
-   void zombify() override {}
+   void zombify() override { mImage.release(); }   // the device is going away
    void resurrect() override {}
    void Release() override;
 

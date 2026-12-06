@@ -48,6 +48,9 @@ public:
    void* lock(U32 start, U32 end);
    void unlock();
 
+   /// Gives the static buffer back (when the device is going away).
+   void release();
+
    /// The buffer and offset a draw binds, valid for the current frame.
    /// Records that the frame uses it.
    bool getBinding(VkBuffer& outBuffer, VkDeviceSize& outOffset);
@@ -86,7 +89,7 @@ public:
    void lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr) override;
    void unlock() override;
    void prepare() override {}
-   void zombify() override {}
+   void zombify() override { mStorage.release(); }   // the device is going away
    void resurrect() override {}
 
    bool getBinding(VkBuffer& outBuffer, VkDeviceSize& outOffset) { return mStorage.getBinding(outBuffer, outOffset); }
@@ -103,7 +106,7 @@ public:
    void lock(U32 indexStart, U32 indexEnd, void** indexPtr) override;
    void unlock() override;
    void prepare() override {}
-   void zombify() override {}
+   void zombify() override { mStorage.release(); }   // the device is going away
    void resurrect() override {}
 
    bool getBinding(VkBuffer& outBuffer, VkDeviceSize& outOffset) { return mStorage.getBinding(outBuffer, outOffset); }

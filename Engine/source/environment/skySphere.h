@@ -150,7 +150,7 @@ protected:
    GFXVertexBufferHandle<GFXVertexPNT> mVB;
 
    GFXVertexBufferHandle<GFXVertexPC> mFogBandVB;
-   Material* mFogBandMat;
+   SimObjectPtr<Material> mFogBandMat;   // registered in the root group, which may delete it first at shutdown
    BaseMatInstance* mFogBandMatInst;
 
    LinearColorF mLastFogColor;

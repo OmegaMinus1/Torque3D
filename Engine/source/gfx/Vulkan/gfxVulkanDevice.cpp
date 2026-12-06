@@ -954,6 +954,11 @@ void GFXVulkanDevice::_destroy()
       if (mRecording)
          submitFrame();
       waitIdle();
+      // Resources still referenced (by script objects or statics that
+      // outlive the device) give their Vulkan objects back now; their own
+      // destructors, later, find nothing to free.
+      for (GFXResource* r = mResourceListHead; r; r = r->getNextResource())
+         r->zombify();
 
       for (U32 i = 0; i < mWindowTargets.size(); i++)
       {
