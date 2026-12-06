@@ -63,6 +63,9 @@ static const VkDeviceSize kUniformChunkSize = 4 * 1024 * 1024;
 static const VkDeviceSize kUploadFlushThreshold = 64 * 1024 * 1024;
 /// Vertex binding for inputs the vertex format doesn't supply.
 static const U32 kDummyVertexBinding = 15;
+// Zeros read with stride 0; large enough for any attribute offset of a
+// vertex format, since a stream without a buffer reads from it too.
+static const U32 kDummyVertexBytes = 256;
 
 /// Vertex layout for a GFXVertexFormat. Attribute locations come from the
 /// shader, so the pipeline matches elements to shader inputs by semantic.
@@ -777,7 +780,7 @@ void GFXVulkanDevice::_createDummyResources()
    }
 
    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
-   info.size = 64;
+   info.size = kDummyVertexBytes;
    info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
    VmaAllocationCreateInfo allocInfo = {};
    allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
@@ -785,7 +788,7 @@ void GFXVulkanDevice::_createDummyResources()
    VmaAllocationInfo result;
    if (VK_CHECK(vmaCreateBuffer(mAllocator, &info, &allocInfo, &mDummyVertexBuffer, &mDummyVertexAllocation, &result)))
    {
-      dMemset(result.pMappedData, 0, 64);
+      dMemset(result.pMappedData, 0, kDummyVertexBytes);
       vmaFlushAllocation(mAllocator, mDummyVertexAllocation, 0, VK_WHOLE_SIZE);
    }
 }
@@ -2006,7 +2009,18 @@ bool GFXVulkanDevice::_prepareDraw(GFXPrimitiveType primType)
       if (!(mCurrentDecl->streamMask & (1 << s)))
          continue;
       GFXVulkanVertexBuffer* vb = static_cast<GFXVulkanVertexBuffer*>(mCurrentVertexBuffer[s].getPointer());
-      if (!vb || !vb->getBinding(buffers[bindingCount], offsets[bindingCount]))
+      if (!vb)
+      {
+         // setVertexBuffer(NULL) keeps the last declaration, so a draw that
+         // builds its vertices from SV_VertexID still lists this stream.
+         // D3D11 reads zeros from an empty slot; the dummy buffer does too.
+         buffers[bindingCount] = mDummyVertexBuffer;
+         offsets[bindingCount] = 0;
+         strides[bindingCount] = 0;
+         bindingCount++;
+         continue;
+      }
+      if (!vb->getBinding(buffers[bindingCount], offsets[bindingCount]))
          return false;
       strides[bindingCount] = vb->mVertexSize;
       bindingCount++;
