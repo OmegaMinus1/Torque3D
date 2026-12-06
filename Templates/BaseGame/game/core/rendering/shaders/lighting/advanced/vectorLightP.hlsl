@@ -35,6 +35,10 @@ TORQUE_UNIFORM_SAMPLER2D(shadowMap, 1);
 #include "softShadow.hlsl"
 TORQUE_UNIFORM_SAMPLER2D(colorBuffer, 3);
 TORQUE_UNIFORM_SAMPLER2D(matInfoBuffer, 4);
+#ifdef RT_SHADOW
+// Ray traced sun visibility (RTLighting), in place of the shadow map.
+TORQUE_UNIFORM_SAMPLER2D(rtShadowMask, 5);
+#endif
 
 uniform float  lightBrightness;
 uniform float3 lightDirection;
@@ -187,7 +191,10 @@ float4 main(FarFrustumQuadConnectP IN) : SV_TARGET
    float3 lightingColor = lightColor.rgb;
    
    float shadow = 1.0;
-   #ifndef NO_SHADOW
+   #ifdef RT_SHADOW
+   if (getFlag(surface.matFlag, 0))
+      shadow = TORQUE_TEX2DLOD(rtShadowMask, float4(IN.uv0.xy, 0, 0)).r;
+   #elif !defined(NO_SHADOW)
    if (getFlag(surface.matFlag, 0)) //also skip if we don't recieve shadows
    {  
       // Fade out the shadow at the end of the range.

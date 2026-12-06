@@ -69,6 +69,14 @@ public:
    /// The TLAS of the last frame, or NULL.
    GFXAccelStructure* getTop() const { return mTop; }
 
+   /// True for the view the TLAS is gathered around: the first diffuse
+   /// (not reflection) view each frame. Ray traced effects only run there;
+   /// other views keep their raster versions.
+   bool isTracedView(const SceneRenderState* state) const;
+
+   /// Counts frames (device start-of-frame events).
+   U32 getFrame() const { return mFrame; }
+
    /// The scene object behind a TLAS instance custom index (for debug views).
    SimObjectId getInstanceObject(U32 customIndex) const;
 
@@ -134,6 +142,7 @@ private:
    Vector<SimObjectId> mInstanceObjects;  ///< By custom index.
 
    bool mBuiltThisFrame;
+   Point3F mTracedCamera;   ///< Camera of the view gathered this frame.
    U32 mFrame;
    U32 mBuildsThisFrame;
    Stats mStats;

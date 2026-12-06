@@ -96,6 +96,7 @@ bool RTSceneManager::isActive()
 
 RTSceneManager::RTSceneManager()
    : mBuiltThisFrame(false),
+     mTracedCamera(Point3F::Zero),
      mFrame(0),
      mBuildsThisFrame(0)
 {
@@ -187,7 +188,16 @@ void RTSceneManager::_onPreRender(SceneManager* scene, const SceneRenderState* s
       return;
    // Only the client scene renders.
    mBuiltThisFrame = true;
+   mTracedCamera = state->getCameraPosition();
    _update(scene, state);
+}
+
+bool RTSceneManager::isTracedView(const SceneRenderState* state) const
+{
+   if (!isActive() || !state->isDiffusePass())
+      return false;
+   // Before the gather, the first diffuse view is the one it will be for.
+   return !mBuiltThisFrame || state->getCameraPosition() == mTracedCamera;
 }
 
 void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
@@ -533,7 +543,8 @@ void RTSceneManager::_addGroundPlane(SceneObject* plane, const Point3F& camera, 
    if (!mGroundQuad)
    {
       const Point3F corners[4] = { Point3F(-1, -1, 0), Point3F(1, -1, 0), Point3F(1, 1, 0), Point3F(-1, 1, 0) };
-      const U32 tris[6] = { 0, 1, 2, 0, 2, 3 };
+      // Clockwise seen from above: the front faces up, as Torque winds them.
+      const U32 tris[6] = { 0, 2, 1, 0, 3, 2 };
       GFXAccelGeometryDesc geom;
       geom.positions = corners;
       geom.vertexCount = 4;

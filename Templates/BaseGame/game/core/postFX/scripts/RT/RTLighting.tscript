@@ -1,0 +1,54 @@
+// Ray traced sun shadows and ambient occlusion (RTLighting in the engine).
+//
+// They run on Vulkan devices with ray tracing, when $pref::Video::RT::enable
+// is on, and replace the sun's shadow map and SSAO in the main view:
+//    $pref::Video::RT::shadows      sun shadows (default on)
+//    $pref::Video::RT::ao           ambient occlusion (default on)
+//    $pref::Video::RT::shadowRays   rays per pixel per frame
+//    $pref::Video::RT::aoRays
+//    $pref::Video::RT::sunAngle     apparent sun diameter, degrees (softness)
+//    $pref::Video::RT::aoRadius     metres
+//    $pref::Video::RT::denoise      blend over frames and blur
+// getRTLightingStats() reports what ran and its GPU time.
+
+singleton ShaderData( RTLightingTraceShader )
+{
+   DXComputeShaderFile = "./rtLightingTraceC.hlsl";
+};
+
+singleton ShaderData( RTLightingTemporalShader )
+{
+   DXComputeShaderFile = "./rtLightingTemporalC.hlsl";
+};
+
+singleton ShaderData( RTLightingSpatialShader )
+{
+   DXComputeShaderFile = "./rtLightingSpatialC.hlsl";
+};
+
+/// Switches ray traced lighting on or off as a whole (both effects and the
+/// ray tracing scene); returns false where the device can't ray trace.
+/// While ray traced AO is on, the SSAO post effect is switched off, as its
+/// result would go unused; it comes back on with ray tracing off.
+function setRTLighting( %on )
+{
+   if ( %on && !isRayTracingSupported() )
+   {
+      warn( "setRTLighting: this device can't ray trace (Vulkan with ray tracing support only)" );
+      return false;
+   }
+   $pref::Video::RT::enable = %on;
+
+   if ( %on && $pref::Video::RT::ao && isObject( SSAOPostFx ) && SSAOPostFx.isEnabled() )
+   {
+      SSAOPostFx.disable();
+      $RTLighting::ssaoWasOn = true;
+   }
+   else if ( !%on && $RTLighting::ssaoWasOn )
+   {
+      if ( isObject( SSAOPostFx ) )
+         SSAOPostFx.enable();
+      $RTLighting::ssaoWasOn = false;
+   }
+   return true;
+}

@@ -236,14 +236,16 @@ protected:
 
    static const GFXVertexFormat* smLightMatVertex[LightInfo::Count];
 
-   typedef CompoundKey4<LightInfo::Type,ShadowType,bool, bool> LightMatKey;
+   typedef CompoundKey4<LightInfo::Type,ShadowType,bool, U32> LightMatKey;
 
    typedef HashTable<LightMatKey,LightMaterialInfo*> LightMatTable;
 
    /// The fixed table of light material info.
    LightMatTable mLightMaterials;
 
-   LightMaterialInfo* _getLightMaterial( LightInfo::Type lightType, ShadowType shadowType, bool useCookieTex = false, bool isPhotometric = false );
+   /// With @a rtShadow the (vector) light reads the ray traced shadow mask
+   /// in place of its shadow map.
+   LightMaterialInfo* _getLightMaterial( LightInfo::Type lightType, ShadowType shadowType, bool useCookieTex = false, bool isPhotometric = false, bool rtShadow = false );
 
    ///
    void _onShadowFilterChanged();

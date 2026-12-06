@@ -1,0 +1,438 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#include "platform/platform.h"
+#include "scene/rtLighting.h"
+
+#include "scene/rtSceneManager.h"
+#include "scene/sceneRenderState.h"
+#include "renderInstance/renderPassManager.h"
+#include "renderInstance/renderBinManager.h"
+#include "lighting/lightManager.h"
+#include "lighting/lightInfo.h"
+#include "materials/shaderData.h"
+#include "postFx/postEffectManager.h"
+#include "gfx/gfxShader.h"
+#include "console/consoleTypes.h"
+#include "console/engineAPI.h"
+#include "core/module.h"
+
+bool RTLighting::smShadows = true;
+bool RTLighting::smAO = true;
+S32 RTLighting::smShadowRays = 1;
+S32 RTLighting::smAORays = 1;
+F32 RTLighting::smSunAngle = 1.0f;
+F32 RTLighting::smAORadius = 1.5f;
+bool RTLighting::smDenoise = true;
+S32 RTLighting::smHistoryFrames = 16;
+bool RTLighting::smSunShadowMap = true;
+S32 RTLighting::smDebugMode = 0;
+RTLighting* RTLighting::smInstance = NULL;
+
+// Written by compute, sampled by the lighting shaders; not pooled, as the
+// history has to survive from one frame to the next.
+GFX_ImplementTextureProfile( RTLightingTargetProfile,
+                             GFXTextureProfile::DiffuseMap,
+                             GFXTextureProfile::PreserveSize |
+                             GFXTextureProfile::RenderTarget |
+                             GFXTextureProfile::UnorderedAccess,
+                             GFXTextureProfile::NONE );
+
+MODULE_BEGIN( RTLighting )
+
+   MODULE_INIT_AFTER( RTSceneManager )
+
+   MODULE_INIT
+   {
+      Con::addVariable( "$pref::Video::RT::shadows", TypeBool, &RTLighting::smShadows,
+         "Ray traced sun shadows in place of the sun's shadow map, when ray tracing is on.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::ao", TypeBool, &RTLighting::smAO,
+         "Ray traced ambient occlusion in place of SSAO, when ray tracing is on.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::shadowRays", TypeS32, &RTLighting::smShadowRays,
+         "Shadow rays per pixel per frame (1-8).\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::aoRays", TypeS32, &RTLighting::smAORays,
+         "Ambient occlusion rays per pixel per frame (1-8).\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::sunAngle", TypeF32, &RTLighting::smSunAngle,
+         "Apparent diameter of the sun in degrees; larger gives softer shadows.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::aoRadius", TypeF32, &RTLighting::smAORadius,
+         "Ambient occlusion ray length in metres.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::denoise", TypeBool, &RTLighting::smDenoise,
+         "Blend ray traced shadows and AO over frames and blur them.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::historyFrames", TypeS32, &RTLighting::smHistoryFrames,
+         "Most frames the denoiser blends.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::sunShadowMap", TypeBool, &RTLighting::smSunShadowMap,
+         "Keep rendering the sun's shadow map under ray traced shadows, for forward lit (translucent) "
+         "materials. Off saves its cost; those materials then read a stale map.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$RTLighting::debugMode", TypeS32, &RTLighting::smDebugMode,
+         "1 shows the denoiser's history length in the ray traced masks.\n"
+         "@ingroup Rendering" );
+      RTLighting::get();
+   }
+
+   MODULE_SHUTDOWN
+   {
+      RTLighting::shutdown();
+   }
+
+MODULE_END;
+
+RTLighting* RTLighting::get()
+{
+   if (!smInstance)
+      smInstance = new RTLighting();
+   return smInstance;
+}
+
+void RTLighting::shutdown()
+{
+   SAFE_DELETE(smInstance);
+}
+
+RTLighting::RTLighting()
+   : mShadersFailed(false),
+     mCurrent(0),
+     mHistoryValid(false),
+     mRenderedFrame(U32_MAX),
+     mShadowsDone(false),
+     mAODone(false),
+     mFrameIndex(0),
+     mPrevWorldToScreen(true),
+     mPrevEye(Point3F::Zero),
+     mPrevForward(0.0f, 1.0f, 0.0f),
+     mPrevViewport(0, 0, 0, 0)
+{
+   mShadowTarget.registerWithName("rtShadowMask");
+   mAOTarget.registerWithName("rtAOMask");
+   RenderPassManager::getRenderBinSignal().notify(this, &RTLighting::_onBin);
+   GFXDevice::getDeviceEventSignal().notify(this, &RTLighting::_onDeviceEvent);
+}
+
+RTLighting::~RTLighting()
+{
+   RenderPassManager::getRenderBinSignal().remove(this, &RTLighting::_onBin);
+   GFXDevice::getDeviceEventSignal().remove(this, &RTLighting::_onDeviceEvent);
+   _release();
+   mShadowTarget.unregister();
+   mAOTarget.unregister();
+}
+
+void RTLighting::_release()
+{
+   mShadowTarget.setTexture(NULL);
+   mAOTarget.setTexture(NULL);
+   mRaw = NULL;
+   mHistory[0] = mHistory[1] = NULL;
+   mShadowMask = NULL;
+   mAOMask = NULL;
+   mHistoryValid = false;
+   mTrace = mTemporal = mSpatial = Pass();
+   mShadersFailed = false;
+}
+
+bool RTLighting::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
+{
+   if (evt == GFXDevice::deDestroy)
+      _release();
+   return true;
+}
+
+static bool canTrace()
+{
+   return RTSceneManager::isActive() && GFX->supportsCompute() && GFX->getRayTracingCaps().rayQuery;
+}
+
+bool RTLighting::wantsShadows(const SceneRenderState* state) const
+{
+   return smShadows && !mShadersFailed && canTrace() && RTSceneManager::get()->isTracedView(state);
+}
+
+bool RTLighting::wantsAO(const SceneRenderState* state) const
+{
+   return smAO && !mShadersFailed && canTrace() && RTSceneManager::get()->isTracedView(state);
+}
+
+bool RTLighting::_isCurrent() const
+{
+   // This frame's, or the last one's when asked between frames.
+   const U32 frame = RTSceneManager::get()->getFrame();
+   return mRenderedFrame == frame || mRenderedFrame + 1 == frame;
+}
+
+GFXTextureObject* RTLighting::getShadowMask(const SceneRenderState* state) const
+{
+   const bool current = mShadowsDone && mRenderedFrame == RTSceneManager::get()->getFrame();
+   return current && wantsShadows(state) ? mShadowMask.getPointer() : NULL;
+}
+
+GFXTextureObject* RTLighting::getAOMask(const SceneRenderState* state) const
+{
+   const bool current = mAODone && mRenderedFrame == RTSceneManager::get()->getFrame();
+   return current && wantsAO(state) ? mAOMask.getPointer() : NULL;
+}
+
+void RTLighting::_onBin(RenderBinManager* bin, const SceneRenderState* state, bool isBinStart)
+{
+   // Once the G-buffer is complete, before anything lights it.
+   if (isBinStart || !state->isDiffusePass())
+      return;
+   const char* name = bin->getName();
+   if (!name || dStricmp(name, "AL_DeferredBin") != 0)
+      return;
+   if (mRenderedFrame == RTSceneManager::get()->getFrame())
+      return;
+   if (!wantsShadows(state) && !wantsAO(state))
+   {
+      // Nothing is blended while off; start afresh when back on.
+      mHistoryValid = false;
+      return;
+   }
+   _render(state);
+}
+
+bool RTLighting::_initPass(Pass& pass, const char* shaderDataName)
+{
+   ShaderData* data = NULL;
+   if (!Sim::findObject(shaderDataName, data))
+   {
+      Con::errorf("RTLighting - shader data '%s' not found", shaderDataName);
+      return false;
+   }
+   pass.shader = data->getShader();
+   if (!pass.shader || !pass.shader->isComputeShader())
+   {
+      Con::errorf("RTLighting - '%s' didn't compile as a compute shader", shaderDataName);
+      pass.shader = NULL;
+      return false;
+   }
+   pass.consts = pass.shader->allocConstBuffer();
+   return pass.consts.isValid();
+}
+
+bool RTLighting::_initShaders()
+{
+   if (mTrace.shader)
+      return true;
+   if (mShadersFailed)
+      return false;
+   if (_initPass(mTrace, "RTLightingTraceShader") &&
+       _initPass(mTemporal, "RTLightingTemporalShader") &&
+       _initPass(mSpatial, "RTLightingSpatialShader"))
+      return true;
+   mTrace = mTemporal = mSpatial = Pass();
+   mShadersFailed = true;
+   return false;
+}
+
+bool RTLighting::_sizeTextures(const Point2I& size)
+{
+   if (mRaw && mRaw.getWidthHeight() == size)
+      return true;
+   mHistoryValid = false;
+   const char* desc = "RTLighting";
+   bool ok = mRaw.set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
+   ok = ok && mHistory[0].set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
+   ok = ok && mHistory[1].set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
+   ok = ok && mShadowMask.set(size.x, size.y, GFXFormatR8G8B8A8, &RTLightingTargetProfile, desc);
+   ok = ok && mAOMask.set(size.x, size.y, GFXFormatR8G8B8A8, &RTLightingTargetProfile, desc);
+   if (!ok)
+   {
+      Con::errorf("RTLighting - couldn't create its %dx%d targets", size.x, size.y);
+      mRaw = NULL;
+   }
+   return ok;
+}
+
+void RTLighting::_setCommon(Pass& pass, const Point2I& size, const Point4F& viewport)
+{
+   GFX->setShader(pass.shader);
+   pass.consts->setSafe(pass.shader->getShaderConstHandle("$targetSize"), Point2F(size.x, size.y));
+   pass.consts->setSafe(pass.shader->getShaderConstHandle("$viewport"), viewport);
+}
+
+void RTLighting::_render(const SceneRenderState* state)
+{
+   PROFILE_SCOPE(RTLighting_render);
+
+   NamedTexTarget* deferredTarget = NamedTexTarget::find("deferred");
+   GFXTextureObject* deferred = deferredTarget ? deferredTarget->getTexture() : NULL;
+   if (!deferred || !_initShaders())
+      return;
+   const Point2I size(deferred->getWidth(), deferred->getHeight());
+   if (!_sizeTextures(size))
+      return;
+   // The view may cover only part of the G-buffer (editor viewports).
+   RectI viewport = deferredTarget->getViewport();
+   if (!viewport.isValidRect())
+      viewport.set(0, 0, size.x, size.y);
+   viewport.intersect(RectI(0, 0, size.x, size.y));
+   if (viewport != mPrevViewport)
+      mHistoryValid = false;
+   const Point4F viewportParam(viewport.point.x, viewport.point.y, viewport.extent.x, viewport.extent.y);
+
+   // The camera, as the post effects see it.
+   const PFXFrameState& frameState = PFXMGR->getFrameState();
+   MatrixF cameraToWorld = frameState.worldToCamera;
+   cameraToWorld.inverse();
+   MatrixF screenToCamera = frameState.cameraToScreen;
+   screenToCamera.fullInverse();
+   MatrixF worldToScreen = frameState.cameraToScreen;
+   worldToScreen.mul(frameState.worldToCamera);
+   const Point3F eye = cameraToWorld.getPosition();
+   Point3F forward = cameraToWorld.getForwardVector();
+   forward.normalizeSafe();
+   const Point2F nearFar(state->getNearPlane(), state->getFarPlane());
+
+   // The sun: its direction is the way its light travels.
+   LightInfo* sun = LIGHTMGR ? LIGHTMGR->getSpecialLight(LightManager::slSunLightType) : NULL;
+   const bool shadows = wantsShadows(state) && sun && sun->getCastShadows();
+   const bool ao = wantsAO(state);
+   Point3F toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
+   toSun.normalizeSafe();
+
+   const S32 historyFrames = smDenoise ? mClamp(smHistoryFrames, 1, 255) : 1;
+   const U32 previous = mCurrent ^ 1;
+   const Point3I groups((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
+
+   GFX->beginGpuTimer("RTLighting");
+
+   // Rays.
+   {
+      Pass& p = mTrace;
+      _setCommon(p, size, viewportParam);
+      GFXShaderConstBuffer* c = p.consts;
+      c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
+      c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
+      c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
+      GFXShaderConstHandle* h = p.shader->getShaderConstHandle("$cameraToWorld");
+      if (h->isValid())
+         c->set(h, cameraToWorld, h->getType());
+      h = p.shader->getShaderConstHandle("$screenToCamera");
+      if (h->isValid())
+         c->set(h, screenToCamera, h->getType());
+      c->setSafe(p.shader->getShaderConstHandle("$sunDir"), toSun);
+      c->setSafe(p.shader->getShaderConstHandle("$sunTanHalfAngle"),
+                 mTan(mDegToRad(mClampF(smSunAngle, 0.0f, 20.0f)) * 0.5f));
+      c->setSafe(p.shader->getShaderConstHandle("$aoRadius"), getMax(smAORadius, 0.01f));
+      c->setSafe(p.shader->getShaderConstHandle("$shadowRays"), shadows ? mClamp(smShadowRays, 1, 8) : 0);
+      c->setSafe(p.shader->getShaderConstHandle("$aoRays"), ao ? mClamp(smAORays, 1, 8) : 0);
+      c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);
+      GFX->setShaderConstBuffer(c);
+      GFX->setTexture(0, deferred);
+      GFX->setStorageTexture(0, mRaw);
+      GFX->dispatch(groups.x, groups.y, 1);
+      GFX->setStorageTexture(0, NULL);
+   }
+
+   // Blend into the history.
+   {
+      Pass& p = mTemporal;
+      _setCommon(p, size, viewportParam);
+      GFXShaderConstBuffer* c = p.consts;
+      c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
+      c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
+      c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
+      GFXShaderConstHandle* h = p.shader->getShaderConstHandle("$cameraToWorld");
+      if (h->isValid())
+         c->set(h, cameraToWorld, h->getType());
+      h = p.shader->getShaderConstHandle("$screenToCamera");
+      if (h->isValid())
+         c->set(h, screenToCamera, h->getType());
+      h = p.shader->getShaderConstHandle("$prevWorldToScreen");
+      if (h->isValid())
+         c->set(h, mPrevWorldToScreen, h->getType());
+      c->setSafe(p.shader->getShaderConstHandle("$prevEyePos"), mPrevEye);
+      c->setSafe(p.shader->getShaderConstHandle("$prevCamForward"), mPrevForward);
+      c->setSafe(p.shader->getShaderConstHandle("$historyValid"), (S32)(mHistoryValid && historyFrames > 1));
+      c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
+      GFX->setShaderConstBuffer(c);
+      GFX->setTexture(0, mRaw);
+      GFX->setTexture(1, mHistory[previous]);
+      GFX->setStorageTexture(0, mHistory[mCurrent]);
+      GFX->dispatch(groups.x, groups.y, 1);
+      GFX->setStorageTexture(0, NULL);
+   }
+
+   // Blur into the masks.
+   {
+      Pass& p = mSpatial;
+      _setCommon(p, size, viewportParam);
+      GFXShaderConstBuffer* c = p.consts;
+      c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
+      c->setSafe(p.shader->getShaderConstHandle("$radius"), smDenoise ? 3 : 0);
+      c->setSafe(p.shader->getShaderConstHandle("$debugMode"), smDebugMode);
+      GFX->setShaderConstBuffer(c);
+      GFX->setTexture(0, mHistory[mCurrent]);
+      GFX->setTexture(1, deferred);
+      GFX->setStorageTexture(0, mShadowMask);
+      GFX->setStorageTexture(1, mAOMask);
+      GFX->dispatch(groups.x, groups.y, 1);
+      GFX->setStorageTexture(0, NULL);
+      GFX->setStorageTexture(1, NULL);
+   }
+
+   GFX->endGpuTimer();
+
+   GFX->setTexture(0, NULL);
+   GFX->setTexture(1, NULL);
+
+   // The masks match the G-buffer texel for texel, viewport included.
+   mShadowTarget.setTexture(mShadowMask);
+   mShadowTarget.setViewport(deferredTarget->getViewport());
+   mAOTarget.setTexture(mAOMask);
+   mAOTarget.setViewport(deferredTarget->getViewport());
+   mShadowsDone = shadows;
+   mAODone = ao;
+   mRenderedFrame = RTSceneManager::get()->getFrame();
+   mHistoryValid = true;
+   mCurrent = previous;
+   mFrameIndex++;
+   mPrevWorldToScreen = worldToScreen;
+   mPrevEye = eye;
+   mPrevForward = forward;
+   mPrevViewport = viewport;
+}
+
+DefineEngineFunction( getRTLightingStats, const char*, (), ,
+   "Ray traced lighting in the last frame, as tab-separated name/value pairs: "
+   "shadows and ao (1 if they ran), failed (1 if its shaders didn't compile), "
+   "gpuMs (the time of its passes when they last ran), width and height.\n"
+   "@ingroup Rendering" )
+{
+   RTLighting* rt = RTLighting::get();
+   const F32 ms = GFX ? GFX->getGpuTimerMs("RTLighting") : -1.0f;
+   NamedTexTarget* mask = NamedTexTarget::find("rtShadowMask");
+   GFXTextureObject* tex = mask ? mask->getTexture() : NULL;
+   char* buf = Con::getReturnBuffer(256);
+   dSprintf(buf, 256, "shadows\t%d\tao\t%d\tfailed\t%d\tgpuMs\t%.3f\twidth\t%d\theight\t%d",
+            (S32)rt->shadowsRan(), (S32)rt->aoRan(), (S32)rt->shadersFailed(),
+            ms, tex ? tex->getWidth() : 0, tex ? tex->getHeight() : 0);
+   return buf;
+}

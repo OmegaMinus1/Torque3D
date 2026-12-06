@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "lighting/shadowMap/shadowMapPass.h"
+#include "scene/rtLighting.h"
 
 #include "lighting/shadowMap/lightShadowMap.h"
 #include "lighting/shadowMap/shadowMapManager.h"
@@ -161,6 +162,12 @@ void ShadowMapPass::render(   SceneManager *sceneManager,
       // Before we do anything... skip lights without shadows.      
       if ( !mLights[i]->getCastShadows() || smDisableShadows )
          continue;
+
+      // A sun traced by ray tracing needs its shadow map only for forward
+      // lit (translucent) materials, if at all.
+      if ( mLights[i]->getType() == LightInfo::Vector && !RTLighting::smSunShadowMap &&
+           RTLighting::get()->wantsShadows( diffuseState ) )
+         continue;
       
       // --- Static Shadow Map ---
       LightShadowMap *lsm = params->getOrCreateShadowMap();
@@ -222,7 +229,11 @@ void ShadowMapPass::render(   SceneManager *sceneManager,
 
 		   mShadowManager->setLightShadowMap(lsm);
 
+         // GPU time, the sun's apart: ray traced shadows can replace it.
+         const bool isSun = lsm->getLightInfo()->getType() == LightInfo::Vector;
+         GFX->beginGpuTimer( isSun ? "SunShadowMap" : "ShadowMaps" );
          lsm->render(mShadowRPM, diffuseState);
+         GFX->endGpuTimer();
 
          ++smUpdatedShadowMaps;
       }

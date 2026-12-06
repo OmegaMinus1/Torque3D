@@ -192,6 +192,13 @@ public:
    void setAccelStructure(U32 slot, GFXAccelStructure* top) override;
    const AccelStats& getAccelStats() const override { return mAccelStats; }
 
+   /// @name GPU timers (gfxVulkanGpuTimer.cpp)
+   /// @{
+   void beginGpuTimer(const char* name) override;
+   void endGpuTimer() override;
+   F32 getGpuTimerMs(const char* name) const override;
+   /// @}
+
    /// The structure bound to t@a unit (an empty one if none is).
    VkAccelerationStructureKHR getBoundAccel(U32 unit) const;
    /// Called by structures as they come and go, for the stats.
@@ -374,6 +381,13 @@ private:
       VkQueryPool timestamps = VK_NULL_HANDLE; ///< Pairs around each build.
       U32 timestampsUsed = 0;
       /// @}
+
+      /// @name GPU timers
+      /// @{
+      VkQueryPool gpuTimers = VK_NULL_HANDLE; ///< A pair per timed section.
+      U32 gpuTimersUsed = 0;
+      Vector<StringTableEntry> gpuTimerNames; ///< One per pair.
+      /// @}
    };
 
    bool _createInstance(PlatformWindow* window);
@@ -408,6 +422,9 @@ private:
    /// Per frame: reads the last build timings of this slot, resets its
    /// scratch and compacts structures whose builds have finished.
    void _beginAccelFrame(FrameSlot& frame);
+   void _createGpuTimers();
+   void _destroyGpuTimers();
+   void _beginGpuTimerFrame(FrameSlot& frame);
    VkDeviceAddress _allocScratch(VkDeviceSize size);
    void _accelTimestamp(VkCommandBuffer cmd);
    /// @}
@@ -467,6 +484,8 @@ private:
    Vector<PendingCompaction> mPendingCompactions;
    AccelStats mAccelStats;
    AccelStats mAccelFrameStats;             ///< Counters for the frame being recorded.
+   Map<StringTableEntry, F32> mGpuTimerMs;  ///< Latest results by section name.
+   bool mGpuTimerOpen = false;
    F32 mTimestampPeriod = 0.0f;             ///< Nanoseconds per tick; 0 without timestamps.
    VkDeviceSize mScratchAlignment = 256;    ///< minAccelerationStructureScratchOffsetAlignment
    /// @}

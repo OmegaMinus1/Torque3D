@@ -27,6 +27,9 @@ singleton PostEffect( RTDebugPostFX )
    texture[0] = "#deferred";
    target = "$outTex";
    targetFormat = "GFXFormatR8G8B8A8";
+   // The output covers the G-buffer's viewport, so the copy below lands
+   // in the right place in editor viewports too.
+   targetViewport = "PFXTargetViewport_NamedInTexture0";
 
    new PostEffect()
    {

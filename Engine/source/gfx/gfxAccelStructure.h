@@ -99,7 +99,9 @@ struct GFXAccelInstance
    GFXAccelStructure* bottom = NULL;
    U32 customIndex = 0;             ///< 24 bits, read as CommittedInstanceID().
    U8 mask = MaskAll;               ///< Tested against the ray's instance mask.
-   bool cullDisable = true;         ///< Hit both faces of every triangle.
+   /// Hit both faces of every triangle, even by rays that cull one side.
+   /// Facing follows Torque's winding: clockwise seen from the front.
+   bool cullDisable = false;
 };
 
 #endif // _GFXACCELSTRUCTURE_H_

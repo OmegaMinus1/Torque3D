@@ -26,6 +26,7 @@
 #include "math/mPolyhedron.impl.h"
 #include "gfx/gfxTransformSaver.h"
 #include "lighting/advanced/advancedLightBinManager.h" //for ssao
+#include "scene/rtLighting.h"
 #include "lighting/shadowMap/lightShadowMap.h"
 #include "lighting/shadowMap/pssmLightShadowMap.h"
 #include "lighting/shadowMap/shadowMapPass.h"
@@ -1198,7 +1199,14 @@ void RenderProbeMgr::render( SceneRenderState *state )
    mProbeArrayEffect->setTexture(5, mIrradianceArray);
    mProbeArrayEffect->setTexture(6, mWetnessTexture);
    //ssao mask
-   if (AdvancedLightBinManager::smUseSSAOMask)
+   GFXTextureObject* rtAOMask = RTLighting::get()->getAOMask(state);
+   if (rtAOMask)
+   {
+      // Ray traced AO in place of SSAO.
+      mProbeArrayEffect->setShaderMacro("USE_SSAO_MASK");
+      mProbeArrayEffect->setTexture(7, rtAOMask, &RTLighting::get()->getMaskViewport());
+   }
+   else if (AdvancedLightBinManager::smUseSSAOMask)
    {
       //find ssaoMask
       NamedTexTargetRef ssaoTarget = NamedTexTarget::find("ssaoMask");

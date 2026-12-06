@@ -1,0 +1,154 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+// Ray traced lighting, pass 1: rays from each G-buffer pixel.
+//    x  sun visibility (1 lit, 0 shadowed)
+//    y  occlusion (0 open, 1 fully occluded)
+//    z  linear depth, for the passes after
+
+#include "rtCommon.hlsl"
+
+Texture2D deferredTex : register(t0);
+RaytracingAccelerationStructure rtScene : register(t0, space1);
+RWTexture2D<float4> outTex : register(u0);
+
+uniform float3 sunDir;           // toward the sun
+uniform float sunTanHalfAngle;   // the sun's disc
+uniform float aoRadius;
+uniform int shadowRays;          // 0 when off
+uniform int aoRays;              // 0 when off
+uniform int frameIndex;
+
+uint pcgHash(uint v)
+{
+   uint state = v * 747796405u + 2891336453u;
+   uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+   return (word >> 22u) ^ word;
+}
+
+// Two numbers in [0, 1) for a pixel, frame and ray.
+float2 random2(uint2 pixel, uint ray)
+{
+   uint seed = pcgHash(pixel.x + pcgHash(pixel.y + pcgHash((uint)frameIndex * 16u + ray)));
+   const float a = (seed & 0xFFFFu) / 65536.0;
+   seed = pcgHash(seed);
+   const float b = (seed & 0xFFFFu) / 65536.0;
+   return float2(a, b);
+}
+
+void basis(float3 n, out float3 t, out float3 b)
+{
+   // Duff et al., "Building an Orthonormal Basis, Revisited".
+   const float s = n.z >= 0.0 ? 1.0 : -1.0;
+   const float a = -1.0 / (s + n.z);
+   const float c = n.x * n.y * a;
+   t = float3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
+   b = float3(c, s + n.y * n.y * a, -n.y);
+}
+
+// True if anything is in the way within tMax. Back faces are skipped: a
+// ray that starts just inside a mesh (where the raster surface and the
+// traced one differ a little) leaves through one and would hit it.
+bool occluded(float3 origin, float3 dir, float tMax, out float hitT)
+{
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = dir;
+   ray.TMin = 0.0;
+   ray.TMax = tMax;
+   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.Proceed();
+   const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+   hitT = hit ? query.CommittedRayT() : tMax;
+   return hit;
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   if (!inViewport(id.xy))
+      return;
+   const int2 tp = texel(id.xy);
+
+   const float4 gbuffer = deferredTex.Load(int3(tp, 0));
+   const float depth = gbufferDepth(gbuffer);
+   if (isSky(depth))
+   {
+      outTex[tp] = float4(1.0, 0.0, depth, 1.0);
+      return;
+   }
+
+   const float3 normal = gbufferNormal(gbuffer);
+   float distance;
+   const float3 position = pixelPosition(id.xy, depth, distance);
+   // Off the surface, further for far pixels whose depth is coarser.
+   const float3 origin = position + normal * (0.02 + distance * 0.002);
+
+   float visibility = 1.0;
+   if (shadowRays > 0)
+   {
+      visibility = 0.0;
+      if (dot(normal, sunDir) > 0.0)
+      {
+         float3 t, b;
+         basis(sunDir, t, b);
+         for (int i = 0; i < shadowRays; i++)
+         {
+            // A point on the sun's disc.
+            const float2 u = random2(id.xy, i);
+            const float r = sqrt(u.x) * sunTanHalfAngle;
+            const float phi = u.y * 6.2831853;
+            const float3 dir = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
+            float hitT;
+            if (!occluded(origin, dir, 1.0e5, hitT))
+               visibility += 1.0;
+         }
+         visibility /= shadowRays;
+      }
+   }
+
+   float occlusion = 0.0;
+   if (aoRays > 0)
+   {
+      float3 t, b;
+      basis(normal, t, b);
+      for (int i = 0; i < aoRays; i++)
+      {
+         // Cosine-weighted over the hemisphere.
+         const float2 u = random2(id.xy, 8 + i);
+         const float r = sqrt(u.x);
+         const float phi = u.y * 6.2831853;
+         const float3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + normal * sqrt(max(1.0 - u.x, 0.0));
+         float hitT;
+         if (occluded(origin, dir, aoRadius, hitT))
+         {
+            // Near hits count fully, ones at the edge of the radius fade out.
+            const float f = hitT / aoRadius;
+            occlusion += 1.0 - f * f;
+         }
+      }
+      occlusion /= aoRays;
+   }
+
+   outTex[tp] = float4(visibility, occlusion, depth, 1.0);
+}

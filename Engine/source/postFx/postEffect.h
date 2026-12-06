@@ -94,6 +94,7 @@ protected:
    GFXTexHandle getTexture(const U32& index, GFXTextureProfile* profile) { return mTextureAssetRef[index].notNull() ? mTextureAssetRef[index].assetPtr->getTexture(profile) : GFXTexHandle(); }
    GFXTextureProfile* mTextureProfile[NumTextures];
    GFXTexHandle mTexture[NumTextures];
+   RectI mTextureViewport[NumTextures];   ///< For textures set by handle; empty is the whole texture.
 
    bool mTexSRGB[NumTextures];
 
@@ -447,7 +448,9 @@ public:
    StringTableEntry getTextureAssetId(const U32& index) const { return mTextureAssetRef[index].assetId; }
 
    void setTexture( U32 index, const String &filePath );
-   void setTexture(U32 index, const GFXTexHandle& texHandle);
+   /// A texture set directly is read whole, unless @a viewport says which
+   /// part of it holds the view (as a named target's viewport does).
+   void setTexture(U32 index, const GFXTexHandle& texHandle, const RectI* viewport = NULL);
    void setCubemapTexture(U32 index, const GFXCubemapHandle &cubemapHandle);
    void setCubemapArrayTexture(U32 index, const GFXCubemapArrayHandle &cubemapArrayHandle);
 

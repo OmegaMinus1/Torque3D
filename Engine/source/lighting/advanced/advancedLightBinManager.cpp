@@ -26,6 +26,7 @@
 #include "lighting/advanced/advancedLightManager.h"
 #include "lighting/advanced/advancedLightBufferConditioner.h"
 #include "lighting/shadowMap/shadowMapManager.h"
+#include "scene/rtLighting.h"
 #include "lighting/shadowMap/shadowMapPass.h"
 #include "lighting/shadowMap/lightShadowMap.h"
 #include "lighting/common/lightMapParams.h"
@@ -406,6 +407,11 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
    if (  sunLight &&
          sunLight->getCastShadows() &&
          !disableShadows &&
+         RTLighting::get()->getShadowMask( state ) )
+      vectorMatInfo = _getLightMaterial( LightInfo::Vector, ShadowType_PSSM, false, false, true );
+   else if (  sunLight &&
+         sunLight->getCastShadows() &&
+         !disableShadows &&
          sunLight->getExtended<ShadowMapParams>() )
       vectorMatInfo = _getLightMaterial( LightInfo::Vector, ShadowType_PSSM,false,false );
    else
@@ -522,12 +528,13 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
 AdvancedLightBinManager::LightMaterialInfo* AdvancedLightBinManager::_getLightMaterial(   LightInfo::Type lightType, 
                                                                                           ShadowType shadowType, 
                                                                                           bool useCookieTex,
-                                                                                          bool isPhotometric)
+                                                                                          bool isPhotometric,
+                                                                                          bool rtShadow)
 {
    PROFILE_SCOPE( AdvancedLightBinManager_GetLightMaterial );
 
    // Build the key.
-   const LightMatKey key( lightType, shadowType, useCookieTex, isPhotometric );
+   const LightMatKey key( lightType, shadowType, useCookieTex, ( isPhotometric ? 1u : 0u ) | ( rtShadow ? 2u : 0u ) );
 
    // See if we've already built this one.
    LightMatTable::Iterator iter = mLightMaterials.find( key );
@@ -551,7 +558,9 @@ AdvancedLightBinManager::LightMaterialInfo* AdvancedLightBinManager::_getLightMa
       Vector<GFXShaderMacro> shadowMacros;
 
       // Setup the shadow type macros for this material.
-      if ( shadowType == ShadowType_None )
+      if ( rtShadow )
+         shadowMacros.push_back( GFXShaderMacro( "RT_SHADOW" ) );
+      else if ( shadowType == ShadowType_None )
          shadowMacros.push_back( GFXShaderMacro( "NO_SHADOW" ) );
       else
       {

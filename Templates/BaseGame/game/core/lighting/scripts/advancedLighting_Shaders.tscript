@@ -70,6 +70,7 @@ singleton shaderData( AL_VectorLightShader )
    samplerNames[2] = "$gTapRotationTex";
    samplerNames[3] = "$colorBuffer";
    samplerNames[4] = "$matInfoBuffer";  
+   samplerNames[5] = "$rtShadowMask";   // RT_SHADOW only
    
    pixVersion = 3.0;
 };
@@ -83,6 +84,7 @@ singleton CustomMaterial( AL_VectorLightMaterial )
    sampler["shadowMap"] = "$dynamiclight";
    sampler["colorBuffer"] = "#color";
    sampler["matInfoBuffer"] = "#matinfo";
+   sampler["rtShadowMask"] = "#rtShadowMask";
    
    target = "AL_FormatToken";
    
@@ -113,6 +115,7 @@ singleton CustomMaterial( AL_VectorLightMaterial_InteriorAlpha )
    sampler["shadowMap"] = "$dynamiclight";
    sampler["colorBuffer"] = "#color";
    sampler["matInfoBuffer"] = "#matinfo";
+   sampler["rtShadowMask"] = "#rtShadowMask";
 
    target = "AL_FormatToken";
 

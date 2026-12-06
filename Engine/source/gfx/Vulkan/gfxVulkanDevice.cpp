@@ -542,6 +542,7 @@ void GFXVulkanDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
    _createBindless();
    _createDummyResources();
    _createAccel();
+   _createGpuTimers();
 
    Con::printf("Vulkan: %s, %s, %u MB device memory", mDeviceProperties.deviceName, version.c_str(), U32(vram / (1024 * 1024)));
 
@@ -956,6 +957,7 @@ void GFXVulkanDevice::_destroy()
       }
       mWindowTargets.clear();
 
+      _destroyGpuTimers();
       _destroyAccel();
       _destroyDummyResources();
 
@@ -1094,6 +1096,7 @@ void GFXVulkanDevice::_beginFrame()
    mBoundStencilRef = U32_MAX;
 
    _beginAccelFrame(frame);
+   _beginGpuTimerFrame(frame);
 }
 
 VkCommandBuffer GFXVulkanDevice::getCommandBuffer()

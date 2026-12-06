@@ -516,6 +516,7 @@ PostEffect::PostEffect()
    dMemset( mActiveTextures, 0, sizeof( GFXTextureObject* ) * NumTextures );
    dMemset( mActiveNamedTarget, 0, sizeof( NamedTexTarget* ) * NumTextures );
    dMemset( mActiveTextureViewport, 0, sizeof( RectI ) * NumTextures );
+   dMemset( mTextureViewport, 0, sizeof( RectI ) * NumTextures );
    dMemset( mTexSizeSC, 0, sizeof( GFXShaderConstHandle* ) * NumTextures );
    dMemset( mRenderTargetParamsSC, 0, sizeof( GFXShaderConstHandle* ) * NumTextures );
    dMemset(mMipCountSC, 0, sizeof(GFXShaderConstHandle*) * NumTextures);
@@ -1217,7 +1218,12 @@ void PostEffect::_setupTexture( U32 stage, GFXTexHandle &inputTex, const RectI *
          theTex = getTexture(stage, mTextureProfile[stage]);
 
       if ( theTex )
-         viewport.set( 0, 0, theTex->getWidth(), theTex->getHeight() );
+      {
+         if ( mTextureViewport[stage].isValidRect() )
+            viewport = mTextureViewport[stage];
+         else
+            viewport.set( 0, 0, theTex->getWidth(), theTex->getHeight() );
+      }
    }
 
    mActiveTextures[ stage ] = theTex;
@@ -1735,10 +1741,11 @@ void PostEffect::setTexture( U32 index, const String &texFilePath )
     mTextureType[index] = NormalTextureType;
 }
 
-void PostEffect::setTexture(U32 index, const GFXTexHandle& texHandle)
+void PostEffect::setTexture(U32 index, const GFXTexHandle& texHandle, const RectI* viewport)
 {
    // Set the new texture name.
    mTexture[index].free();
+   mTextureViewport[index] = viewport ? *viewport : RectI::Zero;
 
    // Skip empty stages or ones with variable or target names.
    if (!texHandle.isValid())

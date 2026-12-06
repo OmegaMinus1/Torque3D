@@ -35,6 +35,7 @@ RaytracingAccelerationStructure rtScene : register(t0, space1);
 RWTexture2D<float4> outTex : register(u0);
 
 uniform float2 targetSize;
+uniform float4 rtParams0;   // where the view is in the G-buffer (editor viewports)
 uniform float3 eyePosWorld;
 uniform float4x4 cameraToWorld;
 uniform float4x4 screenToCamera;
@@ -53,11 +54,16 @@ float3 hashColor(uint id)
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-   if (id.x >= (uint)targetSize.x || id.y >= (uint)targetSize.y)
+   // Threads run over the view, which may be part of the G-buffer; the
+   // output lines up with it texel for texel.
+   const float2 viewOffset = round(rtParams0.xy * targetSize);
+   const float2 viewSize = round(rtParams0.zw * targetSize);
+   if (id.x >= (uint)viewSize.x || id.y >= (uint)viewSize.y)
       return;
+   const int2 tp = int2(id.xy) + int2(viewOffset);
 
    // The ray through the pixel centre, as the rasteriser samples it.
-   const float2 uv = (float2(id.xy) + 0.5) / targetSize;
+   const float2 uv = (float2(id.xy) + 0.5) / viewSize;
    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
    float4 viewPos = mul(screenToCamera, float4(ndc, 0.5, 1.0));
    viewPos.xyz /= viewPos.w;
@@ -84,12 +90,12 @@ void main(uint3 id : SV_DispatchThreadID)
          const float facet = 0.75 + 0.25 * hashColor(query.CommittedPrimitiveIndex()).x;
          color = hashColor(query.CommittedInstanceID()) * facet;
       }
-      outTex[id.xy] = float4(color, 1.0);
+      outTex[tp] = float4(color, 1.0);
       return;
    }
 
    // Raster: linear depth in far-plane units, packed in the G-buffer's zw.
-   const float4 gbuffer = deferredTex.Load(int3(id.xy, 0));
+   const float4 gbuffer = deferredTex.Load(int3(tp, 0));
    const float rasterDepth = dot(gbuffer.zw, float2(1.0, 1.0 / 65535.0));
    const bool rasterHit = rasterDepth < 0.9999;
 
@@ -103,5 +109,5 @@ void main(uint3 id : SV_DispatchThreadID)
       color = float3(1, 0, 0);
    else if (rasterHit)
       color = float3(0, 1, 0);
-   outTex[id.xy] = float4(color, 1.0);
+   outTex[tp] = float4(color, 1.0);
 }

@@ -898,6 +898,18 @@ public:
    virtual const AccelStats& getAccelStats() const { static const AccelStats none; return none; }
    /// @}
 
+   /// @name GPU timers
+   /// Time sections of the GPU's work by name: beginGpuTimer() and
+   /// endGpuTimer() pair up and don't nest. Results arrive once the frame
+   /// has completed on the GPU; devices that can't time report -1.
+   /// @{
+   virtual void beginGpuTimer( const char *name ) {}
+   virtual void endGpuTimer() {}
+   /// Milliseconds the named section took in the latest timed frame (summed
+   /// if it ran more than once), or -1 if it has no result.
+   virtual F32 getGpuTimerMs( const char *name ) const { return -1.0f; }
+   /// @}
+
    /// The parameters to drawIndexedPrimitive are somewhat complicated. From a raw-data stand point
    /// they evaluate to something like the following:
    /// @code
