@@ -753,10 +753,6 @@ bool GFXVulkanDevice::_createFrameSlots()
       if (!VK_CHECK(vkCreateFence(mDevice, &fenceInfo, NULL, &frame.fence)))
          return false;
 
-      VkSemaphoreCreateInfo semInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-      if (!VK_CHECK(vkCreateSemaphore(mDevice, &semInfo, NULL, &frame.imageAvailable)))
-         return false;
-
       frame.transientRing.init(mAllocator, kTransientChunkSize,
                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -838,7 +834,7 @@ void GFXVulkanDevice::_destroy()
    {
       // Close out any frame being recorded so its callbacks run.
       if (mRecording)
-         submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
+         submitFrame();
       waitIdle();
 
       for (U32 i = 0; i < mWindowTargets.size(); i++)
@@ -868,7 +864,6 @@ void GFXVulkanDevice::_destroy()
          frame.uniformRing.destroy();
          for (U32 j = 0; j < frame.descriptorPools.size(); j++)
             vkDestroyDescriptorPool(mDevice, frame.descriptorPools[j], NULL);
-         if (frame.imageAvailable) vkDestroySemaphore(mDevice, frame.imageAvailable, NULL);
          if (frame.fence) vkDestroyFence(mDevice, frame.fence, NULL);
          if (frame.commandPool) vkDestroyCommandPool(mDevice, frame.commandPool, NULL);
          frame = FrameSlot();
@@ -1003,7 +998,7 @@ VkCommandBuffer GFXVulkanDevice::getInlineTransferCommandBuffer()
    return cmd;
 }
 
-void GFXVulkanDevice::submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalSemaphore)
+void GFXVulkanDevice::submitFrame(VkSemaphore signalSemaphore)
 {
    if (!mRecording)
       return;
@@ -1026,9 +1021,20 @@ void GFXVulkanDevice::submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalS
    VK_CHECK(vkEndCommandBuffer(frame.uploadBuffer));
    VK_CHECK(vkEndCommandBuffer(frame.commandBuffer));
 
-   VkSemaphoreSubmitInfo waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
-   waitInfo.semaphore = waitSemaphore;
-   waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+   // Wait on every swapchain image acquired since the last submit, for
+   // any window: this submit may be the first to write to it.
+   VkSemaphoreSubmitInfo waitInfos[8];
+   U32 waitCount = 0;
+   for (U32 i = 0; i < mWindowTargets.size() && waitCount < 8; i++)
+   {
+      VkSemaphore acquired = mWindowTargets[i]->takePendingAcquire();
+      if (!acquired)
+         continue;
+      VkSemaphoreSubmitInfo& waitInfo = waitInfos[waitCount++];
+      waitInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
+      waitInfo.semaphore = acquired;
+      waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+   }
 
    VkSemaphoreSubmitInfo signalInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO };
    signalInfo.semaphore = signalSemaphore;
@@ -1040,8 +1046,8 @@ void GFXVulkanDevice::submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalS
    cmdInfo[1].commandBuffer = frame.commandBuffer;
 
    VkSubmitInfo2 submit = { VK_STRUCTURE_TYPE_SUBMIT_INFO_2 };
-   submit.waitSemaphoreInfoCount = waitSemaphore ? 1 : 0;
-   submit.pWaitSemaphoreInfos = &waitInfo;
+   submit.waitSemaphoreInfoCount = waitCount;
+   submit.pWaitSemaphoreInfos = waitInfos;
    submit.commandBufferInfoCount = 2;
    submit.pCommandBufferInfos = cmdInfo;
    submit.signalSemaphoreInfoCount = signalSemaphore ? 1 : 0;
@@ -1064,10 +1070,10 @@ bool GFXVulkanDevice::_hasAcquiredImage() const
 
 void GFXVulkanDevice::flushAndWait()
 {
-   // A frame holding a swapchain image has to wait for it in the submit
-   // that presents it, so only frames without one are submitted early.
-   if (mRecording && !_hasAcquiredImage())
-      submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
+   // A held swapchain image is fine: this submit consumes its acquire
+   // semaphore, and present submits the rest of the frame.
+   if (mRecording)
+      submitFrame();
    waitIdle();
 }
 
@@ -1079,7 +1085,7 @@ void GFXVulkanDevice::flushUploadsIfNeeded()
       return;
    if (mFrames[mFrameSlot].transientRing.getUsed() < kUploadFlushThreshold)
       return;
-   submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
+   submitFrame();
 }
 
 void GFXVulkanDevice::waitIdle()

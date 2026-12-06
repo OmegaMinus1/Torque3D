@@ -53,6 +53,9 @@ public:
    /// not be created).
    bool acquireImage();
 
+   /// The acquire semaphore the next submit must wait on, once.
+   VkSemaphore takePendingAcquire() { VkSemaphore s = mPendingAcquire; mPendingAcquire = VK_NULL_HANDLE; return s; }
+
    /// The current swapchain image and the depth buffer, for a rendering
    /// scope. The colour attachment has no GFXVulkanImage.
    void getAttachments(GFXVulkanAttachment* colors, U32& colorCount, GFXVulkanAttachment& depth);
@@ -94,6 +97,12 @@ private:
 
    /// Acquired image for the current frame, or -1.
    S32 mImageIndex;
+
+   /// Signalled by image acquires, used round-robin.
+   Vector<VkSemaphore> mAcquireSemaphores;
+   U32 mAcquireNext;
+   /// Acquire semaphore no submit has waited on yet.
+   VkSemaphore mPendingAcquire;
    /// Host copy of the last image presented while a screenshot was pending.
    VkBuffer mCaptureBuffer;
    VmaAllocation mCaptureAllocation;

@@ -441,6 +441,69 @@ void GFXVulkanImage::copyFrom(VkCommandBuffer cmd, GFXVulkanImage& src, U32 srcL
                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
+bool GFXVulkanImage::readback(U32 mips, U32 layerCount, Vector<U8>& out, Vector<U32>& offsets)
+{
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(gfxFormat);
+   if (!isValid() || info.blockBytes || info.isDepth || !info.texelBytes)
+      return false;
+   mips = getMin(mips, mipLevels);
+   layerCount = getMin(layerCount, layers);
+
+   offsets.clear();
+   U32 total = 0;
+   for (U32 mip = 0; mip < mips; mip++)
+      for (U32 layer = 0; layer < layerCount; layer++)
+      {
+         offsets.push_back(total);
+         total += getLevelWidth(mip) * getLevelHeight(mip) * getLevelDepth(mip) * info.texelBytes;
+         total = (total + 15) & ~15U;
+      }
+
+   GFXVulkanDevice* device = VKDEVICE;
+   VkBufferCreateInfo bufInfo = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+   bufInfo.size = getMax(total, 16U);
+   bufInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+   VmaAllocationCreateInfo allocInfo = {};
+   allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
+   allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+   VkBuffer buffer = VK_NULL_HANDLE;
+   VmaAllocation allocation = VK_NULL_HANDLE;
+   VmaAllocationInfo mapped = {};
+   if (!VK_CHECK(vmaCreateBuffer(device->getAllocator(), &bufInfo, &allocInfo, &buffer, &allocation, &mapped)))
+      return false;
+
+   // In the frame's own command buffer, after whatever drew into the image.
+   VkCommandBuffer cmd = device->getInlineTransferCommandBuffer();
+   imageBarrier(cmd, image, aspect, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+   Vector<VkBufferImageCopy> regions;
+   for (U32 mip = 0; mip < mips; mip++)
+      for (U32 layer = 0; layer < layerCount; layer++)
+      {
+         VkBufferImageCopy region = {};
+         region.bufferOffset = offsets[mip * layerCount + layer];
+         region.imageSubresource.aspectMask = aspect;
+         region.imageSubresource.mipLevel = mip;
+         region.imageSubresource.baseArrayLayer = layer;
+         region.imageSubresource.layerCount = 1;
+         region.imageExtent = { getLevelWidth(mip), getLevelHeight(mip), getLevelDepth(mip) };
+         regions.push_back(region);
+      }
+   vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, regions.size(), regions.address());
+   imageBarrier(cmd, image, aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+   device->flushAndWait();
+
+   vmaInvalidateAllocation(device->getAllocator(), allocation, 0, VK_WHOLE_SIZE);
+   out.setSize(total);
+   dMemcpy(out.address(), mapped.pMappedData, total);
+   vmaDestroyBuffer(device->getAllocator(), buffer, allocation);
+   return true;
+}
+
 //-----------------------------------------------------------------------------
 // Texture object
 //-----------------------------------------------------------------------------
@@ -523,6 +586,63 @@ void GFXVulkanTextureObject::updateTextureSlot(const GFXTexHandle& texHandle, co
          mImage.copyFrom(cmd, src->mImage, srcSlice, dstSlice, 1, mImage.mipLevels);
    }
    mImage.endTransfer(cmd);
+}
+
+bool GFXVulkanTextureObject::copyToBmp(GBitmap* bmp)
+{
+   if (!bmp || !mImage.isValid())
+      return false;
+   PROFILE_SCOPE(GFXVulkanTextureObject_copyToBmp);
+
+   // The formats GL and D3D11 read back.
+   const bool fp16 = mFormat == GFXFormatR16G16B16A16F;
+   if (!fp16 && mFormat != GFXFormatR8G8B8A8 && mFormat != GFXFormatR8G8B8A8_LINEAR_FORCE &&
+       mFormat != GFXFormatR8G8B8A8_SRGB && mFormat != GFXFormatR8G8B8 && mFormat != GFXFormatB8G8R8A8)
+   {
+      Con::errorf("GFXVulkanTextureObject::copyToBmp - unsupported source format %d", (S32)mFormat);
+      return false;
+   }
+   if (bmp->getWidth() != getWidth() || bmp->getHeight() != getHeight())
+   {
+      Con::errorf("GFXVulkanTextureObject::copyToBmp - size mismatch");
+      return false;
+   }
+
+   const U32 faces = (mImage.viewType == VK_IMAGE_VIEW_TYPE_CUBE && bmp->getNumFaces() == 6) ? 6 : 1;
+   const U32 mips = getMin(mImage.mipLevels, bmp->getNumMipLevels());
+   Vector<U8> data;
+   Vector<U32> offsets;
+   if (!mImage.readback(mips, faces, data, offsets))
+      return false;
+
+   const U32 srcBpp = GFXVulkanGetFormat(mFormat).texelBytes;
+   const U32 dstBpp = GFXFormat_getByteSize(bmp->getFormat());
+   const bool bgra = mImage.format == VK_FORMAT_B8G8R8A8_UNORM || mImage.format == VK_FORMAT_B8G8R8A8_SRGB;
+   bmp->setHasTransparency(mHasTransparency);
+
+   for (U32 mip = 0; mip < mips; mip++)
+      for (U32 face = 0; face < faces; face++)
+      {
+         const U8* src = data.address() + offsets[mip * faces + face];
+         U8* dst = bmp->getWritableBits(mip, face);
+         if (!dst)
+            continue;
+         const U32 pixels = bmp->getWidth(mip) * bmp->getHeight(mip);
+         if (fp16 || srcBpp == dstBpp && !bgra)
+         {
+            dMemcpy(dst, src, pixels * getMin(srcBpp, dstBpp));
+            continue;
+         }
+         for (U32 i = 0; i < pixels; i++, src += srcBpp, dst += dstBpp)
+         {
+            dst[0] = src[bgra ? 2 : 0];
+            dst[1] = src[1];
+            dst[2] = src[bgra ? 0 : 2];
+            if (dstBpp >= 4)
+               dst[3] = src[3];
+         }
+      }
+   return true;
 }
 
 void GFXVulkanTextureObject::copyTo(GFXTextureObject* dstTex)

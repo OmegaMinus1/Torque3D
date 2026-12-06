@@ -53,7 +53,7 @@ float4 main(PFXVertToPix IN) : TORQUE_TARGET0
     upSample.rgb += (a+c+g+i);
     finalOut += upSample;
  } 
- finalOut /= mipCount0;
+ finalOut /= pow(mipCount0,3);
  finalOut.a = 1.0;
    
   return float4(finalOut.rgb,1);

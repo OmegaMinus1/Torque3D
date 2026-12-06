@@ -784,7 +784,21 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
          input.isInteger = var->type_description &&
                            (var->type_description->type_flags & SPV_REFLECT_TYPE_FLAG_INT) &&
                            !(var->type_description->type_flags & SPV_REFLECT_TYPE_FLAG_FLOAT);
-         mVertexInputs.push_back(input);
+
+         // A matrix or array input takes one location per row/element; D3D
+         // feeds each from the next semantic index (TEXCOORD5, 6, 7, ...).
+         U32 locations = 1;
+         if (var->type_description && (var->type_description->type_flags & SPV_REFLECT_TYPE_FLAG_MATRIX))
+            locations = getMax(var->numeric.matrix.column_count, 1U);
+         for (U32 d = 0; d < var->array.dims_count; d++)
+            locations *= getMax(var->array.dims[d], 1U);
+         for (U32 l = 0; l < locations; l++)
+         {
+            VertexInput element = input;
+            element.location = input.location + l;
+            element.index = input.index + l;
+            mVertexInputs.push_back(element);
+         }
       }
    }
 }

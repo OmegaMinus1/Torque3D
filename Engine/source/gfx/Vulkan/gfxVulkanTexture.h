@@ -93,6 +93,11 @@ struct GFXVulkanImage
 
    /// Copies levels of layers from another image (same format and size).
    void copyFrom(VkCommandBuffer cmd, GFXVulkanImage& src, U32 srcLayer, U32 dstLayer, U32 layerCount, U32 mips);
+
+   /// Copies mips [0, mips) of layers [0, layerCount) to host memory and
+   /// waits for the GPU. Each subresource is tightly packed, mip-major:
+   /// offsets[mip * layerCount + layer]. Uncompressed colour formats only.
+   bool readback(U32 mips, U32 layerCount, Vector<U8>& out, Vector<U32>& offsets);
    /// @}
 
    /// @name Rendering into the image
@@ -143,7 +148,7 @@ public:
 
    GFXLockedRect* lock(U32 mipLevel = 0, RectI* inRect = NULL, U32 faceIndex = 0) override;
    void unlock(U32 mipLevel = 0, U32 faceIndex = 0) override;
-   bool copyToBmp(GBitmap* bmp) override { return false; }
+   bool copyToBmp(GBitmap* bmp) override;
    void updateTextureSlot(const GFXTexHandle& texHandle, const U32 slot, const S32 face = -1) override;
    void copyTo(GFXTextureObject* dstTex) override;
    void generateMipMaps() override;

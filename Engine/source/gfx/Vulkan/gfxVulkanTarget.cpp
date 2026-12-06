@@ -43,6 +43,8 @@ GFXVulkanWindowTarget::GFXVulkanWindowTarget(GFXVulkanDevice* device, PlatformWi
      mSwapchain(VK_NULL_HANDLE),
      mFormat(VK_FORMAT_UNDEFINED),
      mImageIndex(-1),
+     mAcquireNext(0),
+     mPendingAcquire(VK_NULL_HANDLE),
      mCaptureBuffer(VK_NULL_HANDLE),
      mCaptureAllocation(VK_NULL_HANDLE),
      mCapturePtr(NULL),
@@ -212,6 +214,16 @@ bool GFXVulkanWindowTarget::_createSwapchain()
       VK_CHECK(vkCreateSemaphore(device, &semInfo, NULL, &mRenderFinished[i]));
    }
 
+   mAcquireSemaphores.setSize(count + 1);
+   for (U32 i = 0; i < mAcquireSemaphores.size(); i++)
+   {
+      VkSemaphoreCreateInfo semInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+      mAcquireSemaphores[i] = VK_NULL_HANDLE;
+      VK_CHECK(vkCreateSemaphore(device, &semInfo, NULL, &mAcquireSemaphores[i]));
+   }
+   mAcquireNext = 0;
+   mPendingAcquire = VK_NULL_HANDLE;
+
    mImageViews.setSize(count);
    for (U32 i = 0; i < count; i++)
    {
@@ -250,6 +262,11 @@ void GFXVulkanWindowTarget::_destroySwapchain()
       if (mRenderFinished[i])
          vkDestroySemaphore(device, mRenderFinished[i], NULL);
    mRenderFinished.clear();
+   for (U32 i = 0; i < mAcquireSemaphores.size(); i++)
+      if (mAcquireSemaphores[i])
+         vkDestroySemaphore(device, mAcquireSemaphores[i], NULL);
+   mAcquireSemaphores.clear();
+   mPendingAcquire = VK_NULL_HANDLE;
    mImages.clear();
    mImageLayouts.clear();
    mImageIndex = -1;
@@ -301,15 +318,19 @@ bool GFXVulkanWindowTarget::acquireImage()
          return false;
    }
 
-   // Waits for this frame slot's previous submit, which also frees its
-   // image-available semaphore for reuse.
+   // Starts the frame's recording; acquire semaphores come from a ring one
+   // longer than the image count, so by the time one comes round again the
+   // submit that waited on it has finished.
    mDevice->getCommandBuffer();
+   if (mAcquireSemaphores.empty())
+      return false;
+   VkSemaphore acquireSemaphore = mAcquireSemaphores[mAcquireNext];
 
    for (U32 attempt = 0; attempt < 2; attempt++)
    {
       U32 index = 0;
       const VkResult result = vkAcquireNextImageKHR(mDevice->getDevice(), mSwapchain, UINT64_MAX,
-                                                    mDevice->getImageAvailableSemaphore(), VK_NULL_HANDLE, &index);
+                                                    acquireSemaphore, VK_NULL_HANDLE, &index);
       if (result == VK_ERROR_OUT_OF_DATE_KHR)
       {
          if (!_createSwapchain())
@@ -322,6 +343,8 @@ bool GFXVulkanWindowTarget::acquireImage()
          return false;
 
       mImageIndex = index;
+      mPendingAcquire = acquireSemaphore;
+      mAcquireNext = (mAcquireNext + 1) % mAcquireSemaphores.size();
       return true;
    }
    return false;
@@ -507,7 +530,7 @@ bool GFXVulkanWindowTarget::present()
    {
       // Nothing was rendered to the window this frame (e.g. minimized);
       // still submit whatever was recorded so frame slots keep moving.
-      mDevice->submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
+      mDevice->submitFrame();
       return true;
    }
 
@@ -522,7 +545,7 @@ bool GFXVulkanWindowTarget::present()
                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
 
-   mDevice->submitFrame(mDevice->getImageAvailableSemaphore(), mRenderFinished[index]);
+   mDevice->submitFrame(mRenderFinished[index]);
 
    VkPresentInfoKHR presentInfo = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
    presentInfo.waitSemaphoreCount = 1;

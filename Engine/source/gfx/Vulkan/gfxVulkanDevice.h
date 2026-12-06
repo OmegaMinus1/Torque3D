@@ -225,9 +225,9 @@ public:
 
    /// Ends and submits the current frame's command buffers, if any are being
    /// recorded, then moves to the next frame slot.
-   /// @param waitSemaphore   Signalled by vkAcquireNextImageKHR, or null.
+   /// The submit waits on every swapchain image acquired since the last one.
    /// @param signalSemaphore Waited on by vkQueuePresentKHR, or null.
-   void submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalSemaphore);
+   void submitFrame(VkSemaphore signalSemaphore = VK_NULL_HANDLE);
 
    /// Submits and waits for everything recorded so far (screenshots).
    void flushAndWait();
@@ -236,8 +236,6 @@ public:
    /// holds no swapchain image (level loads). Call only between transfers.
    void flushUploadsIfNeeded();
 
-   /// Semaphore the current frame slot's image acquire signals.
-   VkSemaphore getImageAvailableSemaphore() const { return mFrames[mFrameSlot].imageAvailable; }
 
    /// Waits until the GPU is idle (swapchain recreation, shutdown).
    void waitIdle();
@@ -317,7 +315,6 @@ private:
       VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
       VkCommandBuffer uploadBuffer = VK_NULL_HANDLE;
       VkFence fence = VK_NULL_HANDLE;           ///< Signalled when the slot's submit finishes.
-      VkSemaphore imageAvailable = VK_NULL_HANDLE;
       U64 frameNumber = 0;                      ///< Frame last submitted from this slot.
       GFXVulkanRing transientRing;
       GFXVulkanRing uniformRing;
