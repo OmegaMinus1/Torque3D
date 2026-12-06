@@ -325,9 +325,51 @@ void ParamsDefHLSL::assignConstantNumbers()
    }
 }
 
+/// DXC (the Vulkan backend's compiler) has no uniform entry-point
+/// parameters, so for Vulkan the uniforms are written as globals before
+/// main. D3D11 keeps FXC's parameter form.
+static bool uniformsAsGlobals()
+{
+   return GFX && GFX->getAdapterType() == Vulkan;
+}
+
+static void printUniformGlobals(Stream& stream)
+{
+   for (U32 i = 0; i < LangElement::elementList.size(); i++)
+   {
+      Var* var = dynamic_cast<Var*>(LangElement::elementList[i]);
+      if (!var || !var->uniform)
+         continue;
+
+      // Constants are found by name, so only textures and samplers need
+      // their registers (the texture unit).
+      char reg[32] = "";
+      if (var->sampler)
+         dSprintf(reg, sizeof(reg), " : register(s%d)", var->constNum);
+      else if (var->texture)
+         dSprintf(reg, sizeof(reg), " : register(t%d)", var->constNum);
+
+      char output[256];
+      if (var->arraySize <= 1)
+         dSprintf(output, sizeof(output), "uniform %-9s %s%s;\r\n", var->type, var->name, reg);
+      else
+         dSprintf(output, sizeof(output), "uniform %-9s %s[%d]%s;\r\n", var->type, var->name, var->arraySize, reg);
+      stream.write(dStrlen(output), output);
+   }
+   stream.write(2, "\r\n");
+}
+
 void VertexParamsDefHLSL::print( Stream &stream, bool isVerterShader )
 {
    assignConstantNumbers();
+
+   if (uniformsAsGlobals())
+   {
+      printUniformGlobals(stream);
+      const char* header = "ConnectData main( VertData IN\r\n)\r\n{\r\n   ConnectData OUT;\r\n\r\n";
+      stream.write(dStrlen(header), header);
+      return;
+   }
 
    const char *opener = "ConnectData main( VertData IN";
    stream.write( dStrlen(opener), opener );
@@ -364,6 +406,14 @@ void VertexParamsDefHLSL::print( Stream &stream, bool isVerterShader )
 void PixelParamsDefHLSL::print( Stream &stream, bool isVerterShader )
 {
    assignConstantNumbers();
+
+   if (uniformsAsGlobals())
+   {
+      printUniformGlobals(stream);
+      const char* header = "Fragout main( ConnectData IN\r\n)\r\n{\r\n   Fragout OUT;\r\n\r\n";
+      stream.write(dStrlen(header), header);
+      return;
+   }
 
    const char * opener = "Fragout main( ConnectData IN";
    stream.write( dStrlen(opener), opener );

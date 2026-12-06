@@ -165,7 +165,13 @@ void ShaderGen::initShaderGen()
       Torque::FS::Mount( "shadergen", mMemFS );
    }
    else
+   {
+      // The Vulkan device's HLSL differs from D3D11's (uniforms are globals),
+      // so it keeps its own cache rather than reusing or overwriting D3D11's.
+      if (GFX && GFX->getAdapterType() == Vulkan)
+         shaderPath += "/vulkan";
       Torque::FS::Mount( "shadergen", shaderPath + "/" );
+   }
 
    // Delete the auto-generated conditioner include file.
    Torque::FS::Remove( "shadergen:/" + ConditionerFeature::ConditionerIncludeFileName );

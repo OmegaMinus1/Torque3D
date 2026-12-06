@@ -16,7 +16,7 @@
   "features": {
     "vulkan": {
       "description": "Dependencies of the experimental Vulkan render backend",
-      "dependencies": [ "volk", "vulkan-headers" ]
+      "dependencies": [ "volk", "vulkan-headers", "vulkan-memory-allocator", "spirv-reflect", "directx-dxc" ]
     }
   },
   "overrides":[

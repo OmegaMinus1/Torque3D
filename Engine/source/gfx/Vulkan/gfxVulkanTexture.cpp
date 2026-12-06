@@ -1,0 +1,834 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#include "platform/platform.h"
+#include "gfx/Vulkan/gfxVulkanTexture.h"
+#include "gfx/Vulkan/gfxVulkanDevice.h"
+#include "gfx/Vulkan/gfxVulkanFormats.h"
+
+#include "gfx/bitmap/ddsFile.h"
+#include "gfx/bitmap/gBitmap.h"
+#include "gfx/bitmap/imageUtils.h"
+#include "gfx/gfxCardProfile.h"
+#include "core/util/safeDelete.h"
+
+//-----------------------------------------------------------------------------
+// GFXVulkanImage
+//-----------------------------------------------------------------------------
+
+bool GFXVulkanImage::canBlit(VkFormat fmt)
+{
+   VkFormatProperties props;
+   vkGetPhysicalDeviceFormatProperties(VKDEVICE->getPhysicalDevice(), fmt, &props);
+   const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                     VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+   return (props.optimalTilingFeatures & need) == need;
+}
+
+bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U32 depth3D, U32 mips,
+                            U32 numLayers, VkImageUsageFlags extraUsage)
+{
+   release();
+
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(fmt);
+   if (info.format == VK_FORMAT_UNDEFINED)
+   {
+      Con::errorf("GFXVulkanImage::create - format %d has no Vulkan equivalent", (S32)fmt);
+      return false;
+   }
+
+   GFXVulkanDevice* device = VKDEVICE;
+   gfxFormat = fmt;
+   format = info.format;
+   viewType = type;
+   width = getMax(w, 1U);
+   height = getMax(h, 1U);
+   depth = getMax(depth3D, 1U);
+   mipLevels = getMax(mips, 1U);
+   layers = getMax(numLayers, 1U);
+   aspect = info.isDepth ? (VK_IMAGE_ASPECT_DEPTH_BIT | (info.hasStencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0))
+                         : VK_IMAGE_ASPECT_COLOR_BIT;
+   layout = VK_IMAGE_LAYOUT_UNDEFINED;
+   lastUsedFrame = 0;
+
+   VkImageCreateInfo createInfo = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+   createInfo.imageType = type == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+   createInfo.format = format;
+   createInfo.extent = { width, height, depth };
+   createInfo.mipLevels = mipLevels;
+   createInfo.arrayLayers = layers;
+   createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+   createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+   createInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | extraUsage;
+   createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+   createInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+   if (type == VK_IMAGE_VIEW_TYPE_CUBE || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY)
+      createInfo.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+
+   VmaAllocationCreateInfo allocInfo = {};
+   allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+   if (extraUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+      allocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+
+   if (!VK_CHECK(vmaCreateImage(device->getAllocator(), &createInfo, &allocInfo, &image, &allocation, NULL)))
+   {
+      image = VK_NULL_HANDLE;
+      allocation = VK_NULL_HANDLE;
+      return false;
+   }
+
+   VkImageViewCreateInfo viewInfo = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+   viewInfo.image = image;
+   viewInfo.viewType = type;
+   viewInfo.format = format;
+   viewInfo.components = info.swizzle;
+   // A sampled depth/stencil view reads depth.
+   viewInfo.subresourceRange.aspectMask = info.isDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+   viewInfo.subresourceRange.levelCount = mipLevels;
+   viewInfo.subresourceRange.layerCount = layers;
+   if (!VK_CHECK(vkCreateImageView(device->getDevice(), &viewInfo, NULL, &view)))
+   {
+      release();
+      return false;
+   }
+
+   // Start out zeroed and readable, as D3D11 textures are.
+   VkCommandBuffer cmd = beginTransfer();
+   if (!info.blockBytes)
+      clear(cmd);
+   endTransfer(cmd);
+   return true;
+}
+
+void GFXVulkanImage::release()
+{
+   if (!image && !view)
+      return;
+
+   VkImage oldImage = image;
+   VmaAllocation oldAllocation = allocation;
+   VkImageView oldView = view;
+   if (GFX)
+   {
+      GFXVulkanDevice* device = VKDEVICE;
+      device->deferDestroy([device, oldImage, oldAllocation, oldView]()
+      {
+         if (oldView)
+            vkDestroyImageView(device->getDevice(), oldView, NULL);
+         if (oldImage)
+            vmaDestroyImage(device->getAllocator(), oldImage, oldAllocation);
+      });
+   }
+   image = VK_NULL_HANDLE;
+   allocation = VK_NULL_HANDLE;
+   view = VK_NULL_HANDLE;
+   layout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
+static void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                         VkImageLayout from, VkImageLayout to,
+                         VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
+                         VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess,
+                         U32 baseMip = 0, U32 mipCount = VK_REMAINING_MIP_LEVELS)
+{
+   VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
+   barrier.srcStageMask = srcStage;
+   barrier.srcAccessMask = srcAccess;
+   barrier.dstStageMask = dstStage;
+   barrier.dstAccessMask = dstAccess;
+   barrier.oldLayout = from;
+   barrier.newLayout = to;
+   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+   barrier.image = image;
+   barrier.subresourceRange.aspectMask = aspect;
+   barrier.subresourceRange.baseMipLevel = baseMip;
+   barrier.subresourceRange.levelCount = mipCount;
+   barrier.subresourceRange.layerCount = VK_REMAINING_ARRAY_LAYERS;
+
+   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+   dep.imageMemoryBarrierCount = 1;
+   dep.pImageMemoryBarriers = &barrier;
+   vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+VkCommandBuffer GFXVulkanImage::beginTransfer(bool inlineCopy)
+{
+   GFXVulkanDevice* device = VKDEVICE;
+
+   // A copy into an image this frame already drew with must come after
+   // those draws, so it goes in the frame's own command buffer.
+   const bool usedThisFrame = device->isRecording() && lastUsedFrame == device->getFrameNumber();
+   VkCommandBuffer cmd = (inlineCopy || usedThisFrame) ? device->getInlineTransferCommandBuffer()
+                                                       : device->getUploadCommandBuffer();
+
+   imageBarrier(cmd, image, aspect, layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
+   layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+   return cmd;
+}
+
+void GFXVulkanImage::endTransfer(VkCommandBuffer cmd)
+{
+   imageBarrier(cmd, image, aspect, layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+   layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+
+void GFXVulkanImage::uploadLevel(VkCommandBuffer cmd, U32 mip, U32 layer, const U8* data, U32 srcRowPitch,
+                                 U32 x, U32 y, U32 w, U32 h, U32 d)
+{
+   if (!data || mip >= mipLevels)
+      return;
+
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(gfxFormat);
+   if (w == 0) w = getLevelWidth(mip);
+   if (h == 0) h = getLevelHeight(mip);
+   d = getMax(d, 1U);
+
+   // Pack the rows tightly into transient memory.
+   const U32 dstRowPitch = GFXVulkanGetRowPitch(gfxFormat, w);
+   const U32 rows = GFXVulkanGetRowCount(gfxFormat, h);
+   const U32 srcTexel = info.expandRGB ? 3 : info.texelBytes;
+   if (srcRowPitch == 0)
+      srcRowPitch = info.blockBytes ? dstRowPitch : w * srcTexel;
+
+   const U32 sliceBytes = dstRowPitch * rows;
+   GFXVulkanBufferAlloc staging = VKDEVICE->allocTransient(sliceBytes * d, 16);
+
+   for (U32 slice = 0; slice < d; slice++)
+   {
+      for (U32 row = 0; row < rows; row++)
+      {
+         const U8* src = data + (slice * rows + row) * srcRowPitch;
+         U8* dst = staging.ptr + slice * sliceBytes + row * dstRowPitch;
+         if (info.expandRGB)
+         {
+            for (U32 i = 0; i < w; i++)
+            {
+               dst[i * 4 + 0] = src[i * 3 + 0];
+               dst[i * 4 + 1] = src[i * 3 + 1];
+               dst[i * 4 + 2] = src[i * 3 + 2];
+               dst[i * 4 + 3] = 255;
+            }
+         }
+         else
+            dMemcpy(dst, src, getMin(srcRowPitch, dstRowPitch));
+      }
+   }
+
+   VkBufferImageCopy region = {};
+   region.bufferOffset = staging.offset;
+   region.imageSubresource.aspectMask = info.isDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+   region.imageSubresource.mipLevel = mip;
+   region.imageSubresource.baseArrayLayer = layer;
+   region.imageSubresource.layerCount = 1;
+   region.imageOffset = { (S32)x, (S32)y, 0 };
+   region.imageExtent = { w, h, d };
+   vkCmdCopyBufferToImage(cmd, staging.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+}
+
+bool GFXVulkanImage::generateMips(VkCommandBuffer cmd, U32 fromLevel)
+{
+   if (fromLevel == 0 || fromLevel >= mipLevels)
+      return true;
+   if (!canBlit(format))
+      return false;
+
+   for (U32 mip = fromLevel; mip < mipLevels; mip++)
+   {
+      // Level mip-1 becomes the source.
+      imageBarrier(cmd, image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, mip - 1, 1);
+
+      VkImageBlit blit = {};
+      blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      blit.srcSubresource.mipLevel = mip - 1;
+      blit.srcSubresource.layerCount = layers;
+      blit.srcOffsets[1] = { (S32)getLevelWidth(mip - 1), (S32)getLevelHeight(mip - 1), (S32)getLevelDepth(mip - 1) };
+      blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      blit.dstSubresource.mipLevel = mip;
+      blit.dstSubresource.layerCount = layers;
+      blit.dstOffsets[1] = { (S32)getLevelWidth(mip), (S32)getLevelHeight(mip), (S32)getLevelDepth(mip) };
+      vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                     1, &blit, VK_FILTER_LINEAR);
+   }
+
+   // Back to one layout for the whole image.
+   imageBarrier(cmd, image, aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, fromLevel - 1, mipLevels - fromLevel);
+   imageBarrier(cmd, image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, mipLevels - 1, 1);
+   return true;
+}
+
+void GFXVulkanImage::clear(VkCommandBuffer cmd)
+{
+   VkImageSubresourceRange range = {};
+   range.aspectMask = aspect;
+   range.levelCount = VK_REMAINING_MIP_LEVELS;
+   range.layerCount = VK_REMAINING_ARRAY_LAYERS;
+
+   if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)
+   {
+      VkClearDepthStencilValue value = { 1.0f, 0 };
+      vkCmdClearDepthStencilImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
+   }
+   else
+   {
+      VkClearColorValue value = {};
+      vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
+   }
+}
+
+void GFXVulkanImage::copyFrom(VkCommandBuffer cmd, GFXVulkanImage& src, U32 srcLayer, U32 dstLayer, U32 layerCount, U32 mips)
+{
+   mips = getMin(mips, getMin(mipLevels, src.mipLevels));
+   if (!src.isValid() || mips == 0)
+      return;
+
+   imageBarrier(cmd, src.image, src.aspect, src.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+
+   Vector<VkImageCopy> regions;
+   for (U32 mip = 0; mip < mips; mip++)
+   {
+      VkImageCopy region = {};
+      region.srcSubresource.aspectMask = src.aspect;
+      region.srcSubresource.mipLevel = mip;
+      region.srcSubresource.baseArrayLayer = srcLayer;
+      region.srcSubresource.layerCount = layerCount;
+      region.dstSubresource = region.srcSubresource;
+      region.dstSubresource.aspectMask = aspect;
+      region.dstSubresource.baseArrayLayer = dstLayer;
+      region.extent = { getMin(getLevelWidth(mip), src.getLevelWidth(mip)),
+                        getMin(getLevelHeight(mip), src.getLevelHeight(mip)),
+                        getMin(getLevelDepth(mip), src.getLevelDepth(mip)) };
+      regions.push_back(region);
+   }
+   vkCmdCopyImage(cmd, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  regions.size(), regions.address());
+
+   imageBarrier(cmd, src.image, src.aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, src.layout,
+                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_NONE,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+//-----------------------------------------------------------------------------
+// Texture object
+//-----------------------------------------------------------------------------
+
+GFXVulkanTextureObject::GFXVulkanTextureObject(GFXDevice* device, GFXTextureProfile* profile)
+   : GFXTextureObject(device, profile),
+     mLockBuffer(NULL)
+{
+   mLockRect.pitch = 0;
+   mLockRect.bits = NULL;
+}
+
+GFXVulkanTextureObject::~GFXVulkanTextureObject()
+{
+   delete[] mLockBuffer;
+   mImage.release();
+   kill();
+}
+
+GFXLockedRect* GFXVulkanTextureObject::lock(U32 mipLevel, RectI* inRect, U32 faceIndex)
+{
+   const U32 levelW = getMax(1, mTextureSize.x >> mipLevel);
+   const U32 levelH = getMax(1, mTextureSize.y >> mipLevel);
+   if (inRect)
+      mLockArea = *inRect;
+   else
+      mLockArea.set(0, 0, levelW, levelH);
+
+   // The caller writes in the texture's own format (3 bytes for RGB).
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(mFormat);
+   const U32 pitch = info.blockBytes ? GFXVulkanGetRowPitch(mFormat, mLockArea.extent.x)
+                                     : mLockArea.extent.x * (info.expandRGB ? 3 : getMax(info.texelBytes, 1U));
+   const U32 rows = GFXVulkanGetRowCount(mFormat, mLockArea.extent.y);
+
+   delete[] mLockBuffer;
+   mLockBuffer = new U8[pitch * rows];
+   mLockRect.pitch = pitch;
+   mLockRect.bits = mLockBuffer;
+   return &mLockRect;
+}
+
+void GFXVulkanTextureObject::unlock(U32 mipLevel, U32 faceIndex)
+{
+   if (mLockBuffer && mImage.isValid())
+   {
+      VkCommandBuffer cmd = mImage.beginTransfer();
+      mImage.uploadLevel(cmd, mipLevel, faceIndex, mLockBuffer, mLockRect.pitch,
+                         mLockArea.point.x, mLockArea.point.y, mLockArea.extent.x, mLockArea.extent.y);
+      mImage.endTransfer(cmd);
+   }
+   delete[] mLockBuffer;
+   mLockBuffer = NULL;
+   mLockRect.bits = NULL;
+}
+
+void GFXVulkanTextureObject::updateTextureSlot(const GFXTexHandle& texHandle, const U32 slot, const S32 face)
+{
+   GFXVulkanTextureObject* src = static_cast<GFXVulkanTextureObject*>(texHandle.getPointer());
+   if (!src || !mImage.isValid())
+      return;
+   // Slices as the D3D11 device picks them: the face indexes cubemaps, the
+   // slot indexes arrays; a plain 2D source is always slice 0.
+   auto isCube = [](const GFXVulkanImage& img) {
+      return img.viewType == VK_IMAGE_VIEW_TYPE_CUBE || img.viewType == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+   };
+   const bool srcIsCube = isCube(src->mImage);
+   const bool dstIsCube = isCube(mImage);
+   const U32 srcArraySize = srcIsCube ? src->mImage.layers / 6 : src->mImage.layers;
+   const U32 dstArraySize = dstIsCube ? mImage.layers / 6 : mImage.layers;
+   const U32 faceCount = srcIsCube ? 6 : 1;
+   const U32 startFace = face >= 0 ? U32(face) : 0;
+   const U32 endFace = face >= 0 ? U32(face) + 1 : faceCount;
+
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   for (U32 f = startFace; f < endFace; f++)
+   {
+      const U32 srcSlice = srcIsCube ? (srcArraySize > 1 ? f + slot * 6 : f) : (srcArraySize > 1 ? f + slot : 0);
+      const U32 dstSlice = dstIsCube ? (dstArraySize > 1 ? f + slot * 6 : f) : (dstArraySize > 1 ? f + slot : 0);
+      if (srcSlice < src->mImage.layers && dstSlice < mImage.layers)
+         mImage.copyFrom(cmd, src->mImage, srcSlice, dstSlice, 1, mImage.mipLevels);
+   }
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanTextureObject::copyTo(GFXTextureObject* dstTex)
+{
+   GFXVulkanTextureObject* dst = static_cast<GFXVulkanTextureObject*>(dstTex);
+   if (!dst || !dst->mImage.isValid() || !mImage.isValid())
+      return;
+   VkCommandBuffer cmd = dst->mImage.beginTransfer();
+   dst->mImage.copyFrom(cmd, mImage, 0, 0, getMin(mImage.layers, dst->mImage.layers), dst->mImage.mipLevels);
+   dst->mImage.endTransfer(cmd);
+}
+
+void GFXVulkanTextureObject::generateMipMaps()
+{
+   if (!mImage.isValid() || mImage.mipLevels < 2)
+      return;
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   mImage.generateMips(cmd, 1);
+   mImage.endTransfer(cmd);
+}
+
+//-----------------------------------------------------------------------------
+// Texture manager
+//-----------------------------------------------------------------------------
+
+GFXVulkanTextureManager::~GFXVulkanTextureManager()
+{
+   // As the D3D11 manager does: destroy the table now, so texture objects
+   // still alive don't call back into a half-destroyed manager.
+   SAFE_DELETE_ARRAY(mHashTable);
+}
+
+void GFXVulkanTextureManager::_createImage(GFXVulkanTextureObject* tex, U32 height, U32 width, U32 depth,
+                                           GFXFormat format, U32 numMipLevels, U32 arraySize)
+{
+   GFXTextureProfile* profile = tex->mProfile;
+
+   VkImageUsageFlags extraUsage = 0;
+   if (profile->isRenderTarget())
+   {
+      const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(format);
+      VkFormatProperties props;
+      vkGetPhysicalDeviceFormatProperties(VKDEVICE->getPhysicalDevice(), info.format, &props);
+      if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))
+         format = GFXFormatR8G8B8A8; // as D3D11 does
+      extraUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+   }
+   if (profile->isZTarget())
+      extraUsage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+
+   VkImageViewType viewType;
+   U32 layers = getMax(arraySize, 1U);
+   if (depth > 0)
+      viewType = VK_IMAGE_VIEW_TYPE_3D;
+   else if (tex->isCubeMap())
+   {
+      viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_CUBE;
+      layers *= 6;
+   }
+   else
+      viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+
+   // 0 mips means the full chain.
+   if (numMipLevels == 0)
+   {
+      numMipLevels = 1;
+      for (U32 size = getMax(width, height); size > 1; size >>= 1)
+         numMipLevels++;
+   }
+
+   tex->mImage.create(format, viewType, width, height, depth, numMipLevels, layers, extraUsage);
+
+   tex->mTextureSize.set(width, height, depth);
+   tex->mMipLevels = numMipLevels;
+   tex->mFormat = format;
+   tex->mArraySize = getMax(arraySize, 1U);
+}
+
+GFXTextureObject* GFXVulkanTextureManager::_createTextureObject(U32 height, U32 width, U32 depth,
+                                                                GFXFormat format, GFXTextureProfile* profile,
+                                                                U32 numMipLevels, bool forceMips,
+                                                                S32 antialiasLevel, U32 arraySize,
+                                                                GFXTextureObject* inTex)
+{
+   GFXVulkanTextureObject* tex;
+   if (inTex)
+   {
+      AssertFatal(dynamic_cast<GFXVulkanTextureObject*>(inTex), "GFXVulkanTextureManager - bad inTex type");
+      tex = static_cast<GFXVulkanTextureObject*>(inTex);
+      tex->release();
+   }
+   else
+   {
+      tex = new GFXVulkanTextureObject(GFX, profile);
+      tex->registerResourceWithDevice(GFX);
+   }
+
+   tex->mProfile = profile;
+   tex->mAntialiasLevel = antialiasLevel;
+   _createImage(tex, height, width, depth, format, numMipLevels, arraySize);
+   return tex;
+}
+
+bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, GBitmap* bmp)
+{
+   PROFILE_SCOPE(GFXVulkanTextureManager_loadTextureBitmap);
+   VKDEVICE->flushUploadsIfNeeded();
+   GFXVulkanTextureObject* texture = static_cast<GFXVulkanTextureObject*>(aTexture);
+   GFXVulkanImage& image = texture->mImage;
+   if (!image.isValid())
+      return false;
+
+   const bool isCube = texture->isCubeMap() && bmp->getNumFaces() > 1;
+   const U32 numFaces = isCube ? 6 : 1;
+   const U32 levels = getMin(bmp->getNumMipLevels(), image.mipLevels);
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(image.gfxFormat);
+
+   VkCommandBuffer cmd = image.beginTransfer();
+   for (U32 face = 0; face < numFaces; face++)
+   {
+      for (U32 mip = 0; mip < levels; mip++)
+      {
+         const U32 w = bmp->getWidth(mip);
+         const U32 h = bmp->getHeight(mip);
+         const U32 srcPitch = info.blockBytes ? 0 : w * bmp->getBytesPerPixel();
+         image.uploadLevel(cmd, mip, face, bmp->getBits(mip, face), srcPitch, 0, 0, w, h);
+      }
+   }
+
+   // Fill in mips the bitmap didn't have.
+   if (levels < image.mipLevels && !info.blockBytes)
+      image.generateMips(cmd, levels);
+
+   image.endTransfer(cmd);
+   return true;
+}
+
+bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, DDSFile* dds)
+{
+   PROFILE_SCOPE(GFXVulkanTextureManager_loadTextureDDS);
+   VKDEVICE->flushUploadsIfNeeded();
+   GFXVulkanTextureObject* texture = static_cast<GFXVulkanTextureObject*>(aTexture);
+   GFXVulkanImage& image = texture->mImage;
+   if (!image.isValid())
+      return false;
+
+   const bool isCube = texture->isCubeMap() && dds->isCubemap();
+   const U32 numFaces = isCube ? 6 : 1;
+   const U32 levels = getMin(dds->getMipLevels() ? dds->getMipLevels() : 1, image.mipLevels);
+
+   VkCommandBuffer cmd = image.beginTransfer();
+   for (U32 face = 0; face < numFaces && face < (U32)dds->mSurfaces.size(); face++)
+   {
+      for (U32 mip = 0; mip < levels && mip < (U32)dds->mSurfaces[face]->mMips.size(); mip++)
+      {
+         image.uploadLevel(cmd, mip, face, dds->mSurfaces[face]->mMips[mip], 0, 0, 0,
+                           image.getLevelWidth(mip), image.getLevelHeight(mip));
+      }
+   }
+   if (levels < image.mipLevels && !GFXVulkanGetFormat(image.gfxFormat).blockBytes)
+      image.generateMips(cmd, levels);
+   image.endTransfer(cmd);
+   return true;
+}
+
+bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, void* raw)
+{
+   PROFILE_SCOPE(GFXVulkanTextureManager_loadTextureRaw);
+   VKDEVICE->flushUploadsIfNeeded();
+   GFXVulkanTextureObject* texture = static_cast<GFXVulkanTextureObject*>(aTexture);
+   GFXVulkanImage& image = texture->mImage;
+
+   // Only volume textures come through here, as on D3D11.
+   if (!image.isValid() || texture->getDepth() < 1)
+      return false;
+
+   VkCommandBuffer cmd = image.beginTransfer();
+   image.uploadLevel(cmd, 0, 0, (const U8*)raw, 0, 0, 0, image.width, image.height, image.depth);
+   image.endTransfer(cmd);
+   return true;
+}
+
+bool GFXVulkanTextureManager::_refreshTexture(GFXTextureObject* texture)
+{
+   GFXVulkanTextureObject* realTex = static_cast<GFXVulkanTextureObject*>(texture);
+
+   if (texture->mProfile->doStoreBitmap())
+   {
+      if (texture->mBitmap)
+         _loadTexture(texture, texture->mBitmap);
+      if (texture->mDDS)
+         _loadTexture(texture, texture->mDDS);
+   }
+   if (texture->mProfile->isRenderTarget() || texture->mProfile->isDynamic() || texture->mProfile->isZTarget())
+   {
+      realTex->release();
+      _createImage(realTex, texture->getHeight(), texture->getWidth(), texture->getDepth(), texture->mFormat,
+                   texture->mMipLevels, texture->mArraySize);
+   }
+   return true;
+}
+
+bool GFXVulkanTextureManager::_freeTexture(GFXTextureObject* texture, bool zombify)
+{
+   // Vulkan keeps device memory across a device reset, so there is nothing
+   // to give up when zombifying.
+   if (zombify)
+      return true;
+   static_cast<GFXVulkanTextureObject*>(texture)->release();
+   return true;
+}
+
+//-----------------------------------------------------------------------------
+// Cubemap
+//-----------------------------------------------------------------------------
+
+static U32 fullMipChain(U32 size)
+{
+   U32 levels = 1;
+   for (; size > 1; size >>= 1)
+      levels++;
+   return levels;
+}
+
+GFXVulkanCubemap::GFXVulkanCubemap()
+{
+   mMipMapLevels = 0;
+}
+
+GFXVulkanCubemap::~GFXVulkanCubemap()
+{
+   mImage.release();
+}
+
+void GFXVulkanCubemap::_create(U32 size, GFXFormat format, U32 mipLevels, bool renderTarget)
+{
+   mMipMapLevels = mipLevels ? mipLevels : fullMipChain(size);
+   mImage.create(format, VK_IMAGE_VIEW_TYPE_CUBE, size, size, 1, mMipMapLevels, 6,
+                 renderTarget ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0);
+   mInitialized = mImage.isValid();
+}
+
+void GFXVulkanCubemap::initStatic(GFXTexHandle* faces)
+{
+   AssertFatal(faces && faces[0], "GFXVulkanCubemap::initStatic - no faces");
+   GFXVulkanTextureObject* first = static_cast<GFXVulkanTextureObject*>(faces[0].getPointer());
+   _create(first->getWidth(), first->getFormat(), first->getMipLevels(), false);
+   if (!mImage.isValid())
+      return;
+
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   for (U32 face = 0; face < 6; face++)
+   {
+      GFXVulkanTextureObject* tex = static_cast<GFXVulkanTextureObject*>(faces[face].getPointer());
+      if (tex)
+         mImage.copyFrom(cmd, tex->getImage(), 0, face, 1, mMipMapLevels);
+   }
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanCubemap::initStatic(DDSFile* dds)
+{
+   AssertFatal(dds && dds->isCubemap(), "GFXVulkanCubemap::initStatic - not a cubemap DDS");
+   _create(dds->getWidth(), dds->getFormat(), getMax(dds->getMipLevels(), 1U), false);
+   if (!mImage.isValid())
+      return;
+
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   for (U32 i = 0; i < 6 && i < (U32)dds->mSurfaces.size(); i++)
+   {
+      const U32 face = zUpFaceIndex(i);
+      for (U32 mip = 0; mip < mMipMapLevels && mip < (U32)dds->mSurfaces[i]->mMips.size(); mip++)
+         mImage.uploadLevel(cmd, mip, face, dds->mSurfaces[i]->mMips[mip], 0);
+   }
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanCubemap::initDynamic(U32 texSize, GFXFormat faceFormat, U32 mipLevels)
+{
+   _create(texSize, faceFormat, mipLevels, true);
+}
+
+void GFXVulkanCubemap::generateMipMaps()
+{
+   if (!mImage.isValid() || mImage.mipLevels < 2)
+      return;
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   mImage.generateMips(cmd, 1);
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanCubemap::setToTexUnit(U32 tuNum)
+{
+   VKDEVICE->setTextureUnit(tuNum, &mImage);
+}
+
+//-----------------------------------------------------------------------------
+// Cubemap array
+//-----------------------------------------------------------------------------
+
+GFXVulkanCubemapArray::~GFXVulkanCubemapArray()
+{
+   mImage.release();
+}
+
+void GFXVulkanCubemapArray::_create(U32 cubemapCount, U32 size, GFXFormat format)
+{
+   mNumCubemaps = cubemapCount;
+   mSize = size;
+   mFormat = format;
+   if (mMipMapLevels == 0)
+      mMipMapLevels = fullMipChain(size);
+   mImage.create(format, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, size, size, 1, mMipMapLevels, 6 * getMax(cubemapCount, 1U));
+}
+
+void GFXVulkanCubemapArray::init(GFXCubemapHandle* cubemaps, const U32 cubemapCount)
+{
+   AssertFatal(cubemaps && cubemaps[0], "GFXVulkanCubemapArray::init - no cubemaps");
+   setCubeTexSize(cubemaps);
+   _create(cubemapCount, cubemaps[0]->getSize(), cubemaps[0]->getFormat());
+   if (!mImage.isValid())
+      return;
+
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   for (U32 i = 0; i < cubemapCount; i++)
+   {
+      GFXVulkanCubemap* cube = static_cast<GFXVulkanCubemap*>(cubemaps[i].getPointer());
+      if (cube)
+         mImage.copyFrom(cmd, cube->getImage(), 0, i * 6, 6, mMipMapLevels);
+   }
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanCubemapArray::init(const U32 cubemapCount, const U32 cubemapFaceSize, const GFXFormat format)
+{
+   setCubeTexSize(cubemapFaceSize);
+   _create(cubemapCount, cubemapFaceSize, format);
+}
+
+void GFXVulkanCubemapArray::updateTexture(const GFXCubemapHandle& cubemap, const U32 slot)
+{
+   GFXVulkanCubemap* cube = static_cast<GFXVulkanCubemap*>(cubemap.getPointer());
+   if (!cube || slot >= mNumCubemaps)
+      return;
+   if (mSize != cube->getSize() || mFormat != cube->getFormat() || mMipMapLevels != cube->getMipMapLevels())
+   {
+      mMipMapLevels = cube->getMipMapLevels();
+      _create(mNumCubemaps, cube->getSize(), cube->getFormat());
+   }
+   if (!mImage.isValid())
+      return;
+
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   mImage.copyFrom(cmd, cube->getImage(), 0, slot * 6, 6, mMipMapLevels);
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanCubemapArray::copyTo(GFXCubemapArray* pDstCubemap)
+{
+   GFXVulkanCubemapArray* dst = static_cast<GFXVulkanCubemapArray*>(pDstCubemap);
+   if (!dst || !mImage.isValid())
+      return;
+   if (dst->getSize() != mSize || dst->getFormat() != mFormat || dst->getMipMapLevels() != mMipMapLevels)
+      dst->init(mNumCubemaps, mSize, mFormat);
+
+   VkCommandBuffer cmd = dst->mImage.beginTransfer();
+   dst->mImage.copyFrom(cmd, mImage, 0, 0, getMin(mImage.layers, dst->mImage.layers), mMipMapLevels);
+   dst->mImage.endTransfer(cmd);
+}
+
+void GFXVulkanCubemapArray::setToTexUnit(U32 tuNum)
+{
+   VKDEVICE->setTextureUnit(tuNum, &mImage);
+}
+
+//-----------------------------------------------------------------------------
+// Texture array
+//-----------------------------------------------------------------------------
+
+GFXVulkanTextureArray::~GFXVulkanTextureArray()
+{
+   mImage.release();
+}
+
+void GFXVulkanTextureArray::init()
+{
+   mImage.create(mFormat, VK_IMAGE_VIEW_TYPE_2D_ARRAY, mWidth, mHeight, 1, mMipLevels, mArraySize);
+}
+
+void GFXVulkanTextureArray::Release()
+{
+   mImage.release();
+   GFXTextureArray::Release();
+}
+
+void GFXVulkanTextureArray::_setTexture(const GFXTexHandle& texture, U32 slot)
+{
+   GFXVulkanTextureObject* tex = static_cast<GFXVulkanTextureObject*>(texture.getPointer());
+   if (!tex || !mImage.isValid() || slot >= mImage.layers)
+      return;
+
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   mImage.copyFrom(cmd, tex->getImage(), 0, slot, 1, mMipLevels);
+   mImage.endTransfer(cmd);
+}
+
+void GFXVulkanTextureArray::setToTexUnit(U32 tuNum)
+{
+   VKDEVICE->setTextureUnit(tuNum, &mImage);
+}

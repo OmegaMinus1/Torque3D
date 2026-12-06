@@ -28,11 +28,64 @@
 #include "gfx/gfxInit.h"
 #include "gfx/gfxFence.h"
 #include "gfx/gfxTarget.h"
+#include "core/util/tDictionary.h"
+
+#include <functional>
+#include <vector>
 
 class GFXVulkanDevice;
+class GFXVulkanShader;
+class GFXVulkanShaderConstBuffer;
+class GFXVulkanTextureObject;
+struct GFXVulkanImage;
 
 //-----------------------------------------------------------------------------
-// Window target: a VkSurfaceKHR and its swapchain.
+// Linear per-frame allocator
+//-----------------------------------------------------------------------------
+
+/// A sub-allocation from a GFXVulkanRing, valid until its frame completes.
+struct GFXVulkanBufferAlloc
+{
+   VkBuffer buffer = VK_NULL_HANDLE;
+   VkDeviceSize offset = 0;
+   U8* ptr = NULL;
+};
+
+/// Host-visible, persistently mapped chunks handed out linearly and recycled
+/// when the frame slot comes round again. Requests bigger than a chunk get a
+/// chunk of their own, freed at the next reset.
+class GFXVulkanRing
+{
+public:
+   void init(VmaAllocator allocator, VkDeviceSize chunkSize, VkBufferUsageFlags usage);
+   GFXVulkanBufferAlloc alloc(VkDeviceSize size, VkDeviceSize alignment);
+   void reset();
+   void destroy();
+
+   /// Bytes handed out since the last reset.
+   VkDeviceSize getUsed() const { return mUsed; }
+
+private:
+   struct Chunk
+   {
+      VkBuffer buffer = VK_NULL_HANDLE;
+      VmaAllocation allocation = VK_NULL_HANDLE;
+      U8* ptr = NULL;
+      VkDeviceSize size = 0;
+   };
+   bool _addChunk(VkDeviceSize size);
+
+   VmaAllocator mAllocator = VK_NULL_HANDLE;
+   VkDeviceSize mChunkSize = 0;
+   VkBufferUsageFlags mUsage = 0;
+   Vector<Chunk> mChunks;
+   U32 mCurrent = 0;
+   VkDeviceSize mOffset = 0;
+   VkDeviceSize mUsed = 0;
+};
+
+//-----------------------------------------------------------------------------
+// Window target: a VkSurfaceKHR, its swapchain and a depth buffer.
 //-----------------------------------------------------------------------------
 
 class GFXVulkanWindowTarget : public GFXWindowTarget
@@ -43,7 +96,7 @@ public:
    ~GFXVulkanWindowTarget();
 
    const Point2I getSize() override;
-   GFXFormat getFormat() override { return GFXFormatR8G8B8A8; }
+   GFXFormat getFormat() override { return GFXFormatR8G8B8A8_SRGB; }
    bool present() override;
    void resetMode() override;
    void activate() override;
@@ -55,13 +108,30 @@ public:
    /// not be created).
    bool acquireImage();
 
-   /// Clears the acquired swapchain image.
-   void clearColor(const LinearColorF& color);
+   /// @name For the device's rendering scope
+   /// @{
+   VkImage getColorImage() const { return mImages[mImageIndex]; }
+   VkImageView getColorView() const { return mImageViews[mImageIndex]; }
+   VkFormat getColorFormat() const { return mFormat; }
+   VkImageView getDepthView() const { return mDepthView; }
+   VkFormat getDepthFormat() const { return mDepthFormat; }
+   VkExtent2D getExtent() const { return mExtent; }
+   /// Moves the current image and the depth buffer to attachment layouts.
+   void transitionForRendering(VkCommandBuffer cmd);
+   /// @}
+
+   /// The image copied out at the last present while a screenshot was
+   /// pending, as a bitmap (NULL if there is none).
+   class GBitmap* captureBackBuffer();
 
 private:
    bool _createSwapchain();
    void _destroySwapchain();
    void _destroyAll();
+   bool _createDepth();
+   void _destroyDepth();
+   void _recordCapture(VkCommandBuffer cmd);
+   void _destroyCapture();
 
    GFXVulkanDevice* mDevice;
    VkSurfaceKHR mSurface;
@@ -69,7 +139,14 @@ private:
    VkFormat mFormat;
    VkExtent2D mExtent;
    Vector<VkImage> mImages;
+   Vector<VkImageView> mImageViews;
    Vector<VkImageLayout> mImageLayouts;
+
+   VkImage mDepthImage;
+   VmaAllocation mDepthAllocation;
+   VkImageView mDepthView;
+   VkFormat mDepthFormat;
+   VkImageLayout mDepthLayout;
 
    /// One per swapchain image: signalled by the frame's submit, waited on by
    /// present. Indexing by image (not frame slot) means a semaphore is only
@@ -78,6 +155,14 @@ private:
 
    /// Acquired image for the current frame, or -1.
    S32 mImageIndex;
+   /// Host copy of the last image presented while a screenshot was pending.
+   VkBuffer mCaptureBuffer;
+   VmaAllocation mCaptureAllocation;
+   U8* mCapturePtr;
+   VkExtent2D mCaptureExtent;
+   VkFormat mCaptureFormat;
+   bool mCaptureReady;
+
    bool mNeedsRecreate;
    bool mVSync;
 };
@@ -94,6 +179,14 @@ public:
    /// Frames the CPU may record ahead of the GPU.
    static const U32 FramesInFlight = 2;
 
+   /// Binding bases from the design doc's binding model.
+   enum
+   {
+      TextureBindingBase = 0,
+      SamplerBindingBase = 16,
+      MaxTextureUnits = 16,
+   };
+
    explicit GFXVulkanDevice(U32 adapterIndex);
    virtual ~GFXVulkanDevice();
 
@@ -101,10 +194,11 @@ public:
    static void enumerateAdapters(Vector<GFXAdapter*>& adapterList);
 
    void init(const GFXVideoMode& mode, PlatformWindow* window = NULL) override;
+   void preDestroy() override;
    GFXAdapterType getAdapterType() override { return Vulkan; }
    GFXShaderLanguage getShaderLanguage() override { return GFXShaderLanguage_HLSL; }
 
-   /// @name Debug markers (VK_EXT_debug_utils labels arrive with M7)
+   /// @name Debug markers (VK_EXT_debug_utils labels arrive later)
    /// @{
    void enterDebugEvent(ColorI color, const char* name) override {}
    void leaveDebugEvent() override {}
@@ -128,10 +222,12 @@ public:
 
    F32 getPixelShaderVersion() const override { return mPixVersion; }
    void setPixelShaderVersion(F32 version) override { mPixVersion = version; }
-   U32 getNumSamplers() const override { return 16; }
+   U32 getNumSamplers() const override { return MaxTextureUnits; }
    U32 getNumRenderTargets() const override { return 4; }
 
    GFXShader* createShader() override;
+   void setShader(GFXShader* shader, bool force = false) override;
+   void setupGenericShaders(GenericShaderType type = GSColor) override;
 
    void copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face) override {}
    void clear(U32 flags, const LinearColorF& color, F32 z, U32 stencil) override;
@@ -139,9 +235,9 @@ public:
    bool beginSceneInternal() override;
    void endSceneInternal() override;
 
-   void drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount) override {}
+   void drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount) override;
    void drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVertex, U32 minIndex, U32 numVerts,
-                             U32 startIndex, U32 primitiveCount) override {}
+                             U32 startIndex, U32 primitiveCount) override;
 
    void setClipRect(const RectI& rect) override;
    const RectI& getClipRect() const override { return mClipRect; }
@@ -150,6 +246,7 @@ public:
    U32 getMaxDynamicIndices() override { return GFX_MAX_DYNAMIC_INDICES; }
 
    GFXFence* createFence() override { return new GFXGeneralFence(this); }
+   GFXOcclusionQuery* createOcclusionQuery() override;
 
    /// @name Vulkan access for the backend's own classes
    /// @{
@@ -157,21 +254,92 @@ public:
    VkPhysicalDevice getPhysicalDevice() const { return mPhysicalDevice; }
    VkDevice getDevice() const { return mDevice; }
    VkQueue getQueue() const { return mQueue; }
+   VmaAllocator getAllocator() const { return mAllocator; }
+   const VkPhysicalDeviceProperties& getDeviceProperties() const { return mDeviceProperties; }
 
-   /// The current frame's command buffer, begun on first use.
+   /// The current frame's main command buffer, begun on first use.
    VkCommandBuffer getCommandBuffer();
 
-   /// Ends and submits the current frame's command buffer, if one is being
+   /// The current frame's upload command buffer. It is submitted before the
+   /// main one, so copies recorded here land before this frame's draws.
+   VkCommandBuffer getUploadCommandBuffer();
+
+   /// The main command buffer, outside any rendering scope, for a copy that
+   /// has to come after draws already recorded this frame.
+   VkCommandBuffer getInlineTransferCommandBuffer();
+
+   /// True while a frame's command buffers are being recorded.
+   bool isRecording() const { return mRecording; }
+
+   /// Transient host-visible memory valid until the current frame completes:
+   /// staging data, volatile vertex and index data.
+   GFXVulkanBufferAlloc allocTransient(VkDeviceSize size, VkDeviceSize alignment = 16);
+
+   /// Uniform data for this frame, aligned for dynamic uniform buffers.
+   GFXVulkanBufferAlloc allocUniform(VkDeviceSize size);
+
+   /// Allocates a descriptor set from the current frame's pool.
+   VkDescriptorSet allocFrameDescriptorSet(VkDescriptorSetLayout layout);
+
+   /// Runs a destruction callback once the GPU can no longer be using the
+   /// object (after the current frame completes).
+   void deferDestroy(const std::function<void()>& fn);
+   void deferDestroyBuffer(VkBuffer buffer, VmaAllocation allocation);
+
+   /// Number of the frame being recorded; frames up to getCompletedFrame()
+   /// have finished on the GPU.
+   U64 getFrameNumber() const { return mFrameNumber; }
+   U64 getCompletedFrame() const { return mCompletedFrame; }
+
+   /// Ends and submits the current frame's command buffers, if any are being
    /// recorded, then moves to the next frame slot.
    /// @param waitSemaphore   Signalled by vkAcquireNextImageKHR, or null.
    /// @param signalSemaphore Waited on by vkQueuePresentKHR, or null.
    void submitFrame(VkSemaphore waitSemaphore, VkSemaphore signalSemaphore);
+
+   /// Submits and waits for everything recorded so far (screenshots).
+   void flushAndWait();
+
+   /// Submits the frame early when it has used a lot of staging memory and
+   /// holds no swapchain image (level loads). Call only between transfers.
+   void flushUploadsIfNeeded();
 
    /// Semaphore the current frame slot's image acquire signals.
    VkSemaphore getImageAvailableSemaphore() const { return mFrames[mFrameSlot].imageAvailable; }
 
    /// Waits until the GPU is idle (swapchain recreation, shutdown).
    void waitIdle();
+
+   /// Ends the dynamic-rendering scope, if one is open.
+   void endRendering();
+
+   /// Called by a window target whose swapchain is going away.
+   void onWindowTargetReset(GFXVulkanWindowTarget* target);
+
+   VkSampler getSampler(const GFXSamplerStateDesc& desc);
+   VkPipelineCache getPipelineCache() const { return mPipelineCache; }
+
+   /// Binds an image to a texture unit (cubemaps and arrays call this from
+   /// setToTexUnit).
+   void setTextureUnit(U32 unit, GFXVulkanImage* image);
+
+   /// Drops the cached pipelines built from a shader that is going away.
+   void releaseShaderPipelines(U32 pipelineId);
+
+   /// Optional device features that were found and enabled.
+   struct Features
+   {
+      bool fillModeNonSolid = false;
+      bool depthClamp = false;
+      bool imageCubeArray = false;
+      bool samplerAnisotropy = false;
+      bool geometryShader = false;
+   };
+   const Features& getFeatures() const { return mFeatures; }
+
+   /// 1x1 black image views used where a shader samples a unit with nothing
+   /// bound (D3D11 reads zero there).
+   VkImageView getDummyView(VkImageViewType type) const;
 
    /// Validation messages of error severity since start-up.
    static U32 getValidationErrorCount() { return smValidationErrors; }
@@ -182,9 +350,9 @@ public:
 
 protected:
    GFXStateBlockRef createStateBlockInternal(const GFXStateBlockDesc& desc) override;
-   void setStateBlockInternal(GFXStateBlock* block, bool force) override {}
-   void setShaderConstBufferInternal(GFXShaderConstBuffer* buffer) override {}
-   void setTextureInternal(U32 textureUnit, const GFXTextureObject* texture) override {}
+   void setStateBlockInternal(GFXStateBlock* block, bool force) override;
+   void setShaderConstBufferInternal(GFXShaderConstBuffer* buffer) override;
+   void setTextureInternal(U32 textureUnit, const GFXTextureObject* texture) override;
    void initStates() override {}
 
    GFXVertexBuffer* allocVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
@@ -192,17 +360,24 @@ protected:
    GFXPrimitiveBuffer* allocPrimitiveBuffer(U32 numIndices, U32 numPrimitives, GFXBufferType bufferType,
                                             void* data = NULL) override;
    GFXVertexDecl* allocVertexDecl(const GFXVertexFormat* vertexFormat) override;
-   void setVertexDecl(const GFXVertexDecl* decl) override {}
-   void setVertexStream(U32 stream, GFXVertexBuffer* buffer) override {}
-   void setVertexStreamFrequency(U32 stream, U32 frequency) override {}
+   void setVertexDecl(const GFXVertexDecl* decl) override;
+   void setVertexStream(U32 stream, GFXVertexBuffer* buffer) override;
+   void setVertexStreamFrequency(U32 stream, U32 frequency) override;
 
 private:
    struct FrameSlot
    {
       VkCommandPool commandPool = VK_NULL_HANDLE;
       VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+      VkCommandBuffer uploadBuffer = VK_NULL_HANDLE;
       VkFence fence = VK_NULL_HANDLE;           ///< Signalled when the slot's submit finishes.
       VkSemaphore imageAvailable = VK_NULL_HANDLE;
+      U64 frameNumber = 0;                      ///< Frame last submitted from this slot.
+      GFXVulkanRing transientRing;
+      GFXVulkanRing uniformRing;
+      Vector<VkDescriptorPool> descriptorPools;
+      U32 descriptorPoolIndex = 0;
+      std::vector< std::function<void()> > deferred;
    };
 
    bool _createInstance(PlatformWindow* window);
@@ -210,6 +385,22 @@ private:
    bool _createDevice(VkSurfaceKHR surface);
    bool _createFrameSlots();
    void _destroy();
+
+   /// Waits for the slot, recycles its memory and begins its command buffers.
+   void _beginFrame();
+   VkDescriptorPool _createDescriptorPool();
+   bool _hasAcquiredImage() const;
+   static bool _formatHasStencil(VkFormat format);
+
+   /// @name Draw-time flush (design doc, Core systems)
+   /// @{
+   bool _prepareDraw(GFXPrimitiveType primType);
+   bool _beginRendering();
+   VkPipeline _getPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
+   VkPipeline _createPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
+   void _createDummyResources();
+   void _destroyDummyResources();
+   /// @}
 
    static GFXAdapter::CreateDeviceInstanceDelegate mCreateDeviceInstance;
    static U32 smValidationErrors;
@@ -229,6 +420,8 @@ private:
    VkDevice mDevice;
    U32 mQueueFamily;
    VkQueue mQueue;
+   VmaAllocator mAllocator;
+   VkPipelineCache mPipelineCache;
 
    /// The first window's surface, made by init() to pick a queue that can
    /// present to it; allocWindowTarget() hands it to the window target.
@@ -237,10 +430,57 @@ private:
    FrameSlot mFrames[FramesInFlight];
    U32 mFrameSlot;
    bool mRecording;
+   bool mUploadUsed;
+   U64 mFrameNumber;
+   U64 mCompletedFrame;
    U32 mPresentCount;
 
    Vector<GFXVulkanWindowTarget*> mWindowTargets;
-   Vector<GFXVertexDecl*> mVertexDecls;
+
+   Features mFeatures;
+   bool mSamplerMirrorClamp = false;
+
+   /// @name State tracker
+   /// @{
+   GFXShaderRef mCurrentShader;
+   GFXVulkanShaderConstBuffer* mCurrentConstBuffer;
+   const class GFXVulkanVertexDecl* mCurrentDecl;
+   class GFXVulkanStateBlock* mCurrentVkState;
+   GFXVulkanImage* mUnitImages[MaxTextureUnits];
+   U32 mDrawInstances;
+
+   /// The target the open rendering scope draws into, or NULL.
+   GFXVulkanWindowTarget* mRenderingTarget;
+
+   /// What is bound in the current command buffer.
+   VkPipeline mBoundPipeline;
+   RectI mBoundViewport;
+   bool mViewportBound;
+   U32 mBoundStencilRef;
+
+   struct PipelineEntry
+   {
+      VkPipeline pipeline;
+      U32 shaderId;
+      bool usesDummyStream;
+   };
+   Map<U64, PipelineEntry> mPipelines;
+   Map<U32, VkSampler> mSamplers;
+   Map<String, class GFXVulkanVertexDecl*> mVertexDeclMap;
+   /// @}
+
+   /// Zeroed resources for unbound texture units and vertex inputs a vertex
+   /// format doesn't supply (D3D11 reads zero for both).
+   GFXVulkanImage* mDummyImages[VK_IMAGE_VIEW_TYPE_CUBE_ARRAY + 1];
+   VkBuffer mDummyVertexBuffer;
+   VmaAllocation mDummyVertexAllocation;
+
+   /// @name Generic GUI shaders (same files as the D3D11 device)
+   /// @{
+   GFXShaderRef mGenericShader[GS_COUNT];
+   GFXShaderConstBufferRef mGenericShaderBuffer[GS_COUNT];
+   GFXShaderConstHandle* mModelViewProjSC[GS_COUNT];
+   /// @}
 };
 
 #define VKDEVICE static_cast<GFXVulkanDevice*>(GFX)

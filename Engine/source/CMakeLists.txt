@@ -129,7 +129,17 @@ endif (WIN32 AND TORQUE_D3D11)
 if (TORQUE_VULKAN)
   torqueAddSourceDirectories("gfx/Vulkan")
   find_package(volk CONFIG REQUIRED)
-  set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} volk::volk)
+  find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+  find_package(unofficial-spirv-reflect CONFIG REQUIRED)
+  find_package(directx-dxc CONFIG REQUIRED)
+  set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} volk::volk GPUOpen::VulkanMemoryAllocator
+      unofficial::spirv-reflect Microsoft::DirectXShaderCompiler)
+  # DXC compiles shaders at run time; ship it next to the executable.
+  set(TORQUE_ADDITIONAL_LIBRARY_BINARIES ${TORQUE_ADDITIONAL_LIBRARY_BINARIES}
+      "$<TARGET_FILE:Microsoft::DirectXShaderCompiler>")
+  if (WIN32)
+    set(TORQUE_ADDITIONAL_LIBRARY_BINARIES ${TORQUE_ADDITIONAL_LIBRARY_BINARIES} "$<TARGET_FILE:Microsoft::DXIL>")
+  endif()
 endif (TORQUE_VULKAN)
 
 # Handle core

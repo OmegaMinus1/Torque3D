@@ -1,0 +1,322 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#include "platform/platform.h"
+#include "gfx/Vulkan/gfxVulkanShaderCompiler.h"
+
+#include "core/util/path.h"
+#include "core/volume.h"
+#include "console/console.h"
+
+#include <string>
+#include <vector>
+
+#ifndef _WIN32
+// DXC's COM emulation for non-Windows platforms.
+#include <directx-dxc/WinAdapter.h>
+#endif
+#include <directx-dxc/dxcapi.h>
+
+namespace
+{
+   /// UTF-8 to wide string. Shader paths and macros are ASCII in practice;
+   /// anything else is decoded as UTF-8.
+   std::wstring toWide(const char* s)
+   {
+      std::wstring out;
+      const U8* p = (const U8*)s;
+      while (*p)
+      {
+         U32 c = *p++;
+         if (c >= 0xC0)
+         {
+            const U32 extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            c &= (0x3F >> extra);
+            for (U32 i = 0; i < extra && (*p & 0xC0) == 0x80; i++)
+               c = (c << 6) | (*p++ & 0x3F);
+         }
+         if (sizeof(wchar_t) == 2 && c > 0xFFFF)
+         {
+            c -= 0x10000;
+            out.push_back(wchar_t(0xD800 + (c >> 10)));
+            out.push_back(wchar_t(0xDC00 + (c & 0x3FF)));
+         }
+         else
+            out.push_back(wchar_t(c));
+      }
+      return out;
+   }
+
+   String toUTF8(const wchar_t* s)
+   {
+      std::string out;
+      for (; *s; s++)
+      {
+         U32 c = U32(*s);
+         if (sizeof(wchar_t) == 2 && c >= 0xD800 && c < 0xDC00 && s[1])
+         {
+            c = 0x10000 + ((c - 0xD800) << 10) + (U32(s[1]) - 0xDC00);
+            s++;
+         }
+         if (c < 0x80)
+            out.push_back(char(c));
+         else if (c < 0x800)
+         {
+            out.push_back(char(0xC0 | (c >> 6)));
+            out.push_back(char(0x80 | (c & 0x3F)));
+         }
+         else if (c < 0x10000)
+         {
+            out.push_back(char(0xE0 | (c >> 12)));
+            out.push_back(char(0x80 | ((c >> 6) & 0x3F)));
+            out.push_back(char(0x80 | (c & 0x3F)));
+         }
+         else
+         {
+            out.push_back(char(0xF0 | (c >> 18)));
+            out.push_back(char(0x80 | ((c >> 12) & 0x3F)));
+            out.push_back(char(0x80 | ((c >> 6) & 0x3F)));
+            out.push_back(char(0x80 | (c & 0x3F)));
+         }
+      }
+      return String(out.c_str());
+   }
+
+   /// DXC hands includes to the handler as "<including file's dir>/<name>".
+   /// Turn that back into something Torque's file system can open: drop
+   /// "./" segments, and keep a mount path such as "shadergen:/x.h" whole.
+   String normalizeIncludePath(const String& raw)
+   {
+      String path = raw;
+      path.replace('\\', '/');
+
+      // A Torque mount ("name:/...") somewhere after a joined directory.
+      const String::SizeType mount = path.find(":/");
+      if (mount != String::NPos && mount > 0)
+      {
+         String::SizeType start = mount;
+         while (start > 0 && path[start - 1] != '/')
+            start--;
+         if (start > 0)
+            path = path.substr(start);
+      }
+
+      while (path.find("./") == 0)
+         path = path.substr(2);
+      path.replace("/./", "/");
+      return Torque::Path::CompressPath(path);
+   }
+
+   class IncludeHandler : public IDxcIncludeHandler
+   {
+   public:
+      explicit IncludeHandler(IDxcUtils* utils) : mUtils(utils), mRefs(1) {}
+
+      HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR pFilename, IDxcBlob** ppIncludeSource) override
+      {
+         *ppIncludeSource = NULL;
+         String path = normalizeIncludePath(toUTF8(pFilename));
+
+         void* data = NULL;
+         U32 size = 0;
+         if (!Torque::FS::ReadFile(path, data, size, true))
+         {
+            // DXC joins the include onto the including file's directory.
+            // Like the D3D11 include handler, fall back to the include as
+            // written, which Torque resolves from the game root: drop the
+            // mount and then leading directories until a file is found
+            // ("core/postFX/scripts/Fog/core/rendering/shaders/postFx.hlsl").
+            String rest = path;
+            const String::SizeType mount = rest.find(":/");
+            if (mount != String::NPos)
+               rest = rest.substr(mount + 2);
+            bool found = Torque::FS::ReadFile(rest, data, size, true);
+            while (!found)
+            {
+               const String::SizeType slash = rest.find('/');
+               if (slash == String::NPos)
+                  return E_FAIL; // DXC goes on to its other search paths
+               rest = rest.substr(slash + 1);
+               found = Torque::FS::ReadFile(rest, data, size, true);
+            }
+         }
+
+         IDxcBlobEncoding* blob = NULL;
+         const HRESULT hr = mUtils->CreateBlob(data, size, DXC_CP_UTF8, &blob);
+         delete[] (U8*)data;
+         if (FAILED(hr))
+            return hr;
+         *ppIncludeSource = blob;
+         return S_OK;
+      }
+
+      HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override
+      {
+         if (riid == __uuidof(IDxcIncludeHandler) || riid == __uuidof(IUnknown))
+         {
+            *ppvObject = static_cast<IDxcIncludeHandler*>(this);
+            AddRef();
+            return S_OK;
+         }
+         *ppvObject = NULL;
+         return E_NOINTERFACE;
+      }
+      ULONG STDMETHODCALLTYPE AddRef() override { return ++mRefs; }
+      ULONG STDMETHODCALLTYPE Release() override
+      {
+         const ULONG refs = --mRefs;
+         if (refs == 0)
+            delete this;
+         return refs;
+      }
+
+   private:
+      virtual ~IncludeHandler() {}
+      IDxcUtils* mUtils;
+      ULONG mRefs;
+   };
+
+   IDxcUtils* sUtils = NULL;
+   IDxcCompiler3* sCompiler = NULL;
+   bool sTried = false;
+
+   bool loadDXC()
+   {
+      if (sTried)
+         return sCompiler != NULL;
+      sTried = true;
+      if (FAILED(DxcCreateInstance(CLSID_DxcUtils, __uuidof(IDxcUtils), (void**)&sUtils)) ||
+          FAILED(DxcCreateInstance(CLSID_DxcCompiler, __uuidof(IDxcCompiler3), (void**)&sCompiler)))
+      {
+         Con::errorf("Vulkan: could not create the DirectX Shader Compiler");
+         if (sUtils) sUtils->Release();
+         sUtils = NULL;
+         sCompiler = NULL;
+         return false;
+      }
+      return true;
+   }
+}
+
+bool GFXVulkanShaderCompiler::isAvailable()
+{
+   return loadDXC();
+}
+
+bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, const Vector<Macro>& macros,
+                                      U32 cbufferBase, Vector<U32>& outSpirv, String& outLog)
+{
+   outSpirv.clear();
+   outLog = String::EmptyString;
+   if (!loadDXC())
+   {
+      outLog = "DXC is not available";
+      return false;
+   }
+
+   void* source = NULL;
+   U32 sourceSize = 0;
+   if (!Torque::FS::ReadFile(path, source, sourceSize, true))
+   {
+      outLog = String::ToString("could not read '%s'", path.c_str());
+      return false;
+   }
+
+   const String bBase = String::ToString("%u", cbufferBase);
+   const String tBase = String::ToString("%u", (U32)TextureCompileBase);
+   const String sBase = String::ToString("%u", (U32)SamplerCompileBase);
+
+   // std::vector: Torque's Vector moves elements with memcpy, which breaks
+   // std::wstring's small-string buffer.
+   std::vector<std::wstring> args;
+   args.push_back(toWide(path.c_str()));
+   args.push_back(L"-E"); args.push_back(L"main");
+   args.push_back(L"-T"); args.push_back(toWide(profile));
+   args.push_back(L"-HV"); args.push_back(L"2018");
+   args.push_back(L"-spirv");
+   args.push_back(L"-fspv-target-env=vulkan1.3");
+   args.push_back(L"-fvk-use-dx-layout");
+   args.push_back(L"-fvk-b-shift"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-t-shift"); args.push_back(toWide(tBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-s-shift"); args.push_back(toWide(sBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-bind-globals"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-Wno-ignored-attributes");
+#ifdef TORQUE_DEBUG
+   args.push_back(L"-Zi");
+   args.push_back(L"-Od");
+#endif
+   for (U32 i = 0; i < macros.size(); i++)
+   {
+      String define = macros[i].name;
+      if (macros[i].value.isNotEmpty())
+         define += "=" + macros[i].value;
+      args.push_back(L"-D");
+      args.push_back(toWide(define.c_str()));
+   }
+
+   Vector<LPCWSTR> argPtrs;
+   for (U32 i = 0; i < args.size(); i++)
+      argPtrs.push_back(args[i].c_str());
+
+   DxcBuffer buffer;
+   buffer.Ptr = source;
+   buffer.Size = sourceSize;
+   buffer.Encoding = DXC_CP_UTF8;
+
+   IncludeHandler* includes = new IncludeHandler(sUtils);
+   IDxcResult* result = NULL;
+   HRESULT hr = sCompiler->Compile(&buffer, argPtrs.address(), argPtrs.size(), includes, __uuidof(IDxcResult), (void**)&result);
+   includes->Release();
+   delete[] (U8*)source;
+
+   if (FAILED(hr) || !result)
+   {
+      outLog = "DXC Compile call failed";
+      return false;
+   }
+
+   IDxcBlobUtf8* errors = NULL;
+   if (SUCCEEDED(result->GetOutput(DXC_OUT_ERRORS, __uuidof(IDxcBlobUtf8), (void**)&errors, NULL)) && errors)
+   {
+      if (errors->GetStringLength() > 0)
+         outLog = String(errors->GetStringPointer(), errors->GetStringLength());
+      errors->Release();
+   }
+
+   HRESULT status = E_FAIL;
+   result->GetStatus(&status);
+   bool ok = SUCCEEDED(status);
+   if (ok)
+   {
+      IDxcBlob* code = NULL;
+      if (SUCCEEDED(result->GetOutput(DXC_OUT_OBJECT, __uuidof(IDxcBlob), (void**)&code, NULL)) && code)
+      {
+         const U32 words = U32(code->GetBufferSize() / sizeof(U32));
+         outSpirv.setSize(words);
+         dMemcpy(outSpirv.address(), code->GetBufferPointer(), words * sizeof(U32));
+         code->Release();
+      }
+      ok = !outSpirv.empty();
+   }
+   result->Release();
+   return ok;
+}

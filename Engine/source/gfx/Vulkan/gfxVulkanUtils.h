@@ -28,6 +28,11 @@
 // that have no Vulkan loader.
 #include <volk.h>
 
+// VMA gets its entry points from volk at run time (vmaImportVulkanFunctionsFromVolk).
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#define VMA_DYNAMIC_VULKAN_FUNCTIONS 0
+#include <vk_mem_alloc.h>
+
 #include "platform/platform.h"
 #include "console/console.h"
 

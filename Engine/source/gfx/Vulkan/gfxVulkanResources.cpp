@@ -22,10 +22,11 @@
 
 #include "platform/platform.h"
 #include "gfx/Vulkan/gfxVulkanResources.h"
+#include "gfx/Vulkan/gfxVulkanDevice.h"
+#include "gfx/Vulkan/gfxVulkanFormats.h"
+#include "gfx/Vulkan/gfxVulkanTexture.h"
 
-#include "gfx/bitmap/ddsFile.h"
-#include "gfx/bitmap/gBitmap.h"
-#include "core/util/safeDelete.h"
+#include "gfx/bitmap/imageUtils.h"
 
 //-----------------------------------------------------------------------------
 // Card profiler
@@ -49,127 +50,77 @@ void GFXVulkanCardProfiler::init()
    Parent::init();
 }
 
+void GFXVulkanCardProfiler::setupCardCapabilities()
+{
+   // Mips are generated with blits, as D3D11 does with GenerateMips.
+   setCapability("autoMipMapLevel", 1);
+}
+
+bool GFXVulkanCardProfiler::_queryFormat(const GFXFormat fmt, const GFXTextureProfile* profile, bool& inOutAutogenMips)
+{
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(fmt);
+   if (info.format == VK_FORMAT_UNDEFINED)
+      return false;
+
+   VkFormatProperties props;
+   vkGetPhysicalDeviceFormatProperties(VKDEVICE->getPhysicalDevice(), info.format, &props);
+   const VkFormatFeatureFlags features = props.optimalTilingFeatures;
+
+   if (profile->isZTarget())
+      return (features & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+   if (!(features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
+      return false;
+   if (profile->isRenderTarget() && !(features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))
+      return false;
+
+   if (inOutAutogenMips)
+      inOutAutogenMips = !info.blockBytes && GFXVulkanImage::canBlit(info.format);
+   return true;
+}
+
 //-----------------------------------------------------------------------------
-// Textures
+// State block
 //-----------------------------------------------------------------------------
 
-GFXVulkanTextureObject::GFXVulkanTextureObject(GFXDevice* device, GFXTextureProfile* profile)
-   : GFXTextureObject(device, profile),
-     mLockBuffer(NULL)
+GFXVulkanStateBlock::GFXVulkanStateBlock(const GFXStateBlockDesc& desc)
+   : mDesc(desc),
+     mHash(desc.getHashValue())
 {
-   mLockRect.pitch = 0;
-   mLockRect.bits = NULL;
+   // FNV-1a over the fields a pipeline bakes in.
+   U64 h = 1469598103934665603ULL;
+   auto mix = [&h](U64 v) { h = (h ^ v) * 1099511628211ULL; };
+   mix(desc.blendEnable);
+   mix(desc.blendSrc);
+   mix(desc.blendDest);
+   mix(desc.blendOp);
+   mix(desc.separateAlphaBlendEnable);
+   mix(desc.separateAlphaBlendSrc);
+   mix(desc.separateAlphaBlendDest);
+   mix(desc.separateAlphaBlendOp);
+   mix(desc.colorWriteRed | (desc.colorWriteGreen << 1) | (desc.colorWriteBlue << 2) | (desc.colorWriteAlpha << 3));
+   mix(desc.cullMode);
+   mix(desc.fillMode);
+   mix(desc.zEnable);
+   mix(desc.zWriteEnable);
+   mix(desc.zFunc);
+   U32 bits;
+   dMemcpy(&bits, &desc.zBias, sizeof(bits));
+   mix(bits);
+   dMemcpy(&bits, &desc.zSlopeBias, sizeof(bits));
+   mix(bits);
+   mix(desc.stencilEnable);
+   mix(desc.stencilFailOp);
+   mix(desc.stencilZFailOp);
+   mix(desc.stencilPassOp);
+   mix(desc.stencilFunc);
+   mix(desc.stencilMask);
+   mix(desc.stencilWriteMask);
+   mPipelineHash = h;
 }
 
-GFXVulkanTextureObject::~GFXVulkanTextureObject()
-{
-   delete[] mLockBuffer;
-   kill();
-}
-
-GFXLockedRect* GFXVulkanTextureObject::lock(U32 mipLevel, RectI* inRect, U32 faceIndex)
-{
-   U32 width = getMax(1, mTextureSize.x >> mipLevel);
-   U32 height = getMax(1, mTextureSize.y >> mipLevel);
-   if (inRect)
-   {
-      width = inRect->extent.x;
-      height = inRect->extent.y;
-   }
-
-   // Compressed formats report a small byte size; 4 bytes per texel covers
-   // every format a caller writes into.
-   const U32 bpp = getMax(getFormatByteSize(), (U32)4);
-
-   delete[] mLockBuffer;
-   mLockBuffer = new U8[width * height * bpp];
-   mLockRect.pitch = width * bpp;
-   mLockRect.bits = mLockBuffer;
-   return &mLockRect;
-}
-
-void GFXVulkanTextureObject::unlock(U32 mipLevel, U32 faceIndex)
-{
-   delete[] mLockBuffer;
-   mLockBuffer = NULL;
-   mLockRect.bits = NULL;
-}
-
-GFXTextureObject* GFXVulkanTextureManager::_createTextureObject(U32 height, U32 width, U32 depth,
-                                                                GFXFormat format, GFXTextureProfile* profile,
-                                                                U32 numMipLevels, bool forceMips,
-                                                                S32 antialiasLevel, U32 arraySize,
-                                                                GFXTextureObject* inTex)
-{
-   GFXVulkanTextureObject* tex;
-   if (inTex)
-   {
-      AssertFatal(dynamic_cast<GFXVulkanTextureObject*>(inTex), "GFXVulkanTextureManager - bad inTex type");
-      tex = static_cast<GFXVulkanTextureObject*>(inTex);
-   }
-   else
-   {
-      tex = new GFXVulkanTextureObject(GFX, profile);
-      tex->registerResourceWithDevice(GFX);
-   }
-
-   // 0 mips means the full chain.
-   if (numMipLevels == 0)
-   {
-      numMipLevels = 1;
-      for (U32 size = getMax(width, height); size > 1; size >>= 1)
-         numMipLevels++;
-   }
-
-   tex->mTextureSize.set(width, height, depth);
-   tex->mMipLevels = numMipLevels;
-   tex->mFormat = format;
-   tex->mArraySize = arraySize;
-   tex->mAntialiasLevel = antialiasLevel;
-   return tex;
-}
-
-void GFXVulkanCubemap::initStatic(GFXTexHandle* faces)
-{
-   AssertFatal(faces, "GFXVulkanCubemap::initStatic - no faces");
-   mSize = faces[0].getWidth();
-   mFormat = faces[0].getFormat();
-   mMipMapLevels = faces[0]->getMipLevels();
-}
-
-void GFXVulkanCubemap::initStatic(DDSFile* dds)
-{
-   AssertFatal(dds, "GFXVulkanCubemap::initStatic - no DDS");
-   mSize = dds->getWidth();
-   mFormat = dds->getFormat();
-   mMipMapLevels = dds->getMipLevels();
-}
-
-void GFXVulkanCubemap::initDynamic(U32 texSize, GFXFormat faceFormat, U32 mipLevels)
-{
-   mSize = texSize;
-   mFormat = faceFormat;
-   mMipMapLevels = mipLevels;
-}
-
-void GFXVulkanCubemapArray::init(GFXCubemapHandle* cubemaps, const U32 cubemapCount)
-{
-   AssertFatal(cubemaps && cubemapCount, "GFXVulkanCubemapArray::init - no cubemaps");
-   mNumCubemaps = cubemapCount;
-   mSize = cubemaps[0]->getSize();
-   mFormat = cubemaps[0]->getFormat();
-   mMipMapLevels = cubemaps[0]->getMipMapLevels();
-}
-
-void GFXVulkanCubemapArray::init(const U32 cubemapCount, const U32 cubemapFaceSize, const GFXFormat format)
-{
-   mNumCubemaps = cubemapCount;
-   mSize = cubemapFaceSize;
-   mFormat = format;
-   mMipMapLevels = 1;
-   for (U32 size = cubemapFaceSize; size > 1; size >>= 1)
-      mMipMapLevels++;
-}
+//-----------------------------------------------------------------------------
+// Texture target (M3)
+//-----------------------------------------------------------------------------
 
 GFXVulkanTextureTarget::GFXVulkanTextureTarget(bool genMips)
 {
@@ -215,104 +166,4 @@ void GFXVulkanTextureTarget::attachTexture(RenderSlot slot, GFXCubemap* tex, U32
    mTextures[slot] = NULL;
    mCubemaps[slot] = tex;
    invalidateState();
-}
-
-//-----------------------------------------------------------------------------
-// Buffers
-//-----------------------------------------------------------------------------
-
-GFXVulkanVertexBuffer::GFXVulkanVertexBuffer(GFXDevice* device, U32 numVerts, const GFXVertexFormat* vertexFormat,
-                                             U32 vertexSize, GFXBufferType bufferType)
-   : GFXVertexBuffer(device, numVerts, vertexFormat, vertexSize, bufferType),
-     mLockBuffer(NULL)
-{
-}
-
-GFXVulkanVertexBuffer::~GFXVulkanVertexBuffer()
-{
-   delete[] mLockBuffer;
-}
-
-void GFXVulkanVertexBuffer::lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr)
-{
-   const U32 count = vertexEnd > vertexStart ? vertexEnd - vertexStart : 1;
-   delete[] mLockBuffer;
-   mLockBuffer = new U8[count * mVertexSize];
-   *vertexPtr = mLockBuffer;
-   lockedVertexStart = vertexStart;
-   lockedVertexEnd = vertexEnd;
-}
-
-void GFXVulkanVertexBuffer::unlock()
-{
-   delete[] mLockBuffer;
-   mLockBuffer = NULL;
-   lockedVertexStart = 0;
-   lockedVertexEnd = 0;
-}
-
-GFXVulkanPrimitiveBuffer::GFXVulkanPrimitiveBuffer(GFXDevice* device, U32 indexCount, U32 primitiveCount,
-                                                   GFXBufferType bufferType)
-   : GFXPrimitiveBuffer(device, indexCount, primitiveCount, bufferType),
-     mLockBuffer(NULL)
-{
-}
-
-GFXVulkanPrimitiveBuffer::~GFXVulkanPrimitiveBuffer()
-{
-   delete[] mLockBuffer;
-}
-
-void GFXVulkanPrimitiveBuffer::lock(U32 indexStart, U32 indexEnd, void** indexPtr)
-{
-   const U32 count = indexEnd > indexStart ? indexEnd - indexStart : 1;
-   delete[] mLockBuffer;
-   mLockBuffer = new U16[count];
-   *indexPtr = mLockBuffer;
-}
-
-void GFXVulkanPrimitiveBuffer::unlock()
-{
-   delete[] mLockBuffer;
-   mLockBuffer = NULL;
-}
-
-//-----------------------------------------------------------------------------
-// Shaders
-//-----------------------------------------------------------------------------
-
-GFXVulkanShaderConstBuffer::GFXVulkanShaderConstBuffer(GFXVulkanShader* shader)
-   : mShader(shader)
-{
-}
-
-GFXVulkanShaderConstBuffer::~GFXVulkanShaderConstBuffer()
-{
-}
-
-GFXShader* GFXVulkanShaderConstBuffer::getShader()
-{
-   return mShader;
-}
-
-GFXVulkanShader::~GFXVulkanShader()
-{
-   for (Map<String, GFXVulkanShaderConstHandle*>::Iterator it = mHandles.begin(); it != mHandles.end(); ++it)
-      delete it->value;
-}
-
-GFXShaderConstBufferRef GFXVulkanShader::allocConstBuffer()
-{
-   return new GFXVulkanShaderConstBuffer(this);
-}
-
-GFXShaderConstHandle* GFXVulkanShader::getShaderConstHandle(const String& name)
-{
-   Map<String, GFXVulkanShaderConstHandle*>::Iterator it = mHandles.find(name);
-   if (it != mHandles.end())
-      return it->value;
-
-   GFXVulkanShaderConstHandle* handle = new GFXVulkanShaderConstHandle(name);
-   mHandles.insert(name, handle);
-   return handle;
 }
