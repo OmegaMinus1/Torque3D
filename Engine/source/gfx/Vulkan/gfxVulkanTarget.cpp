@@ -513,15 +513,16 @@ GBitmap* GFXVulkanWindowTarget::captureBackBuffer()
    const U32 height = mCaptureExtent.height;
    const bool bgra = mCaptureFormat == VK_FORMAT_B8G8R8A8_UNORM || mCaptureFormat == VK_FORMAT_B8G8R8A8_SRGB;
 
-   GBitmap* bitmap = new GBitmap(width, height, false, GFXFormatR8G8B8A8);
+   // RGB like the GL and D3D11 captures: tiled screenshots copy rows assuming
+   // three bytes a pixel.
+   GBitmap* bitmap = new GBitmap(width, height, false, GFXFormatR8G8B8);
    U8* dest = bitmap->getWritableBits();
    const U8* src = mCapturePtr;
-   for (U32 i = 0; i < width * height; i++, src += 4, dest += 4)
+   for (U32 i = 0; i < width * height; i++, src += 4, dest += 3)
    {
       dest[0] = bgra ? src[2] : src[0];
       dest[1] = src[1];
       dest[2] = bgra ? src[0] : src[2];
-      dest[3] = 255;
    }
    mCaptureReady = false;
    return bitmap;

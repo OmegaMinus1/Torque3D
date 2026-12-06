@@ -353,6 +353,9 @@ bool VolumetricFog::setShapeAsset(const StringTableEntry shapeAssetId)
 bool VolumetricFog::LoadShape()
 {
    GFXPrimitiveType GFXdrawTypes[] = { GFXTriangleList, GFXTriangleStrip };
+   // The asset loads on first use; nothing else may have loaded it yet.
+   if (mShapeAssetRef.assetPtr.notNull())
+      mShapeAssetRef.assetPtr->load();
    U32 assetStatus = ShapeAsset::getAssetErrCode(mShapeAssetRef.assetPtr);
    if (assetStatus != AssetBase::Ok && assetStatus != AssetBase::UsingFallback)
    {
@@ -478,14 +481,15 @@ bool VolumetricFog::LoadShape()
                j = end;
             }
          }
-         else
+         // Objects without a mesh at this detail (nodes, other details) are skipped.
+         mIsVBDirty = true;
+         mIsPBDirty = true;
+         }
+         if (det_size[i].verts == NULL)
          {
             Con::errorf("VolumetricFog::LoadShape Error loading mesh from shape!");
             delete mShapeInstance;
             return false;
-         }
-         mIsVBDirty = true;
-         mIsPBDirty = true;
          }
       }
    }

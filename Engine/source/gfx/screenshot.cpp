@@ -149,7 +149,10 @@ void ScreenShot::capture( GuiCanvas *canvas )
 
          // The current GFX device couldn't capture the backbuffer or it's unable of doing so.
          if (gb == NULL)
+         {
+            delete outBuffer;
             return;
+         }
 
          // Copy the captured bitmap into its tile
          // within the output bitmap.         
@@ -209,11 +212,9 @@ void ScreenShot::capture( GuiCanvas *canvas )
 
    fs.close();
 
-   if(mWriteJPG)
-      outBuffer->writeBitmap("jpg", filename);
-   else
-      outBuffer->writeBitmap("png", filename);
-   
+   // The PNG stream above already holds every tile row; outBuffer is only the last one.
+   delete outBuffer;
+
    // We captured... clear the flag.
    mPending = false;
 }

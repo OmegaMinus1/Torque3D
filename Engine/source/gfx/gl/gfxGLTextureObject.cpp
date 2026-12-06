@@ -178,7 +178,9 @@ bool GFXGLTextureObject::copyToBmp(GBitmap * bmp)
    const bool isCubemap = (mBinding == GL_TEXTURE_CUBE_MAP);
    const U32 numFaces = isCubemap ? 6 : 1;
 
-   for (U32 mip = 0; mip < getMipLevels(); mip++)
+   // Only the levels the bitmap has room for.
+   const U32 mipCount = getMin(getMipLevels(), bmp->getNumMipLevels());
+   for (U32 mip = 0; mip < mipCount; mip++)
    {
       U32 width = getWidth() >> mip;
       U32 height = getHeight() >> mip;
