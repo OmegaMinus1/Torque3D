@@ -1,0 +1,294 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+
+// Ray traced reflections, pass 1: a ray from each glossy metal G-buffer
+// pixel in a direction drawn from its GGX lobe, shaded where it hits.
+//    rgb  the light coming back, times a
+//    a    1 if the ray hit something, 0 if it missed (the probes' cubemaps
+//         stand in for what it would have seen) or no ray was traced
+//
+// debugMode instead traces a ray from the eye through each pixel and
+// shows what it hit: 1 lit, 2 base colour, 3 normal, 4 roughness and
+// metalness (r, g), 5 material texture LOD, 6 sun (r N.L, g visible,
+// b colour), 7 facing (red front, green back, no culling); or checks the
+// G-buffer: 8 its world normal, 9 its position against the traced one
+// (black matches, x10 error; blue the ray missed).
+
+#include "rtCommon.hlsl"
+
+Texture2D deferredTex : register(t0);
+Texture2D matInfoTex : register(t1);
+TextureCubeArray skySpecular : register(t2);
+TextureCubeArray skyIrradiance : register(t3);
+SamplerState materialSampler : register(s0);   // wrapping, linear
+SamplerState cubeSampler : register(s2);       // clamped, linear
+
+#define RT_SAMPLER materialSampler
+#include "rtScene.hlsl"
+
+RaytracingAccelerationStructure rtScene : register(t0, space1);
+RWTexture2D<float4> outTex : register(u0);
+
+uniform float3 sunDir;          // toward the sun
+uniform float3 sunColor;        // colour times brightness; 0 without a sun
+uniform int sunShadows;
+uniform float3 ambientColor;    // the scene's ambient scale, as the probe pass has it
+uniform int skylightIdx;        // -1 without a skylight
+uniform float cubeMips;
+uniform float maxRoughness;     // G-buffer roughness above which no ray is traced
+uniform float pixelSpread;      // radians a pixel covers
+uniform float maxDistance;
+uniform int frameIndex;
+uniform int debugMode;
+
+float2 random2(uint2 pixel, uint ray)
+{
+   uint seed = pcgHash(pixel.x + pcgHash(pixel.y + pcgHash((uint)frameIndex * 16u + ray + 1024u)));
+   const float a = (seed & 0xFFFFu) / 65536.0;
+   seed = pcgHash(seed);
+   const float b = (seed & 0xFFFFu) / 65536.0;
+   return float2(a, b);
+}
+
+// A GGX visible normal (Heitz 2018, "Sampling the GGX Distribution of
+// Visible Normals"), in the frame where the surface normal is +z.
+float3 sampleGGXVNDF(float3 Ve, float alpha, float2 u)
+{
+   const float3 Vh = normalize(float3(alpha * Ve.x, alpha * Ve.y, Ve.z));
+   const float lensq = Vh.x * Vh.x + Vh.y * Vh.y;
+   const float3 T1 = lensq > 0.0 ? float3(-Vh.y, Vh.x, 0.0) * rsqrt(lensq) : float3(1.0, 0.0, 0.0);
+   const float3 T2 = cross(Vh, T1);
+   const float r = sqrt(u.x);
+   const float phi = 6.2831853 * u.y;
+   const float t1 = r * cos(phi);
+   float t2 = r * sin(phi);
+   const float s = 0.5 * (1.0 + Vh.z);
+   t2 = (1.0 - s) * sqrt(max(1.0 - t1 * t1, 0.0)) + s * t2;
+   const float3 Nh = t1 * T1 + t2 * T2 + sqrt(max(0.0, 1.0 - t1 * t1 - t2 * t2)) * Vh;
+   return normalize(float3(alpha * Nh.x, alpha * Nh.y, max(0.0, Nh.z)));
+}
+
+bool sunVisible(float3 origin)
+{
+   if (sunShadows == 0)
+      return true;
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = sunDir;
+   ray.TMin = 0.0;
+   ray.TMax = 1.0e5;
+   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.Proceed();
+   return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+
+float3 skyRadiance(float3 dir, float lod)
+{
+   if (skylightIdx < 0)
+      return ambientColor;
+   return skySpecular.SampleLevel(cubeSampler, float4(dir, skylightIdx), lod).rgb;
+}
+
+// The light leaving a hit back along the ray.
+float3 shadeHit(RTSurface s, float3 rayDir)
+{
+   const float3 V = -rayDir;
+   // Rays may reach a surface from behind (thin or open meshes).
+   if (dot(s.N, V) < 0.0)
+      s.N = -s.N;
+
+   float3 light = 0;
+   if (dot(sunColor, sunColor) > 0.0 && dot(s.N, sunDir) > 0.0)
+   {
+      const float shadow = sunVisible(s.P + s.N * 0.02) ? 1.0 : 0.0;
+      light += rtDirectLight(s, V, sunDir, sunColor, 1.0, shadow);
+   }
+
+   float3 irradiance = ambientColor;
+   float3 specular = ambientColor;
+   if (skylightIdx >= 0)
+   {
+      const float roughness = s.roughness * 0.92 + 0.04;
+      irradiance = skyIrradiance.SampleLevel(cubeSampler, float4(s.N, skylightIdx), 0).rgb;
+      specular = skySpecular.SampleLevel(cubeSampler, float4(reflect(rayDir, s.N), skylightIdx),
+                                         roughness * (cubeMips + 1.0)).rgb;
+   }
+   light += rtAmbientLight(s, V, irradiance, specular, ambientColor);
+   return light;
+}
+
+// Traces the closest opaque hit; false on a miss.
+bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float spread, float startWidth,
+                  out RTHitInput hit, out float hitT)
+{
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = dir;
+   ray.TMin = tMin;
+   ray.TMax = tMax;
+   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.Proceed();
+   hit = (RTHitInput)0;
+   hitT = tMax;
+   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+      return false;
+   hitT = query.CommittedRayT();
+   hit.instanceIndex = query.CommittedInstanceIndex();
+   hit.primitiveIndex = query.CommittedPrimitiveIndex();
+   hit.barycentrics = query.CommittedTriangleBarycentrics();
+   hit.worldToObject = query.CommittedWorldToObject3x4();
+   hit.position = origin + dir * hitT;
+   hit.frontFace = query.CommittedTriangleFrontFace();
+   hit.coneWidth = startWidth + hitT * spread;
+   return true;
+}
+
+float4 debugView(uint2 pixel)
+{
+   float along;
+   const float3 dir = pixelRay(pixel, along);
+   if (debugMode == 7)
+   {
+      RayDesc ray;
+      ray.Origin = eyePosWorld;
+      ray.Direction = dir;
+      ray.TMin = nearFar.x / along;
+      ray.TMax = nearFar.y / along;
+      RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+      q.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+      q.Proceed();
+      if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+         return 0;
+      return q.CommittedTriangleFrontFace() ? float4(1, 0, 0, 1) : float4(0, 1, 0, 1);
+   }
+   RTHitInput hit;
+   float hitT;
+   if (!traceClosest(eyePosWorld, dir, nearFar.x / along, nearFar.y / along, pixelSpread, 0.0, hit, hitT))
+      return float4(debugMode == 1 ? skyRadiance(dir, 0) : 0, 1.0);
+
+   const RTSurface s = rtGetSurface(hit);
+   if (debugMode == 1)
+      return float4(shadeHit(s, dir), 1.0);
+   if (debugMode == 2)
+      return float4(s.baseColor, 1.0);
+   if (debugMode == 3)
+      return float4(s.N * 0.5 + 0.5, 1.0);
+   if (debugMode == 4)
+      return float4(s.roughness, s.metalness, 0.0, 1.0);
+   if (debugMode == 6)
+      return float4(saturate(dot(s.N, sunDir)), sunVisible(s.P + s.N * 0.02) ? 1.0 : 0.0,
+                    saturate(length(sunColor) / 4.0), 1.0);
+   // Texture LOD, as rtSample picks it for a 1024 texel texture over a metre.
+   const float lod = log2(max(hit.coneWidth * 1024.0, 1.0));
+   return float4(saturate(lod / 10.0), saturate(1.0 - lod / 10.0), 0.0, 1.0);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   if (!inViewport(id.xy))
+      return;
+   const int2 tp = texel(id.xy);
+
+   if (debugMode == 8 || debugMode == 9)
+   {
+      const float4 g = deferredTex.Load(int3(tp, 0));
+      const float d = gbufferDepth(g);
+      if (isSky(d))
+      {
+         outTex[tp] = 0;
+         return;
+      }
+      if (debugMode == 8)
+      {
+         outTex[tp] = float4(gbufferNormal(g) * 0.5 + 0.5, 1.0);
+         return;
+      }
+      float dist;
+      const float3 P = pixelPosition(id.xy, d, dist);
+      float along;
+      const float3 dir = pixelRay(id.xy, along);
+      RTHitInput hit;
+      float hitT;
+      if (!traceClosest(eyePosWorld, dir, nearFar.x / along, nearFar.y / along, pixelSpread, 0.0, hit, hitT))
+         outTex[tp] = float4(0.0, 0.0, 1.0, 1.0);
+      else
+         outTex[tp] = float4(saturate(abs(P - hit.position) * 10.0), 1.0);
+      return;
+   }
+   if (debugMode != 0)
+   {
+      outTex[tp] = debugView(id.xy);
+      return;
+   }
+
+   const float4 gbuffer = deferredTex.Load(int3(tp, 0));
+   const float depth = gbufferDepth(gbuffer);
+   const float4 matInfo = matInfoTex.Load(int3(tp, 0));
+   // Only metals show reflections (the probe pass weights the environment
+   // by metalness), and only below the roughness limit.
+   if (isSky(depth) || matInfo.a < 0.01 || matInfo.b > maxRoughness)
+   {
+      outTex[tp] = 0;
+      return;
+   }
+
+   const float3 N = gbufferNormal(gbuffer);
+   float distance;
+   const float3 P = pixelPosition(id.xy, depth, distance);
+   const float3 V = normalize(eyePosWorld - P);
+   const float roughness = matInfo.b * 0.92 + 0.04;
+   const float alpha = roughness * roughness;
+
+   // A direction from the lobe: the mirror direction about a sampled
+   // microfacet normal.
+   float3 T, B;
+   basis(N, T, B);
+   const float3 Ve = float3(dot(V, T), dot(V, B), dot(V, N));
+   float3 L = reflect(-V, N);
+   if (alpha > 0.002 && Ve.z > 0.0)
+   {
+      const float3 He = sampleGGXVNDF(Ve, alpha, random2(id.xy, 0));
+      const float3 H = T * He.x + B * He.y + N * He.z;
+      const float3 Ls = reflect(-V, H);
+      if (dot(Ls, N) > 0.0)
+         L = Ls;
+   }
+
+   const float3 origin = P + N * (0.02 + distance * 0.002);
+   RTHitInput hit;
+   float hitT;
+   // The cone widens with the pixel's footprint and the lobe.
+   const float spread = pixelSpread + alpha;
+   if (!traceClosest(origin, L, 0.0, maxDistance, spread, distance * pixelSpread, hit, hitT))
+   {
+      outTex[tp] = 0;
+      return;
+   }
+   const RTSurface s = rtGetSurface(hit);
+   // Fireflies from tiny bright highlights cost the denoiser dearly.
+   const float3 radiance = min(shadeHit(s, L), 64.0);
+   outTex[tp] = float4(radiance, 1.0);
+}

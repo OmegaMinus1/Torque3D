@@ -20,7 +20,7 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-// Shared by the ray traced lighting passes (RTLighting).
+// Shared by the ray traced lighting and reflection passes.
 
 #ifndef _RTCOMMON_HLSL_
 #define _RTCOMMON_HLSL_
@@ -87,6 +87,24 @@ float3 pixelPosition(uint2 pixel, float depth, out float distance)
    const float3 dir = pixelRay(pixel, along);
    distance = depth * nearFar.y / along;
    return eyePosWorld + dir * distance;
+}
+
+// A hash for random numbers per pixel, frame and ray.
+uint pcgHash(uint v)
+{
+   uint state = v * 747796405u + 2891336453u;
+   uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+   return (word >> 22u) ^ word;
+}
+
+void basis(float3 n, out float3 t, out float3 b)
+{
+   // Duff et al., "Building an Orthonormal Basis, Revisited".
+   const float s = n.z >= 0.0 ? 1.0 : -1.0;
+   const float a = -1.0 / (s + n.z);
+   const float c = n.x * n.y * a;
+   t = float3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
+   b = float3(c, s + n.y * n.y * a, -n.y);
 }
 
 #endif

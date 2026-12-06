@@ -847,6 +847,7 @@ public:
       bool accelerationStructures = false;
       bool rayQuery = false;            ///< RayQuery<> in any shader stage.
       bool rayTracingPipeline = false;
+      bool int64 = false;               ///< 64-bit integers in shaders (to build addresses).
       U32 maxBindlessTextures = 0;
       U64 maxInstances = 0;             ///< Per top-level structure.
       U64 maxPrimitives = 0;            ///< Per bottom-level geometry.
@@ -857,6 +858,16 @@ public:
    /// shaders that read it as gBindlessTextures[index]; U32_MAX if it has
    /// none or the device has no table.
    virtual U32 getBindlessIndex( GFXTextureObject *texture ) const { return U32_MAX; }
+
+   /// Copies @a size bytes into a new device-local buffer that shaders read
+   /// by address. The copy lands before the next frame's work. NULL on
+   /// devices without getRayTracingCaps().bufferDeviceAddress.
+   virtual GFXStorageBuffer* createStorageBuffer( const void *data, U32 size ) { return NULL; }
+
+   /// Copies @a size bytes into memory that lasts until the current frame
+   /// completes, and returns its device address (16-byte aligned), or 0.
+   /// For tables rebuilt every frame.
+   virtual U64 allocFrameStorage( const void *data, U32 size ) { return 0; }
    /// @}
 
    /// @name Acceleration structures

@@ -67,6 +67,26 @@ public:
 
 typedef StrongRefPtr<GFXAccelStructure> GFXAccelStructureRef;
 
+/// Read-only data in device memory that shaders read by address
+/// (vk::RawBufferLoad), such as the vertex attributes and material records
+/// ray hits are shaded from. Made by GFXDevice::createStorageBuffer() on
+/// devices with getRayTracingCaps().bufferDeviceAddress.
+class GFXStorageBuffer : public StrongRefBase, public GFXResource
+{
+public:
+   virtual ~GFXStorageBuffer() {}
+
+   /// The buffer's device address, for shader constants.
+   virtual U64 getAddress() const = 0;
+   virtual U32 getSize() const = 0;
+
+   // GFXResource: the device keeps storage buffers across resets.
+   void zombify() override {}
+   void resurrect() override {}
+};
+
+typedef StrongRefPtr<GFXStorageBuffer> GFXStorageBufferRef;
+
 /// One geometry of a bottom-level structure: an indexed triangle list in
 /// object space. The data is copied; the arrays may be freed after the call.
 struct GFXAccelGeometryDesc
@@ -100,7 +120,7 @@ struct GFXAccelInstance
    U32 customIndex = 0;             ///< 24 bits, read as CommittedInstanceID().
    U8 mask = MaskAll;               ///< Tested against the ray's instance mask.
    /// Hit both faces of every triangle, even by rays that cull one side.
-   /// Facing follows Torque's winding: clockwise seen from the front.
+   /// Front faces are the ones raster draws (the device maps the winding).
    bool cullDisable = false;
 };
 

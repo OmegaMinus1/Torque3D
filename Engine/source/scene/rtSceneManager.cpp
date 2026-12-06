@@ -33,6 +33,12 @@
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
 #include "terrain/terrFile.h"
+#include "ts/tsMaterialList.h"
+#include "materials/matInstance.h"
+#include "materials/processedMaterial.h"
+#include "materials/materialDefinition.h"
+#include "materials/materialFeatureTypes.h"
+#include "gfx/gfxShader.h"
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
 #include "core/module.h"
@@ -98,7 +104,8 @@ RTSceneManager::RTSceneManager()
    : mBuiltThisFrame(false),
      mTracedCamera(Point3F::Zero),
      mFrame(0),
-     mBuildsThisFrame(0)
+     mBuildsThisFrame(0),
+     mHitDataSupported(false)
 {
    SceneManager::getPreRenderSignal().notify(this, &RTSceneManager::_onPreRender);
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
@@ -125,6 +132,12 @@ void RTSceneManager::clear()
    mTop = NULL;
    mInstances.clear();
    mInstanceObjects.clear();
+   mGpuInstances.clear();
+   mSlots.clear();
+   mGpuMaterials.clear();
+   mMaterialIndex.clear();
+   mTextureMaterialIndex.clear();
+   mHitTables = HitTables();
    mStats = Stats();
 }
 
@@ -206,7 +219,22 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
 
    mInstances.clear();
    mInstanceObjects.clear();
+   mGpuInstances.clear();
+   mSlots.clear();
+   mGpuMaterials.clear();
+   mMaterialIndex.clear();
+   mTextureMaterialIndex.clear();
+   mHitTables = HitTables();
    mStats.instances = mStats.objects = mStats.pendingBuilds = 0;
+   const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
+   const bool hitData = caps.bufferDeviceAddress && caps.int64;
+   if (hitData != mHitDataSupported)
+   {
+      // Structures built without hit data are of no use to hit shading.
+      mMeshes.clear();
+      mTerrains.clear();
+      mHitDataSupported = hitData;
+   }
 
    const Point3F camera = state->getCameraPosition();
    const F32 radius = getMax(smRadius, 1.0f);
@@ -255,6 +283,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       return;
    GFX->buildTopAccel(mTop, mInstances.address(), mInstances.size());
    GFX->setAccelStructure(0, mTop);
+   _uploadHitTables();
 
    mStats.instances = mInstances.size();
    mStats.meshBlas = 0;
@@ -306,6 +335,13 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
    MatrixF objToWorld = obj->getRenderTransform();
    objToWorld.scale(obj->getScale());
 
+   // The shape's material slots, as its primitives number them.
+   const U32 materialBase = mSlots.size();
+   TSMaterialList* materials = shape->getMaterialList();
+   if (_wantsHitData() && materials)
+      for (U32 m = 0; m < materials->size(); m++)
+         mSlots.push_back(_addMaterial(materials->getMaterialInst(m)));
+
    for (S32 i = start; i < end; i++)
    {
       const TSShapeInstance::MeshObjectInstance& meshObj = shape->mMeshObjects[i];
@@ -316,26 +352,28 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
           mesh->getFlags(TSMesh::Billboard | TSMesh::BillboardZAxis))
          continue;
 
-      GFXAccelStructure* blas = _getMeshBlas(mesh, meshObj.frame);
-      if (!blas)
+      MeshEntry* entry = _getMeshBlas(mesh, meshObj.frame);
+      if (!entry)
          continue;
 
       GFXAccelInstance inst;
       inst.transform.mul(objToWorld, meshObj.getTransform());
-      inst.bottom = blas;
+      inst.bottom = entry->blas;
       inst.customIndex = objectIndex;
       inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
-      mInstances.push_back(inst);
+      _pushInstance(inst, &entry->hit, materialBase, KindMesh);
    }
 }
 
-GFXAccelStructure* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
+RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
 {
    Map<TSMesh*, MeshEntry>::Iterator it = mMeshes.find(mesh);
    if (it != mMeshes.end())
    {
-      if (it->value.blas || it->value.failed)
-         return it->value.blas;
+      if (it->value.blas)
+         return &it->value;
+      if (it->value.failed)
+         return NULL;
    }
    if (!_canBuild())
    {
@@ -347,20 +385,42 @@ GFXAccelStructure* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
    // read the way TSMesh::buildPolyList reads them.
    const S32 vertsPerFrame = mesh->vertsPerFrame;
    const S32 firstVert = vertsPerFrame * getMax(frame, 0);
-   Vector<Point3F> positions;
-   Vector<U32> indices;
+   const bool hitData = _wantsHitData();
+   Vector<Point3F> positions, normals;
+   Vector<Point2F> uvs;
+   Vector<U32> indices, triMaterials;
    if (vertsPerFrame > 0)
    {
       positions.setSize(vertsPerFrame);
+      if (hitData)
+      {
+         normals.setSize(vertsPerFrame);
+         uvs.setSize(vertsPerFrame);
+      }
       if (mesh->mVertexData.isReady())
       {
          for (S32 v = 0; v < vertsPerFrame; v++)
-            positions[v] = mesh->mVertexData.getBase(v + firstVert).vert();
+         {
+            const TSMesh::__TSMeshVertexBase& base = mesh->mVertexData.getBase(v + firstVert);
+            positions[v] = base.vert();
+            if (hitData)
+            {
+               normals[v] = base.normal();
+               uvs[v] = base.tvert();
+            }
+         }
       }
       else if (firstVert + vertsPerFrame <= (S32)mesh->mVerts.size())
       {
          for (S32 v = 0; v < vertsPerFrame; v++)
+         {
             positions[v] = mesh->mVerts[v + firstVert];
+            if (hitData)
+            {
+               normals[v] = v + firstVert < (S32)mesh->mNorms.size() ? mesh->mNorms[v + firstVert] : Point3F(0, 0, 1);
+               uvs[v] = v < (S32)mesh->mTverts.size() ? mesh->mTverts[v] : Point2F(0, 0);
+            }
+         }
       }
       else
          positions.clear();
@@ -376,6 +436,10 @@ GFXAccelStructure* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
       if (start + draw.numElements > (U32)mesh->mIndices.size())
          continue;
       const U32* idx = mesh->mIndices.address() + start;
+      // The shape's material slot, or none.
+      const U32 material = (draw.matIndex & TSDrawPrimitive::NoMaterial) ? U32_MAX
+                           : (draw.matIndex & TSDrawPrimitive::MaterialMask);
+      const U32 trisBefore = indices.size() / 3;
 
       if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Triangles)
       {
@@ -400,6 +464,9 @@ GFXAccelStructure* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
             indices.push_back((j & 1) ? b : c);
          }
       }
+      if (hitData)
+         for (U32 t = trisBefore; t < indices.size() / 3; t++)
+            triMaterials.push_back(material);
    }
 
    MeshEntry& entry = mMeshes[mesh];
@@ -415,9 +482,15 @@ GFXAccelStructure* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame)
    geom.indices = indices.address();
    geom.indexCount = indices.size();
    entry.blas = GFX->createBottomAccel(&geom, 1);
+   if (entry.blas && hitData)
+   {
+      entry.hit = _makeHitData(indices, triMaterials, normals, uvs);
+      if (!entry.hit.buffer)
+         entry.blas = NULL;
+   }
    entry.failed = entry.blas.isNull();
    mBuildsThisFrame++;
-   return entry.blas;
+   return entry.failed ? NULL : &entry;
 }
 
 //-----------------------------------------------------------------------------
@@ -441,6 +514,11 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
    }
    entry.lastSeenFrame = mFrame;
 
+   // One material: the layers blended into the base texture.
+   const U32 materialBase = mSlots.size();
+   if (_wantsHitData())
+      mSlots.push_back(_addTextureMaterial(terrain->getBaseTexture()));
+
    const MatrixF& xfm = terrain->getRenderTransform();
    for (U32 ty = 0; ty < entry.tilesPerSide; ty++)
    {
@@ -449,7 +527,7 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
          TerrainTile& tile = entry.tiles[ty * entry.tilesPerSide + tx];
          if (tile.dirty && _canBuild())
          {
-            tile.blas = _buildTerrainTile(terrain, tx, ty, tile.empty);
+            tile.blas = _buildTerrainTile(terrain, tx, ty, tile.empty, tile.hit);
             tile.dirty = false;
             mBuildsThisFrame++;
          }
@@ -465,14 +543,16 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
          inst.customIndex = objectIndex;
          inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow |
                      GFXAccelInstance::MaskReflection | GFXAccelInstance::MaskTerrain;
-         mInstances.push_back(inst);
+         _pushInstance(inst, &tile.hit, materialBase, KindMesh);
       }
    }
 }
 
-GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty)
+GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty,
+                                                     HitData& outHit)
 {
    outEmpty = true;
+   outHit = HitData();
    const TerrainFile* file = terrain->getFile();
    const U32 blockSize = terrain->getBlockSize();
    const F32 squareSize = terrain->getSquareSize();
@@ -529,7 +609,42 @@ GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 
    geom.vertexCount = positions.size();
    geom.indices = indices.address();
    geom.indexCount = indices.size();
-   return GFX->createBottomAccel(&geom, 1);
+   GFXAccelStructure* blas = GFX->createBottomAccel(&geom, 1);
+   if (!blas || !_wantsHitData())
+      return blas;
+
+   // Normals from the heightmap's slopes; uvs over the whole block, as the
+   // base texture covers it.
+   Vector<Point3F> normals;
+   Vector<Point2F> uvs;
+   normals.setSize(positions.size());
+   uvs.setSize(positions.size());
+   const F32 invBlock = 1.0f / (F32)blockSize;
+   for (U32 y = 0; y < rows; y++)
+      for (U32 x = 0; x < cols; x++)
+      {
+         const S32 gx = getMin(x0 + x * step, blockSize - 1), gy = getMin(y0 + y * step, blockSize - 1);
+         const S32 xl = getMax(gx - 1, 0), xr = getMin(gx + 1, (S32)blockSize - 1);
+         const S32 yd = getMax(gy - 1, 0), yu = getMin(gy + 1, (S32)blockSize - 1);
+         const F32 dx = (fixedToFloat(file->getHeight(xr, gy)) - fixedToFloat(file->getHeight(xl, gy))) /
+                        (getMax(xr - xl, 1) * squareSize);
+         const F32 dy = (fixedToFloat(file->getHeight(gx, yu)) - fixedToFloat(file->getHeight(gx, yd))) /
+                        (getMax(yu - yd, 1) * squareSize);
+         Point3F n(-dx, -dy, 1.0f);
+         n.normalize();
+         normals[y * cols + x] = n;
+         uvs[y * cols + x].set((gx + 0.5f) * invBlock, (gy + 0.5f) * invBlock);
+      }
+   Vector<U32> triMaterials;
+   triMaterials.setSize(indices.size() / 3);
+   dMemset(triMaterials.address(), 0, triMaterials.memSize());
+   outHit = _makeHitData(indices, triMaterials, normals, uvs);
+   if (!outHit.buffer)
+   {
+      delete blas;
+      return NULL;
+   }
+   return blas;
 }
 
 //-----------------------------------------------------------------------------
@@ -564,7 +679,181 @@ void RTSceneManager::_addGroundPlane(SceneObject* plane, const Point3F& camera, 
    inst.customIndex = objectIndex;
    inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow |
                GFXAccelInstance::MaskReflection | GFXAccelInstance::MaskTerrain;
+
+   GroundPlane* ground = static_cast<GroundPlane*>(plane);
+   const U32 materialBase = mSlots.size();
+   if (_wantsHitData())
+      mSlots.push_back(_addMaterial(ground->getMaterialInst()));
+   const F32 square = getMax(ground->getSquareSize(), 0.001f);
+   _pushInstance(inst, NULL, materialBase, KindPlane,
+                 Point2F(ground->getScaleU() / square, -ground->getScaleV() / square));
+}
+
+//-----------------------------------------------------------------------------
+// Hit shading tables
+//-----------------------------------------------------------------------------
+
+RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
+                                                     const Vector<Point3F>& normals, const Vector<Point2F>& uvs)
+{
+   HitData hit;
+   const U32 tris = indices.size() / 3;
+   if (!tris || triMaterials.size() < tris || normals.size() != uvs.size())
+      return hit;
+
+   // Triangles: uint4 (indices, material). Vertices: float3 normal, float2 uv.
+   const U32 triBytes = tris * 16;
+   const U32 vertBytes = normals.size() * 20;
+   Vector<U8> data;
+   data.setSize(triBytes + vertBytes);
+   U32* tri = (U32*)data.address();
+   for (U32 t = 0; t < tris; t++)
+   {
+      tri[t * 4 + 0] = indices[t * 3 + 0];
+      tri[t * 4 + 1] = indices[t * 3 + 1];
+      tri[t * 4 + 2] = indices[t * 3 + 2];
+      tri[t * 4 + 3] = triMaterials[t];
+   }
+   F32* vert = (F32*)(data.address() + triBytes);
+   for (U32 v = 0; v < normals.size(); v++)
+   {
+      vert[v * 5 + 0] = normals[v].x;
+      vert[v * 5 + 1] = normals[v].y;
+      vert[v * 5 + 2] = normals[v].z;
+      vert[v * 5 + 3] = uvs[v].x;
+      vert[v * 5 + 4] = uvs[v].y;
+   }
+   hit.buffer = GFX->createStorageBuffer(data.address(), data.size());
+   hit.vertexOffset = triBytes;
+   return hit;
+}
+
+void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,
+                                   const Point2F& uvScale)
+{
    mInstances.push_back(inst);
+   if (!_wantsHitData())
+      return;
+   GPUInstance gpu;
+   dMemset(&gpu, 0, sizeof(gpu));
+   if (hit && hit->buffer)
+   {
+      const U64 tris = hit->buffer->getAddress();
+      const U64 verts = tris + hit->vertexOffset;
+      gpu.triangles[0] = (U32)tris;
+      gpu.triangles[1] = (U32)(tris >> 32);
+      gpu.vertices[0] = (U32)verts;
+      gpu.vertices[1] = (U32)(verts >> 32);
+   }
+   gpu.materialBase = materialBase;
+   gpu.kind = kind;
+   gpu.uvScale[0] = uvScale.x;
+   gpu.uvScale[1] = uvScale.y;
+   mGpuInstances.push_back(gpu);
+}
+
+static void initGpuMaterial(RTSceneManager::GPUMaterial& m)
+{
+   dMemset(&m, 0, sizeof(m));
+   m.baseColor[0] = m.baseColor[1] = m.baseColor[2] = m.baseColor[3] = 1.0f;
+   m.roughness = 1.0f;
+   m.metalness = 0.0f;
+   m.diffuseTex = m.ormTex = m.normalTex = U32_MAX;
+}
+
+U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
+{
+   if (!matInst)
+      return U32_MAX;
+   Map<BaseMatInstance*, U32>::Iterator it = mMaterialIndex.find(matInst);
+   if (it != mMaterialIndex.end())
+      return it->value;
+
+   GPUMaterial m;
+   initGpuMaterial(m);
+   if (Material* mat = dynamic_cast<Material*>(matInst->getMaterial()))
+   {
+      const LinearColorF& diffuse = mat->mDiffuse[0];
+      m.baseColor[0] = diffuse.red;
+      m.baseColor[1] = diffuse.green;
+      m.baseColor[2] = diffuse.blue;
+      m.baseColor[3] = diffuse.alpha;
+      m.roughness = mat->mRoughness[0];
+      m.metalness = mat->mMetalness[0];
+      m.alphaRef = mat->mAlphaRef / 255.0f;
+      m.flags = (mat->mInvertRoughness[0] ? MatInvertRoughness : 0) | (mat->mAlphaTest ? MatAlphaTest : 0) |
+                (mat->mGlow[0] ? MatGlow : 0) | (mat->mTranslucent ? MatTranslucent : 0);
+   }
+   // The textures the material renders with, once it has been processed.
+   if (MatInstance* inst = dynamic_cast<MatInstance*>(matInst))
+   {
+      if (ProcessedMaterial* pm = inst->getProcessedMaterial())
+      {
+         m.diffuseTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_DiffuseMap));
+         m.ormTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_OrmMap));
+         m.normalTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_NormalMap));
+      }
+   }
+   const U32 index = mGpuMaterials.size();
+   mGpuMaterials.push_back(m);
+   mMaterialIndex.insert(matInst, index);
+   return index;
+}
+
+U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse)
+{
+   Map<GFXTextureObject*, U32>::Iterator it = mTextureMaterialIndex.find(diffuse);
+   if (it != mTextureMaterialIndex.end())
+      return it->value;
+   GPUMaterial m;
+   initGpuMaterial(m);
+   m.diffuseTex = GFX->getBindlessIndex(diffuse);
+   const U32 index = mGpuMaterials.size();
+   mGpuMaterials.push_back(m);
+   mTextureMaterialIndex.insert(diffuse, index);
+   return index;
+}
+
+void RTSceneManager::_uploadHitTables()
+{
+   mHitTables = HitTables();
+   if (!_wantsHitData() || mGpuInstances.empty() || mGpuInstances.size() != mInstances.size())
+      return;
+   // An empty table still gets an address, so the shader's reads stay in bounds.
+   const U32 noMaterial = 0;
+   mHitTables.instances = GFX->allocFrameStorage(mGpuInstances.address(), mGpuInstances.memSize());
+   mHitTables.slots = mSlots.empty() ? GFX->allocFrameStorage(&noMaterial, sizeof(U32))
+                                     : GFX->allocFrameStorage(mSlots.address(), mSlots.memSize());
+   GPUMaterial fallback;
+   initGpuMaterial(fallback);
+   mHitTables.materials = mGpuMaterials.empty() ? GFX->allocFrameStorage(&fallback, sizeof(fallback))
+                                                : GFX->allocFrameStorage(mGpuMaterials.address(), mGpuMaterials.memSize());
+   if (!mHitTables.instances || !mHitTables.slots || !mHitTables.materials)
+   {
+      mHitTables = HitTables();
+      return;
+   }
+   mHitTables.instanceCount = mGpuInstances.size();
+   mHitTables.slotCount = mSlots.size();
+   mHitTables.materialCount = mGpuMaterials.size();
+}
+
+static void setAddressConst(GFXShader* shader, GFXShaderConstBuffer* consts, const char* name, U64 address)
+{
+   consts->setSafe(shader->getShaderConstHandle(name), Point2I((S32)(U32)address, (S32)(U32)(address >> 32)));
+}
+
+bool RTSceneManager::setHitTableConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const
+{
+   const bool valid = mHitTables.instances != 0;
+   setAddressConst(shader, consts, "$rtInstances", mHitTables.instances);
+   setAddressConst(shader, consts, "$rtMaterialSlots", mHitTables.slots);
+   setAddressConst(shader, consts, "$rtMaterials", mHitTables.materials);
+   consts->setSafe(shader->getShaderConstHandle("$rtInstanceCount"), (S32)mHitTables.instanceCount);
+   consts->setSafe(shader->getShaderConstHandle("$rtSlotCount"), (S32)mHitTables.slotCount);
+   consts->setSafe(shader->getShaderConstHandle("$rtMaterialCount"), (S32)mHitTables.materialCount);
+   consts->setSafe(shader->getShaderConstHandle("$rtTablesValid"), (S32)valid);
+   return valid;
 }
 
 //-----------------------------------------------------------------------------

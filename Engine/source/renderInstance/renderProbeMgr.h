@@ -508,6 +508,14 @@ protected:
    }
 
 public:
+   /// @name For ray traced reflections, which light their hits with the skylight
+   /// @{
+   GFXTextureObject* getPrefilterArray() const { return mPrefilterArray; }
+   GFXTextureObject* getIrradianceArray() const { return mIrradianceArray; }
+   /// The skylight's slot in the arrays when the probes were last set up, or -1.
+   S32 getSkylightCubemapIdx() const { return mProbeData.skyLightIdx; }
+   /// @}
+
    RenderProbeMgr();
    RenderProbeMgr(RenderInstType riType, F32 renderOrder, F32 processAddOrder);
    virtual ~RenderProbeMgr();

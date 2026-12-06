@@ -36,6 +36,9 @@ class SceneObject;
 class TSMesh;
 class TSShapeInstance;
 class TerrainBlock;
+class BaseMatInstance;
+class GFXShader;
+class GFXShaderConstBuffer;
 
 /// Keeps the ray tracing acceleration structures for the client scene.
 ///
@@ -45,6 +48,10 @@ class TerrainBlock;
 /// frame, on the first diffuse pass, the objects within the RT radius of the
 /// camera are gathered into a top-level structure (TLAS), which is bound to
 /// register t0 for shaders that trace (GFXDevice::setAccelStructure).
+///
+/// For shading what rays hit, each BLAS also keeps its triangles' vertex
+/// indices, materials and vertex attributes in a storage buffer, and each
+/// frame three tables are uploaded (see HitTables and rtScene.hlsl).
 ///
 /// Not covered yet: skinned meshes (they need GPU skinning), billboards,
 /// forest items and alpha testing (everything is opaque).
@@ -94,19 +101,87 @@ public:
    /// Drops every structure (they are rebuilt as needed).
    void clear();
 
+   /// @name Hit shading tables
+   /// Records shaders read by device address (rtScene.hlsl mirrors them).
+   /// Built on devices with buffer device addresses and 64-bit shader
+   /// integers; the addresses last until the frame completes.
+   /// @{
+
+   /// One per TLAS instance, at its InstanceIndex().
+   struct GPUInstance
+   {
+      U32 triangles[2];    ///< Address: uint4 (three indices, material) per triangle.
+      U32 vertices[2];     ///< Address: float3 normal, float2 uv per vertex.
+      U32 materialBase;    ///< First of its slots in the slot table.
+      U32 kind;            ///< InstanceKind.
+      F32 uvScale[2];      ///< KindPlane: uv = world xy * scale.
+   };
+   enum InstanceKind
+   {
+      KindMesh = 0,        ///< Normals and uvs from the vertex attributes.
+      KindPlane = 1,       ///< Faces +z; uvs from world position.
+   };
+
+   /// Indexed by the slot table, which maps instance material slots here.
+   struct GPUMaterial
+   {
+      F32 baseColor[4];    ///< Linear; multiplies the diffuse texture.
+      F32 roughness;
+      F32 metalness;
+      U32 flags;           ///< MaterialFlags.
+      U32 diffuseTex;      ///< Bindless texture indices, U32_MAX for none.
+      U32 ormTex;          ///< AO, roughness, metalness in r, g, b.
+      U32 normalTex;
+      F32 alphaRef;        ///< 0-1, with MatAlphaTest.
+      U32 pad;
+   };
+   enum MaterialFlags
+   {
+      MatInvertRoughness = BIT(0), ///< The ORM texture holds smoothness.
+      MatAlphaTest = BIT(1),
+      MatGlow = BIT(2),
+      MatTranslucent = BIT(3),
+   };
+
+   struct HitTables
+   {
+      U64 instances = 0;
+      U64 slots = 0;       ///< U32 each.
+      U64 materials = 0;
+      U32 instanceCount = 0;
+      U32 slotCount = 0;
+      U32 materialCount = 0;
+   };
+   /// This frame's tables; all zero when there are none.
+   const HitTables& getHitTables() const { return mHitTables; }
+
+   /// Sets $rtInstances, $rtMaterialSlots and $rtMaterials (uint2 each),
+   /// their counts and $rtTablesValid on @a consts. False if there are no tables.
+   bool setHitTableConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const;
+   /// @}
+
 private:
    RTSceneManager();
    ~RTSceneManager();
 
+   /// Triangles then vertex attributes, for GPUInstance.
+   struct HitData
+   {
+      GFXStorageBufferRef buffer;
+      U32 vertexOffset = 0;
+   };
+
    struct MeshEntry
    {
       GFXAccelStructureRef blas;
+      HitData hit;
       bool failed = false;   ///< No triangles; don't try again.
    };
 
    struct TerrainTile
    {
       GFXAccelStructureRef blas;
+      HitData hit;
       bool dirty = true;
       bool empty = false;
    };
@@ -129,8 +204,18 @@ private:
    void _addTerrain(TerrainBlock* terrain, U32 objectIndex);
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
 
-   GFXAccelStructure* _getMeshBlas(TSMesh* mesh, S32 frame);
-   GFXAccelStructure* _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty);
+   MeshEntry* _getMeshBlas(TSMesh* mesh, S32 frame);
+   GFXAccelStructure* _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty, HitData& outHit);
+
+   /// Uploads triangles (indices and material) and vertex attributes.
+   static HitData _makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
+                               const Vector<Point3F>& normals, const Vector<Point2F>& uvs);
+   bool _wantsHitData() const { return mHitDataSupported; }
+   void _pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,
+                      const Point2F& uvScale = Point2F(0.0f, 0.0f));
+   U32 _addMaterial(BaseMatInstance* mat);
+   U32 _addTextureMaterial(GFXTextureObject* diffuse);
+   void _uploadHitTables();
    bool _canBuild() { return mBuildsThisFrame < (U32)getMax(smBuildBudget, 1); }
 
    Map<TSMesh*, MeshEntry> mMeshes;
@@ -140,6 +225,14 @@ private:
 
    Vector<GFXAccelInstance> mInstances;
    Vector<SimObjectId> mInstanceObjects;  ///< By custom index.
+
+   bool mHitDataSupported;
+   Vector<GPUInstance> mGpuInstances;     ///< Parallel to mInstances.
+   Vector<U32> mSlots;
+   Vector<GPUMaterial> mGpuMaterials;
+   Map<BaseMatInstance*, U32> mMaterialIndex;
+   Map<GFXTextureObject*, U32> mTextureMaterialIndex;
+   HitTables mHitTables;
 
    bool mBuiltThisFrame;
    Point3F mTracedCamera;   ///< Camera of the view gathered this frame.

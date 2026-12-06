@@ -603,9 +603,14 @@ void GFXVulkanDevice::buildTopAccel(GFXAccelStructure* top, const GFXAccelInstan
    {
       const GFXAccelInstance& in = instances[i];
       GFXVulkanAccelStructure* bottom = static_cast<GFXVulkanAccelStructure*>(in.bottom);
-      if (!bottom || bottom->getLevel() != GFXAccelStructure::Bottom || !bottom->getAddress())
-         continue;
       VkAccelerationStructureInstanceKHR rec = {};
+      // One record per instance, so InstanceIndex() in shaders is the
+      // caller's index; one without a usable BLAS is left inactive.
+      if (!bottom || bottom->getLevel() != GFXAccelStructure::Bottom || !bottom->getAddress())
+      {
+         slot.instancePtr[written++] = rec;
+         continue;
+      }
       const F32* m = in.transform;
       for (U32 r = 0; r < 3; r++)
          for (U32 c = 0; c < 4; c++)
@@ -613,7 +618,11 @@ void GFXVulkanDevice::buildTopAccel(GFXAccelStructure* top, const GFXAccelInstan
       rec.instanceCustomIndex = in.customIndex & 0xFFFFFF;
       rec.mask = in.mask;
       rec.instanceShaderBindingTableRecordOffset = 0;
-      rec.flags = in.cullDisable ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0;
+      // Torque's winding is the opposite of what Vulkan's ray facing test
+      // calls front, so facing is flipped: rays hitting a surface from
+      // outside see a front face, as the rasteriser does.
+      rec.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR |
+                  (in.cullDisable ? VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR : 0);
       rec.accelerationStructureReference = bottom->getAddress();
       slot.instancePtr[written++] = rec;
    }

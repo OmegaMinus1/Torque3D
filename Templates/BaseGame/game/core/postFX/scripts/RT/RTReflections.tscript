@@ -1,0 +1,73 @@
+// Ray traced reflections (RTReflections in the engine).
+//
+// They run on Vulkan devices with ray tracing, when $pref::Video::RT::enable
+// is on, and replace the probes' specular on glossy metals in the main view
+// wherever a ray hits something; the probes still answer for misses.
+//    $pref::Video::RT::reflections            on or off (default on)
+//    $pref::Video::RT::reflectMaxRoughness    rougher surfaces keep the probes (0-1)
+//    $pref::Video::RT::reflectDistance        how far rays go, metres
+//    $pref::Video::RT::reflectDenoise         blend over frames and blur
+//    $pref::Video::RT::reflectHistoryFrames   frames blended on the roughest surfaces
+// getRTReflectionStats() reports what ran and its GPU time.
+//
+// toggleRTReflectionDebug(%mode) shows #rtReflection on screen. Modes 1-7
+// trace from the eye and show what rays hit, with the hit shading the
+// reflections use (1 lit, 2 base colour, 3 normal, 4 roughness/metalness,
+// 5 texture LOD, 6 sun, 7 facing); 8 and 9 check the G-buffer's normal and
+// position; 0 shows the reflections themselves, 11 the denoiser's history
+// and 12 the reflections without blur. See rtReflectTraceC.hlsl.
+
+singleton ShaderData( RTReflectTraceShader )
+{
+   DXComputeShaderFile = "./rtReflectTraceC.hlsl";
+};
+
+singleton ShaderData( RTReflectTemporalShader )
+{
+   DXComputeShaderFile = "./rtReflectTemporalC.hlsl";
+};
+
+singleton ShaderData( RTReflectSpatialShader )
+{
+   DXComputeShaderFile = "./rtReflectSpatialC.hlsl";
+};
+
+singleton PostEffect( RTReflectionDebugPostFX )
+{
+   enabled = false;
+   allowReflectPass = false;
+   renderTime = "PFXBeforeBin";
+   renderBin = "EditorBin";
+   renderPriority = 1;
+   shader = PFX_PassthruShader;
+   stateBlock = PFX_DefaultStateBlock;
+   texture[0] = "#rtReflection";
+   target = "$backBuffer";
+};
+
+function RTReflectionDebugPostFX::onEnabled( %this )
+{
+   if ( !isRayTracingSupported() )
+   {
+      warn( "RTReflectionDebugPostFX: this device can't ray trace (Vulkan with ray tracing support only)" );
+      return false;
+   }
+   $pref::Video::RT::enable = true;
+   return true;
+}
+
+function RTReflectionDebugPostFX::onDisabled( %this )
+{
+   $RTReflections::debugMode = 0;
+}
+
+function toggleRTReflectionDebug( %mode )
+{
+   if ( RTReflectionDebugPostFX.isEnabled() && %mode $= "" )
+   {
+      RTReflectionDebugPostFX.disable();
+      return;
+   }
+   RTReflectionDebugPostFX.enable();
+   $RTReflections::debugMode = %mode $= "" ? 0 : %mode;
+}

@@ -27,6 +27,7 @@
 #include "gfx/gfxTransformSaver.h"
 #include "lighting/advanced/advancedLightBinManager.h" //for ssao
 #include "scene/rtLighting.h"
+#include "scene/rtReflections.h"
 #include "lighting/shadowMap/lightShadowMap.h"
 #include "lighting/shadowMap/pssmLightShadowMap.h"
 #include "lighting/shadowMap/shadowMapPass.h"
@@ -1220,6 +1221,18 @@ void RenderProbeMgr::render( SceneRenderState *state )
    else
    {
       mProbeArrayEffect->setTexture(7, GFXTexHandle(NULL));
+   }
+   //ray traced reflections, in place of the cubemaps' specular where rays hit
+   GFXTextureObject* rtReflection = RTReflections::get()->getReflection(state);
+   if (rtReflection)
+   {
+      mProbeArrayEffect->setShaderMacro("USE_RT_REFLECTION");
+      mProbeArrayEffect->setTexture(9, rtReflection, &RTReflections::get()->getViewport());
+   }
+   else
+   {
+      mProbeArrayEffect->removeShaderMacro("USE_RT_REFLECTION");
+      mProbeArrayEffect->setTexture(9, GFXTexHandle(NULL));
    }
    mProbeArrayEffect->setShaderConst("$numProbes", (S32)mProbeData.effectiveProbeCount);
    mProbeArrayEffect->setShaderConst("$numLowLodProbes", (S32)mProbeData.lowLodProbeCount);

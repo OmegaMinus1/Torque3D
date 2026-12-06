@@ -26,6 +26,11 @@ TORQUE_UNIFORM_SAMPLER2D(WetnessTexture, 6);
 TORQUE_UNIFORM_SAMPLER2D(ssaoMask, 7);
 uniform float4 rtParams7;
 #endif
+#ifdef USE_RT_REFLECTION
+//Ray traced reflections (Vulkan): rgb is the reflected light times a, a how much of the cubemaps' specular it replaces
+TORQUE_UNIFORM_SAMPLER2D(rtReflection, 9);
+uniform float4 rtParams9;
+#endif
 //The interior amount (0-1) is how much of an Interior probe a pixel is in. It drives the skylight suppression, the
 //ambient blend and the sun darkening, which goes in the light buffer's alpha (the sun is scaled by 1 - alpha)
 #ifndef INTERIOR_SUN_ALPHA
@@ -288,6 +293,11 @@ float4 main(PFXVertToPix IN) : SV_TARGET
       irradiance = lerp(irradiance,TORQUE_TEXCUBEARRAYLOD(irradianceCubemapAR, surface.N, skylightCubemapIdx, 0).xyz,alpha);
       specular = lerp(specular,TORQUE_TEXCUBEARRAYLOD(specularCubemapAR, surface.R, skylightCubemapIdx, lod).xyz,alpha);
    }
+
+#ifdef USE_RT_REFLECTION
+   float4 rtRefl = TORQUE_TEX2DLOD(rtReflection, float4(viewportCoordToRenderTarget(IN.uv0.xy, rtParams9), 0, 0));
+   specular = specular * (1.0 - rtRefl.a) + rtRefl.rgb;
+#endif
 
 #if DEBUGVIZ_SPECCUBEMAP == 1 && DEBUGVIZ_DIFFCUBEMAP == 0
    return float4(specular, 1);  

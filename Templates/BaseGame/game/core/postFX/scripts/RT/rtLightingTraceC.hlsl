@@ -38,13 +38,6 @@ uniform int shadowRays;          // 0 when off
 uniform int aoRays;              // 0 when off
 uniform int frameIndex;
 
-uint pcgHash(uint v)
-{
-   uint state = v * 747796405u + 2891336453u;
-   uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-   return (word >> 22u) ^ word;
-}
-
 // Two numbers in [0, 1) for a pixel, frame and ray.
 float2 random2(uint2 pixel, uint ray)
 {
@@ -53,16 +46,6 @@ float2 random2(uint2 pixel, uint ray)
    seed = pcgHash(seed);
    const float b = (seed & 0xFFFFu) / 65536.0;
    return float2(a, b);
-}
-
-void basis(float3 n, out float3 t, out float3 b)
-{
-   // Duff et al., "Building an Orthonormal Basis, Revisited".
-   const float s = n.z >= 0.0 ? 1.0 : -1.0;
-   const float a = -1.0 / (s + n.z);
-   const float c = n.x * n.y * a;
-   t = float3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
-   b = float3(c, s + n.y * n.y * a, -n.y);
 }
 
 // True if anything is in the way within tMax. Back faces are skipped: a

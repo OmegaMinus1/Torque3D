@@ -746,6 +746,8 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    features.features.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
    features.features.independentBlend = supported.features.independentBlend;
    features.features.textureCompressionBC = supported.features.textureCompressionBC;
+   // Shaders build buffer device addresses from two 32-bit halves.
+   features.features.shaderInt64 = supported.features.shaderInt64;
    // DXC declares RWTexture2D<float4> with an unknown format.
    features.features.shaderStorageImageWriteWithoutFormat = supported.features.shaderStorageImageWriteWithoutFormat;
    features.features.shaderStorageImageReadWithoutFormat = supported.features.shaderStorageImageReadWithoutFormat;
@@ -768,6 +770,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mRayTracingCaps.accelerationStructures = accel;
    mRayTracingCaps.rayQuery = rayQuery;
    mRayTracingCaps.rayTracingPipeline = false; // not enabled until an effect needs it
+   mRayTracingCaps.int64 = supported.features.shaderInt64;
    if (accel)
    {
       VkPhysicalDeviceAccelerationStructurePropertiesKHR accelProps = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
@@ -848,7 +851,9 @@ bool GFXVulkanDevice::_createFrameSlots()
 
       frame.transientRing.init(mAllocator, kTransientChunkSize,
                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                               // Per-frame tables shaders read by address.
+                               (mRayTracingCaps.bufferDeviceAddress ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0));
       frame.uniformRing.init(mAllocator, kUniformChunkSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
    }
    return true;

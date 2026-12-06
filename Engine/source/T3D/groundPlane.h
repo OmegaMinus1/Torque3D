@@ -97,6 +97,13 @@ protected:
 
    Box3F             getPlaneBox();
 
+public:
+   /// Texture coordinates are world x / squareSize * scaleU, -y / squareSize * scaleV.
+   F32 getSquareSize() const { return mSquareSize; }
+   F32 getScaleU() const { return mScaleU; }
+   F32 getScaleV() const { return mScaleV; }
+   BaseMatInstance* getMaterialInst() const { return mMaterialInst; }
+
 private:
 
    typedef GFXVertexBufferHandle< VertexType > VertexBuffer;

@@ -181,6 +181,8 @@ public:
    void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
    const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
    U32 getBindlessIndex(GFXTextureObject* texture) const override;
+   GFXStorageBuffer* createStorageBuffer(const void* data, U32 size) override;
+   U64 allocFrameStorage(const void* data, U32 size) override;
    /// @}
 
    /// @name Acceleration structures (gfxVulkanAccelStructure.cpp)

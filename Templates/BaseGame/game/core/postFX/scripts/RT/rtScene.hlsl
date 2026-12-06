@@ -1,0 +1,295 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+
+// The ray tracing scene's hit shading tables (RTSceneManager::GPUInstance,
+// GPUMaterial), read by device address, and what a ray hit looks like.
+//
+// Before including, a shader may define
+//    RT_SAMPLER   the SamplerState used for material textures (default s0)
+// It gets the uniforms below, which RTSceneManager::setHitTableConsts sets.
+
+uniform uint2 rtInstances;
+uniform uint2 rtMaterialSlots;
+uniform uint2 rtMaterials;
+uniform int rtInstanceCount;
+uniform int rtSlotCount;
+uniform int rtMaterialCount;
+uniform int rtTablesValid;
+
+// The device's bindless table of every texture.
+Texture2D rtTextures[] : register(t0, space2);
+
+#ifndef RT_SAMPLER
+SamplerState rtMaterialSampler : register(s0);
+#define RT_SAMPLER rtMaterialSampler
+#endif
+
+#define RT_KIND_MESH 0
+#define RT_KIND_PLANE 1
+
+#define RT_MAT_INVERT_ROUGHNESS 1
+#define RT_MAT_ALPHA_TEST 2
+#define RT_MAT_GLOW 4
+#define RT_MAT_TRANSLUCENT 8
+
+#define RT_NO_TEXTURE 0xFFFFFFFFu
+
+uint64_t rtAddress(uint2 a)
+{
+   return (uint64_t(a.y) << 32) | uint64_t(a.x);
+}
+
+struct RTInstance
+{
+   uint64_t triangles;
+   uint64_t vertices;
+   uint materialBase;
+   uint kind;
+   float2 uvScale;
+};
+
+RTInstance rtLoadInstance(uint index)
+{
+   const uint64_t a = rtAddress(rtInstances) + uint64_t(index) * 32;
+   const uint4 r0 = vk::RawBufferLoad<uint4>(a, 16);
+   const uint4 r1 = vk::RawBufferLoad<uint4>(a + 16, 16);
+   RTInstance inst;
+   inst.triangles = rtAddress(r0.xy);
+   inst.vertices = rtAddress(r0.zw);
+   inst.materialBase = r1.x;
+   inst.kind = r1.y;
+   inst.uvScale = asfloat(r1.zw);
+   return inst;
+}
+
+struct RTMaterial
+{
+   float4 baseColor;
+   float roughness;
+   float metalness;
+   uint flags;
+   uint diffuseTex;
+   uint ormTex;
+   uint normalTex;
+   float alphaRef;
+};
+
+RTMaterial rtDefaultMaterial()
+{
+   RTMaterial m;
+   m.baseColor = float4(0.5, 0.5, 0.5, 1.0);
+   m.roughness = 1.0;
+   m.metalness = 0.0;
+   m.flags = 0;
+   m.diffuseTex = RT_NO_TEXTURE;
+   m.ormTex = RT_NO_TEXTURE;
+   m.normalTex = RT_NO_TEXTURE;
+   m.alphaRef = 0.0;
+   return m;
+}
+
+RTMaterial rtLoadMaterial(uint index)
+{
+   if (index >= (uint)rtMaterialCount)
+      return rtDefaultMaterial();
+   const uint64_t a = rtAddress(rtMaterials) + uint64_t(index) * 48;
+   const float4 r0 = vk::RawBufferLoad<float4>(a, 16);
+   const uint4 r1 = vk::RawBufferLoad<uint4>(a + 16, 16);
+   const uint4 r2 = vk::RawBufferLoad<uint4>(a + 32, 16);
+   RTMaterial m;
+   m.baseColor = r0;
+   m.roughness = asfloat(r1.x);
+   m.metalness = asfloat(r1.y);
+   m.flags = r1.z;
+   m.diffuseTex = r1.w;
+   m.ormTex = r2.x;
+   m.normalTex = r2.y;
+   m.alphaRef = asfloat(r2.z);
+   return m;
+}
+
+/// What a committed triangle hit tells us (fill from the RayQuery).
+struct RTHitInput
+{
+   uint instanceIndex;
+   uint primitiveIndex;
+   float2 barycentrics;
+   float3x4 worldToObject;
+   float3 position;       ///< World.
+   bool frontFace;
+   float coneWidth;       ///< Ray footprint at the hit, world units (texture LOD).
+};
+
+/// A shaded surface point, in the G-buffer's terms.
+struct RTSurface
+{
+   float3 P;
+   float3 N;              ///< World, facing the ray.
+   float3 baseColor;      ///< As the G-buffer's colour target holds it.
+   float roughness;       ///< 0-1, as the G-buffer's matinfo.b holds it.
+   float metalness;
+   float ao;
+   uint flags;
+   bool valid;
+};
+
+float4 rtSample(uint tex, float2 uv, float coneWidth, float uvPerMetre)
+{
+   uint w, h;
+   rtTextures[NonUniformResourceIndex(tex)].GetDimensions(w, h);
+   // Texels the ray's footprint covers along a side.
+   const float footprint = coneWidth * uvPerMetre * (float)max(w, h);
+   const float lod = log2(max(footprint, 1.0));
+   return rtTextures[NonUniformResourceIndex(tex)].SampleLevel(RT_SAMPLER, uv, lod);
+}
+
+RTSurface rtGetSurface(RTHitInput hit)
+{
+   RTSurface s;
+   s.P = hit.position;
+   s.valid = false;
+   s.N = float3(0, 0, 1);
+   s.baseColor = 0.5;
+   s.roughness = 1.0;
+   s.metalness = 0.0;
+   s.ao = 1.0;
+   s.flags = 0;
+   if (rtTablesValid == 0 || hit.instanceIndex >= (uint)rtInstanceCount)
+      return s;
+
+   const RTInstance inst = rtLoadInstance(hit.instanceIndex);
+   float3 n = 0;
+   float2 uv = 0;
+   uint slot = 0xFFFFFFFFu;
+   float uvPerMetre = 1.0;
+   if (inst.kind == RT_KIND_PLANE)
+   {
+      uv = hit.position.xy * inst.uvScale;
+      uvPerMetre = max(abs(inst.uvScale.x), abs(inst.uvScale.y));
+      n = float3(0, 0, 1);
+      slot = 0;
+   }
+   else
+   {
+      const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(hit.primitiveIndex) * 16, 16);
+      const float3 w = float3(1.0 - hit.barycentrics.x - hit.barycentrics.y, hit.barycentrics.x, hit.barycentrics.y);
+      [unroll]
+      for (uint k = 0; k < 3; k++)
+      {
+         const uint64_t v = inst.vertices + uint64_t(tri[k]) * 20;
+         n += w[k] * vk::RawBufferLoad<float3>(v, 4);
+         uv += w[k] * vk::RawBufferLoad<float2>(v + 12, 4);
+      }
+      slot = tri.w;
+   }
+
+   // Object to world for normals: the inverse transpose.
+   n = mul(n, (float3x3)hit.worldToObject);
+   s.N = normalize(n);
+
+   RTMaterial mat = rtDefaultMaterial();
+   if (slot != 0xFFFFFFFFu && inst.materialBase + slot < (uint)rtSlotCount)
+      mat = rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + slot) * 4, 4));
+
+   float4 base = mat.baseColor;
+   if (mat.diffuseTex != RT_NO_TEXTURE)
+      base *= rtSample(mat.diffuseTex, uv, hit.coneWidth, uvPerMetre);
+   s.baseColor = base.rgb;
+   s.roughness = mat.roughness;
+   s.metalness = mat.metalness;
+   if (mat.ormTex != RT_NO_TEXTURE)
+   {
+      const float3 orm = rtSample(mat.ormTex, uv, hit.coneWidth, uvPerMetre).rgb;
+      s.ao = orm.r;
+      s.roughness = (mat.flags & RT_MAT_INVERT_ROUGHNESS) ? 1.0 - orm.g : orm.g;
+      s.metalness = orm.b;
+   }
+   s.flags = mat.flags;
+   s.valid = true;
+   return s;
+}
+
+//-----------------------------------------------------------------------------
+// Shading, after lighting.hlsl's evaluateStandardBRDF and the probe pass
+//-----------------------------------------------------------------------------
+
+static const float RT_PI = 3.14159265;
+
+float rtD_GGX(float NdotH, float a)
+{
+   const float a2 = a * a;
+   const float f = (NdotH * a2 - NdotH) * NdotH + 1.0;
+   return a2 / (RT_PI * f * f);
+}
+
+float rtV_SmithGGXCorrelated(float NdotV, float NdotL, float a)
+{
+   const float a2 = a * a;
+   const float lambdaV = NdotL * sqrt((-NdotV * a2 + NdotV) * NdotV + a2);
+   const float lambdaL = NdotV * sqrt((-NdotL * a2 + NdotL) * NdotL + a2);
+   return 0.5 / (lambdaV + lambdaL + 1e-5);
+}
+
+float3 rtF_Schlick(float3 f0, float u)
+{
+   return f0 + (1.0 - f0) * pow(1.0 - u, 5.0);
+}
+
+float3 rtToLinear(float3 c)
+{
+   return pow(abs(c), 2.2);
+}
+
+/// Direct light from a directional light toward @a L (unit), with
+/// visibility @a shadow, as the deferred sun shader computes it.
+float3 rtDirectLight(RTSurface s, float3 V, float3 L, float3 lightColor, float brightness, float shadow)
+{
+   const float roughness = s.roughness * 0.92 + 0.04;
+   const float a = roughness * roughness;
+   const float3 albedo = max(rtToLinear(s.baseColor), 0.04);
+   const float3 f0 = lerp(0.04, albedo, s.metalness);
+   const float3 H = normalize(V + L);
+   const float NdotL = saturate(dot(s.N, L));
+   const float NdotV = clamp(dot(s.N, V), 0.0009765625, 0.9990234375);
+   const float NdotH = saturate(dot(s.N, H));
+   const float HdotV = saturate(dot(H, V));
+
+   const float3 F = rtF_Schlick(f0, HdotV);
+   const float D = rtD_GGX(NdotH, a);
+   const float G = rtV_SmithGGXCorrelated(NdotV, NdotL, a);
+   const float3 specular = D * G * F / (4.0 * NdotV * max(NdotL, 0.0) + 0.0001);
+   const float3 diffuse = s.baseColor * s.ao * (RT_PI * 0.5);
+   const float3 kD = (1.0 - F) * (1.0 - s.metalness);
+   return (kD * diffuse + specular) * lightColor * (NdotL * shadow * brightness);
+}
+
+/// Ambient light, as the probe pass gives it with only the skylight:
+/// irradiance toward the normal, and environment specular for metals.
+float3 rtAmbientLight(RTSurface s, float3 V, float3 irradiance, float3 specular, float3 ambientScale)
+{
+   const float3 albedo = max(rtToLinear(s.baseColor), 0.04);
+   const float3 f0 = lerp(0.04, albedo, s.metalness);
+   const float3 diffuse = irradiance * lerp(s.baseColor, 0.04, s.metalness);
+   const float3 spec = specular * f0 * s.metalness;
+   return (diffuse + spec) * s.ao * ambientScale;
+}
