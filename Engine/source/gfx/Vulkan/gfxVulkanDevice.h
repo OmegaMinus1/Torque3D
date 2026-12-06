@@ -34,10 +34,24 @@
 #include <vector>
 
 class GFXVulkanDevice;
+class GFXVulkanWindowTarget;
+class GFXVulkanTextureTarget;
+class GFXVulkanOcclusionQuery;
 class GFXVulkanShader;
 class GFXVulkanShaderConstBuffer;
 class GFXVulkanTextureObject;
 struct GFXVulkanImage;
+
+/// One attachment of a rendering scope.
+struct GFXVulkanAttachment
+{
+   GFXVulkanImage* image = NULL;   ///< NULL for a swapchain image.
+   VkImageView view = VK_NULL_HANDLE;
+   VkFormat format = VK_FORMAT_UNDEFINED;
+   U32 mip = 0;
+   U32 layer = 0;
+   VkExtent2D extent = { 0, 0 };
+};
 
 //-----------------------------------------------------------------------------
 // Linear per-frame allocator
@@ -85,89 +99,6 @@ private:
 };
 
 //-----------------------------------------------------------------------------
-// Window target: a VkSurfaceKHR, its swapchain and a depth buffer.
-//-----------------------------------------------------------------------------
-
-class GFXVulkanWindowTarget : public GFXWindowTarget
-{
-   friend class GFXVulkanDevice;
-public:
-   GFXVulkanWindowTarget(GFXVulkanDevice* device, PlatformWindow* window, VkSurfaceKHR surface);
-   ~GFXVulkanWindowTarget();
-
-   const Point2I getSize() override;
-   GFXFormat getFormat() override { return GFXFormatR8G8B8A8_SRGB; }
-   bool present() override;
-   void resetMode() override;
-   void activate() override;
-   void zombify() override {}
-   void resurrect() override {}
-
-   /// Makes sure a swapchain image is acquired for this frame. Returns false
-   /// when there is nothing to render to (minimized, or the swapchain could
-   /// not be created).
-   bool acquireImage();
-
-   /// @name For the device's rendering scope
-   /// @{
-   VkImage getColorImage() const { return mImages[mImageIndex]; }
-   VkImageView getColorView() const { return mImageViews[mImageIndex]; }
-   VkFormat getColorFormat() const { return mFormat; }
-   VkImageView getDepthView() const { return mDepthView; }
-   VkFormat getDepthFormat() const { return mDepthFormat; }
-   VkExtent2D getExtent() const { return mExtent; }
-   /// Moves the current image and the depth buffer to attachment layouts.
-   void transitionForRendering(VkCommandBuffer cmd);
-   /// @}
-
-   /// The image copied out at the last present while a screenshot was
-   /// pending, as a bitmap (NULL if there is none).
-   class GBitmap* captureBackBuffer();
-
-private:
-   bool _createSwapchain();
-   void _destroySwapchain();
-   void _destroyAll();
-   bool _createDepth();
-   void _destroyDepth();
-   void _recordCapture(VkCommandBuffer cmd);
-   void _destroyCapture();
-
-   GFXVulkanDevice* mDevice;
-   VkSurfaceKHR mSurface;
-   VkSwapchainKHR mSwapchain;
-   VkFormat mFormat;
-   VkExtent2D mExtent;
-   Vector<VkImage> mImages;
-   Vector<VkImageView> mImageViews;
-   Vector<VkImageLayout> mImageLayouts;
-
-   VkImage mDepthImage;
-   VmaAllocation mDepthAllocation;
-   VkImageView mDepthView;
-   VkFormat mDepthFormat;
-   VkImageLayout mDepthLayout;
-
-   /// One per swapchain image: signalled by the frame's submit, waited on by
-   /// present. Indexing by image (not frame slot) means a semaphore is only
-   /// reused once the presentation engine has handed that image back.
-   Vector<VkSemaphore> mRenderFinished;
-
-   /// Acquired image for the current frame, or -1.
-   S32 mImageIndex;
-   /// Host copy of the last image presented while a screenshot was pending.
-   VkBuffer mCaptureBuffer;
-   VmaAllocation mCaptureAllocation;
-   U8* mCapturePtr;
-   VkExtent2D mCaptureExtent;
-   VkFormat mCaptureFormat;
-   bool mCaptureReady;
-
-   bool mNeedsRecreate;
-   bool mVSync;
-};
-
-//-----------------------------------------------------------------------------
 // Device
 //-----------------------------------------------------------------------------
 
@@ -185,6 +116,7 @@ public:
       TextureBindingBase = 0,
       SamplerBindingBase = 16,
       MaxTextureUnits = 16,
+      MaxColorAttachments = 6,  ///< GFXTextureTarget::Color0..Color5
    };
 
    explicit GFXVulkanDevice(U32 adapterIndex);
@@ -229,7 +161,7 @@ public:
    void setShader(GFXShader* shader, bool force = false) override;
    void setupGenericShaders(GenericShaderType type = GSColor) override;
 
-   void copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face) override {}
+   void copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face) override;
    void clear(U32 flags, const LinearColorF& color, F32 z, U32 stencil) override;
    void clearColorAttachment(const U32 attachment, const LinearColorF& color) override;
    bool beginSceneInternal() override;
@@ -316,6 +248,19 @@ public:
    /// Called by a window target whose swapchain is going away.
    void onWindowTargetReset(GFXVulkanWindowTarget* target);
 
+   /// Opens the rendering scope for the current target if it isn't open.
+   /// False when there is nothing to render to.
+   bool ensureRendering();
+   bool isRendering() const { return mRenderingTarget != NULL; }
+
+   /// Occlusion queries begun inside the open scope; they are ended with it.
+   void addActiveQuery(GFXVulkanOcclusionQuery* query) { mActiveQueries.push_back(query); }
+   void removeActiveQuery(GFXVulkanOcclusionQuery* query) { mActiveQueries.remove(query); }
+   void endActiveQueries();
+
+   /// The primary window's depth buffer (GFXTextureTarget::sDefaultDepthStencil).
+   GFXVulkanImage* getDefaultDepthImage();
+
    VkSampler getSampler(const GFXSamplerStateDesc& desc);
    VkPipelineCache getPipelineCache() const { return mPipelineCache; }
 
@@ -334,6 +279,7 @@ public:
       bool imageCubeArray = false;
       bool samplerAnisotropy = false;
       bool geometryShader = false;
+      bool occlusionQueryPrecise = false;
    };
    const Features& getFeatures() const { return mFeatures; }
 
@@ -450,7 +396,12 @@ private:
    U32 mDrawInstances;
 
    /// The target the open rendering scope draws into, or NULL.
-   GFXVulkanWindowTarget* mRenderingTarget;
+   GFXTarget* mRenderingTarget;
+   GFXVulkanAttachment mScopeColors[MaxColorAttachments];
+   U32 mScopeColorCount;
+   GFXVulkanAttachment mScopeDepth;
+   VkExtent2D mScopeExtent;
+   Vector<GFXVulkanOcclusionQuery*> mActiveQueries;
 
    /// What is bound in the current command buffer.
    VkPipeline mBoundPipeline;

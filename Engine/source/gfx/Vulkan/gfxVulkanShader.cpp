@@ -619,6 +619,48 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
    bindings.setSize(count);
    spvReflectEnumerateDescriptorBindings(module, &count, bindings.address());
 
+   // Textures and samplers declared without a register (effect-style
+   // "SamplerState s { ... };") get DXC's implicit set 0 bindings. D3D gives
+   // them the lowest register not taken explicitly, so do the same.
+   U32 usedTex = 0, usedSamp = 0;
+   for (U32 b = 0; b < count; b++)
+   {
+      const SpvReflectDescriptorBinding* binding = bindings[b];
+      if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE && binding->binding >= (U32)GFXVulkanShaderCompiler::TextureCompileBase)
+         usedTex |= 1U << ((binding->binding - GFXVulkanShaderCompiler::TextureCompileBase) & 31);
+      else if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER && binding->binding >= (U32)GFXVulkanShaderCompiler::SamplerCompileBase)
+         usedSamp |= 1U << ((binding->binding - GFXVulkanShaderCompiler::SamplerCompileBase) & 31);
+   }
+   Vector<SpvReflectDescriptorBinding*> implicit;
+   for (U32 b = 0; b < count; b++)
+   {
+      SpvReflectDescriptorBinding* binding = bindings[b];
+      const bool tex = binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE && binding->binding < (U32)GFXVulkanShaderCompiler::TextureCompileBase;
+      const bool samp = binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER && binding->binding < (U32)GFXVulkanShaderCompiler::SamplerCompileBase;
+      if (tex || samp)
+         implicit.push_back(binding);
+   }
+   for (U32 i = 1; i < implicit.size(); i++)
+      for (U32 j = i; j > 0 && implicit[j]->binding < implicit[j - 1]->binding; j--)
+         std::swap(implicit[j], implicit[j - 1]);
+   Vector<U32> implicitUnit;
+   for (U32 i = 0; i < implicit.size(); i++)
+   {
+      U32& used = implicit[i]->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER ? usedSamp : usedTex;
+      U32 unit = 0;
+      while (unit < 31 && (used & (1U << unit)))
+         unit++;
+      used |= 1U << unit;
+      implicitUnit.push_back(unit);
+   }
+   auto unitOf = [&](const SpvReflectDescriptorBinding* binding, U32 base) -> U32
+   {
+      for (U32 i = 0; i < implicit.size(); i++)
+         if (implicit[i] == binding)
+            return implicitUnit[i];
+      return binding->binding - base;
+   };
+
    for (U32 b = 0; b < count; b++)
    {
       SpvReflectDescriptorBinding* binding = bindings[b];
@@ -678,9 +720,7 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
 
       case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
       {
-         if (binding->binding < (U32)GFXVulkanShaderCompiler::TextureCompileBase)
-            break;
-         const U32 unit = binding->binding - GFXVulkanShaderCompiler::TextureCompileBase;
+         const U32 unit = unitOf(binding, GFXVulkanShaderCompiler::TextureCompileBase);
          stageCode.code[binding->word_offset.set] = 1;
          stageCode.code[binding->word_offset.binding] = GFXVulkanDevice::TextureBindingBase + unit;
 
@@ -699,9 +739,7 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
 
       case SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLER:
       {
-         if (binding->binding < (U32)GFXVulkanShaderCompiler::SamplerCompileBase)
-            break;
-         const U32 unit = binding->binding - GFXVulkanShaderCompiler::SamplerCompileBase;
+         const U32 unit = unitOf(binding, GFXVulkanShaderCompiler::SamplerCompileBase);
          stageCode.code[binding->word_offset.set] = 1;
          stageCode.code[binding->word_offset.binding] = GFXVulkanDevice::SamplerBindingBase + unit;
 
@@ -939,7 +977,8 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
       {
          const TextureSlot& slot = mTextureSlots[i];
          GFXVulkanImage* image = slot.unit < GFXVulkanDevice::MaxTextureUnits ? units[slot.unit] : NULL;
-         if (image && image->isValid() && image->viewType == slot.viewType)
+         // An image being rendered into reads as the dummy, as D3D11 unbinds it.
+         if (image && image->isValid() && !image->attached && image->viewType == slot.viewType)
          {
             views[i] = image->view;
             image->lastUsedFrame = frame;

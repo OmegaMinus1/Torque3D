@@ -35,6 +35,9 @@
 /// Outside a transfer the image is always in SHADER_READ_ONLY_OPTIMAL, so
 /// copies recorded in the frame's upload command buffer (which runs before
 /// the frame's draws) and in the main command buffer agree on its layout.
+/// The same holds for rendering: the device moves the attached mip and layer
+/// to an attachment layout when a rendering scope begins and back when it
+/// ends, so no per-subresource layouts need tracking.
 struct GFXVulkanImage
 {
    VkImage image = VK_NULL_HANDLE;
@@ -51,6 +54,11 @@ struct GFXVulkanImage
    U32 layers = 1;
    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
    U64 lastUsedFrame = 0;
+   VkImageUsageFlags usage = 0;
+
+   /// Part of the image is an attachment of the open rendering scope. Shaders
+   /// then read the dummy texture instead (D3D11 unbinds such resources).
+   bool attached = false;
 
    /// @param depth3D     >1 for a volume texture.
    /// @param layers      Array layers (6 per cube).
@@ -87,12 +95,37 @@ struct GFXVulkanImage
    void copyFrom(VkCommandBuffer cmd, GFXVulkanImage& src, U32 srcLayer, U32 dstLayer, U32 layerCount, U32 mips);
    /// @}
 
+   /// @name Rendering into the image
+   /// @{
+   bool isDepth() const { return (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0; }
+   bool canAttach() const
+   {
+      return (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+   }
+
+   /// A single-level, single-layer view for an attachment (cached).
+   VkImageView getAttachmentView(U32 mip, U32 layer);
+
+   /// Moves one mip and layer between SHADER_READ_ONLY_OPTIMAL and the
+   /// attachment layout.
+   void beginAttachment(VkCommandBuffer cmd, U32 mip, U32 layer);
+   void endAttachment(VkCommandBuffer cmd, U32 mip, U32 layer);
+   /// @}
+
    U32 getLevelWidth(U32 mip) const { return getMax(1U, width >> mip); }
    U32 getLevelHeight(U32 mip) const { return getMax(1U, height >> mip); }
    U32 getLevelDepth(U32 mip) const { return getMax(1U, depth >> mip); }
 
    /// True if linear blits work on this format (mip generation).
    static bool canBlit(VkFormat format);
+
+private:
+   struct AttachmentView
+   {
+      U32 key;
+      VkImageView view;
+   };
+   Vector<AttachmentView> mAttachmentViews;
 };
 
 //-----------------------------------------------------------------------------

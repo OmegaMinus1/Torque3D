@@ -35,6 +35,8 @@
 #include "gfx/Vulkan/gfxVulkanResources.h"
 #include "gfx/Vulkan/gfxVulkanShader.h"
 #include "gfx/Vulkan/gfxVulkanTexture.h"
+#include "gfx/Vulkan/gfxVulkanTarget.h"
+#include "gfx/Vulkan/gfxVulkanQueryFence.h"
 
 #include "gfx/screenshot.h"
 #include "gfx/gfxOcclusionQuery.h"
@@ -81,32 +83,6 @@ public:
    bool instancing = false;
    U32 id = 0;
 };
-
-/// Occlusion queries arrive with the 3D milestones; until then everything is
-/// reported visible, which is what callers fall back to anyway.
-class GFXVulkanOcclusionQuery : public GFXOcclusionQuery
-{
-public:
-   explicit GFXVulkanOcclusionQuery(GFXDevice* device) : GFXOcclusionQuery(device) {}
-   bool begin() override { return true; }
-   void end() override {}
-   OcclusionQueryStatus getStatus(bool block, U32* data = NULL) override
-   {
-      if (data)
-         *data = 1;
-      return NotOccluded;
-   }
-   void zombify() override {}
-   void resurrect() override {}
-   const String describeSelf() const override { return String("GFXVulkanOcclusionQuery"); }
-};
-
-GFXOcclusionQuery* GFXVulkanDevice::createOcclusionQuery()
-{
-   GFXVulkanOcclusionQuery* query = new GFXVulkanOcclusionQuery(this);
-   query->registerResourceWithDevice(this);
-   return query;
-}
 
 class GFXVulkanScreenShot : public ScreenShot
 {
@@ -483,6 +459,7 @@ GFXVulkanDevice::GFXVulkanDevice(U32 adapterIndex)
      mCurrentVkState(NULL),
      mDrawInstances(0),
      mRenderingTarget(NULL),
+     mScopeColorCount(0),
      mBoundPipeline(VK_NULL_HANDLE),
      mViewportBound(false),
      mBoundStencilRef(U32_MAX),
@@ -492,6 +469,8 @@ GFXVulkanDevice::GFXVulkanDevice(U32 adapterIndex)
    dMemset(&mDeviceProperties, 0, sizeof(mDeviceProperties));
    mClipRect.set(0, 0, 0, 0);
    mBoundViewport.set(0, 0, 0, 0);
+   mScopeExtent.width = 0;
+   mScopeExtent.height = 0;
    for (U32 i = 0; i < MaxTextureUnits; i++)
       mUnitImages[i] = NULL;
    for (U32 i = 0; i <= VK_IMAGE_VIEW_TYPE_CUBE_ARRAY; i++)
@@ -708,6 +687,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    features.features.imageCubeArray = supported.features.imageCubeArray;
    features.features.samplerAnisotropy = supported.features.samplerAnisotropy;
    features.features.geometryShader = supported.features.geometryShader;
+   features.features.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
    features.features.independentBlend = supported.features.independentBlend;
    features.features.textureCompressionBC = supported.features.textureCompressionBC;
 
@@ -716,6 +696,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mFeatures.imageCubeArray = supported.features.imageCubeArray;
    mFeatures.samplerAnisotropy = supported.features.samplerAnisotropy;
    mFeatures.geometryShader = supported.features.geometryShader;
+   mFeatures.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
    mSamplerMirrorClamp = supported12.samplerMirrorClampToEdge;
 
    const char* extensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
@@ -1238,6 +1219,9 @@ void GFXVulkanDevice::_updateRenderTargets()
 {
    if (mRTDirty || (mCurrentRT && mCurrentRT->isPendingState()))
    {
+      // The next draw or clear begins a scope with the new attachments.
+      endRendering();
+
       if (mRTDeactivate)
       {
          mRTDeactivate->deactivate();
@@ -1247,9 +1231,6 @@ void GFXVulkanDevice::_updateRenderTargets()
       mDeviceStatistics.mRenderTargetChanges++;
       mCurrentRT->activate();
       mRTDirty = false;
-
-      if (mRenderingTarget && mRenderingTarget != mCurrentRT.getPointer())
-         endRendering();
    }
 
    // The viewport is applied with each draw.
@@ -1262,56 +1243,133 @@ void GFXVulkanDevice::onWindowTargetReset(GFXVulkanWindowTarget* target)
       endRendering();
 }
 
+GFXVulkanImage* GFXVulkanDevice::getDefaultDepthImage()
+{
+   for (U32 i = 0; i < mWindowTargets.size(); i++)
+      if (GFXVulkanImage* depth = mWindowTargets[i]->getDepthImage())
+         return depth;
+   return NULL;
+}
+
 void GFXVulkanDevice::endRendering()
 {
    if (!mRenderingTarget)
       return;
-   vkCmdEndRendering(mFrames[mFrameSlot].commandBuffer);
+   VkCommandBuffer cmd = mFrames[mFrameSlot].commandBuffer;
+
+   // A query has to end in the scope it began in.
+   endActiveQueries();
+
+   vkCmdEndRendering(cmd);
+
+   for (U32 i = 0; i < mScopeColorCount; i++)
+      if (mScopeColors[i].image)
+         mScopeColors[i].image->endAttachment(cmd, mScopeColors[i].mip, mScopeColors[i].layer);
+   if (mScopeDepth.image)
+      mScopeDepth.image->endAttachment(cmd, mScopeDepth.mip, mScopeDepth.layer);
+
    mRenderingTarget = NULL;
+   mScopeColorCount = 0;
+   mScopeDepth = GFXVulkanAttachment();
+}
+
+void GFXVulkanDevice::endActiveQueries()
+{
+   VkCommandBuffer cmd = mFrames[mFrameSlot].commandBuffer;
+   while (!mActiveQueries.empty())
+      mActiveQueries.last()->endInScope(cmd);
+}
+
+bool GFXVulkanDevice::ensureRendering()
+{
+   _updateRenderTargets();
+   return _beginRendering();
 }
 
 bool GFXVulkanDevice::_beginRendering()
 {
-   // Texture targets are M3.
-   GFXVulkanWindowTarget* target = dynamic_cast<GFXVulkanWindowTarget*>(mCurrentRT.getPointer());
+   GFXTarget* target = mCurrentRT.getPointer();
    if (!target)
       return false;
    if (mRenderingTarget == target)
       return true;
-
    endRendering();
-   if (!target->acquireImage())
+
+   GFXVulkanAttachment colors[MaxColorAttachments];
+   U32 colorCount = 0;
+   GFXVulkanAttachment depth;
+
+   GFXVulkanWindowTarget* window = dynamic_cast<GFXVulkanWindowTarget*>(target);
+   GFXVulkanTextureTarget* texTarget = window ? NULL : dynamic_cast<GFXVulkanTextureTarget*>(target);
+   if (window)
+   {
+      if (!window->acquireImage())
+         return false;
+      window->getAttachments(colors, colorCount, depth);
+   }
+   else if (!texTarget || !texTarget->getAttachments(colors, colorCount, depth))
       return false;
 
    VkCommandBuffer cmd = getCommandBuffer();
-   target->transitionForRendering(cmd);
+   if (window)
+      window->transitionForRendering(cmd);
+   for (U32 i = 0; i < colorCount; i++)
+      if (colors[i].image)
+         colors[i].image->beginAttachment(cmd, colors[i].mip, colors[i].layer);
+   if (depth.image)
+      depth.image->beginAttachment(cmd, depth.mip, depth.layer);
 
-   VkRenderingAttachmentInfo color = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-   color.imageView = target->getColorView();
-   color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-   color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-   color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+   // D3D11 renders to the intersection of its attachments.
+   VkExtent2D extent = { U32_MAX, U32_MAX };
+   VkRenderingAttachmentInfo colorInfos[MaxColorAttachments];
+   for (U32 i = 0; i < colorCount; i++)
+   {
+      colorInfos[i] = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+      colorInfos[i].imageView = colors[i].view;
+      colorInfos[i].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+      colorInfos[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+      colorInfos[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+      if (colors[i].view)
+      {
+         extent.width = getMin(extent.width, colors[i].extent.width);
+         extent.height = getMin(extent.height, colors[i].extent.height);
+      }
+   }
 
-   VkRenderingAttachmentInfo depth = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-   depth.imageView = target->getDepthView();
-   depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-   depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-   depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+   VkRenderingAttachmentInfo depthInfo = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+   depthInfo.imageView = depth.view;
+   depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+   depthInfo.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+   depthInfo.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+   if (depth.view)
+   {
+      extent.width = getMin(extent.width, depth.extent.width);
+      extent.height = getMin(extent.height, depth.extent.height);
+   }
+   if (extent.width == U32_MAX)
+      extent = { 1, 1 };
 
    VkRenderingInfo info = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-   info.renderArea.extent = target->getExtent();
+   info.renderArea.extent = extent;
    info.layerCount = 1;
-   info.colorAttachmentCount = 1;
-   info.pColorAttachments = &color;
-   if (depth.imageView)
+   info.colorAttachmentCount = colorCount;
+   info.pColorAttachments = colorInfos;
+   if (depth.view)
    {
-      info.pDepthAttachment = &depth;
-      if (_formatHasStencil(target->getDepthFormat()))
-         info.pStencilAttachment = &depth;
+      info.pDepthAttachment = &depthInfo;
+      if (_formatHasStencil(depth.format))
+         info.pStencilAttachment = &depthInfo;
    }
    vkCmdBeginRendering(cmd, &info);
 
    mRenderingTarget = target;
+   for (U32 i = 0; i < colorCount; i++)
+      mScopeColors[i] = colors[i];
+   mScopeColorCount = colorCount;
+   mScopeDepth = depth;
+   mScopeExtent = extent;
+   // The scissor covers the attachments, so it changes with them.
+   mViewportBound = false;
    return true;
 }
 
@@ -1327,26 +1385,32 @@ void GFXVulkanDevice::clear(U32 flags, const LinearColorF& color, F32 z, U32 ste
    if (!_beginRendering())
       return;
 
-   // Like D3D11's Clear*View, the whole target, not just the viewport.
-   VkClearAttachment attachments[2];
+   // Like D3D11's Clear*View: every bound colour target, the whole target,
+   // not just the viewport.
+   VkClearAttachment attachments[MaxColorAttachments + 1];
    U32 count = 0;
    if (flags & GFXClearTarget)
    {
-      VkClearAttachment& a = attachments[count++];
-      a.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-      a.colorAttachment = 0;
-      a.clearValue.color.float32[0] = color.red;
-      a.clearValue.color.float32[1] = color.green;
-      a.clearValue.color.float32[2] = color.blue;
-      a.clearValue.color.float32[3] = color.alpha;
+      for (U32 i = 0; i < mScopeColorCount; i++)
+      {
+         if (!mScopeColors[i].view)
+            continue;
+         VkClearAttachment& a = attachments[count++];
+         a.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+         a.colorAttachment = i;
+         a.clearValue.color.float32[0] = color.red;
+         a.clearValue.color.float32[1] = color.green;
+         a.clearValue.color.float32[2] = color.blue;
+         a.clearValue.color.float32[3] = color.alpha;
+      }
    }
 
    VkImageAspectFlags depthAspect = 0;
-   if (mRenderingTarget->getDepthView())
+   if (mScopeDepth.view)
    {
       if (flags & GFXClearZBuffer)
          depthAspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
-      if ((flags & GFXClearStencil) && _formatHasStencil(mRenderingTarget->getDepthFormat()))
+      if ((flags & GFXClearStencil) && _formatHasStencil(mScopeDepth.format))
          depthAspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
    }
    if (depthAspect)
@@ -1361,15 +1425,29 @@ void GFXVulkanDevice::clear(U32 flags, const LinearColorF& color, F32 z, U32 ste
       return;
 
    VkClearRect rect = {};
-   rect.rect.extent = mRenderingTarget->getExtent();
+   rect.rect.extent = mScopeExtent;
    rect.layerCount = 1;
    vkCmdClearAttachments(getCommandBuffer(), count, attachments, 1, &rect);
 }
 
 void GFXVulkanDevice::clearColorAttachment(const U32 attachment, const LinearColorF& color)
 {
-   if (attachment == 0)
-      clear(GFXClearTarget, color, 1.0f, 0);
+   _updateRenderTargets();
+   if (!_beginRendering() || attachment >= mScopeColorCount || !mScopeColors[attachment].view)
+      return;
+
+   VkClearAttachment a = {};
+   a.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+   a.colorAttachment = attachment;
+   a.clearValue.color.float32[0] = color.red;
+   a.clearValue.color.float32[1] = color.green;
+   a.clearValue.color.float32[2] = color.blue;
+   a.clearValue.color.float32[3] = color.alpha;
+
+   VkClearRect rect = {};
+   rect.rect.extent = mScopeExtent;
+   rect.layerCount = 1;
+   vkCmdClearAttachments(getCommandBuffer(), 1, &a, 1, &rect);
 }
 
 void GFXVulkanDevice::setClipRect(const RectI& inRect)
@@ -1606,13 +1684,17 @@ VkPipeline GFXVulkanDevice::_getPipeline(GFXPrimitiveType primType, bool& outUse
    const U32 shaderId = shader->getPipelineId();
    const U64 stateHash = mCurrentVkState->getPipelineHash();
    const U32 declId = mCurrentDecl->id;
-   const VkFormat colorFormat = mRenderingTarget->getColorFormat();
-   const VkFormat depthFormat = mRenderingTarget->getDepthView() ? mRenderingTarget->getDepthFormat() : VK_FORMAT_UNDEFINED;
+   const VkFormat depthFormat = mScopeDepth.view ? mScopeDepth.format : VK_FORMAT_UNDEFINED;
    const U32 topo = topologyClass(primType);
    key = fnv1a(key, &shaderId, sizeof(shaderId));
    key = fnv1a(key, &stateHash, sizeof(stateHash));
    key = fnv1a(key, &declId, sizeof(declId));
-   key = fnv1a(key, &colorFormat, sizeof(colorFormat));
+   key = fnv1a(key, &mScopeColorCount, sizeof(mScopeColorCount));
+   for (U32 i = 0; i < mScopeColorCount; i++)
+   {
+      const VkFormat colorFormat = mScopeColors[i].view ? mScopeColors[i].format : VK_FORMAT_UNDEFINED;
+      key = fnv1a(key, &colorFormat, sizeof(colorFormat));
+   }
    key = fnv1a(key, &depthFormat, sizeof(depthFormat));
    key = fnv1a(key, &topo, sizeof(topo));
 
@@ -1753,11 +1835,11 @@ VkPipeline GFXVulkanDevice::_createPipeline(GFXPrimitiveType primType, bool& out
    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
    VkPipelineDepthStencilStateCreateInfo depthStencil = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
-   const bool hasDepth = mRenderingTarget->getDepthView() != VK_NULL_HANDLE;
+   const bool hasDepth = mScopeDepth.view != VK_NULL_HANDLE;
    depthStencil.depthTestEnable = (hasDepth && desc.zEnable) ? VK_TRUE : VK_FALSE;
    depthStencil.depthWriteEnable = (hasDepth && desc.zEnable && desc.zWriteEnable) ? VK_TRUE : VK_FALSE;
    depthStencil.depthCompareOp = kCompareOps[desc.zFunc];
-   if (hasDepth && desc.stencilEnable && _formatHasStencil(mRenderingTarget->getDepthFormat()))
+   if (hasDepth && desc.stencilEnable && _formatHasStencil(mScopeDepth.format))
    {
       depthStencil.stencilTestEnable = VK_TRUE;
       VkStencilOpState& s = depthStencil.front;
@@ -1796,9 +1878,26 @@ VkPipeline GFXVulkanDevice::_createPipeline(GFXPrimitiveType primType, bool& out
                           (desc.colorWriteBlue ? VK_COLOR_COMPONENT_B_BIT : 0) |
                           (desc.colorWriteAlpha ? VK_COLOR_COMPONENT_A_BIT : 0);
 
+   // The same blend for every target, as D3D11 has without independent
+   // blending; formats that can't blend (some float formats) draw unblended.
+   VkFormat colorFormats[MaxColorAttachments];
+   VkPipelineColorBlendAttachmentState blends[MaxColorAttachments];
+   for (U32 i = 0; i < mScopeColorCount; i++)
+   {
+      colorFormats[i] = mScopeColors[i].view ? mScopeColors[i].format : VK_FORMAT_UNDEFINED;
+      blends[i] = blend;
+      if (blend.blendEnable && colorFormats[i] != VK_FORMAT_UNDEFINED)
+      {
+         VkFormatProperties props;
+         vkGetPhysicalDeviceFormatProperties(mPhysicalDevice, colorFormats[i], &props);
+         if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+            blends[i].blendEnable = VK_FALSE;
+      }
+   }
+
    VkPipelineColorBlendStateCreateInfo colorBlend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
-   colorBlend.attachmentCount = 1;
-   colorBlend.pAttachments = &blend;
+   colorBlend.attachmentCount = mScopeColorCount;
+   colorBlend.pAttachments = blends;
 
    const VkDynamicState dynamicStates[] = {
       VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
@@ -1808,13 +1907,12 @@ VkPipeline GFXVulkanDevice::_createPipeline(GFXPrimitiveType primType, bool& out
    dynamic.dynamicStateCount = sizeof(dynamicStates) / sizeof(dynamicStates[0]);
    dynamic.pDynamicStates = dynamicStates;
 
-   const VkFormat colorFormat = mRenderingTarget->getColorFormat();
    VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
-   rendering.colorAttachmentCount = 1;
-   rendering.pColorAttachmentFormats = &colorFormat;
+   rendering.colorAttachmentCount = mScopeColorCount;
+   rendering.pColorAttachmentFormats = colorFormats;
    if (hasDepth)
    {
-      rendering.depthAttachmentFormat = mRenderingTarget->getDepthFormat();
+      rendering.depthAttachmentFormat = mScopeDepth.format;
       if (_formatHasStencil(rendering.depthAttachmentFormat))
          rendering.stencilAttachmentFormat = rendering.depthAttachmentFormat;
    }
@@ -1882,6 +1980,7 @@ static U32 primCountToIndexCount(GFXPrimitiveType primType, U32 primitiveCount)
 
 bool GFXVulkanDevice::_prepareDraw(GFXPrimitiveType primType)
 {
+   _updateRenderTargets();
    if (mStateDirty)
       updateStates();
    if (mCurrentShaderConstBuffer)
@@ -1950,7 +2049,7 @@ bool GFXVulkanDevice::_prepareDraw(GFXPrimitiveType primType)
 
       // D3D11 runs without a scissor test.
       VkRect2D scissor = {};
-      scissor.extent = mRenderingTarget->getExtent();
+      scissor.extent = mScopeExtent;
       vkCmdSetScissor(cmd, 0, 1, &scissor);
 
       mBoundViewport = mViewport;
@@ -2053,15 +2152,22 @@ VkSampler GFXVulkanDevice::getSampler(const GFXSamplerStateDesc& desc)
    info.addressModeV = address(desc.addressModeV);
    info.addressModeW = address(desc.addressModeW);
    info.mipLodBias = desc.mipLODBias;
+   // GL applies maxAnisotropy whatever the filter; materials ask for it that
+   // way (linear filter, maxAnisotropy from the preferences).
    const bool aniso = desc.magFilter == GFXTextureFilterAnisotropic || desc.minFilter == GFXTextureFilterAnisotropic ||
-                      desc.mipFilter == GFXTextureFilterAnisotropic;
+                      desc.mipFilter == GFXTextureFilterAnisotropic ||
+                      (desc.maxAnisotropy > 1 && desc.minFilter == GFXTextureFilterLinear);
    if (aniso && mFeatures.samplerAnisotropy)
    {
       info.anisotropyEnable = VK_TRUE;
       info.maxAnisotropy = mClampF(F32(getMax(desc.maxAnisotropy, 1U)), 1.0f, mDeviceProperties.limits.maxSamplerAnisotropy);
-      info.magFilter = VK_FILTER_LINEAR;
-      info.minFilter = VK_FILTER_LINEAR;
-      info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+      if (desc.minFilter == GFXTextureFilterAnisotropic || desc.magFilter == GFXTextureFilterAnisotropic ||
+          desc.mipFilter == GFXTextureFilterAnisotropic)
+      {
+         info.magFilter = VK_FILTER_LINEAR;
+         info.minFilter = VK_FILTER_LINEAR;
+         info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+      }
    }
    if (desc.samplerFunc != GFXCmpNever)
    {
@@ -2226,521 +2332,16 @@ GFXVertexDecl* GFXVulkanDevice::allocVertexDecl(const GFXVertexFormat* vertexFor
    return decl;
 }
 
-
-//-----------------------------------------------------------------------------
-// Window target
-//-----------------------------------------------------------------------------
-
-GFXVulkanWindowTarget::GFXVulkanWindowTarget(GFXVulkanDevice* device, PlatformWindow* window, VkSurfaceKHR surface)
-   : GFXWindowTarget(window),
-     mDevice(device),
-     mSurface(surface),
-     mSwapchain(VK_NULL_HANDLE),
-     mFormat(VK_FORMAT_UNDEFINED),
-     mDepthImage(VK_NULL_HANDLE),
-     mDepthAllocation(VK_NULL_HANDLE),
-     mDepthView(VK_NULL_HANDLE),
-     mDepthFormat(VK_FORMAT_UNDEFINED),
-     mDepthLayout(VK_IMAGE_LAYOUT_UNDEFINED),
-     mImageIndex(-1),
-     mCaptureBuffer(VK_NULL_HANDLE),
-     mCaptureAllocation(VK_NULL_HANDLE),
-     mCapturePtr(NULL),
-     mCaptureFormat(VK_FORMAT_UNDEFINED),
-     mCaptureReady(false),
-     mNeedsRecreate(true),
-     mVSync(true)
+void GFXVulkanDevice::copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face)
 {
-   mExtent.width = 0;
-   mExtent.height = 0;
-   mCaptureExtent.width = 0;
-   mCaptureExtent.height = 0;
-}
+   // One face of a cubemap, every mip, into a 2D texture (probe baking).
+   AssertFatal(pDst && pSrc, "GFXVulkanDevice::copyResource - null texture");
+   GFXVulkanImage& dst = static_cast<GFXVulkanTextureObject*>(pDst)->getImage();
+   GFXVulkanImage& src = static_cast<GFXVulkanCubemap*>(pSrc)->getImage();
+   if (!dst.isValid() || !src.isValid() || face >= src.layers)
+      return;
 
-GFXVulkanWindowTarget::~GFXVulkanWindowTarget()
-{
-   if (mDevice)
-   {
-      mDevice->waitIdle();
-      _destroyAll();
-      mDevice->mWindowTargets.remove(this);
-   }
-}
-
-const Point2I GFXVulkanWindowTarget::getSize()
-{
-   return mWindow->getClientExtent();
-}
-
-void GFXVulkanWindowTarget::resetMode()
-{
-   // Fullscreen and resolution changes are done by SDL on the window; the
-   // swapchain just has to follow the new size.
-   mNeedsRecreate = true;
-   GFX->beginReset();
-}
-
-void GFXVulkanWindowTarget::activate()
-{
-   acquireImage();
-}
-
-bool GFXVulkanWindowTarget::_createSwapchain()
-{
-   VkPhysicalDevice physicalDevice = mDevice->getPhysicalDevice();
-   VkDevice device = mDevice->getDevice();
-
-   // Nothing may still be using the old images or semaphores.
-   mDevice->waitIdle();
-
-   VkSurfaceCapabilitiesKHR caps;
-   if (!VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, mSurface, &caps)))
-      return false;
-
-   VkExtent2D extent = caps.currentExtent;
-   if (extent.width == 0xFFFFFFFF)
-   {
-      // The surface takes its size from the swapchain (Wayland).
-      const Point2I size = mWindow->getClientExtent();
-      extent.width = mClampU(U32(size.x), caps.minImageExtent.width, caps.maxImageExtent.width);
-      extent.height = mClampU(U32(size.y), caps.minImageExtent.height, caps.maxImageExtent.height);
-   }
-   if (extent.width == 0 || extent.height == 0)
-      return false; // minimized
-
-   // Surface format: 8-bit sRGB, as the D3D11 and GL backbuffers are (shaders
-   // write linear colour and the hardware encodes it).
-   U32 formatCount = 0;
-   vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, mSurface, &formatCount, NULL);
-   Vector<VkSurfaceFormatKHR> formats;
-   formats.setSize(formatCount);
-   vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, mSurface, &formatCount, formats.address());
-   if (formatCount == 0)
-      return false;
-   VkSurfaceFormatKHR surfaceFormat = formats[0];
-   for (U32 i = 0; i < formatCount; i++)
-   {
-      if ((formats[i].format == VK_FORMAT_B8G8R8A8_SRGB || formats[i].format == VK_FORMAT_R8G8B8A8_SRGB) &&
-          formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-      {
-         surfaceFormat = formats[i];
-         break;
-      }
-   }
-
-   // Present mode: FIFO is vsync and always available. Without vsync prefer
-   // MAILBOX (no tearing), then IMMEDIATE.
-   const bool vsync = GFXDevice::smEnableVSync;
-   VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
-   if (!vsync)
-   {
-      U32 modeCount = 0;
-      vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, mSurface, &modeCount, NULL);
-      Vector<VkPresentModeKHR> modes;
-      modes.setSize(modeCount);
-      vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, mSurface, &modeCount, modes.address());
-      for (U32 i = 0; i < modeCount; i++)
-      {
-         if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR)
-         {
-            presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-            break;
-         }
-         if (modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR)
-            presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-      }
-   }
-
-   U32 imageCount = caps.minImageCount + 1;
-   if (caps.maxImageCount && imageCount > caps.maxImageCount)
-      imageCount = caps.maxImageCount;
-
-   VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-   if (!(caps.supportedCompositeAlpha & compositeAlpha))
-   {
-      for (U32 bit = 1; bit <= VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR; bit <<= 1)
-      {
-         if (caps.supportedCompositeAlpha & bit)
-         {
-            compositeAlpha = (VkCompositeAlphaFlagBitsKHR)bit;
-            break;
-         }
-      }
-   }
-
-   VkSwapchainCreateInfoKHR createInfo = { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
-   createInfo.surface = mSurface;
-   createInfo.minImageCount = imageCount;
-   createInfo.imageFormat = surfaceFormat.format;
-   createInfo.imageColorSpace = surfaceFormat.colorSpace;
-   createInfo.imageExtent = extent;
-   createInfo.imageArrayLayers = 1;
-   createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-   createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-   createInfo.preTransform = caps.currentTransform;
-   createInfo.compositeAlpha = compositeAlpha;
-   createInfo.presentMode = presentMode;
-   createInfo.clipped = VK_TRUE;
-   createInfo.oldSwapchain = mSwapchain;
-
-   VkSwapchainKHR newSwapchain = VK_NULL_HANDLE;
-   const bool created = VK_CHECK(vkCreateSwapchainKHR(device, &createInfo, NULL, &newSwapchain));
-
-   // The old swapchain is retired either way.
-   _destroySwapchain();
-   _destroyDepth();
-   if (!created)
-      return false;
-   mSwapchain = newSwapchain;
-   mFormat = surfaceFormat.format;
-   mExtent = extent;
-   mVSync = vsync;
-   mNeedsRecreate = false;
-
-   U32 count = 0;
-   vkGetSwapchainImagesKHR(device, mSwapchain, &count, NULL);
-   mImages.setSize(count);
-   vkGetSwapchainImagesKHR(device, mSwapchain, &count, mImages.address());
-   mImageLayouts.setSize(count);
-   mRenderFinished.setSize(count);
-   for (U32 i = 0; i < count; i++)
-   {
-      mImageLayouts[i] = VK_IMAGE_LAYOUT_UNDEFINED;
-      VkSemaphoreCreateInfo semInfo = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-      mRenderFinished[i] = VK_NULL_HANDLE;
-      VK_CHECK(vkCreateSemaphore(device, &semInfo, NULL, &mRenderFinished[i]));
-   }
-
-   mImageViews.setSize(count);
-   for (U32 i = 0; i < count; i++)
-   {
-      VkImageViewCreateInfo viewInfo = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-      viewInfo.image = mImages[i];
-      viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-      viewInfo.format = mFormat;
-      viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-      viewInfo.subresourceRange.levelCount = 1;
-      viewInfo.subresourceRange.layerCount = 1;
-      mImageViews[i] = VK_NULL_HANDLE;
-      if (!VK_CHECK(vkCreateImageView(device, &viewInfo, NULL, &mImageViews[i])))
-         return false;
-   }
-
-   if (!_createDepth())
-      return false;
-
-   static const char* modeNames[] = { "immediate", "mailbox", "fifo", "fifo relaxed" };
-   Con::printf("Vulkan: swapchain %ux%u, %u images, %s present",
-               extent.width, extent.height, count, presentMode <= 3 ? modeNames[presentMode] : "other");
-   return true;
-}
-
-
-void GFXVulkanWindowTarget::_destroySwapchain()
-{
-   mDevice->onWindowTargetReset(this);
-
-   VkDevice device = mDevice->getDevice();
-   for (U32 i = 0; i < mImageViews.size(); i++)
-      if (mImageViews[i])
-         vkDestroyImageView(device, mImageViews[i], NULL);
-   mImageViews.clear();
-   for (U32 i = 0; i < mRenderFinished.size(); i++)
-      if (mRenderFinished[i])
-         vkDestroySemaphore(device, mRenderFinished[i], NULL);
-   mRenderFinished.clear();
-   mImages.clear();
-   mImageLayouts.clear();
-   mImageIndex = -1;
-
-   if (mSwapchain)
-      vkDestroySwapchainKHR(device, mSwapchain, NULL);
-   mSwapchain = VK_NULL_HANDLE;
-}
-
-void GFXVulkanWindowTarget::_destroyAll()
-{
-   _destroySwapchain();
-   _destroyDepth();
-   _destroyCapture();
-   if (mSurface)
-      vkDestroySurfaceKHR(mDevice->getInstance(), mSurface, NULL);
-   mSurface = VK_NULL_HANDLE;
-}
-
-bool GFXVulkanWindowTarget::_createDepth()
-{
-   mDepthFormat = GFXVulkanGetFormat(GFXFormatD24S8).format;
-
-   VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-   info.imageType = VK_IMAGE_TYPE_2D;
-   info.format = mDepthFormat;
-   info.extent = { mExtent.width, mExtent.height, 1 };
-   info.mipLevels = 1;
-   info.arrayLayers = 1;
-   info.samples = VK_SAMPLE_COUNT_1_BIT;
-   info.tiling = VK_IMAGE_TILING_OPTIMAL;
-   info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-   info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-   VmaAllocationCreateInfo allocInfo = {};
-   allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-   allocInfo.flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
-   if (!VK_CHECK(vmaCreateImage(mDevice->getAllocator(), &info, &allocInfo, &mDepthImage, &mDepthAllocation, NULL)))
-      return false;
-
-   VkImageViewCreateInfo viewInfo = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
-   viewInfo.image = mDepthImage;
-   viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-   viewInfo.format = mDepthFormat;
-   viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-   viewInfo.subresourceRange.levelCount = 1;
-   viewInfo.subresourceRange.layerCount = 1;
-   mDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-   return VK_CHECK(vkCreateImageView(mDevice->getDevice(), &viewInfo, NULL, &mDepthView));
-}
-
-void GFXVulkanWindowTarget::_destroyDepth()
-{
-   // Only called with the device idle.
-   if (mDepthView)
-      vkDestroyImageView(mDevice->getDevice(), mDepthView, NULL);
-   if (mDepthImage)
-      vmaDestroyImage(mDevice->getAllocator(), mDepthImage, mDepthAllocation);
-   mDepthView = VK_NULL_HANDLE;
-   mDepthImage = VK_NULL_HANDLE;
-   mDepthAllocation = VK_NULL_HANDLE;
-   mDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-}
-
-bool GFXVulkanWindowTarget::acquireImage()
-{
-   if (mImageIndex >= 0)
-      return true;
-   if (!mDevice || !mSurface)
-      return false;
-
-   const Point2I size = mWindow->getClientExtent();
-   if (size.x <= 0 || size.y <= 0 || mWindow->isMinimized())
-      return false;
-
-   if (mVSync != GFXDevice::smEnableVSync)
-      mNeedsRecreate = true;
-   if (!mSwapchain || mNeedsRecreate || U32(size.x) != mExtent.width || U32(size.y) != mExtent.height)
-   {
-      if (!_createSwapchain())
-         return false;
-   }
-
-   // Waits for this frame slot's previous submit, which also frees its
-   // image-available semaphore for reuse.
-   mDevice->getCommandBuffer();
-
-   for (U32 attempt = 0; attempt < 2; attempt++)
-   {
-      U32 index = 0;
-      const VkResult result = vkAcquireNextImageKHR(mDevice->getDevice(), mSwapchain, UINT64_MAX,
-                                                    mDevice->getImageAvailableSemaphore(), VK_NULL_HANDLE, &index);
-      if (result == VK_ERROR_OUT_OF_DATE_KHR)
-      {
-         if (!_createSwapchain())
-            return false;
-         continue;
-      }
-      if (result == VK_SUBOPTIMAL_KHR)
-         mNeedsRecreate = true; // still usable this frame
-      else if (!VK_CHECK(result))
-         return false;
-
-      mImageIndex = index;
-      return true;
-   }
-   return false;
-}
-
-static void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
-                         VkImageLayout from, VkImageLayout to,
-                         VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess,
-                         VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess)
-{
-   VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-   barrier.srcStageMask = srcStage;
-   barrier.srcAccessMask = srcAccess;
-   barrier.dstStageMask = dstStage;
-   barrier.dstAccessMask = dstAccess;
-   barrier.oldLayout = from;
-   barrier.newLayout = to;
-   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-   barrier.image = image;
-   barrier.subresourceRange.aspectMask = aspect;
-   barrier.subresourceRange.levelCount = 1;
-   barrier.subresourceRange.layerCount = 1;
-
-   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-   dep.imageMemoryBarrierCount = 1;
-   dep.pImageMemoryBarriers = &barrier;
-   vkCmdPipelineBarrier2(cmd, &dep);
-}
-
-void GFXVulkanWindowTarget::transitionForRendering(VkCommandBuffer cmd)
-{
-   // ALL_COMMANDS as the source chains with the image-available semaphore
-   // wait (done at ALL_COMMANDS) and with any earlier rendering scope.
-   const U32 index = mImageIndex;
-   imageBarrier(cmd, mImages[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                mImageLayouts[index], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-   mImageLayouts[index] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-   if (mDepthImage)
-   {
-      imageBarrier(cmd, mDepthImage, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT,
-                   mDepthLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
-                   VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                   VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-      mDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-   }
-}
-
-void GFXVulkanWindowTarget::_recordCapture(VkCommandBuffer cmd)
-{
-   const U32 index = mImageIndex;
-   const VkDeviceSize size = VkDeviceSize(mExtent.width) * mExtent.height * 4;
-
-   if (!mCaptureBuffer || mCaptureExtent.width != mExtent.width || mCaptureExtent.height != mExtent.height)
-   {
-      _destroyCapture();
-      VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
-      info.size = size;
-      info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-      VmaAllocationCreateInfo allocInfo = {};
-      allocInfo.usage = VMA_MEMORY_USAGE_AUTO;
-      allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-      VmaAllocationInfo result;
-      if (!VK_CHECK(vmaCreateBuffer(mDevice->getAllocator(), &info, &allocInfo, &mCaptureBuffer,
-                                    &mCaptureAllocation, &result)))
-         return;
-      mCapturePtr = (U8*)result.pMappedData;
-      mCaptureExtent = mExtent;
-   }
-
-   imageBarrier(cmd, mImages[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                mImageLayouts[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
-   mImageLayouts[index] = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-
-   VkBufferImageCopy region = {};
-   region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-   region.imageSubresource.layerCount = 1;
-   region.imageExtent = { mExtent.width, mExtent.height, 1 };
-   vkCmdCopyImageToBuffer(cmd, mImages[index], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mCaptureBuffer, 1, &region);
-
-   VkBufferMemoryBarrier2 hostBarrier = { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2 };
-   hostBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-   hostBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-   hostBarrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-   hostBarrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-   hostBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-   hostBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-   hostBarrier.buffer = mCaptureBuffer;
-   hostBarrier.size = VK_WHOLE_SIZE;
-   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
-   dep.bufferMemoryBarrierCount = 1;
-   dep.pBufferMemoryBarriers = &hostBarrier;
-   vkCmdPipelineBarrier2(cmd, &dep);
-
-   mCaptureFormat = mFormat;
-   mCaptureReady = true;
-}
-
-void GFXVulkanWindowTarget::_destroyCapture()
-{
-   if (mCaptureBuffer)
-      vmaDestroyBuffer(mDevice->getAllocator(), mCaptureBuffer, mCaptureAllocation);
-   mCaptureBuffer = VK_NULL_HANDLE;
-   mCaptureAllocation = VK_NULL_HANDLE;
-   mCapturePtr = NULL;
-   mCaptureExtent.width = 0;
-   mCaptureExtent.height = 0;
-   mCaptureReady = false;
-}
-
-GBitmap* GFXVulkanWindowTarget::captureBackBuffer()
-{
-   if (!mCaptureReady || !mCapturePtr)
-      return NULL;
-
-   // The copy was submitted with the last present.
-   mDevice->waitIdle();
-   vmaInvalidateAllocation(mDevice->getAllocator(), mCaptureAllocation, 0, VK_WHOLE_SIZE);
-
-   const U32 width = mCaptureExtent.width;
-   const U32 height = mCaptureExtent.height;
-   const bool bgra = mCaptureFormat == VK_FORMAT_B8G8R8A8_UNORM || mCaptureFormat == VK_FORMAT_B8G8R8A8_SRGB;
-
-   GBitmap* bitmap = new GBitmap(width, height, false, GFXFormatR8G8B8A8);
-   U8* dest = bitmap->getWritableBits();
-   const U8* src = mCapturePtr;
-   for (U32 i = 0; i < width * height; i++, src += 4, dest += 4)
-   {
-      dest[0] = bgra ? src[2] : src[0];
-      dest[1] = src[1];
-      dest[2] = bgra ? src[0] : src[2];
-      dest[3] = 255;
-   }
-   mCaptureReady = false;
-   return bitmap;
-}
-
-bool GFXVulkanWindowTarget::present()
-{
-   if (!mDevice)
-      return false;
-
-   if (mImageIndex < 0)
-   {
-      // Nothing was rendered to the window this frame (e.g. minimized);
-      // still submit whatever was recorded so frame slots keep moving.
-      mDevice->submitFrame(VK_NULL_HANDLE, VK_NULL_HANDLE);
-      return true;
-   }
-
-   const U32 index = mImageIndex;
-   VkCommandBuffer cmd = mDevice->getInlineTransferCommandBuffer();
-
-   if (gScreenShot && gScreenShot->isPending())
-      _recordCapture(cmd);
-
-   imageBarrier(cmd, mImages[index], VK_IMAGE_ASPECT_COLOR_BIT,
-                mImageLayouts[index], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
-
-   mDevice->submitFrame(mDevice->getImageAvailableSemaphore(), mRenderFinished[index]);
-
-   VkPresentInfoKHR presentInfo = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
-   presentInfo.waitSemaphoreCount = 1;
-   presentInfo.pWaitSemaphores = &mRenderFinished[index];
-   presentInfo.swapchainCount = 1;
-   presentInfo.pSwapchains = &mSwapchain;
-   presentInfo.pImageIndices = &index;
-
-   const VkResult result = vkQueuePresentKHR(mDevice->getQueue(), &presentInfo);
-   if (result >= VK_SUCCESS)
-      mDevice->mPresentCount++;
-   if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
-      mNeedsRecreate = true;
-   else
-      VK_CHECK(result);
-
-   // Like a flip-discard swapchain, contents aren't kept between frames.
-   mImageLayouts[index] = VK_IMAGE_LAYOUT_UNDEFINED;
-   mImageIndex = -1;
-   return true;
+   VkCommandBuffer cmd = dst.beginTransfer(true);
+   dst.copyFrom(cmd, src, face, 0, 1, getMin(dst.mipLevels, src.mipLevels));
+   dst.endTransfer(cmd);
 }

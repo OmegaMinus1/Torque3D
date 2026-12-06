@@ -84,28 +84,4 @@ private:
    U64 mPipelineHash;
 };
 
-//-----------------------------------------------------------------------------
-// Render-to-texture target (M3)
-//-----------------------------------------------------------------------------
-
-/// Remembers its attachments so getSize() and getFormat() answer like a real
-/// target; drawing into it is skipped until M3.
-class GFXVulkanTextureTarget : public GFXTextureTarget
-{
-public:
-   explicit GFXVulkanTextureTarget(bool genMips);
-
-   const Point2I getSize() override;
-   GFXFormat getFormat() override;
-   void attachTexture(RenderSlot slot, GFXTextureObject* tex, U32 mipLevel = 0, U32 zOffset = 0, U32 faceIndex = 0) override;
-   void attachTexture(RenderSlot slot, GFXCubemap* tex, U32 face, U32 mipLevel = 0) override;
-   void resolve() override {}
-   void zombify() override {}
-   void resurrect() override {}
-
-private:
-   GFXTexHandle mTextures[MaxRenderSlotId];
-   GFXCubemapHandle mCubemaps[MaxRenderSlotId];
-};
-
 #endif // _GFXVULKANRESOURCES_H_

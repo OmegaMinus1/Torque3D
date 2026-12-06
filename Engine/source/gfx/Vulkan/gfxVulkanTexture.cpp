@@ -69,6 +69,7 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
                          : VK_IMAGE_ASPECT_COLOR_BIT;
    layout = VK_IMAGE_LAYOUT_UNDEFINED;
    lastUsedFrame = 0;
+   attached = false;
 
    VkImageCreateInfo createInfo = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
    createInfo.imageType = type == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
@@ -80,6 +81,7 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
    createInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | extraUsage;
+   usage = createInfo.usage;
    createInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
    createInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
    if (type == VK_IMAGE_VIEW_TYPE_CUBE || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY)
@@ -127,14 +129,23 @@ void GFXVulkanImage::release()
 
    VkImage oldImage = image;
    VmaAllocation oldAllocation = allocation;
-   VkImageView oldView = view;
+   Vector<VkImageView> oldViews;
+   if (view)
+      oldViews.push_back(view);
+   for (U32 i = 0; i < mAttachmentViews.size(); i++)
+      oldViews.push_back(mAttachmentViews[i].view);
+   mAttachmentViews.clear();
+
    if (GFX)
    {
       GFXVulkanDevice* device = VKDEVICE;
-      device->deferDestroy([device, oldImage, oldAllocation, oldView]()
+      // The open rendering scope may still name this image.
+      if (attached)
+         device->endRendering();
+      device->deferDestroy([device, oldImage, oldAllocation, oldViews]()
       {
-         if (oldView)
-            vkDestroyImageView(device->getDevice(), oldView, NULL);
+         for (U32 i = 0; i < oldViews.size(); i++)
+            vkDestroyImageView(device->getDevice(), oldViews[i], NULL);
          if (oldImage)
             vmaDestroyImage(device->getAllocator(), oldImage, oldAllocation);
       });
@@ -143,6 +154,8 @@ void GFXVulkanImage::release()
    allocation = VK_NULL_HANDLE;
    view = VK_NULL_HANDLE;
    layout = VK_IMAGE_LAYOUT_UNDEFINED;
+   usage = 0;
+   attached = false;
 }
 
 static void imageBarrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
@@ -304,6 +317,94 @@ void GFXVulkanImage::clear(VkCommandBuffer cmd)
       VkClearColorValue value = {};
       vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &value, 1, &range);
    }
+}
+
+VkImageView GFXVulkanImage::getAttachmentView(U32 mip, U32 layer)
+{
+   const U32 key = (layer << 8) | mip;
+   for (U32 i = 0; i < mAttachmentViews.size(); i++)
+      if (mAttachmentViews[i].key == key)
+         return mAttachmentViews[i].view;
+
+   VkImageViewCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+   info.image = image;
+   info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+   info.format = format;
+   info.subresourceRange.aspectMask = aspect;
+   info.subresourceRange.baseMipLevel = mip;
+   info.subresourceRange.levelCount = 1;
+   info.subresourceRange.baseArrayLayer = layer;
+   info.subresourceRange.layerCount = 1;
+
+   AttachmentView entry;
+   entry.key = key;
+   entry.view = VK_NULL_HANDLE;
+   if (!VK_CHECK(vkCreateImageView(VKDEVICE->getDevice(), &info, NULL, &entry.view)))
+      return VK_NULL_HANDLE;
+   mAttachmentViews.push_back(entry);
+   return entry.view;
+}
+
+static void attachmentBarrier(VkCommandBuffer cmd, GFXVulkanImage& img, U32 mip, U32 layer, bool toAttachment)
+{
+   const bool depth = img.isDepth();
+   const VkImageLayout attachLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                            : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+   const VkPipelineStageFlags2 attachStages = depth ? (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                                                       VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                                                    : VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+   const VkAccessFlags2 attachAccess = depth ? (VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                                                VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                                             : (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                                                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+
+   VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
+   if (toAttachment)
+   {
+      // Earlier reads by shaders and earlier writes of any kind.
+      barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+      barrier.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+      barrier.dstStageMask = attachStages;
+      barrier.dstAccessMask = attachAccess;
+      barrier.oldLayout = img.layout;
+      barrier.newLayout = attachLayout;
+   }
+   else
+   {
+      barrier.srcStageMask = attachStages;
+      barrier.srcAccessMask = attachAccess;
+      barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+      barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+      barrier.oldLayout = attachLayout;
+      barrier.newLayout = img.layout;
+   }
+   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+   barrier.image = img.image;
+   barrier.subresourceRange.aspectMask = img.aspect;
+   barrier.subresourceRange.baseMipLevel = mip;
+   barrier.subresourceRange.levelCount = 1;
+   barrier.subresourceRange.baseArrayLayer = layer;
+   barrier.subresourceRange.layerCount = 1;
+
+   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+   dep.imageMemoryBarrierCount = 1;
+   dep.pImageMemoryBarriers = &barrier;
+   vkCmdPipelineBarrier2(cmd, &dep);
+}
+
+void GFXVulkanImage::beginAttachment(VkCommandBuffer cmd, U32 mip, U32 layer)
+{
+   attachmentBarrier(cmd, *this, mip, layer, true);
+   attached = true;
+   // Later copies into the image must follow this frame's rendering.
+   lastUsedFrame = VKDEVICE->getFrameNumber();
+}
+
+void GFXVulkanImage::endAttachment(VkCommandBuffer cmd, U32 mip, U32 layer)
+{
+   attachmentBarrier(cmd, *this, mip, layer, false);
+   attached = false;
 }
 
 void GFXVulkanImage::copyFrom(VkCommandBuffer cmd, GFXVulkanImage& src, U32 srcLayer, U32 dstLayer, U32 layerCount, U32 mips)
