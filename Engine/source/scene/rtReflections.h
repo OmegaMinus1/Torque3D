@@ -66,8 +66,10 @@ class RenderBinManager;
 /// Hits are lit by the sun, the point and spot lights nearest the camera
 /// (reflectLights), the GI volume or skylight, and their own glow.
 ///
-/// Not covered yet: normal maps and local probes at hits, object motion in
-/// the history.
+/// The history is reprojected with the camera and with the motion of the
+/// object under each pixel (rtMotion.hlsl).
+///
+/// Not covered yet: normal maps and local probes at hits.
 class RTReflections
 {
 public:
