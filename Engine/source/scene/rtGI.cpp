@@ -33,6 +33,10 @@
 #include "materials/shaderData.h"
 #include "postFx/postEffectManager.h"
 #include "math/mQuat.h"
+#include "T3D/lightBase.h"
+#include "T3D/objectTypes.h"
+#include "scene/sceneManager.h"
+#include "scene/sceneContainer.h"
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
 #include "core/module.h"
@@ -44,6 +48,7 @@ S32 RTGI::smLayers = 8;
 S32 RTGI::smRays = 64;
 F32 RTGI::smHysteresis = 0.97f;
 F32 RTGI::smMaxDistance = 200.0f;
+S32 RTGI::smMaxLights = 16;
 S32 RTGI::smDebugMode = 0;
 RTGI* RTGI::smInstance = NULL;
 
@@ -91,6 +96,9 @@ MODULE_BEGIN( RTGI )
       Con::addVariable( "$pref::Video::RT::giDistance", TypeF32, &RTGI::smMaxDistance,
          "How far ray traced GI probe rays go, in metres; beyond, they see the sky.\n"
          "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::giLights", TypeS32, &RTGI::smMaxLights,
+         "Point and spot lights, nearest the camera first, whose light ray traced GI bounces (0-32).\n"
+         "@ingroup Rendering" );
       Con::addVariable( "$RTGI::debugMode", TypeS32, &RTGI::smDebugMode,
          "Ray traced GI debug views in #rtGI: 1 the irradiance, 2 the probes' irradiance atlas, 3 which probes "
          "are in use (white) or inside geometry (red).\n"
@@ -129,7 +137,11 @@ RTGI::RTGI()
      mRenderedFrame(U32_MAX),
      mDone(false),
      mPrevViewport(0, 0, 0, 0),
-     mRandom(1234)
+     mRandom(1234),
+     mLightPos(MaxLights, sizeof(Point4F)),
+     mLightColor(MaxLights, sizeof(Point4F)),
+     mLightDir(MaxLights, sizeof(Point4F)),
+     mLightSpot(MaxLights, sizeof(Point4F))
 {
    mTarget.registerWithName("rtGI");
    RenderPassManager::getRenderBinSignal().notify(this, &RTGI::_onBin);
@@ -312,6 +324,69 @@ bool RTGI::_sizeTarget(const Point2I& size)
    return true;
 }
 
+U32 RTGI::_gatherLights(const SceneRenderState* state, const Point3F& camera, const Box3F& volume)
+{
+   const U32 limit = (U32)mClamp(smMaxLights, 0, (S32)MaxLights);
+   SceneManager* scene = state->getSceneManager();
+   if (limit == 0 || !scene)
+      return 0;
+   Vector<SceneObject*> found;
+   scene->getContainer()->findObjectList(volume, LightObjectType, &found);
+
+   struct Candidate { LightInfo* light; F32 dist; };
+   Vector<Candidate> lights;
+   for (U32 i = 0; i < found.size(); i++)
+   {
+      LightBase* obj = dynamic_cast<LightBase*>(found[i]);
+      if (!obj || !obj->isClientObject() || obj->isHidden() || !obj->getLightEnabled())
+         continue;
+      LightInfo* light = obj->getLight();
+      if (!light || (light->getType() != LightInfo::Point && light->getType() != LightInfo::Spot))
+         continue;
+      const F32 radius = light->getRange().x;
+      if (radius <= 0.0f || light->getBrightness() * light->getFadeAmount() <= 0.0f)
+         continue;
+      // Reaches the volume?
+      if (volume.getSqDistanceToPoint(light->getPosition()) > radius * radius)
+         continue;
+      Candidate c = { light, (light->getPosition() - camera).len() };
+      lights.push_back(c);
+   }
+   dQsort(lights.address(), lights.size(), sizeof(Candidate), [](const void* a, const void* b) -> S32
+   {
+      const F32 d = ((const Candidate*)a)->dist - ((const Candidate*)b)->dist;
+      return d < 0.0f ? -1 : (d > 0.0f ? 1 : 0);
+   });
+
+   const U32 count = getMin(limit, (U32)lights.size());
+   for (U32 i = 0; i < count; i++)
+   {
+      const LightInfo* light = lights[i].light;
+      const F32 radius = light->getRange().x;
+      // As the deferred light shaders scale brightness (AdvancedLightBinManager).
+      F32 intensity = light->getBrightness() * light->getFadeAmount() * radius;
+      Point4F spot(-2.0f, 1.0f, 0.0f, 0.0f);
+      const bool isSpot = light->getType() == LightInfo::Spot;
+      if (isSpot)
+      {
+         const F32 outerCone = light->getOuterConeAngle();
+         const F32 innerCone = getMin(light->getInnerConeAngle(), outerCone - 0.0001f);
+         const F32 outerCos = mCos(mDegToRad(outerCone / 2.0f));
+         const F32 innerCos = mCos(mDegToRad(innerCone / 2.0f));
+         spot.set(outerCos, getMax(innerCos - outerCos, 0.001f), 0.0f, 0.0f);
+         intensity *= 360.0f / getMax(outerCone, 0.001f);
+      }
+      const LinearColorF& c = light->getColor();
+      const Point3F pos = light->getPosition();
+      const VectorF dir = light->getDirection();
+      mLightPos[i].set(pos.x, pos.y, pos.z, radius);
+      mLightColor[i].set(c.red * intensity, c.green * intensity, c.blue * intensity, light->getCastShadows() ? 1.0f : 0.0f);
+      mLightDir[i].set(dir.x, dir.y, dir.z, isSpot ? 1.0f : 0.0f);
+      mLightSpot[i] = spot;
+   }
+   return count;
+}
+
 static void setMatrix(GFXShader* shader, GFXShaderConstBuffer* c, const char* name, const MatrixF& m)
 {
    GFXShaderConstHandle* h = shader->getShaderConstHandle(name);
@@ -383,6 +458,13 @@ void RTGI::_render(const SceneRenderState* state)
    if (!skySpecular || !skyIrradiance)
       skylightIdx = -1;
 
+   // Lights that can reach a probe or the surfaces its rays hit nearby.
+   const F32 reach = mVolumeSpacing * 2.0f;
+   const Box3F volumeBox(Point3F(mCellOrigin.x, mCellOrigin.y, mCellOrigin.z) * mVolumeSpacing - Point3F(reach, reach, reach),
+                         Point3F(mCellOrigin.x + mCounts.x, mCellOrigin.y + mCounts.y, mCellOrigin.z + mCounts.z) * mVolumeSpacing +
+                            Point3F(reach, reach, reach));
+   const U32 lightCount = _gatherLights(state, eye, volumeBox);
+
    GFX->setStateBlock(mSamplers);
 
    // Probe rays.
@@ -406,6 +488,14 @@ void RTGI::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$sunShadows"), (S32)(sun && sun->getCastShadows()));
       c->setSafe(p.shader->getShaderConstHandle("$ambientColor"), Point3F(ambient.red, ambient.green, ambient.blue));
       c->setSafe(p.shader->getShaderConstHandle("$skylightIdx"), skylightIdx);
+      c->setSafe(p.shader->getShaderConstHandle("$giLightCount"), (S32)lightCount);
+      if (lightCount)
+      {
+         c->setSafe(p.shader->getShaderConstHandle("$giLightPos"), mLightPos);
+         c->setSafe(p.shader->getShaderConstHandle("$giLightColor"), mLightColor);
+         c->setSafe(p.shader->getShaderConstHandle("$giLightDir"), mLightDir);
+         c->setSafe(p.shader->getShaderConstHandle("$giLightSpot"), mLightSpot);
+      }
       RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, skylightIdx >= 0 ? skySpecular : NULL);

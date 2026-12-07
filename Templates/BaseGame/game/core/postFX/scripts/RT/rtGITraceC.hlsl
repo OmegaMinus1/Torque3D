@@ -26,7 +26,8 @@
 //    rgb  the light coming back along it
 //    a    how far it went; negative when it hit a back face, which means
 //         the probe is inside something
-// Hits are lit by the sun (with a shadow ray) and by last frame's volume,
+// Hits are lit by the sun and nearby point and spot lights (each with a
+// shadow ray) and by last frame's volume,
 // which carries the light bounce after bounce; misses see the sky.
 
 #include "rtCommon.hlsl"
@@ -60,6 +61,14 @@ uniform int sunShadows;
 uniform float3 ambientColor;
 uniform int skylightIdx;        // -1 without a skylight
 
+// Point and spot lights reaching the volume (RTGI::_gatherLights).
+#define GI_MAX_LIGHTS 32
+uniform int giLightCount;
+uniform float4 giLightPos[GI_MAX_LIGHTS];    // xyz, radius
+uniform float4 giLightColor[GI_MAX_LIGHTS];  // colour times intensity, w casts shadows
+uniform float4 giLightDir[GI_MAX_LIGHTS];    // spot direction, w 1 for a spot
+uniform float4 giLightSpot[GI_MAX_LIGHTS];   // cos of the outer half angle, inner minus outer
+
 // Ray i of n, spread evenly over the sphere (a spherical Fibonacci set).
 float3 giRayDirection(uint i, uint n)
 {
@@ -83,6 +92,52 @@ bool sunVisible(float3 origin)
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(sunDir), ray);
    RT_RESOLVE_ALPHA_TEST(query);
    return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+
+bool lightVisible(float3 origin, float3 toLight, float dist)
+{
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = toLight;
+   ray.TMin = 0.0;
+   ray.TMax = max(dist - 0.05, 0.0);
+   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(toLight), ray);
+   RT_RESOLVE_ALPHA_TEST(query);
+   return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+
+// Point and spot light at a hit, as pointLightP and spotLightP compute it
+// (lighting.hlsl's getPunctualLight and getSpotlight).
+float3 localLights(RTSurface surf, float3 V)
+{
+   float3 light = 0;
+   for (int i = 0; i < giLightCount; i++)
+   {
+      const float4 pos = giLightPos[i];
+      const float3 L = pos.xyz - surf.P;
+      const float sqrDist = dot(L, L);
+      if (sqrDist >= pos.w * pos.w)
+         continue;
+      const float dist = sqrt(sqrDist);
+      const float3 Ln = L / max(dist, 1e-4);
+      if (dot(surf.N, Ln) <= 0.0)
+         continue;
+      const float f = saturate(1.0 - (sqrDist / (pos.w * pos.w)) * (sqrDist / (pos.w * pos.w)));
+      float attenuation = f * f / max(sqrDist, 1e-4);
+      if (giLightDir[i].w > 0.5)
+      {
+         const float cd = max(dot(giLightDir[i].xyz, -Ln), 0.0);
+         const float a = saturate((cd - giLightSpot[i].x / (cd * 1.001)) / giLightSpot[i].y);
+         attenuation *= a * a;
+      }
+      if (attenuation <= 0.0)
+         continue;
+      const float4 color = giLightColor[i];
+      const float shadow = color.w > 0.5 && !lightVisible(surf.P + surf.N * 0.02, Ln, dist) ? 0.0 : 1.0;
+      light += rtDirectLight(surf, V, Ln, color.rgb, attenuation, shadow);
+   }
+   return light;
 }
 
 float3 skyRadiance(float3 dir)
@@ -158,6 +213,8 @@ void main(uint3 id : SV_DispatchThreadID)
       const float shadow = sunVisible(surf.P + surf.N * 0.02) ? 1.0 : 0.0;
       light += rtDirectLight(surf, V, sunDir, sunColor, 1.0, shadow);
    }
+
+   light += localLights(surf, V);
 
    // Last frame's volume at the hit; the skylight where it doesn't reach.
    float3 irradiance = skyIrradianceAt(surf.N);

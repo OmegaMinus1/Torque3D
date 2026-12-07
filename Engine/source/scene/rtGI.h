@@ -38,6 +38,9 @@
 #ifndef _MATTEXTURETARGET_H_
 #include "materials/matTextureTarget.h"
 #endif
+#ifndef _ALIGNEDARRAY_H_
+#include "core/util/tAlignedArray.h"
+#endif
 #ifndef _MRANDOM_H_
 #include "math/mRandom.h"
 #endif
@@ -55,7 +58,8 @@ class RenderBinManager;
 /// (RTSceneManager::isTracedView):
 ///
 ///   trace   rays from every probe, in a pattern turned at random each
-///           frame; hits are lit by the sun (with a shadow ray) and by the
+///           frame; hits are lit by the sun and the point and spot lights
+///           reaching the volume (each with a shadow ray), and by the
 ///           volume itself as it was last frame, so light bounces on from
 ///           frame to frame; misses see the skylight
 ///   update  each probe blends its rays into small octahedral maps of the
@@ -67,7 +71,7 @@ class RenderBinManager;
 /// The result is the #rtGI target, which the probe pass uses in place of
 /// its cubemaps' diffuse where the volume covers a pixel (rtGIVolume.hlsl).
 ///
-/// Not covered yet: local lights and emissive materials at hits, more
+/// Not covered yet: emissive materials and light cookies at hits, more
 /// than one volume (cascades), moving probes out of geometry.
 class RTGI
 {
@@ -81,6 +85,7 @@ public:
    static S32 smRays;           ///< giRays, per probe each frame
    static F32 smHysteresis;     ///< giHysteresis (0-1)
    static F32 smMaxDistance;    ///< giDistance, metres a ray goes
+   static S32 smMaxLights;      ///< giLights, point and spot lights at hits
    /// @}
 
    /// $RTGI::debugMode: 1 writes #rtGI opaque for viewing, 2 the irradiance
@@ -122,6 +127,9 @@ private:
    bool _initShaders();
    bool _sizeVolume();
    bool _sizeTarget(const Point2I& size);
+   /// The point and spot lights reaching the volume, nearest @a camera first,
+   /// into the trace pass's giLight* arrays; returns how many.
+   U32 _gatherLights(const SceneRenderState* state, const Point3F& camera, const Box3F& volume);
    void _release();
 
    struct Pass
@@ -155,6 +163,12 @@ private:
    bool mDone;
    RectI mPrevViewport;
    MRandomLCG mRandom;
+
+   enum { MaxLights = 32 };     ///< rtGITraceC.hlsl's GI_MAX_LIGHTS
+   AlignedArray<Point4F> mLightPos;    ///< xyz, radius
+   AlignedArray<Point4F> mLightColor;  ///< colour times intensity, w casts shadows
+   AlignedArray<Point4F> mLightDir;    ///< spot direction, w 1 for a spot
+   AlignedArray<Point4F> mLightSpot;   ///< cos of the outer half angle, inner minus outer
 
    static RTGI* smInstance;
 };
