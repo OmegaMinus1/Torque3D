@@ -960,6 +960,12 @@ void GFXVulkanDevice::_destroy()
       // destructors, later, find nothing to free.
       for (GFXResource* r = mResourceListHead; r; r = r->getNextResource())
          r->zombify();
+      // Kill the textures while this device's texture manager can still free
+      // them, as the GL device does: pooled render targets still referenced
+      // (a water object's reflection, say) are otherwise freed by the base
+      // manager's destructor, through a pure virtual.
+      if (mTextureManager)
+         mTextureManager->kill();
       GFXVulkanImage::trimPool(true);
 
       for (U32 i = 0; i < mWindowTargets.size(); i++)
