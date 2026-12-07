@@ -43,6 +43,7 @@
 
 bool RTGI::smEnabled = true;
 F32 RTGI::smSpacing = 2.0f;
+S32 RTGI::smCascades = 2;
 S32 RTGI::smProbes = 32;
 S32 RTGI::smLayers = 8;
 S32 RTGI::smRays = 64;
@@ -78,13 +79,17 @@ MODULE_BEGIN( RTGI )
          "tracing is on.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giSpacing", TypeF32, &RTGI::smSpacing,
-         "Metres between ray traced GI probes.\n"
+         "Metres between ray traced GI probes in the cascade nearest the camera.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::giCascades", TypeS32, &RTGI::smCascades,
+         "Ray traced GI probe grids around the camera (1-4), each spacing its probes four times wider than "
+         "the one before, to reach further.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giProbes", TypeS32, &RTGI::smProbes,
-         "Ray traced GI probes along each horizontal side of the volume around the camera.\n"
+         "Ray traced GI probes along each horizontal side of each grid around the camera.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giLayers", TypeS32, &RTGI::smLayers,
-         "Ray traced GI probes up the volume around the camera.\n"
+         "Ray traced GI probes up each grid around the camera.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giRays", TypeS32, &RTGI::smRays,
          "Rays each ray traced GI probe traces a frame (32-256).\n"
@@ -128,10 +133,11 @@ void RTGI::shutdown()
 RTGI::RTGI()
    : mShadersFailed(false),
      mCounts(0, 0, 0),
+     mCascadeCount(0),
      mVolumeSpacing(0.0f),
      mRaysPerProbe(0),
-     mCellOrigin(0, 0, 0),
-     mUpdatedCellOrigin(0, 0, 0),
+     mCascadeConsts(MaxCascades, sizeof(Point4F)),
+     mNewCascadeConsts(MaxCascades, sizeof(Point4F)),
      mVolumeValid(false),
      mFrameIndex(0),
      mRenderedFrame(U32_MAX),
@@ -143,6 +149,12 @@ RTGI::RTGI()
      mLightDir(MaxLights, sizeof(Point4F)),
      mLightSpot(MaxLights, sizeof(Point4F))
 {
+   for (U32 c = 0; c < MaxCascades; c++)
+   {
+      mCellOrigin[c].set(0, 0, 0);
+      mCascadeConsts[c].set(0, 0, 0, 1);
+      mNewCascadeConsts[c].set(0, 0, 0, 0);
+   }
    mTarget.registerWithName("rtGI");
    RenderPassManager::getRenderBinSignal().notify(this, &RTGI::_onBin);
    GFXDevice::getDeviceEventSignal().notify(this, &RTGI::_onDeviceEvent);
@@ -164,6 +176,7 @@ void RTGI::_release()
    mDistance = NULL;
    mApplied = NULL;
    mCounts.set(0, 0, 0);
+   mCascadeCount = 0;
    mVolumeValid = false;
    mTrace = mUpdate = mApply = Pass();
    mSamplers = NULL;
@@ -202,12 +215,18 @@ GFXTextureObject* RTGI::getDistanceAtlas() const
    return mVolumeValid && ran() ? mDistance.getPointer() : NULL;
 }
 
+void RTGI::_fillCascadeConsts()
+{
+   for (U32 c = 0; c < MaxCascades; c++)
+      mCascadeConsts[c].set((F32)mCellOrigin[c].x, (F32)mCellOrigin[c].y, (F32)mCellOrigin[c].z,
+                            c < mCascadeCount ? _cascadeSpacing(c) : 1.0f);
+}
+
 void RTGI::setVolumeConsts(GFXShader* shader, GFXShaderConstBuffer* c) const
 {
-   c->setSafe(shader->getShaderConstHandle("$giCellOrigin"),
-              Point3F((F32)mUpdatedCellOrigin.x, (F32)mUpdatedCellOrigin.y, (F32)mUpdatedCellOrigin.z));
+   c->setSafe(shader->getShaderConstHandle("$giCascades"), mCascadeConsts);
+   c->setSafe(shader->getShaderConstHandle("$giCascadeCount"), (S32)mCascadeCount);
    c->setSafe(shader->getShaderConstHandle("$giCounts"), Point3F((F32)mCounts.x, (F32)mCounts.y, (F32)mCounts.z));
-   c->setSafe(shader->getShaderConstHandle("$giSpacing"), mVolumeSpacing);
    const Point2F atlasSize(mIrradiance ? (F32)mIrradiance.getWidth() : 1.0f, mIrradiance ? (F32)mIrradiance.getHeight() : 1.0f);
    c->setSafe(shader->getShaderConstHandle("$giAtlasSize"), atlasSize);
 }
@@ -283,22 +302,27 @@ bool RTGI::_initShaders()
 
 bool RTGI::_sizeVolume()
 {
+   const U32 cascades = (U32)mClamp(smCascades, 1, (S32)MaxCascades);
+   const U32 maxPerCascade = MaxProbes / cascades;
    Point3I counts(mClamp(smProbes, 4, 64), mClamp(smProbes, 4, 64), mClamp(smLayers, 2, 32));
-   while (counts.z > 2 && (U32)(counts.x * counts.y * counts.z) > MaxProbes)
+   while (counts.z > 2 && (U32)(counts.x * counts.y * counts.z) > maxPerCascade)
       counts.z--;
-   while ((U32)(counts.x * counts.y * counts.z) > MaxProbes)
+   while ((U32)(counts.x * counts.y * counts.z) > maxPerCascade)
       counts.x = counts.y = counts.y - 1;
    const U32 rays = (U32)mClamp(smRays, 32, (S32)MaxRays) & ~31u;
    const F32 spacing = getMax(smSpacing, 0.25f);
-   if (mIrradiance && counts == mCounts && rays == mRaysPerProbe && spacing == mVolumeSpacing)
+   if (mIrradiance && counts == mCounts && cascades == mCascadeCount && rays == mRaysPerProbe &&
+       spacing == mVolumeSpacing)
       return true;
 
    mVolumeValid = false;
    mCounts = counts;
+   mCascadeCount = cascades;
    mRaysPerProbe = rays;
    mVolumeSpacing = spacing;
-   const U32 probes = counts.x * counts.y * counts.z;
-   const U32 atlasW = counts.x * counts.z * TileBorder, atlasH = counts.y * TileBorder;
+   const U32 probes = counts.x * counts.y * counts.z * cascades;
+   // Cascades one under another.
+   const U32 atlasW = counts.x * counts.z * TileBorder, atlasH = counts.y * TileBorder * cascades;
    const GFXFormat fmt = GFXFormatR16G16B16A16F;
    bool ok = mRays.set(rays, probes, fmt, &RTGITargetProfile, "RTGI rays");
    ok = ok && mIrradiance.set(atlasW, atlasH, fmt, &RTGITargetProfile, "RTGI irradiance");
@@ -308,6 +332,7 @@ bool RTGI::_sizeVolume()
       Con::errorf("RTGI - couldn't create the volume's textures (%u probes)", probes);
       mRays = mIrradiance = mDistance = NULL;
       mCounts.set(0, 0, 0);
+      mCascadeCount = 0;
    }
    return ok;
 }
@@ -421,16 +446,33 @@ void RTGI::_render(const SceneRenderState* state)
    forward.normalizeSafe();
    const Point2F nearFar(state->getNearPlane(), state->getFarPlane());
 
-   // The volume around the camera, on whole cells.
-   const Point3I prevCellOrigin = mCellOrigin;
-   mCellOrigin.set((S32)mFloor(eye.x / mVolumeSpacing) - mCounts.x / 2,
-                   (S32)mFloor(eye.y / mVolumeSpacing) - mCounts.y / 2,
-                   (S32)mFloor(eye.z / mVolumeSpacing) - mCounts.z / 2);
-   const Point3F cellOrigin((F32)mCellOrigin.x, (F32)mCellOrigin.y, (F32)mCellOrigin.z);
-   const Point3F prevOrigin((F32)prevCellOrigin.x, (F32)prevCellOrigin.y, (F32)prevCellOrigin.z);
-   const Point3F counts((F32)mCounts.x, (F32)mCounts.y, (F32)mCounts.z);
-   const Point2F atlasSize((F32)mIrradiance.getWidth(), (F32)mIrradiance.getHeight());
-   const U32 probes = mCounts.x * mCounts.y * mCounts.z;
+   // Each cascade around the camera, on whole cells. The first is updated
+   // every frame, the others every other frame, by turns; a cascade moves
+   // only when it's updated, as its atlas tiles must match its cells.
+   Point3I newOrigin[MaxCascades];
+   Box3F reachBox = Box3F::Invalid; // grows to each updated cascade (intersect is a union)
+   for (U32 i = 0; i < mCascadeCount; i++)
+   {
+      const F32 spacing = _cascadeSpacing(i);
+      const bool update = !mVolumeValid || i == 0 || ((mFrameIndex + i) & 1) == 0;
+      newOrigin[i] = mCellOrigin[i];
+      if (update)
+         newOrigin[i].set((S32)mFloor(eye.x / spacing) - mCounts.x / 2, (S32)mFloor(eye.y / spacing) - mCounts.y / 2,
+                          (S32)mFloor(eye.z / spacing) - mCounts.z / 2);
+      mNewCascadeConsts[i].set((F32)newOrigin[i].x, (F32)newOrigin[i].y, (F32)newOrigin[i].z, update ? 1.0f : 0.0f);
+      if (update)
+      {
+         // Lights that can reach a probe or the surfaces its rays hit nearby.
+         const F32 reach = spacing * 2.0f;
+         reachBox.intersect(Box3F(Point3F(newOrigin[i].x, newOrigin[i].y, newOrigin[i].z) * spacing - Point3F(reach, reach, reach),
+                                  Point3F(newOrigin[i].x + mCounts.x, newOrigin[i].y + mCounts.y, newOrigin[i].z + mCounts.z) *
+                                     spacing + Point3F(reach, reach, reach)));
+      }
+   }
+   for (U32 i = mCascadeCount; i < MaxCascades; i++)
+      mNewCascadeConsts[i].set(0, 0, 0, 0);
+   _fillCascadeConsts();
+   const U32 probes = mCounts.x * mCounts.y * mCounts.z * mCascadeCount;
 
    // A uniformly random rotation of the ray pattern (Shoemake).
    const F32 u1 = mRandom.randF(), u2 = mRandom.randF() * M_2PI_F, u3 = mRandom.randF() * M_2PI_F;
@@ -458,12 +500,7 @@ void RTGI::_render(const SceneRenderState* state)
    if (!skySpecular || !skyIrradiance)
       skylightIdx = -1;
 
-   // Lights that can reach a probe or the surfaces its rays hit nearby.
-   const F32 reach = mVolumeSpacing * 2.0f;
-   const Box3F volumeBox(Point3F(mCellOrigin.x, mCellOrigin.y, mCellOrigin.z) * mVolumeSpacing - Point3F(reach, reach, reach),
-                         Point3F(mCellOrigin.x + mCounts.x, mCellOrigin.y + mCounts.y, mCellOrigin.z + mCounts.z) * mVolumeSpacing +
-                            Point3F(reach, reach, reach));
-   const U32 lightCount = _gatherLights(state, eye, volumeBox);
+   const U32 lightCount = _gatherLights(state, eye, reachBox);
 
    GFX->setStateBlock(mSamplers);
 
@@ -473,14 +510,11 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->beginGpuTimer("RTGI/Trace");
       GFX->setShader(p.shader);
       GFXShaderConstBuffer* c = p.consts;
-      c->setSafe(p.shader->getShaderConstHandle("$giCellOrigin"), cellOrigin);
-      c->setSafe(p.shader->getShaderConstHandle("$giCounts"), counts);
-      c->setSafe(p.shader->getShaderConstHandle("$giSpacing"), mVolumeSpacing);
-      c->setSafe(p.shader->getShaderConstHandle("$giAtlasSize"), atlasSize);
+      setVolumeConsts(p.shader, c);
+      c->setSafe(p.shader->getShaderConstHandle("$giNewCascades"), mNewCascadeConsts);
       setMatrix(p.shader, c, "$giRotation", rotation);
       c->setSafe(p.shader->getShaderConstHandle("$giRays"), (S32)mRaysPerProbe);
       c->setSafe(p.shader->getShaderConstHandle("$giVolumeValid"), (S32)mVolumeValid);
-      c->setSafe(p.shader->getShaderConstHandle("$giPrevCellOrigin"), prevOrigin);
       c->setSafe(p.shader->getShaderConstHandle("$giFrameIndex"), (S32)mFrameIndex);
       c->setSafe(p.shader->getShaderConstHandle("$giMaxDistance"), getMax(smMaxDistance, 1.0f));
       c->setSafe(p.shader->getShaderConstHandle("$sunDir"), toSun);
@@ -516,11 +550,8 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->beginGpuTimer("RTGI/Update");
       GFX->setShader(p.shader);
       GFXShaderConstBuffer* c = p.consts;
-      c->setSafe(p.shader->getShaderConstHandle("$giCellOrigin"), cellOrigin);
-      c->setSafe(p.shader->getShaderConstHandle("$giPrevCellOrigin"), prevOrigin);
-      c->setSafe(p.shader->getShaderConstHandle("$giCounts"), counts);
-      c->setSafe(p.shader->getShaderConstHandle("$giSpacing"), mVolumeSpacing);
-      c->setSafe(p.shader->getShaderConstHandle("$giAtlasSize"), atlasSize);
+      setVolumeConsts(p.shader, c);
+      c->setSafe(p.shader->getShaderConstHandle("$giNewCascades"), mNewCascadeConsts);
       setMatrix(p.shader, c, "$giRotation", rotation);
       c->setSafe(p.shader->getShaderConstHandle("$giRays"), (S32)mRaysPerProbe);
       c->setSafe(p.shader->getShaderConstHandle("$giReset"), (S32)!mVolumeValid);
@@ -538,7 +569,9 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->endGpuTimer();
    }
    mVolumeValid = true;
-   mUpdatedCellOrigin = mCellOrigin;
+   for (U32 i = 0; i < mCascadeCount; i++)
+      mCellOrigin[i] = newOrigin[i];
+   _fillCascadeConsts();
    mFrameIndex++;
 
    // At each pixel.
@@ -554,10 +587,7 @@ void RTGI::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
       setMatrix(p.shader, c, "$cameraToWorld", cameraToWorld);
       setMatrix(p.shader, c, "$screenToCamera", screenToCamera);
-      c->setSafe(p.shader->getShaderConstHandle("$giCellOrigin"), cellOrigin);
-      c->setSafe(p.shader->getShaderConstHandle("$giCounts"), counts);
-      c->setSafe(p.shader->getShaderConstHandle("$giSpacing"), mVolumeSpacing);
-      c->setSafe(p.shader->getShaderConstHandle("$giAtlasSize"), atlasSize);
+      setVolumeConsts(p.shader, c);
       c->setSafe(p.shader->getShaderConstHandle("$debugMode"), smDebugMode);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, deferred);
@@ -580,15 +610,15 @@ void RTGI::_render(const SceneRenderState* state)
 
 DefineEngineFunction( getRTGIStats, const char*, (), ,
    "Ray traced GI in the last frame, as tab-separated name/value pairs: ran (1 if it ran), failed (1 if "
-   "the shaders didn't compile), gpuMs and its passes' (traceMs, updateMs, applyMs), probes and rays "
-   "per probe.\n"
+   "the shaders didn't compile), gpuMs and its passes' (traceMs, updateMs, applyMs), probes (in all "
+   "cascades), rays per probe and cascades.\n"
    "@ingroup Rendering" )
 {
    RTGI* gi = RTGI::get();
    char* buf = Con::getReturnBuffer(256);
-   dSprintf(buf, 256, "ran\t%d\tfailed\t%d\tgpuMs\t%.3f\ttraceMs\t%.3f\tupdateMs\t%.3f\tapplyMs\t%.3f\tprobes\t%u\trays\t%u",
+   dSprintf(buf, 256, "ran\t%d\tfailed\t%d\tgpuMs\t%.3f\ttraceMs\t%.3f\tupdateMs\t%.3f\tapplyMs\t%.3f\tprobes\t%u\trays\t%u\tcascades\t%u",
             (S32)gi->ran(), (S32)gi->shadersFailed(), GFX ? GFX->getGpuTimerMs("RTGI") : -1.0f,
             GFX ? GFX->getGpuTimerMs("RTGI/Trace") : -1.0f, GFX ? GFX->getGpuTimerMs("RTGI/Update") : -1.0f,
-            GFX ? GFX->getGpuTimerMs("RTGI/Apply") : -1.0f, gi->getProbeCount(), gi->getRayCount());
+            GFX ? GFX->getGpuTimerMs("RTGI/Apply") : -1.0f, gi->getProbeCount(), gi->getRayCount(), gi->getCascadeCount());
    return buf;
 }

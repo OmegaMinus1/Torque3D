@@ -51,9 +51,12 @@ class RenderBinManager;
 /// Ray traced global illumination: a volume of irradiance probes around
 /// the camera, updated by rays every frame.
 ///
-/// The probes sit on a world-aligned grid that scrolls a whole cell at a
+/// The probes sit on world-aligned grids that scroll a whole cell at a
 /// time as the camera moves, so they don't swim; a probe that scrolls in
-/// starts afresh. Once a frame, after the G-buffer and before the probes,
+/// starts afresh. The grids are cascades centred on the camera, each with
+/// its probes CascadeScale times further apart than the one before: the
+/// first covers what's near in detail, the others reach further out more
+/// coarsely. Every cascade but the first is updated every other frame. Once a frame, after the G-buffer and before the probes,
 /// three compute passes run for the traced view
 /// (RTSceneManager::isTracedView):
 ///
@@ -71,15 +74,16 @@ class RenderBinManager;
 /// The result is the #rtGI target, which the probe pass uses in place of
 /// its cubemaps' diffuse where the volume covers a pixel (rtGIVolume.hlsl).
 ///
-/// Not covered yet: emissive materials and light cookies at hits, more
-/// than one volume (cascades), moving probes out of geometry.
+/// Not covered yet: emissive materials and light cookies at hits, moving
+/// probes out of geometry.
 class RTGI
 {
 public:
    /// @name Preferences ($pref::Video::RT::*)
    /// @{
    static bool smEnabled;       ///< gi
-   static F32 smSpacing;        ///< giSpacing, metres
+   static F32 smSpacing;        ///< giSpacing, metres in the first cascade
+   static S32 smCascades;       ///< giCascades (1-4)
    static S32 smProbes;         ///< giProbes, along each horizontal side
    static S32 smLayers;         ///< giLayers, up
    static S32 smRays;           ///< giRays, per probe each frame
@@ -106,7 +110,7 @@ public:
    /// The volume as of its last update, for other ray traced passes to
    /// light their hits with (rtGIVolume.hlsl's giSampleVolume): NULL
    /// atlases when there's none this frame or last. setVolumeConsts sets
-   /// the giCellOrigin, giCounts, giSpacing and giAtlasSize it needs.
+   /// the giCascades, giCascadeCount, giCounts and giAtlasSize it needs.
    GFXTextureObject* getIrradianceAtlas() const;
    GFXTextureObject* getDistanceAtlas() const;
    void setVolumeConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const;
@@ -114,7 +118,8 @@ public:
    bool ran() const;
    bool shadersFailed() const { return mShadersFailed; }
    /// Probes and rays in the last update.
-   U32 getProbeCount() const { return mCounts.x * mCounts.y * mCounts.z; }
+   U32 getProbeCount() const { return mCounts.x * mCounts.y * mCounts.z * mCascadeCount; }
+   U32 getCascadeCount() const { return mCascadeCount; }
    U32 getRayCount() const { return mRaysPerProbe; }
 
 private:
@@ -131,6 +136,8 @@ private:
    /// into the trace pass's giLight* arrays; returns how many.
    U32 _gatherLights(const SceneRenderState* state, const Point3F& camera, const Box3F& volume);
    void _release();
+   F32 _cascadeSpacing(U32 c) const { return mVolumeSpacing * mPow((F32)CascadeScale, (F32)c); }
+   void _fillCascadeConsts();
 
    struct Pass
    {
@@ -151,12 +158,19 @@ private:
    GFXTexHandle mApplied;       ///< Irradiance per G-buffer texel.
    NamedTexTarget mTarget;
 
-   Point3I mCounts;             ///< Probes along x, y, z.
-   F32 mVolumeSpacing;
+   enum
+   {
+      MaxCascades = 4,          ///< rtGIVolume.hlsl's GI_MAX_CASCADES
+      CascadeScale = 4,         ///< Spacing of a cascade over the one before.
+   };
+   Point3I mCounts;             ///< Probes along x, y, z in each cascade.
+   U32 mCascadeCount;
+   F32 mVolumeSpacing;          ///< The first cascade's.
    U32 mRaysPerProbe;
-   Point3I mCellOrigin;         ///< The volume's first world cell.
-   Point3I mUpdatedCellOrigin;  ///< mCellOrigin as of the atlases' last update.
-   bool mVolumeValid;           ///< The atlases hold a frame for this grid.
+   Point3I mCellOrigin[MaxCascades]; ///< Each cascade's first world cell, as its atlas tiles hold it.
+   AlignedArray<Point4F> mCascadeConsts; ///< giCascades: mCellOrigin and spacing.
+   AlignedArray<Point4F> mNewCascadeConsts; ///< giNewCascades for an update.
+   bool mVolumeValid;           ///< The atlases hold a frame for these grids.
    U32 mFrameIndex;
 
    U32 mRenderedFrame;

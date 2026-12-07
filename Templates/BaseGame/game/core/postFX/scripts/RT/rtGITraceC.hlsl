@@ -50,7 +50,9 @@ RaytracingAccelerationStructure rtScene : register(t0, space1);
 RWTexture2D<float4> outRays : register(u0);
 
 uniform float4x4 giRotation;    // this frame's turn of the ray pattern
-uniform float3 giPrevCellOrigin; // the volume's first cell last frame
+// Each cascade's first cell this frame (giCascades holds the atlases'),
+// and in w 1 if it's traced this frame; coarser cascades take turns.
+uniform float4 giNewCascades[GI_MAX_CASCADES];
 uniform int giRays;             // rays per probe
 uniform int giVolumeValid;      // 0 until the volume holds a frame
 uniform int giFrameIndex;
@@ -161,15 +163,17 @@ void main(uint3 id : SV_DispatchThreadID)
    const uint probe = id.y;
    if (rayIndex >= (uint)giRays)
       return;
-   const int3 counts = int3(giCounts);
-   const int3 s = int3(probe % counts.x, (probe / counts.x) % counts.y, probe / (counts.x * counts.y));
-   const int3 cell = giCellOf(s, giCellOrigin);
+   int3 s;
+   const uint c = giProbeCascade(probe, s);
+   if (c >= (uint)giCascadeCount || giNewCascades[c].w < 0.5)
+      return;
+   const int3 cell = giCellOf(s, giNewCascades[c].xyz);
    // A probe inside geometry waits for its turn (rtGIUpdateC.hlsl skips it
    // too); one that just scrolled in is always traced.
-   if (giVolumeValid != 0 && all(cell == giCellOf(s, giPrevCellOrigin)) &&
-       giSkipProbe(giIrradiance.Load(int3(giTileOrigin(s) + 1, 0)).a, probe, (uint)giFrameIndex))
+   if (giVolumeValid != 0 && all(cell == giCellOf(s, giCascades[c].xyz)) &&
+       giSkipProbe(giIrradiance.Load(int3(giTileOrigin(s, c) + 1, 0)).a, probe, (uint)giFrameIndex))
       return;
-   const float3 origin = giProbePosition(cell);
+   const float3 origin = giProbePosition(cell, giCascades[c].w);
    const float3 dir = giRayDirection(rayIndex, (uint)giRays);
 
    RayDesc ray;

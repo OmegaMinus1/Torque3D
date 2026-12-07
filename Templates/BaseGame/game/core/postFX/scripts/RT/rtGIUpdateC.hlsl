@@ -36,7 +36,9 @@ RWTexture2D<float4> distanceAtlas : register(u1);
 
 uniform float4x4 giRotation;    // must match the trace pass
 uniform int giRays;
-uniform float3 giPrevCellOrigin; // the volume's first cell last frame
+// Each cascade's first cell this frame (giCascades holds the atlases'),
+// and in w 1 if it's updated this frame.
+uniform float4 giNewCascades[GI_MAX_CASCADES];
 uniform int giReset;            // 1 to start every probe afresh
 uniform float giHysteresis;     // share of the old value kept each frame
 uniform float giMaxDistance;
@@ -77,14 +79,16 @@ int2 giBorderSource(int2 t)
 [numthreads(GI_TILE_BORDER, GI_TILE_BORDER, 1)]
 void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
-   const int3 counts = int3(giCounts);
    const uint probe = group.x;
-   const int3 s = int3(probe % counts.x, (probe / counts.x) % counts.y, probe / (counts.x * counts.y));
-   const int3 cell = giCellOf(s, giCellOrigin);
-   const bool fresh = giReset != 0 || any(cell != giCellOf(s, giPrevCellOrigin));
-   // Skipped by the trace pass this frame: keep what it has. The whole
-   // group takes the same branch.
-   if (!fresh && giSkipProbe(irradianceAtlas[giTileOrigin(s) + 1].a, probe, (uint)giFrameIndex))
+   int3 s;
+   const uint c = giProbeCascade(probe, s);
+   // The whole group takes the same branches.
+   if (c >= (uint)giCascadeCount || giNewCascades[c].w < 0.5)
+      return;
+   const int3 cell = giCellOf(s, giNewCascades[c].xyz);
+   const bool fresh = giReset != 0 || any(cell != giCellOf(s, giCascades[c].xyz));
+   // Skipped by the trace pass this frame: keep what it has.
+   if (!fresh && giSkipProbe(irradianceAtlas[giTileOrigin(s, c) + 1].a, probe, (uint)giFrameIndex))
       return;
    const uint rayCount = min((uint)giRays, (uint)MAX_RAYS);
    const uint lane = local.y * GI_TILE_BORDER + local.x;
@@ -95,13 +99,13 @@ void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
    }
    GroupMemoryBarrierWithGroupSync();
 
-   const int2 tileOrigin = giTileOrigin(s);
+   const int2 tileOrigin = giTileOrigin(s, c);
    const bool interior = local.x >= 1 && local.y >= 1 && local.x <= GI_TILE && local.y <= GI_TILE;
    if (interior)
    {
       const int2 t = int2(local.xy) - 1;
       const float3 texelDir = giOctDecode((float2(t) + 0.5) / GI_TILE * 2.0 - 1.0);
-      const float maxDistance = giSpacing * 1.5;
+      const float maxDistance = giCascades[c].w * 1.5;
 
       float3 irr = 0;
       float irrWeight = 0;

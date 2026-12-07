@@ -20,12 +20,16 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-// The ray traced GI probe volume (RTGI in the engine): a grid of probes
-// around the camera, each with a small octahedral map of the irradiance
-// reaching it from every direction and of how far its rays went (the mean
-// and mean square, so a point behind a wall can tell the probe can't see
-// it). The grid is fixed in the world and scrolls a whole cell at a time:
-// a probe's place in the atlases is its world cell modulo the counts.
+// The ray traced GI probe volume (RTGI in the engine): grids of probes
+// around the camera, each probe with a small octahedral map of the
+// irradiance reaching it from every direction and of how far its rays went
+// (the mean and mean square, so a point behind a wall can tell the probe
+// can't see it). The grids are cascades, nested and centred on the camera,
+// each spacing its probes wider than the one before, so the finest covers
+// what's near and the coarser ones what's further off. A grid is fixed in
+// the world and scrolls a whole cell at a time: a probe's place in the
+// atlases is its world cell modulo the counts, in its cascade's band of
+// rows.
 
 #ifndef _RTGIVOLUME_HLSL_
 #define _RTGIVOLUME_HLSL_
@@ -33,9 +37,13 @@
 #define GI_TILE 8                  // interior texels per probe tile side
 #define GI_TILE_BORDER (GI_TILE + 2)
 
-uniform float3 giCellOrigin;       // the volume's first world cell (integers)
-uniform float3 giCounts;           // probes along x, y, z
-uniform float giSpacing;           // metres between probes
+#define GI_MAX_CASCADES 4
+
+// Each cascade's first world cell (integers) as its atlas tiles hold it,
+// and in w the metres between its probes.
+uniform float4 giCascades[GI_MAX_CASCADES];
+uniform int giCascadeCount;
+uniform float3 giCounts;           // probes along x, y, z in every cascade
 uniform float2 giAtlasSize;        // texels
 
 // The probe pass holds irradiance as the cubemaps do, sRGB encoded
@@ -70,11 +78,23 @@ float3 giOctDecode(float2 o)
    return normalize(n);
 }
 
-// Where probe storage index s (x, y, z) keeps its tile: x and z along the
-// atlas's width, y down it.
-int2 giTileOrigin(int3 s)
+// Where probe storage index s (x, y, z) of cascade c keeps its tile: x and
+// z along the atlas's width, y down it within the cascade's band.
+int2 giTileOrigin(int3 s, uint c)
 {
-   return int2((s.x + s.z * (int)giCounts.x) * GI_TILE_BORDER, s.y * GI_TILE_BORDER);
+   return int2((s.x + s.z * (int)giCounts.x) * GI_TILE_BORDER, (s.y + (int)c * (int)giCounts.y) * GI_TILE_BORDER);
+}
+
+// The cascade and storage index of probe p, counting through every
+// cascade's probes in turn (the ray texture's rows, the update's groups).
+uint giProbeCascade(uint p, out int3 s)
+{
+   const int3 n = int3(giCounts);
+   const uint perCascade = (uint)(n.x * n.y * n.z);
+   const uint c = p / perCascade;
+   const uint l = p - c * perCascade;
+   s = int3(l % n.x, (l / n.x) % n.y, l / (n.x * n.y));
+   return c;
 }
 
 int3 giStorageOf(int3 cell)
@@ -93,9 +113,9 @@ int3 giCellOf(int3 s, float3 origin)
 
 // Probes sit in the middle of their cells, off the whole-metre planes that
 // floors and walls so often lie on: a probe in a surface sees through it.
-float3 giProbePosition(int3 cell)
+float3 giProbePosition(int3 cell, float spacing)
 {
-   return (float3(cell) + 0.5) * giSpacing;
+   return (float3(cell) + 0.5) * spacing;
 }
 
 // Probes inside geometry (irradiance a = 0) are traced only one frame in
@@ -108,10 +128,10 @@ bool giSkipProbe(float probeValid, uint probe, uint frameIndex)
 }
 
 // Atlas uv of direction dir in a probe's tile, for bilinear sampling.
-float2 giTileUV(int3 s, float3 dir)
+float2 giTileUV(int3 s, uint c, float3 dir)
 {
    const float2 o = giOctEncode(dir) * 0.5 + 0.5;
-   const float2 texelPos = float2(giTileOrigin(s)) + 1.0 + o * GI_TILE;
+   const float2 texelPos = float2(giTileOrigin(s, c)) + 1.0 + o * GI_TILE;
    return texelPos / giAtlasSize;
 }
 
@@ -120,20 +140,22 @@ Texture2D giIrradiance : register(GI_IRRADIANCE_REGISTER);
 Texture2D giDistance : register(GI_DISTANCE_REGISTER);
 SamplerState giSampler : register(GI_SAMPLER_REGISTER);
 
-// Irradiance (linear) at P on a surface facing N, seen from V (toward the viewer),
-// from the eight probes around it; a is how much the volume covers P
-// (0 outside it, fading over its last cell).
-float4 giSampleVolume(float3 P, float3 N, float3 V)
+// Irradiance (linear) at P on a surface facing N, seen from V (toward the
+// viewer), from the eight probes of cascade c around it; a is how much the
+// cascade covers P (0 outside it, fading over its last cell, or 0 if none
+// of the eight is usable).
+float4 giSampleCascade(float3 P, float3 N, float3 V, uint c)
 {
+   const float spacing = giCascades[c].w;
    // Off the surface a little, toward the viewer, so the surface's own
    // probes don't see themselves behind it.
-   const float3 biased = P + (N * 0.2 + V * 0.8) * (0.3 * giSpacing);
-   const float3 g = biased / giSpacing - 0.5;
+   const float3 biased = P + (N * 0.2 + V * 0.8) * (0.3 * spacing);
+   const float3 g = biased / spacing - 0.5;
    const int3 base = int3(floor(g));
    const float3 f = g - float3(base);
 
-   const float3 lo = giCellOrigin;
-   const float3 hi = giCellOrigin + giCounts - 1.0;
+   const float3 lo = giCascades[c].xyz;
+   const float3 hi = lo + giCounts - 1.0;
    if (any(float3(base) < lo) || any(float3(base) + 1.0 > hi))
       return 0;
    // Fades out over the outermost cell on each side.
@@ -148,7 +170,7 @@ float4 giSampleVolume(float3 P, float3 N, float3 V)
       const int3 offset = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
       const int3 cell = base + offset;
       const int3 s = giStorageOf(cell);
-      const float3 probe = giProbePosition(cell);
+      const float3 probe = giProbePosition(cell, spacing);
 
       const float3 trilinear = lerp(1.0 - f, f, float3(offset));
       float weight = trilinear.x * trilinear.y * trilinear.z;
@@ -161,7 +183,7 @@ float4 giSampleVolume(float3 P, float3 N, float3 V)
       // Chebyshev: can the probe see the (biased) point?
       const float3 fromProbe = biased - probe;
       const float r = length(fromProbe);
-      const float2 uv = giTileUV(s, fromProbe / max(r, 1e-4));
+      const float2 uv = giTileUV(s, c, fromProbe / max(r, 1e-4));
       const float2 moments = giDistance.SampleLevel(giSampler, uv, 0).rg;
       if (r > moments.x)
       {
@@ -177,7 +199,7 @@ float4 giSampleVolume(float3 P, float3 N, float3 V)
       if (weight < 0.2)
          weight = weight * weight * weight * 25.0;
 
-      const float4 irr = giIrradiance.SampleLevel(giSampler, giTileUV(s, N), 0);
+      const float4 irr = giIrradiance.SampleLevel(giSampler, giTileUV(s, c, N), 0);
       // a is 0 for a probe inside geometry.
       weight *= irr.a;
       sum += irr.rgb * weight;
@@ -186,6 +208,23 @@ float4 giSampleVolume(float3 P, float3 N, float3 V)
    if (weightSum < 1e-5)
       return 0;
    return float4(sum / weightSum, coverage);
+}
+
+// The volume's irradiance (linear) at P: the finest cascade that covers it,
+// blending into the next one out over its edge. a is how much the volume
+// covers P in all.
+float4 giSampleVolume(float3 P, float3 N, float3 V)
+{
+   float3 sum = 0;
+   float covered = 0;
+   for (int c = 0; c < giCascadeCount && covered < 0.999; c++)
+   {
+      const float4 v = giSampleCascade(P, N, V, (uint)c);
+      const float w = v.a * (1.0 - covered);
+      sum += v.rgb * w;
+      covered += w;
+   }
+   return covered > 0.0 ? float4(sum / covered, covered) : 0;
 }
 #endif
 

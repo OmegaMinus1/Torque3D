@@ -1,13 +1,17 @@
 // Ray traced global illumination (RTGI in the engine).
 //
 // It runs on Vulkan devices with ray tracing, when $pref::Video::RT::enable
-// is on: a grid of probes around the camera traces rays each frame, and
-// the light they gather (sun, sky and its own bounces) replaces the probes'
-// diffuse lighting inside the grid. Outside it the probes still answer.
+// is on: grids of probes around the camera trace rays each frame, and the
+// light they gather (sun, lamps, sky and its own bounces) replaces the
+// probes' diffuse lighting inside the grids. Outside them the probes still
+// answer. Each grid (cascade) spaces its probes four times wider than the
+// one before, reaching further more coarsely.
 //    $pref::Video::RT::gi              on or off
-//    $pref::Video::RT::giSpacing       metres between probes
-//    $pref::Video::RT::giProbes        probes along each horizontal side of the grid
-//    $pref::Video::RT::giLayers        probes up the grid
+//    $pref::Video::RT::giCascades      grids (1-4)
+//    $pref::Video::RT::giSpacing       metres between probes in the first grid
+//    $pref::Video::RT::giProbes        probes along each horizontal side of a grid
+//    $pref::Video::RT::giLayers        probes up a grid
+//    $pref::Video::RT::giLights        point and spot lights at hits (0-32)
 //    $pref::Video::RT::giRays          rays per probe each frame (32-256)
 //    $pref::Video::RT::giHysteresis    share of the old light each probe keeps a frame (0-1)
 // getRTGIStats() reports what ran and its GPU time.
