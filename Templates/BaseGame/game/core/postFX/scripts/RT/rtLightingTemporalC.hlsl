@@ -21,13 +21,16 @@
 //-----------------------------------------------------------------------------
 
 // Ray traced lighting, pass 2: blends this frame's rays into the history.
-// The history is reprojected with the camera and dropped where the depth
-// it saw doesn't match (disocclusion); it is also clamped to the range of
-// this frame's neighbourhood, so moving shadows don't smear for long.
+// The history is reprojected with the camera and the object under each
+// pixel (rtMotion.hlsl), and dropped where the depth it saw doesn't match
+// (disocclusion); it is also clamped to the range of this frame's
+// neighbourhood, so moving shadows don't smear for long.
 //    x  sun visibility   y  occlusion   z  linear depth   w  frames blended
 
 #include "rtCommon.hlsl"
+#include "rtMotion.hlsl"
 
+RaytracingAccelerationStructure rtScene : register(t0, space1);
 Texture2D rawTex : register(t0);
 Texture2D historyTex : register(t1);
 RWTexture2D<float4> outTex : register(u0);
@@ -56,10 +59,11 @@ void main(uint3 id : SV_DispatchThreadID)
    float distance;
    const float3 position = pixelPosition(id.xy, depth, distance);
 
-   // Where this point was on screen last frame.
+   // Where this point was on screen last frame, moved with its object.
+   const float3 prevPosition = rtPreviousPosition(rtScene, position, distance);
    bool reuse = false;
    float4 history = 0;
-   const float4 clip = mul(prevWorldToScreen, float4(position, 1.0));
+   const float4 clip = mul(prevWorldToScreen, float4(prevPosition, 1.0));
    if (clip.w > 0.0)
    {
       const float2 ndc = clip.xy / clip.w;
@@ -68,7 +72,7 @@ void main(uint3 id : SV_DispatchThreadID)
       if (all(pixel >= 0) && all(pixel < int2(viewport.zw)))
       {
          history = historyTex.Load(int3(texel(pixel), 0));
-         const float expected = dot(position - prevEyePos, prevCamForward) / nearFar.y;
+         const float expected = dot(prevPosition - prevEyePos, prevCamForward) / nearFar.y;
          reuse = !isSky(history.z) && abs(history.z - expected) <= 0.02 * expected + 1e-5;
       }
    }

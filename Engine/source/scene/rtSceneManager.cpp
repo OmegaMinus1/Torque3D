@@ -113,7 +113,8 @@ RTSceneManager::RTSceneManager()
      mTracedCamera(Point3F::Zero),
      mFrame(0),
      mBuildsThisFrame(0),
-     mHitDataSupported(false)
+     mHitDataSupported(false),
+     mMovingObjects(0)
 {
    SceneManager::getPreRenderSignal().notify(this, &RTSceneManager::_onPreRender);
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
@@ -236,6 +237,10 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mMaterialIndex.clear();
    mTextureMaterialIndex.clear();
    mHitTables = HitTables();
+   mObjectMotion.clear();
+   mMovingBoxes.clear();
+   mMovingObjects = 0;
+   mObjectTransforms.clear();
    mStats.instances = mStats.objects = mStats.pendingBuilds = mStats.skinUpdates = 0;
    const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
    const bool hitData = caps.bufferDeviceAddress && caps.int64;
@@ -278,8 +283,13 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       {
          mInstanceObjects.push_back(obj->getId());
          mStats.objects++;
+         _addObjectMotion(obj);
       }
    }
+   // Objects not seen this frame start again from no motion.
+   mPrevObjectTransforms.clear();
+   for (Map<SimObjectId, MatrixF>::Iterator it = mObjectTransforms.begin(); it != mObjectTransforms.end(); ++it)
+      mPrevObjectTransforms.insert(it->key, it->value);
 
    // Shape instances gone for a while (deleted, or long out of range) let
    // go of their skins. Their keys are never dereferenced.
@@ -334,6 +344,49 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
             mStats.terrainBlas++;
             mStats.triangles += it->value.tiles[t].blas->getPrimitiveCount();
          }
+}
+
+void RTSceneManager::_addObjectMotion(SceneObject* obj)
+{
+   // World now to world last frame, so the denoisers can find where a point on a moving object was.
+   MatrixF objToWorld = obj->getRenderTransform();
+   objToWorld.scale(obj->getScale());
+   MatrixF motion(true);
+   Map<SimObjectId, MatrixF>::Iterator prev = mPrevObjectTransforms.find(obj->getId());
+   if (prev != mPrevObjectTransforms.end())
+   {
+      MatrixF worldToObj = objToWorld;
+      worldToObj.fullInverse();
+      motion = prev->value;
+      motion.mul(worldToObj);
+   }
+   mObjectTransforms.insert(obj->getId(), objToWorld);
+   const F32* m = motion;
+   const U32 objectIndex = mObjectMotion.size() / 12;
+   bool moved = false;
+   for (U32 i = 0; i < 12; i++)
+   {
+      mObjectMotion.push_back(m[i]);
+      moved = moved || mFabs(m[i] - ((i % 5) == 0 ? 1.0f : 0.0f)) > 1e-5f;
+   }
+
+   // The denoisers look for the object under a pixel only inside the boxes of objects that moved.
+   if (!moved)
+      return;
+   mMovingObjects++;
+   if (mMovingObjects > MaxMovingBoxes)
+      return;
+   // From the transform the motion uses; the object's world box can lag it.
+   Box3F box = obj->getObjBox();
+   objToWorld.mul(box);
+   const Point3F pad(0.05f, 0.05f, 0.05f);
+   box.minExtents -= pad;
+   box.maxExtents += pad;
+   const F32 index = (F32)objectIndex;
+   const F32 entry[8] = { box.minExtents.x, box.minExtents.y, box.minExtents.z, index,
+                          box.maxExtents.x, box.maxExtents.y, box.maxExtents.z, 0.0f };
+   for (U32 i = 0; i < 8; i++)
+      mMovingBoxes.push_back(entry[i]);
 }
 
 //-----------------------------------------------------------------------------
@@ -1088,7 +1141,12 @@ void RTSceneManager::_uploadHitTables()
    initGpuMaterial(fallback);
    mHitTables.materials = mGpuMaterials.empty() ? GFX->allocFrameStorage(&fallback, sizeof(fallback))
                                                 : GFX->allocFrameStorage(mGpuMaterials.address(), mGpuMaterials.memSize());
-   if (!mHitTables.instances || !mHitTables.slots || !mHitTables.materials)
+   if (!mObjectMotion.empty())
+      mHitTables.objectMotion = GFX->allocFrameStorage(mObjectMotion.address(), mObjectMotion.memSize());
+   if (!mMovingBoxes.empty() && mMovingObjects <= MaxMovingBoxes)
+      mHitTables.movingBoxes = GFX->allocFrameStorage(mMovingBoxes.address(), mMovingBoxes.memSize());
+   if (!mHitTables.instances || !mHitTables.slots || !mHitTables.materials ||
+       (!mObjectMotion.empty() && !mHitTables.objectMotion))
    {
       mHitTables = HitTables();
       return;
@@ -1096,6 +1154,11 @@ void RTSceneManager::_uploadHitTables()
    mHitTables.instanceCount = mGpuInstances.size();
    mHitTables.slotCount = mSlots.size();
    mHitTables.materialCount = mGpuMaterials.size();
+   mHitTables.objectCount = mObjectMotion.size() / 12;
+   if (mMovingObjects > MaxMovingBoxes)
+      mHitTables.movingCount = -1;
+   else if (mHitTables.movingBoxes)
+      mHitTables.movingCount = mMovingBoxes.size() / 8;
 }
 
 static void setAddressConst(GFXShader* shader, GFXShaderConstBuffer* consts, const char* name, U64 address)
@@ -1109,6 +1172,10 @@ bool RTSceneManager::setHitTableConsts(GFXShader* shader, GFXShaderConstBuffer* 
    setAddressConst(shader, consts, "$rtInstances", mHitTables.instances);
    setAddressConst(shader, consts, "$rtMaterialSlots", mHitTables.slots);
    setAddressConst(shader, consts, "$rtMaterials", mHitTables.materials);
+   setAddressConst(shader, consts, "$rtObjectMotion", mHitTables.objectMotion);
+   consts->setSafe(shader->getShaderConstHandle("$rtObjectCount"), (S32)mHitTables.objectCount);
+   setAddressConst(shader, consts, "$rtMovingBoxes", mHitTables.movingBoxes);
+   consts->setSafe(shader->getShaderConstHandle("$rtMovingCount"), mHitTables.movingCount);
    consts->setSafe(shader->getShaderConstHandle("$rtInstanceCount"), (S32)mHitTables.instanceCount);
    consts->setSafe(shader->getShaderConstHandle("$rtSlotCount"), (S32)mHitTables.slotCount);
    consts->setSafe(shader->getShaderConstHandle("$rtMaterialCount"), (S32)mHitTables.materialCount);

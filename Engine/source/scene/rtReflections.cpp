@@ -382,6 +382,8 @@ void RTReflections::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$historyValid"), (S32)(mHistoryValid && historyFrames > 1));
          c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
          c->setSafe(p.shader->getShaderConstHandle("$maxRoughness"), maxRoughness);
+         // Object motion, for points on moving objects.
+         RTSceneManager::get()->setHitTableConsts(p.shader, c);
          GFX->setShaderConstBuffer(c);
          GFX->setTexture(0, mRaw);
          GFX->setTexture(1, mHistory[previous]);

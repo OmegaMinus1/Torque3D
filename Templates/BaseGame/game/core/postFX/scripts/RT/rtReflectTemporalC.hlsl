@@ -22,15 +22,17 @@
 
 
 // Ray traced reflections, pass 2: blends this frame's rays into the
-// history, reprojected with the camera by the reflecting surface. As
-// reflections move with the view, the history is clamped to this frame's
-// neighbourhood and kept short on smooth surfaces, whose single ray is
-// already close to the answer.
+// history, reprojected with the camera by the reflecting surface and the
+// object it is on. As reflections move with the view, the history is
+// clamped to this frame's neighbourhood and kept short on smooth surfaces,
+// whose single ray is already close to the answer.
 //    u0  rgb, a as pass 1 gives them, blended
 //    u1  x frames blended (0 where no ray is traced), y linear depth
 
 #include "rtCommon.hlsl"
+#include "rtMotion.hlsl"
 
+RaytracingAccelerationStructure rtScene : register(t0, space1);
 Texture2D rawTex : register(t0);
 Texture2D historyTex : register(t1);
 Texture2D historyMetaTex : register(t2);
@@ -73,7 +75,9 @@ void main(uint3 id : SV_DispatchThreadID)
    {
       float distance;
       const float3 position = pixelPosition(id.xy, depth, distance);
-      const float4 clip = mul(prevWorldToScreen, float4(position, 1.0));
+      // Moved with the object under the pixel.
+      const float3 prevPosition = rtPreviousPosition(rtScene, position, distance);
+      const float4 clip = mul(prevWorldToScreen, float4(prevPosition, 1.0));
       if (clip.w > 0.0)
       {
          const float2 ndc = clip.xy / clip.w;
@@ -82,7 +86,7 @@ void main(uint3 id : SV_DispatchThreadID)
          if (all(pixel >= 0) && all(pixel < int2(viewport.zw)))
          {
             const float4 meta = historyMetaTex.Load(int3(texel(pixel), 0));
-            const float expected = dot(position - prevEyePos, prevCamForward) / nearFar.y;
+            const float expected = dot(prevPosition - prevEyePos, prevCamForward) / nearFar.y;
             if (meta.x > 0.0 && abs(meta.y - expected) <= 0.02 * expected + 1e-5)
             {
                history = historyTex.Load(int3(texel(pixel), 0));

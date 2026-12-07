@@ -163,14 +163,18 @@ public:
       U64 instances = 0;
       U64 slots = 0;       ///< U32 each.
       U64 materials = 0;
+      U64 objectMotion = 0; ///< Three float4 rows per object: world now to world last frame.
+      U64 movingBoxes = 0;  ///< Two float4 per object that moved: world box min (w: object index), max.
+      S32 movingCount = 0;  ///< Boxes in movingBoxes; -1 when too many moved to list.
       U32 instanceCount = 0;
       U32 slotCount = 0;
       U32 materialCount = 0;
+      U32 objectCount = 0;
    };
    /// This frame's tables; all zero when there are none.
    const HitTables& getHitTables() const { return mHitTables; }
 
-   /// Sets $rtInstances, $rtMaterialSlots and $rtMaterials (uint2 each),
+   /// Sets $rtInstances, $rtMaterialSlots, $rtMaterials and $rtObjectMotion (uint2 each),
    /// their counts and $rtTablesValid on @a consts. False if there are no tables.
    bool setHitTableConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const;
    /// @}
@@ -236,6 +240,8 @@ private:
 
    void _update(SceneManager* scene, const SceneRenderState* state);
    void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex);
+   /// Records @a obj's motion since last frame for the object index just added.
+   void _addObjectMotion(SceneObject* obj);
    /// @a materialBase is the shape's first slot, from _addShapeMaterials.
    void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex);
    U32 _addShapeMaterials(TSShapeInstance* shape);
@@ -276,6 +282,13 @@ private:
    Vector<GPUInstance> mGpuInstances;     ///< Parallel to mInstances.
    Vector<U32> mSlots;
    Vector<GPUMaterial> mGpuMaterials;
+   Vector<F32> mObjectMotion;             ///< 12 per object, by custom index.
+   Vector<F32> mMovingBoxes;              ///< 8 per object that moved since last frame.
+   U32 mMovingObjects;
+   /// Past this many moving objects the denoisers look under every pixel instead.
+   static const U32 MaxMovingBoxes = 64;
+   Map<SimObjectId, MatrixF> mObjectTransforms;      ///< This frame's, object to world.
+   Map<SimObjectId, MatrixF> mPrevObjectTransforms;  ///< Last frame's.
    Map<BaseMatInstance*, U32> mMaterialIndex;
    Map<GFXTextureObject*, U32> mTextureMaterialIndex;
    HitTables mHitTables;

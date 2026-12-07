@@ -381,6 +381,8 @@ void RTLighting::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$prevCamForward"), mPrevForward);
       c->setSafe(p.shader->getShaderConstHandle("$historyValid"), (S32)(mHistoryValid && historyFrames > 1));
       c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
+      // Object motion, for points on moving objects.
+      RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, mRaw);
       GFX->setTexture(1, mHistory[previous]);
