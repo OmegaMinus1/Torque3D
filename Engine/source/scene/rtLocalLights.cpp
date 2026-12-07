@@ -117,11 +117,24 @@ U32 RTLocalLights::gather(SceneManager* scene, const Point3F& camera, const Box3
       }
       else
       {
-         // A cube cookie, looked up as pointLightP looks it up: the
-         // direction from the light, turned into the light's space.
+         // The cookie, looked up as pointLightP looks it up: the direction
+         // from the light, turned into the light's space, into a cube map,
+         // or into a front and back paraboloid atlas for the other shadow
+         // types (spot.w: 0 cube, 1 atlas, 2 atlas with the back mirrored,
+         // as SHADOW_DUALPARABOLOID mirrors it).
          ShadowMapParams* params = light->getExtended<ShadowMapParams>();
-         const U32 cookie = params && params->hasCookieTex() && params->shadowType == ShadowType_CubeMap ?
-                            GFX->getBindlessIndex(params->getCookieCubeTex()) : U32_MAX;
+         U32 cookie = U32_MAX;
+         F32 layout = 0.0f;
+         if (params && params->hasCookieTex())
+         {
+            if (params->shadowType == ShadowType_CubeMap)
+               cookie = GFX->getBindlessIndex(params->getCookieCubeTex());
+            else
+            {
+               cookie = GFX->getBindlessIndex(params->getCookieTex());
+               layout = params->shadowType == ShadowType_DualParaboloid ? 2.0f : 1.0f;
+            }
+         }
          if (cookie != U32_MAX)
          {
             MatrixF toLight;
@@ -131,6 +144,7 @@ U32 RTLocalLights::gather(SceneManager* scene, const Point3F& camera, const Box3
             mCookieY[i].set(m[4], m[5], m[6], 0.0f);
             mCookieW[i].set(m[8], m[9], m[10], 0.0f);
             spot.z = (F32)cookie;
+            spot.w = layout;
          }
       }
       const LinearColorF& c = light->getColor();

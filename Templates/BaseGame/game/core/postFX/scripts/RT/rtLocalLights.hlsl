@@ -34,7 +34,8 @@ uniform int rtLightCount;
 uniform float4 rtLightPos[RT_MAX_LIGHTS];    // xyz, radius
 uniform float4 rtLightColor[RT_MAX_LIGHTS];  // colour times intensity, w casts shadows
 uniform float4 rtLightDir[RT_MAX_LIGHTS];    // spot direction, w 1 for a spot
-uniform float4 rtLightSpot[RT_MAX_LIGHTS];   // cos of the outer half angle, inner minus outer, cookie's bindless index or -1
+uniform float4 rtLightSpot[RT_MAX_LIGHTS];   // cos of the outer half angle, inner minus outer, cookie's bindless index or -1,
+                                             // a point cookie's layout (0 cube, 1 paraboloid atlas, 2 with the back mirrored)
 // A spot's world to light projection (rows x, y and w), or a point light's
 // world to light rotation (rows x, y and z).
 uniform float4 rtLightCookieX[RT_MAX_LIGHTS];
@@ -69,12 +70,31 @@ float3 rtSpotCookie(int i, float3 P)
    return cookie * max(cookie.r, max(cookie.g, cookie.b));
 }
 
-// A point light's cube cookie at P, as pointLightP applies it.
+// A point light's cookie at P, as pointLightP applies it: a cube map, or a
+// front and back paraboloid atlas (pointLightP's decodeShadowCoord).
 float3 rtPointCookie(int i, float3 P)
 {
    const float3 d = P - rtLightPos[i].xyz;
    const float3 dir = float3(dot(rtLightCookieX[i].xyz, d), dot(rtLightCookieY[i].xyz, d), dot(rtLightCookieW[i].xyz, d));
-   const float3 cookie = rtCubes[NonUniformResourceIndex((uint)rtLightSpot[i].z)].SampleLevel(RT_SAMPLER, dir, 0).rgb;
+   const uint idx = (uint)rtLightSpot[i].z;
+   float3 cookie;
+   if (rtLightSpot[i].w < 0.5)
+      cookie = rtCubes[NonUniformResourceIndex(idx)].SampleLevel(RT_SAMPLER, dir, 0).rgb;
+   else
+   {
+      float3 v = normalize(dir).xzy;
+      const bool back = v.z < 0.0;
+      if (back)
+      {
+         v.z = -v.z;
+         if (rtLightSpot[i].w > 1.5)
+            v.x = -v.x;
+      }
+      float2 uv = float2(v.x / (2.0 * (1.0 + v.z)) + 0.5, 1.0 - (v.y / (2.0 * (1.0 + v.z)) + 0.5));
+      uv = uv * 0.95 + 0.025;
+      uv.x = (uv.x + (back ? 1.0 : 0.0)) * 0.5;
+      cookie = rtTextures[NonUniformResourceIndex(idx)].SampleLevel(RT_SAMPLER, uv, 0).rgb;
+   }
    return cookie * max(cookie.r, max(cookie.g, cookie.b));
 }
 

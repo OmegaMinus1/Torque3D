@@ -41,7 +41,7 @@ class SceneManager;
 /// with their brightness scaled as the deferred light shaders scale it.
 ///
 /// Cookies are applied: spot lights' 2D ones, and point lights' cube maps
-/// (not the paraboloid atlases of point lights with paraboloid shadows).
+/// or paraboloid atlases, as their shadow type lays them out.
 class RTLocalLights
 {
 public:
@@ -64,7 +64,7 @@ private:
    AlignedArray<Point4F> mPos;      ///< xyz, radius
    AlignedArray<Point4F> mColor;    ///< colour times intensity, w casts shadows
    AlignedArray<Point4F> mDir;      ///< spot direction, w 1 for a spot
-   AlignedArray<Point4F> mSpot;     ///< cos of the outer half angle, inner minus outer, cookie's bindless index or -1
+   AlignedArray<Point4F> mSpot;     ///< cos of the outer half angle, inner minus outer, cookie's bindless index or -1, a point cookie's layout
    /// @name The cookie's lookup: a spot's world to light projection (rows x,
    /// y and w), or a point light's world to light rotation (rows x, y, z)
    /// @{
