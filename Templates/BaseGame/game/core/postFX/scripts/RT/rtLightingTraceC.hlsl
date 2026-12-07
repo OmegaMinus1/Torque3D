@@ -60,7 +60,7 @@ bool occluded(float3 origin, float3 dir, float tMax, out float hitT)
    ray.TMin = 0.0;
    ray.TMax = tMax;
    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(dir), ray);
    RT_RESOLVE_ALPHA_TEST(query);
    const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
    hitT = hit ? query.CommittedRayT() : tMax;

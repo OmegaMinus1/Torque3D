@@ -52,9 +52,17 @@ S32 RTSceneManager::smLodDrop = 0;
 S32 RTSceneManager::smBuildBudget = 32;
 S32 RTSceneManager::smSkinRebuildInterval = 30;
 S32 RTSceneManager::smTerrainStep = 1;
+bool RTSceneManager::smTerrainSlopeCull = true;
+S32 RTSceneManager::smTerrainCell = 32;
 RTSceneManager* RTSceneManager::smInstance = NULL;
 
-static const U32 kTerrainTile = 64; ///< Squares per tile side, as a leaf TerrCell.
+U32 RTSceneManager::terrainCellSize()
+{
+   U32 cell = 8;
+   while (cell < 128 && cell < (U32)smTerrainCell)
+      cell <<= 1;
+   return cell;
+}
 
 MODULE_BEGIN( RTSceneManager )
 
@@ -75,6 +83,13 @@ MODULE_BEGIN( RTSceneManager )
       Con::addVariable( "$pref::Video::RT::skinRebuildInterval", TypeS32, &RTSceneManager::smSkinRebuildInterval,
          "Refits of a skinned mesh's acceleration structure between full rebuilds; refits get slower "
          "to trace as the pose strays from the one built.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::terrainSlopeCull", TypeBool, &RTSceneManager::smTerrainSlopeCull,
+         "Sort terrain triangles by slope so shadow and AO rays skip those they climb away from.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::terrainCell", TypeS32, &RTSceneManager::smTerrainCell,
+         "Terrain squares per ray tracing cell side (a power of two, 8 to 128). Each cell is one structure, "
+         "classed by its steepest slope for terrainSlopeCull; smaller cells cull more but add instances.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::terrainStep", TypeS32, &RTSceneManager::smTerrainStep,
          "Terrain squares per ray tracing triangle edge (1 is full resolution).\n"
@@ -195,10 +210,10 @@ void RTSceneManager::_onTerrainUpdate(U32 flags, TerrainBlock* terrain, const Po
       return;
    }
    // Squares touch the vertices on their far edges, so widen by one.
-   const S32 x0 = mClamp(min.x - 1, 0, (S32)entry.blockSize - 1) / kTerrainTile;
-   const S32 y0 = mClamp(min.y - 1, 0, (S32)entry.blockSize - 1) / kTerrainTile;
-   const S32 x1 = mClamp(max.x + 1, 0, (S32)entry.blockSize - 1) / kTerrainTile;
-   const S32 y1 = mClamp(max.y + 1, 0, (S32)entry.blockSize - 1) / kTerrainTile;
+   const S32 x0 = mClamp(min.x - 1, 0, (S32)entry.blockSize - 1) / (S32)entry.cellSize;
+   const S32 y0 = mClamp(min.y - 1, 0, (S32)entry.blockSize - 1) / (S32)entry.cellSize;
+   const S32 x1 = mClamp(max.x + 1, 0, (S32)entry.blockSize - 1) / (S32)entry.cellSize;
+   const S32 y1 = mClamp(max.y + 1, 0, (S32)entry.blockSize - 1) / (S32)entry.cellSize;
    for (S32 y = y0; y <= y1; y++)
       for (S32 x = x0; x <= x1; x++)
          entry.tiles[y * entry.tilesPerSide + x].dirty = true;
@@ -328,6 +343,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    _uploadHitTables();
 
    mStats.instances = mInstances.size();
+   mStats.movingObjects = mMovingObjects;
    mStats.meshBlas = 0;
    mStats.triangles = 0;
    for (Map<TSMesh*, MeshEntry>::Iterator it = mMeshes.begin(); it != mMeshes.end(); ++it)
@@ -337,12 +353,18 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          mStats.triangles += it->value.blas->getPrimitiveCount();
       }
    mStats.terrainBlas = 0;
+   dMemset(mStats.terrainSlopeClass, 0, sizeof(mStats.terrainSlopeClass));
    for (Map<SimObjectId, TerrainEntry>::Iterator it = mTerrains.begin(); it != mTerrains.end(); ++it)
       for (U32 t = 0; t < it->value.tiles.size(); t++)
-         if (it->value.tiles[t].blas)
+         if (GFXAccelStructure* blas = it->value.tiles[t].blas)
          {
+            const U8 cls = it->value.tiles[t].slopeMask;
+            U32 c = 0;
+            while (c < 3 && cls != (GFXAccelInstance::MaskTerrainSlope0 << c))
+               c++;
             mStats.terrainBlas++;
-            mStats.triangles += it->value.tiles[t].blas->getPrimitiveCount();
+            mStats.terrainSlopeClass[c] += blas->getPrimitiveCount();
+            mStats.triangles += blas->getPrimitiveCount();
          }
 }
 
@@ -352,23 +374,23 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
    MatrixF objToWorld = obj->getRenderTransform();
    objToWorld.scale(obj->getScale());
    MatrixF motion(true);
+   bool moved = false;
    Map<SimObjectId, MatrixF>::Iterator prev = mPrevObjectTransforms.find(obj->getId());
-   if (prev != mPrevObjectTransforms.end())
+   // Compared directly: prev * inverse(now) of a still object far from the
+   // origin is identity only to within rounding, which would count it as moving.
+   if (prev != mPrevObjectTransforms.end() && dMemcmp((const F32*)prev->value, (const F32*)objToWorld, 12 * sizeof(F32)) != 0)
    {
       MatrixF worldToObj = objToWorld;
       worldToObj.fullInverse();
       motion = prev->value;
       motion.mul(worldToObj);
+      moved = true;
    }
    mObjectTransforms.insert(obj->getId(), objToWorld);
    const F32* m = motion;
    const U32 objectIndex = mObjectMotion.size() / 12;
-   bool moved = false;
    for (U32 i = 0; i < 12; i++)
-   {
       mObjectMotion.push_back(m[i]);
-      moved = moved || mFabs(m[i] - ((i % 5) == 0 ? 1.0f : 0.0f)) > 1e-5f;
-   }
 
    // The denoisers look for the object under a pixel only inside the boxes of objects that moved.
    if (!moved)
@@ -827,10 +849,12 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
       return;
    const U32 blockSize = terrain->getBlockSize();
    TerrainEntry& entry = mTerrains[terrain->getId()];
-   if (entry.blockSize != blockSize)
+   const U32 cell = terrainCellSize();
+   if (entry.blockSize != blockSize || entry.cellSize != cell)
    {
       entry.blockSize = blockSize;
-      entry.tilesPerSide = (blockSize + kTerrainTile - 1) / kTerrainTile;
+      entry.cellSize = cell;
+      entry.tilesPerSide = (blockSize + cell - 1) / cell;
       entry.tiles.clear();
       entry.tiles.setSize(entry.tilesPerSide * entry.tilesPerSide);
       for (U32 i = 0; i < entry.tiles.size(); i++)
@@ -844,6 +868,7 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
       mSlots.push_back(_addTextureMaterial(terrain->getBaseTexture()));
 
    const MatrixF& xfm = terrain->getRenderTransform();
+   const bool upright = xfm.getUpVector().z > 0.9999f && mFabs(xfm.getScale().z - xfm.getScale().x) < 1e-4f;
    for (U32 ty = 0; ty < entry.tilesPerSide; ty++)
    {
       for (U32 tx = 0; tx < entry.tilesPerSide; tx++)
@@ -851,43 +876,44 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
          TerrainTile& tile = entry.tiles[ty * entry.tilesPerSide + tx];
          if (tile.dirty && _canBuild())
          {
-            tile.blas = _buildTerrainTile(terrain, tx, ty, tile.empty, tile.hit);
+            _buildTerrainTile(terrain, tx, ty, entry.cellSize, tile);
             tile.dirty = false;
             mBuildsThisFrame++;
          }
          else if (tile.dirty)
             mStats.pendingBuilds++;
+
          // An edited tile keeps tracing its old shape until rebuilt.
          if (!tile.blas)
             continue;
-
          GFXAccelInstance inst;
          inst.transform = xfm;
          inst.bottom = tile.blas;
          inst.customIndex = objectIndex;
-         inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow |
-                     GFXAccelInstance::MaskReflection | GFXAccelInstance::MaskTerrain;
+         // Only its slope class: rays that can't reach it leave that bit out.
+         // Slopes are measured upright; a tilted terrain is always traced.
+         inst.mask = upright && smTerrainSlopeCull ? tile.slopeMask : (U8)GFXAccelInstance::MaskTerrainSlope3;
          _pushInstance(inst, &tile.hit, materialBase, KindMesh);
       }
    }
 }
 
-GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty,
-                                                     HitData& outHit)
+void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, TerrainTile& outTile)
 {
-   outEmpty = true;
-   outHit = HitData();
+   outTile.blas = NULL;
+   outTile.hit = HitData();
+   outTile.slopeMask = GFXAccelInstance::MaskTerrainSlope3;
    const TerrainFile* file = terrain->getFile();
    const U32 blockSize = terrain->getBlockSize();
    const F32 squareSize = terrain->getSquareSize();
-   const U32 step = (U32)mClamp(smTerrainStep, 1, (S32)kTerrainTile);
+   const U32 step = (U32)mClamp(smTerrainStep, 1, (S32)cell);
 
-   const U32 x0 = tileX * kTerrainTile, y0 = tileY * kTerrainTile;
-   const U32 squares = getMin(kTerrainTile, blockSize - getMin(blockSize, x0));
-   const U32 squaresY = getMin(kTerrainTile, blockSize - getMin(blockSize, y0));
+   const U32 x0 = tileX * cell, y0 = tileY * cell;
+   const U32 squares = getMin(cell, blockSize - getMin(blockSize, x0));
+   const U32 squaresY = getMin(cell, blockSize - getMin(blockSize, y0));
    const U32 cols = squares / step + 1, rows = squaresY / step + 1;
    if (squares == 0 || squaresY == 0)
-      return NULL;
+      return;
 
    // Vertices as TerrCell places them: clamped to the last row and column,
    // so the far edges don't reach across the heightmap and make walls.
@@ -925,8 +951,24 @@ GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 
       }
    }
    if (indices.empty())
-      return NULL;
-   outEmpty = false;
+      return;
+
+   // The cell's class is its steepest triangle's slope (rise over run). A
+   // ray from above can only cross a triangle steeper than the ray climbs,
+   // and one from below meets back faces, which shadow and AO rays cull; so
+   // those rays leave out every class they outclimb and the hardware never
+   // visits those cells (rtTerrainMask in the shaders). One structure a cell,
+   // so cells never overlap and rays that keep every class pay nothing extra.
+   F32 slope = 0.0f;
+   for (U32 t = 0; t + 2 < (U32)indices.size(); t += 3)
+   {
+      const Point3F& a = positions[indices[t]];
+      const Point3F n = mCross(positions[indices[t + 1]] - a, positions[indices[t + 2]] - a);
+      const F32 run = mFabs(n.z);
+      const F32 rise = mSqrt(n.x * n.x + n.y * n.y);
+      slope = getMax(slope, run > 1e-6f * rise ? rise / run : 1e6f);
+   }
+   outTile.slopeMask = GFXAccelInstance::terrainSlopeMask(slope);
 
    GFXAccelGeometryDesc geom;
    geom.positions = positions.address();
@@ -934,8 +976,13 @@ GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 
    geom.indices = indices.address();
    geom.indexCount = indices.size();
    GFXAccelStructure* blas = GFX->createBottomAccel(&geom, 1);
-   if (!blas || !_wantsHitData())
-      return blas;
+   if (!blas)
+      return;
+   if (!_wantsHitData())
+   {
+      outTile.blas = blas;
+      return;
+   }
 
    // Normals from the heightmap's slopes; uvs over the whole block, as the
    // base texture covers it.
@@ -962,13 +1009,13 @@ GFXAccelStructure* RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 
    Vector<U32> triMaterials;
    triMaterials.setSize(indices.size() / 3);
    dMemset(triMaterials.address(), 0, triMaterials.memSize());
-   outHit = _makeHitData(indices, triMaterials, normals, uvs);
-   if (!outHit.buffer)
+   outTile.hit = _makeHitData(indices, triMaterials, normals, uvs);
+   if (!outTile.hit.buffer)
    {
       delete blas;
-      return NULL;
+      return;
    }
-   return blas;
+   outTile.blas = blas;
 }
 
 //-----------------------------------------------------------------------------
@@ -1001,8 +1048,7 @@ void RTSceneManager::_addGroundPlane(SceneObject* plane, const Point3F& camera, 
    inst.transform.setPosition(Point3F(camera.x, camera.y, plane->getPosition().z));
    inst.bottom = mGroundQuad;
    inst.customIndex = objectIndex;
-   inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow |
-               GFXAccelInstance::MaskReflection | GFXAccelInstance::MaskTerrain;
+   inst.mask = GFXAccelInstance::terrainSlopeMask(0.0f);
 
    GroundPlane* ground = static_cast<GroundPlane*>(plane);
    const U32 materialBase = mSlots.size();
@@ -1210,12 +1256,14 @@ DefineEngineFunction( getRTStats, String, (), ,
       scene = RTSceneManager::get()->getStats();
    return String::ToString(
       "active\t%d\tobjects\t%u\tinstances\t%u\tmeshBlas\t%u\tterrainBlas\t%u\tskinnedBlas\t%u\tskinUpdates\t%u\t"
-      "pendingBuilds\t%u\ttriangles\t%llu\t"
+      "pendingBuilds\t%u\tmovingObjects\t%u\ttriangles\t%llu\tterrainSlopeTriangles\t%llu/%llu/%llu/%llu\t"
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
       "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
-      scene.skinUpdates, scene.pendingBuilds,
-      (unsigned long long)scene.triangles, accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
+      scene.skinUpdates, scene.pendingBuilds, scene.movingObjects,
+      (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
+      (unsigned long long)scene.terrainSlopeClass[1], (unsigned long long)scene.terrainSlopeClass[2],
+      (unsigned long long)scene.terrainSlopeClass[3], accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
       accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame);
 }

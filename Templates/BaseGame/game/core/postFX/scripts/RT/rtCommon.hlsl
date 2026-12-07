@@ -107,4 +107,23 @@ void basis(float3 n, out float3 t, out float3 b)
    b = float3(c, s + n.y * n.y * a, -n.y);
 }
 
+// Instance mask for a ray in direction @a dir. Heightfield cells carry one
+// slope class bit each (GFXAccelInstance::MaskTerrainSlope*, same limits). A
+// ray from above can only cross a triangle steeper than it climbs, and one
+// from below meets back faces; so for rays that cull back faces (shadow and
+// AO) every class the ray outclimbs is left out, and traversal never visits
+// those cells. The result is the same as tracing them.
+#ifndef RT_TERRAIN_MASK
+#define RT_TERRAIN_MASK
+uint rtTerrainMask(float3 dir)
+{
+   const float climb = dir.z / max(length(dir.xy), 1.0e-6);
+   uint mask = 0x0F | 0x80;
+   if (climb < 0.25) mask |= 0x10;
+   if (climb < 0.5) mask |= 0x20;
+   if (climb < 1.0) mask |= 0x40;
+   return mask;
+}
+#endif
+
 #endif

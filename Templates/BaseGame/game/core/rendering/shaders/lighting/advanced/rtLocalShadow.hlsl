@@ -99,6 +99,25 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
    return alpha >= asfloat(m2.z);
 }
 
+// Instance mask for a ray in direction @a dir. Heightfield cells carry one
+// slope class bit each (GFXAccelInstance::MaskTerrainSlope*, same limits). A
+// ray from above can only cross a triangle steeper than it climbs, and one
+// from below meets back faces; so for rays that cull back faces (shadow and
+// AO) every class the ray outclimbs is left out, and traversal never visits
+// those cells. The result is the same as tracing them.
+#ifndef RT_TERRAIN_MASK
+#define RT_TERRAIN_MASK
+uint rtTerrainMask(float3 dir)
+{
+   const float climb = dir.z / max(length(dir.xy), 1.0e-6);
+   uint mask = 0x0F | 0x80;
+   if (climb < 0.25) mask |= 0x10;
+   if (climb < 0.5) mask |= 0x20;
+   if (climb < 1.0) mask |= 0x40;
+   return mask;
+}
+#endif
+
 // How much of the light at @a lightPos reaches @a position (0 or 1), with @a normal the surface's.
 float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
 {
@@ -117,7 +136,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    ray.TMax = distance - 0.01;
    // Back faces are skipped, as for the sun: a ray starting just inside a mesh would meet its own.
    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(ray.Direction), ray);
    while (query.Proceed())
    {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&

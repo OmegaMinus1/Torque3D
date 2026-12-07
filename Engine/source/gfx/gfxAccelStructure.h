@@ -111,9 +111,27 @@ struct GFXAccelInstance
       MaskAlphaTest  = BIT(1),
       MaskShadow     = BIT(2), ///< Casts shadows.
       MaskReflection = BIT(3), ///< Seen in reflections.
-      MaskTerrain    = BIT(4),
-      MaskAll        = 0xFF,
+
+      /// Heightfields (terrain cells, the ground plane) carry only one of
+      /// these, by their steepest slope (rise over run). A ray climbing at
+      /// least that steeply can't cross them from above, and from below it
+      /// meets back faces; so shadow and AO rays, which cull back faces,
+      /// leave those classes out of their mask. See rtTerrainMask() in the
+      /// shaders, which uses the same limits.
+      MaskTerrainSlope0 = BIT(4), ///< Slope up to 0.25 (flat ground).
+      MaskTerrainSlope1 = BIT(5), ///< Up to 0.5.
+      MaskTerrainSlope2 = BIT(6), ///< Up to 1 (45 degrees).
+      MaskTerrainSlope3 = BIT(7), ///< Steeper.
+      MaskTerrain       = 0xF0,
+      MaskAll           = 0xFF,
    };
+
+   /// The terrain class for a heightfield whose steepest slope is this.
+   static U8 terrainSlopeMask(F32 slope)
+   {
+      return slope <= 0.25f ? MaskTerrainSlope0 : slope <= 0.5f ? MaskTerrainSlope1 :
+             slope <= 1.0f ? MaskTerrainSlope2 : MaskTerrainSlope3;
+   }
 
    MatrixF transform;               ///< Object to world (scale included).
    GFXAccelStructure* bottom = NULL;

@@ -77,6 +77,9 @@ public:
    static S32 smLodDrop;        ///< Detail levels below the highest to trace.
    static S32 smBuildBudget;    ///< BLAS builds per frame; the rest wait.
    static S32 smTerrainStep;    ///< Terrain squares per triangle edge (1 = full).
+   static bool smTerrainSlopeCull; ///< Lets shadow and AO rays skip terrain they outclimb.
+   static S32 smTerrainCell;       ///< Terrain squares per cell side.
+   static U32 terrainCellSize();   ///< smTerrainCell as a power of two from 8 to 128.
    static S32 smSkinRebuildInterval; ///< Refits of a skinned BLAS between rebuilds.
    /// @}
 
@@ -109,7 +112,9 @@ public:
       U32 skinnedBlas = 0;   ///< One per skinned mesh of each shape instance.
       U32 skinUpdates = 0;   ///< Skinned BLAS refitted or rebuilt last frame.
       U32 pendingBuilds = 0; ///< Instances skipped last frame for want of a BLAS.
+      U32 movingObjects = 0; ///< Moved since the frame before (the denoisers trace these).
       U64 triangles = 0;     ///< In all cached BLAS.
+      U64 terrainSlopeClass[4] = { 0, 0, 0, 0 }; ///< Terrain triangles by slope class (MaskTerrainSlope0..3).
    };
    const Stats& getStats() const { return mStats; }
 
@@ -217,18 +222,20 @@ private:
    };
    typedef Map<TSMesh*, SkinEntry> SkinMeshes;
 
+   /// A cell of the heightmap, traced as one structure.
    struct TerrainTile
    {
       GFXAccelStructureRef blas;
       HitData hit;
+      U8 slopeMask = GFXAccelInstance::MaskTerrainSlope3; ///< Its steepest slope's class.
       bool dirty = true;
-      bool empty = false;
    };
 
    struct TerrainEntry
    {
       Vector<TerrainTile> tiles;
       U32 tilesPerSide = 0;
+      U32 cellSize = 0;         ///< Squares per tile side.
       U32 blockSize = 0;
       U32 lastSeenFrame = 0;
    };
@@ -254,7 +261,7 @@ private:
    /// Skins @a mesh for @a shape's current pose and refits its BLAS.
    SkinEntry* _getSkinBlas(TSShapeInstance* shape, TSMesh* mesh, const Vector<MatrixF>& transforms,
                            TSMaterialList* materials);
-   GFXAccelStructure* _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, bool& outEmpty, HitData& outHit);
+   void _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, TerrainTile& outTile);
 
    /// Uploads triangles (indices and material) and vertex attributes.
    static HitData _makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
