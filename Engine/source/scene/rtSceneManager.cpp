@@ -234,7 +234,10 @@ void RTSceneManager::_onPreRender(SceneManager* scene, const SceneRenderState* s
    // Only the client scene renders.
    mBuiltThisFrame = true;
    mTracedCamera = state->getCameraPosition();
+   // The acceleration structure builds and hit table uploads.
+   GFX->beginGpuTimer("RTScene");
    _update(scene, state);
+   GFX->endGpuTimer();
 }
 
 bool RTSceneManager::isTracedView(const SceneRenderState* state) const
