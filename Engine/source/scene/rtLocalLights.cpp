@@ -46,9 +46,13 @@ RTLocalLights::RTLocalLights()
 
 U32 RTLocalLights::gather(const SceneRenderState* state, const Point3F& camera, const Box3F& volume, S32 maxLights)
 {
+   return gather(state->getSceneManager(), camera, volume, maxLights);
+}
+
+U32 RTLocalLights::gather(SceneManager* scene, const Point3F& camera, const Box3F& volume, S32 maxLights)
+{
    mCount = 0;
    const U32 limit = (U32)mClamp(maxLights, 0, (S32)MaxLights);
-   SceneManager* scene = state->getSceneManager();
    if (limit == 0 || !scene)
       return 0;
    Vector<SceneObject*> found;

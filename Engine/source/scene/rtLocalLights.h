@@ -34,6 +34,7 @@
 #endif
 
 class SceneRenderState;
+class SceneManager;
 
 /// The point and spot lights a ray traced pass lights its hits with
 /// (rtLocalLights.hlsl): those reaching an area, nearest the camera first,
@@ -51,6 +52,7 @@ public:
    /// Gathers up to @a maxLights lights whose range reaches @a area; returns
    /// how many.
    U32 gather(const SceneRenderState* state, const Point3F& camera, const Box3F& area, S32 maxLights);
+   U32 gather(SceneManager* scene, const Point3F& camera, const Box3F& area, S32 maxLights);
 
    /// Sets rtLightCount and the rtLight* arrays.
    void setConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const;

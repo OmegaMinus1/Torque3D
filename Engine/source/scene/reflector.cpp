@@ -43,6 +43,7 @@
 #include "math/util/frustum.h"
 #include "gfx/screenshot.h"
 #include "postFx/postEffectManager.h"
+#include "scene/rtWaterReflections.h"
 
 extern ColorI gCanvasClearColor;
 
@@ -582,21 +583,6 @@ void PlaneReflector::updateReflection( const ReflectParams &params, Point3F expl
    bool texResize = (texSize != mLastTexSize);
    mLastTexSize = texSize;
 
-   if (  texResize || 
-         innerReflectTex[currentTarget].isNull() || 
-       innerReflectTex[currentTarget]->getSize() != texSize || 
-         reflectTex->getFormat() != REFLECTMGR->getReflectFormat() )
-   {
-      innerReflectTex[currentTarget] = REFLECTMGR->allocRenderTarget( texSize );
-   }
-
-   if ( texResize || depthBuff.isNull() )
-   {
-     depthBuff = LightShadowMap::_getDepthTarget(texSize.x, texSize.y);
-   }
-
-   reflectTex = innerReflectTex[currentTarget];
-
    // store current matrices
    GFXTransformSaver saver;
 
@@ -628,6 +614,43 @@ void PlaneReflector::updateReflection( const ReflectParams &params, Point3F expl
    // Store the last view info for scoring.
    mLastDir = params.query->cameraMatrix.getForwardVector();
    mLastPos = params.query->cameraMatrix.getPosition();
+
+   // Traced in place of the render, when ray tracing is on (not for stereo).
+   if ( stereoTarget == -1 && GFX->getCurrentRenderStyle() != GFXDevice::RS_StereoSideBySide &&
+        RTWaterReflections::get()->wantsReflections() )
+   {
+      PlaneF worldPlane = refplane;
+      if ( objectSpace )
+         mTransformPlane( mObject->getRenderTransform(), mObject->getScale(), refplane, &worldPlane );
+
+      // The lights, for the sun the trace lights hits with.
+      LIGHTMGR->registerGlobalLights( &frustum, false );
+      const bool traced = RTWaterReflections::get()->trace( worldPlane, params.query->cameraMatrix, frustum,
+                                                            texSize, rtReflectTex );
+      LIGHTMGR->unregisterAllLights();
+      if ( traced )
+      {
+         reflectTex = rtReflectTex;
+         mIsRendering = false;
+         return;
+      }
+   }
+   rtReflectTex = NULL;
+
+   if (  texResize || 
+         innerReflectTex[currentTarget].isNull() || 
+       innerReflectTex[currentTarget]->getSize() != texSize || 
+         reflectTex.isNull() || reflectTex->getFormat() != REFLECTMGR->getReflectFormat() )
+   {
+      innerReflectTex[currentTarget] = REFLECTMGR->allocRenderTarget( texSize );
+   }
+
+   if ( texResize || depthBuff.isNull() )
+   {
+     depthBuff = LightShadowMap::_getDepthTarget(texSize.x, texSize.y);
+   }
+
+   reflectTex = innerReflectTex[currentTarget];
 
    setGFXMatrices( params.query->cameraMatrix );
 

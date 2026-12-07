@@ -194,6 +194,8 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float sprea
    return true;
 }
 
+#ifndef RT_WATER
+
 float4 debugView(uint2 pixel)
 {
    float along;
@@ -321,3 +323,48 @@ void main(uint3 id : SV_DispatchThreadID)
    const float3 radiance = min(shadeHit(s, L), 64.0);
    outTex[tp] = float4(radiance, 1.0);
 }
+
+#else // RT_WATER
+
+// Water's reflection (RTWaterReflections), in place of PlaneReflector's
+// render of the mirrored scene: each texel holds the light coming along the
+// camera ray through it, mirrored in the water plane, from where it leaves
+// the plane. The water shader reads it at the screen position of its
+// surface, as it reads the rendered reflection.
+uniform float4 waterPlane;   // world normal, and w where dot(n, P) + w = 0
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   if (!inViewport(id.xy))
+      return;
+   const int2 tp = texel(id.xy);
+   float along;
+   const float3 dir = pixelRay(id.xy, along);
+
+   // The mirrored camera, below the plane, sees the reflection through it.
+   const float3 n = waterPlane.xyz;
+   const float eyeHeight = dot(n, eyePosWorld) + waterPlane.w;
+   const float3 mirrorDir = dir - 2.0 * dot(n, dir) * n;
+   const float rise = dot(n, mirrorDir);
+   if (eyeHeight <= 0.0 || rise <= 1e-5)
+   {
+      // Its ray never comes up through the water (the camera's ray misses
+      // it): the rendered reflection's clear colour.
+      outTex[tp] = float4(ambientColor, 1.0);
+      return;
+   }
+   const float toPlane = eyeHeight / rise;
+   const float3 origin = eyePosWorld - 2.0 * eyeHeight * n + mirrorDir * toPlane;
+
+   RTHitInput hit;
+   float hitT;
+   if (!traceClosest(origin, mirrorDir, 0.0, maxDistance, pixelSpread, toPlane * pixelSpread, hit, hitT))
+   {
+      outTex[tp] = float4(skyRadiance(mirrorDir, 0.0), 1.0);
+      return;
+   }
+   outTex[tp] = float4(shadeHit(rtGetSurface(hit), mirrorDir), 1.0);
+}
+
+#endif // RT_WATER

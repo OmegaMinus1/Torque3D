@@ -11,6 +11,10 @@
 //    $pref::Video::RT::reflectFilterSteps     steps of the blur (1-4, default 3)
 // getRTReflectionStats() reports what ran and its GPU time.
 //
+// Water's reflections are traced too, in place of rendering the scene
+// mirrored in its plane (RTWaterReflections):
+//    $pref::Video::RT::waterReflections       on or off (default on)
+//
 // toggleRTReflectionDebug(%mode) shows #rtReflection on screen. Modes 1-7
 // trace from the eye and show what rays hit, with the hit shading the
 // reflections use (1 lit, 2 base colour, 3 normal, 4 roughness/metalness,
@@ -21,6 +25,13 @@
 singleton ShaderData( RTReflectTraceShader )
 {
    DXComputeShaderFile = "./rtReflectTraceC.hlsl";
+};
+
+// Water's reflection (RTWaterReflections): the trace pass built for water.
+singleton ShaderData( RTWaterReflectShader )
+{
+   DXComputeShaderFile = "./rtReflectTraceC.hlsl";
+   defines = "RT_WATER";
 };
 
 singleton ShaderData( RTReflectTemporalShader )

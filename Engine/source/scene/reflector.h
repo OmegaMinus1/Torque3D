@@ -231,6 +231,7 @@ public:
 
    GFXTexHandle innerReflectTex[2]; /// < Textures we actually render to
    GFXTexHandle reflectTex; ///< Last texture we rendered to
+   GFXTexHandle rtReflectTex; ///< Ray traced in place of the render (RTWaterReflections)
    GFXTexHandle depthBuff;
    PlaneF refplane;
    bool objectSpace;
