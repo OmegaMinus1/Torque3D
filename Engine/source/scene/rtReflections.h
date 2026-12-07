@@ -56,7 +56,9 @@ class RenderBinManager;
 ///             sun with a shadow ray, skylight, or the GI volume where
 ///             RTGI runs)
 ///   temporal  blends into last frame's results, reprojected with the camera
-///   spatial   a blur as wide as the surface is rough
+///   spatial   an edge-aware a-trous blur in a few steps, guided by how
+///             noisy each pixel is and reaching no further than the
+///             surface is rough
 ///
 /// The result is the #rtReflection target, which the probe pass reads in
 /// place of its cubemaps' specular where a ray hit something; where rays
@@ -80,6 +82,7 @@ public:
    static F32 smMaxDistance;      ///< reflectDistance, metres
    static bool smDenoise;         ///< reflectDenoise
    static S32 smHistoryFrames;    ///< reflectHistoryFrames
+   static S32 smFilterSteps;      ///< reflectFilterSteps, a-trous steps (1-4)
    static S32 smMaxLights;        ///< reflectLights, point and spot lights at hits
    /// @}
 
@@ -127,7 +130,10 @@ private:
 
    GFXTexHandle mRaw;            ///< This frame's rays.
    GFXTexHandle mHistory[2];     ///< Blended rays.
-   GFXTexHandle mHistoryMeta[2]; ///< Frames blended, depth.
+   GFXTexHandle mHistoryMeta[2]; ///< Frames blended, depth, luminance moments.
+   GFXTexHandle mFilter[2];      ///< The a-trous steps' colour.
+   GFXTexHandle mVariance[2];    ///< Their luminance variance.
+   GFXTexHandle mGuide;          ///< Depth, normal and roughness, for the a-trous steps' edge tests.
    GFXTexHandle mReflection;
    U32 mCurrent;
    bool mHistoryValid;

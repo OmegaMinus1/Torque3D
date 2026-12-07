@@ -12,6 +12,7 @@
 //    $pref::Video::RT::sunAngle     apparent sun diameter, degrees (softness)
 //    $pref::Video::RT::aoRadius     metres
 //    $pref::Video::RT::denoise      blend over frames and blur
+//    $pref::Video::RT::filterSteps  steps of the blur (1-4, default 3), each reaching twice as far
 // getRTLightingStats() reports what ran and its GPU time.
 
 singleton ShaderData( RTLightingTraceShader )

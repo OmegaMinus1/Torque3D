@@ -43,6 +43,7 @@ F32 RTReflections::smMaxRoughness = 0.6f;
 F32 RTReflections::smMaxDistance = 500.0f;
 bool RTReflections::smDenoise = true;
 S32 RTReflections::smHistoryFrames = 12;
+S32 RTReflections::smFilterSteps = 3;
 S32 RTReflections::smMaxLights = 8;
 S32 RTReflections::smDebugMode = 0;
 RTReflections* RTReflections::smInstance = NULL;
@@ -77,6 +78,10 @@ MODULE_BEGIN( RTReflections )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::reflectHistoryFrames", TypeS32, &RTReflections::smHistoryFrames,
          "Most frames the reflection denoiser blends (on the roughest surfaces).\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::reflectFilterSteps", TypeS32, &RTReflections::smFilterSteps,
+         "Steps of the reflection denoiser's edge-aware blur on rough surfaces (1-4). Each doubles how "
+         "far it reaches where the rays are noisy, up to 15 pixels with four on the roughest.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$RTReflections::debugMode", TypeS32, &RTReflections::smDebugMode,
          "1-7 show what rays from the eye hit in #rtReflection: 1 lit, 2 base colour, 3 normal, "
@@ -136,6 +141,9 @@ void RTReflections::_release()
    mRaw = NULL;
    mHistory[0] = mHistory[1] = NULL;
    mHistoryMeta[0] = mHistoryMeta[1] = NULL;
+   mFilter[0] = mFilter[1] = NULL;
+   mVariance[0] = mVariance[1] = NULL;
+   mGuide = NULL;
    mReflection = NULL;
    mHistoryValid = false;
    mTrace = mTemporal = mSpatial = Pass();
@@ -249,8 +257,11 @@ bool RTReflections::_sizeTextures(const Point2I& size)
    {
       ok = ok && mHistory[i].set(size.x, size.y, fmt, &RTReflectionTargetProfile, desc);
       ok = ok && mHistoryMeta[i].set(size.x, size.y, fmt, &RTReflectionTargetProfile, desc);
+      ok = ok && mFilter[i].set(size.x, size.y, fmt, &RTReflectionTargetProfile, desc);
+      ok = ok && mVariance[i].set(size.x, size.y, GFXFormatR16F, &RTReflectionTargetProfile, desc);
    }
    ok = ok && mReflection.set(size.x, size.y, fmt, &RTReflectionTargetProfile, desc);
+   ok = ok && mGuide.set(size.x, size.y, fmt, &RTReflectionTargetProfile, desc);
    if (!ok)
    {
       Con::errorf("RTReflections - couldn't create its %dx%d targets", size.x, size.y);
@@ -333,11 +344,12 @@ void RTReflections::_render(const SceneRenderState* state)
    const U32 previous = mCurrent ^ 1;
    const Point3I groups((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
 
-   GFX->beginGpuTimer("RTReflections");
+   // Each pass has its own timer; together they count as "RTReflections".
    GFX->setStateBlock(mSamplers);
 
    // Rays.
    {
+      GFX->beginGpuTimer("RTReflections/Trace");
       Pass& p = mTrace;
       GFX->setShader(p.shader);
       GFXShaderConstBuffer* c = p.consts;
@@ -382,12 +394,14 @@ void RTReflections::_render(const SceneRenderState* state)
       GFX->setStorageTexture(0, NULL);
       for (U32 i = 2; i < 7; i++)
          GFX->setTexture(i, NULL);
+      GFX->endGpuTimer();
    }
 
    if (!debugTrace)
    {
       // Blend into the history.
       {
+         GFX->beginGpuTimer("RTReflections/Temporal");
          Pass& p = mTemporal;
          GFX->setShader(p.shader);
          GFXShaderConstBuffer* c = p.consts;
@@ -414,36 +428,56 @@ void RTReflections::_render(const SceneRenderState* state)
          GFX->setTexture(4, matInfo);
          GFX->setStorageTexture(0, mHistory[mCurrent]);
          GFX->setStorageTexture(1, mHistoryMeta[mCurrent]);
+         GFX->setStorageTexture(2, mVariance[0]);
+         GFX->setStorageTexture(3, mGuide);
          GFX->dispatch(groups.x, groups.y, 1);
          GFX->setStorageTexture(0, NULL);
          GFX->setStorageTexture(1, NULL);
+         GFX->setStorageTexture(2, NULL);
+         GFX->setStorageTexture(3, NULL);
          GFX->setTexture(4, NULL);
+         GFX->endGpuTimer();
       }
 
-      // Blur into the target.
+      // Blur into the target, in a-trous steps: the first reads the
+      // history, the rest ping-pong between the filter textures, and the
+      // last writes the target.
       {
+         GFX->beginGpuTimer("RTReflections/Spatial");
          Pass& p = mSpatial;
-         GFX->setShader(p.shader);
-         GFXShaderConstBuffer* c = p.consts;
-         c->setSafe(p.shader->getShaderConstHandle("$targetSize"), Point2F(size.x, size.y));
-         c->setSafe(p.shader->getShaderConstHandle("$viewport"), viewportParam);
-         setMatrix(p.shader, c, "$cameraToWorld", cameraToWorld);
-         c->setSafe(p.shader->getShaderConstHandle("$radius"), smDenoise ? 4 : 0);
-         c->setSafe(p.shader->getShaderConstHandle("$maxRoughness"), maxRoughness);
-         c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
-         c->setSafe(p.shader->getShaderConstHandle("$debugMode"), smDebugMode >= 10 ? smDebugMode - 10 : 0);
-         GFX->setShaderConstBuffer(c);
-         GFX->setTexture(0, mHistory[mCurrent]);
-         GFX->setTexture(1, mHistoryMeta[mCurrent]);
-         GFX->setTexture(2, deferred);
-         GFX->setTexture(3, matInfo);
-         GFX->setStorageTexture(0, mReflection);
-         GFX->dispatch(groups.x, groups.y, 1);
-         GFX->setStorageTexture(0, NULL);
+         const S32 steps = smDenoise ? mClamp(smFilterSteps, 1, 4) : 1;
+         for (S32 i = 0; i < steps; i++)
+         {
+            GFX->setShader(p.shader);
+            GFXShaderConstBuffer* c = p.consts;
+            c->setSafe(p.shader->getShaderConstHandle("$targetSize"), Point2F(size.x, size.y));
+            c->setSafe(p.shader->getShaderConstHandle("$viewport"), viewportParam);
+            c->setSafe(p.shader->getShaderConstHandle("$stepSize"), smDenoise ? 1 << i : 0);
+            c->setSafe(p.shader->getShaderConstHandle("$lastStep"), (S32)(i == steps - 1));
+            c->setSafe(p.shader->getShaderConstHandle("$radius"), 16);
+            c->setSafe(p.shader->getShaderConstHandle("$maxRoughness"), maxRoughness);
+            c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
+            c->setSafe(p.shader->getShaderConstHandle("$debugMode"), smDebugMode >= 10 ? smDebugMode - 10 : 0);
+            GFX->setShaderConstBuffer(c);
+            GFX->setTexture(0, i == 0 ? mHistory[mCurrent].getPointer() : mFilter[i & 1].getPointer());
+            GFX->setTexture(1, mVariance[i & 1]);
+            GFX->setTexture(2, mGuide);
+            GFX->setTexture(3, mHistoryMeta[mCurrent]);
+            // The last step writes only the target, the others only the next input.
+            const bool last = i == steps - 1;
+            GFX->setStorageTexture(0, last ? NULL : mFilter[(i + 1) & 1].getPointer());
+            GFX->setStorageTexture(1, last ? NULL : mVariance[(i + 1) & 1].getPointer());
+            GFX->setStorageTexture(2, last ? mReflection.getPointer() : NULL);
+            GFX->dispatch(groups.x, groups.y, 1);
+            GFX->setStorageTexture(0, NULL);
+            GFX->setStorageTexture(1, NULL);
+            GFX->setStorageTexture(2, NULL);
+            GFX->setTexture(0, NULL);
+            GFX->setTexture(1, NULL);
+         }
+         GFX->endGpuTimer();
       }
    }
-
-   GFX->endGpuTimer();
 
    for (U32 i = 0; i < 4; i++)
       GFX->setTexture(i, NULL);

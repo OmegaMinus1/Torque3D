@@ -8,6 +8,7 @@
 //    $pref::Video::RT::reflectDistance        how far rays go, metres
 //    $pref::Video::RT::reflectDenoise         blend over frames and blur
 //    $pref::Video::RT::reflectHistoryFrames   frames blended on the roughest surfaces
+//    $pref::Video::RT::reflectFilterSteps     steps of the blur (1-4, default 3)
 // getRTReflectionStats() reports what ran and its GPU time.
 //
 // toggleRTReflectionDebug(%mode) shows #rtReflection on screen. Modes 1-7

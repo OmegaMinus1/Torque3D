@@ -52,7 +52,9 @@ class ShaderData;
 ///             each G-buffer pixel, against the RT scene
 ///   temporal  blends them into last frame's results, reprojected with
 ///             the camera; rejected where the depth doesn't match
-///   spatial   a depth- and normal-aware blur, narrower as history builds
+///   spatial   an edge-aware a-trous blur in a few steps (filterSteps),
+///             guided by how noisy each pixel is: wide where the history is
+///             short and the rays disagree, narrow where it has settled
 ///
 /// The results are the #rtShadowMask target, which the sun light shader
 /// reads in place of its PSSM shadow map, and the #rtAOMask target, which
@@ -76,6 +78,7 @@ public:
    static F32 smAORadius;        ///< Metres.
    static bool smDenoise;
    static S32 smHistoryFrames;   ///< Most frames blended.
+   static S32 smFilterSteps;     ///< filterSteps: a-trous steps after the blend (1-4).
    static bool smHalfRate;       ///< Rays for half the pixels a frame, in an alternating checkerboard.
    /// Keep rendering the sun's shadow map while ray traced shadows replace
    /// it, for forward lit (translucent) materials, which still read it.
@@ -137,6 +140,8 @@ private:
 
    GFXTexHandle mRaw;          ///< This frame's rays: shadow, occlusion, depth.
    GFXTexHandle mHistory[2];   ///< Blended: shadow, occlusion, depth, frames.
+   GFXTexHandle mMoments[2];   ///< Blended second moments of shadow and occlusion.
+   GFXTexHandle mFilter[2];    ///< The a-trous steps' input and output: shadow, occlusion, their variance.
    GFXTexHandle mShadowMask;
    GFXTexHandle mAOMask;
    U32 mCurrent;               ///< mHistory index written this frame.

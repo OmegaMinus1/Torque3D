@@ -25,7 +25,13 @@
 // pixel (rtMotion.hlsl), and dropped where the depth it saw doesn't match
 // (disocclusion); it is also clamped to the range of this frame's
 // neighbourhood, so moving shadows don't smear for long.
-//    x  sun visibility   y  occlusion   z  linear depth   w  frames blended
+//    u0  x sun visibility   y occlusion   z linear depth   w frames blended
+//    u1  the second moments, blended the same way: x of visibility, y of
+//        occlusion
+//    u2  what the spatial passes filter (rtLightingSpatialC.hlsl): x, y the
+//        blended values, z, w their variance; from the moments once a few
+//        frames have built up, before that from the 3x3 (5x5 at half rate)
+//        neighbourhood of this frame's rays
 
 #include "rtCommon.hlsl"
 #include "rtMotion.hlsl"
@@ -36,7 +42,10 @@ Texture2D historyTex : register(t1);
 #ifdef RT_HALF_RATE
 Texture2D deferredTex : register(t2);
 #endif
+Texture2D historyMomentsTex : register(t3);
 RWTexture2D<float4> outTex : register(u0);
+RWTexture2D<float4> outMoments : register(u1);
+RWTexture2D<float4> outFilter : register(u2);
 
 uniform float4x4 prevWorldToScreen;
 uniform float3 prevEyePos;
@@ -56,9 +65,33 @@ bool tracedNow(int2 pixel)
 #endif
 }
 
+// Sums of this frame's rays and their squares over a neighbourhood, for
+// its variance.
+struct Spread
+{
+   float2 sum;
+   float2 sumSq;
+   float count;
+};
+
+float2 spreadVariance(Spread s)
+{
+   if (s.count < 2.0)
+      return 0;
+   const float2 mean = s.sum / s.count;
+   return max(s.sumSq / s.count - mean * mean, 0.0);
+}
+
+void addSpread(inout Spread s, float2 v)
+{
+   s.sum += v;
+   s.sumSq += v * v;
+   s.count += 1.0;
+}
+
 // The 3x3 neighbourhood's range of this frame's rays, which bounds what the
-// history may say; only pixels traced this frame count.
-void neighbourRange(int2 pixel, inout float2 lo, inout float2 hi)
+// history may say, and their spread; only pixels traced this frame count.
+void neighbourRange(int2 pixel, inout float2 lo, inout float2 hi, inout Spread spread)
 {
    [unroll] for (int y = -1; y <= 1; y++)
    {
@@ -72,6 +105,7 @@ void neighbourRange(int2 pixel, inout float2 lo, inout float2 hi)
          {
             lo = min(lo, n.xy);
             hi = max(hi, n.xy);
+            addSpread(spread, n.xy);
          }
       }
    }
@@ -100,7 +134,7 @@ void loadGroupRaw(uint2 group, uint lane)
 // ago). The range spans the traced pixels of a 5x5 window, a dozen or so as
 // many as full rate's 3x3 has: a narrower range would hold the history to
 // this frame's noise.
-float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi)
+float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi, inout Spread spread)
 {
    const int2 tp = texel(pixel);
    const float4 own = gRaw[local.y + 2][local.x + 2];
@@ -119,6 +153,7 @@ float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi)
             continue;
          lo = min(lo, n.xy);
          hi = max(hi, n.xy);
+         addSpread(spread, n.xy);
          if (abs(x) + abs(y) == 1 && abs(n.z - depth) <= 0.02 * depth + 1e-5)
          {
             sum += n.xy;
@@ -137,6 +172,15 @@ float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi)
 }
 #endif
 
+// A pixel with no history: this frame's rays, with the neighbourhood's
+// spread for their variance.
+void writeFresh(int2 tp, float2 value, float depth, Spread spread)
+{
+   outTex[tp] = float4(value, depth, 1.0);
+   outMoments[tp] = float4(value * value, 0.0, 0.0);
+   outFilter[tp] = float4(value, spreadVariance(spread));
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
@@ -149,16 +193,30 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 
       return;
    const int2 tp = texel(id.xy);
 
+   Spread spread;
+   spread.sum = 0;
+   spread.sumSq = 0;
+   spread.count = 0;
 #ifdef RT_HALF_RATE
    float2 lo, hi;
-   const float4 raw = halfRateSample(int2(id.xy), local.xy, lo, hi);
+   const float4 raw = halfRateSample(int2(id.xy), local.xy, lo, hi, spread);
 #else
    const float4 raw = rawTex.Load(int3(tp, 0));
+   float2 lo = raw.xy, hi = raw.xy;
+   if (!isSky(raw.z))
+      neighbourRange(int2(id.xy), lo, hi, spread);
 #endif
    const float depth = raw.z;
-   if (isSky(depth) || historyValid == 0)
+   if (isSky(depth))
    {
       outTex[tp] = float4(raw.xy, depth, 1.0);
+      outMoments[tp] = float4(raw.xy * raw.xy, 0.0, 0.0);
+      outFilter[tp] = float4(raw.xy, 0.0, 0.0);
+      return;
+   }
+   if (historyValid == 0)
+   {
+      writeFresh(tp, raw.xy, depth, spread);
       return;
    }
 
@@ -169,6 +227,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 
    const float3 prevPosition = rtPreviousPosition(rtScene, position, distance);
    bool reuse = false;
    float4 history = 0;
+   float2 historyMoments = 0;
    const float4 clip = mul(prevWorldToScreen, float4(prevPosition, 1.0));
    if (clip.w > 0.0)
    {
@@ -178,6 +237,7 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 
       if (all(pixel >= 0) && all(pixel < int2(viewport.zw)))
       {
          history = historyTex.Load(int3(texel(pixel), 0));
+         historyMoments = historyMomentsTex.Load(int3(texel(pixel), 0)).xy;
          const float expected = dot(prevPosition - prevEyePos, prevCamForward) / nearFar.y;
          reuse = !isSky(history.z) && abs(history.z - expected) <= 0.02 * expected + 1e-5;
       }
@@ -185,17 +245,19 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 
 
    if (!reuse)
    {
-      outTex[tp] = float4(raw.xy, depth, 1.0);
+      writeFresh(tp, raw.xy, depth, spread);
       return;
    }
 
-#ifndef RT_HALF_RATE
-   float2 lo = raw.xy, hi = raw.xy;
-   neighbourRange(int2(id.xy), lo, hi);
-#endif
    const float2 previous = clamp(history.xy, lo, hi);
 
    const float frames = min(history.w + 1.0, maxHistory);
    const float2 blended = lerp(previous, raw.xy, 1.0 / frames);
+   const float2 moments = lerp(historyMoments, raw.xy * raw.xy, 1.0 / frames);
    outTex[tp] = float4(blended, depth, frames);
+   outMoments[tp] = float4(moments, 0.0, 0.0);
+   // The neighbourhood's spread until the moments have enough frames.
+   const float2 temporalVariance = max(moments - blended * blended, 0.0);
+   const float2 variance = lerp(spreadVariance(spread), temporalVariance, saturate((frames - 1.0) / 3.0));
+   outFilter[tp] = float4(blended, variance);
 }

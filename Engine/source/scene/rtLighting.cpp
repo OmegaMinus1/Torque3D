@@ -45,6 +45,7 @@ F32 RTLighting::smSunAngle = 1.0f;
 F32 RTLighting::smAORadius = 1.5f;
 bool RTLighting::smDenoise = true;
 S32 RTLighting::smHistoryFrames = 16;
+S32 RTLighting::smFilterSteps = 3;
 bool RTLighting::smHalfRate = false;
 bool RTLighting::smSunShadowMap = true;
 S32 RTLighting::smDebugMode = 0;
@@ -97,6 +98,10 @@ MODULE_BEGIN( RTLighting )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::historyFrames", TypeS32, &RTLighting::smHistoryFrames,
          "Most frames the denoiser blends.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::filterSteps", TypeS32, &RTLighting::smFilterSteps,
+         "Steps of the denoiser's edge-aware blur (1-4). Each doubles how far it reaches where the rays "
+         "are noisy: 1 pixel with one step, 15 with four.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::sunShadowMap", TypeBool, &RTLighting::smSunShadowMap,
          "Keep rendering the sun's shadow map under ray traced shadows, for forward lit (translucent) "
@@ -161,6 +166,8 @@ void RTLighting::_release()
    mAOTarget.setTexture(NULL);
    mRaw = NULL;
    mHistory[0] = mHistory[1] = NULL;
+   mMoments[0] = mMoments[1] = NULL;
+   mFilter[0] = mFilter[1] = NULL;
    mShadowMask = NULL;
    mAOMask = NULL;
    mHistoryValid = false;
@@ -286,6 +293,11 @@ bool RTLighting::_sizeTextures(const Point2I& size)
    bool ok = mRaw.set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
    ok = ok && mHistory[0].set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
    ok = ok && mHistory[1].set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
+   for (U32 i = 0; i < 2; i++)
+   {
+      ok = ok && mMoments[i].set(size.x, size.y, GFXFormatR16G16F, &RTLightingTargetProfile, desc);
+      ok = ok && mFilter[i].set(size.x, size.y, GFXFormatR16G16B16A16F, &RTLightingTargetProfile, desc);
+   }
    ok = ok && mShadowMask.set(size.x, size.y, GFXFormatR8G8B8A8, &RTLightingTargetProfile, desc);
    ok = ok && mAOMask.set(size.x, size.y, GFXFormatR8G8B8A8, &RTLightingTargetProfile, desc);
    if (!ok)
@@ -415,29 +427,47 @@ void RTLighting::_render(const SceneRenderState* state)
       GFX->setTexture(1, mHistory[previous]);
       if (halfRate)
          GFX->setTexture(2, deferred);
+      GFX->setTexture(3, mMoments[previous]);
       GFX->setStorageTexture(0, mHistory[mCurrent]);
-      GFX->dispatch(groups.x, groups.y, 1);
-      GFX->setStorageTexture(0, NULL);
-      GFX->endGpuTimer();
-   }
-
-   // Blur into the masks.
-   {
-      GFX->beginGpuTimer("RTLighting/Spatial");
-      Pass& p = mSpatial;
-      _setCommon(p, size, viewportParam);
-      GFXShaderConstBuffer* c = p.consts;
-      c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
-      c->setSafe(p.shader->getShaderConstHandle("$radius"), smDenoise ? 3 : 0);
-      c->setSafe(p.shader->getShaderConstHandle("$debugMode"), smDebugMode);
-      GFX->setShaderConstBuffer(c);
-      GFX->setTexture(0, mHistory[mCurrent]);
-      GFX->setTexture(1, deferred);
-      GFX->setStorageTexture(0, mShadowMask);
-      GFX->setStorageTexture(1, mAOMask);
+      GFX->setStorageTexture(1, mMoments[mCurrent]);
+      GFX->setStorageTexture(2, mFilter[0]);
       GFX->dispatch(groups.x, groups.y, 1);
       GFX->setStorageTexture(0, NULL);
       GFX->setStorageTexture(1, NULL);
+      GFX->setStorageTexture(2, NULL);
+      GFX->setTexture(3, NULL);
+      GFX->endGpuTimer();
+   }
+
+   // Blur into the masks, in a-trous steps that ping-pong between the
+   // filter textures; the last writes the masks.
+   {
+      GFX->beginGpuTimer("RTLighting/Spatial");
+      Pass& p = mSpatial;
+      const S32 steps = smDenoise ? mClamp(smFilterSteps, 1, 4) : 1;
+      for (S32 i = 0; i < steps; i++)
+      {
+         _setCommon(p, size, viewportParam);
+         GFXShaderConstBuffer* c = p.consts;
+         c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
+         c->setSafe(p.shader->getShaderConstHandle("$stepSize"), smDenoise ? 1 << i : 0);
+         c->setSafe(p.shader->getShaderConstHandle("$lastStep"), (S32)(i == steps - 1));
+         c->setSafe(p.shader->getShaderConstHandle("$debugMode"), smDebugMode);
+         GFX->setShaderConstBuffer(c);
+         GFX->setTexture(0, mFilter[i & 1]);
+         GFX->setTexture(1, deferred);
+         GFX->setTexture(2, mHistory[mCurrent]);
+         // The last step writes only the masks, the others only the next input.
+         const bool last = i == steps - 1;
+         GFX->setStorageTexture(0, last ? NULL : mFilter[(i + 1) & 1].getPointer());
+         GFX->setStorageTexture(1, last ? mShadowMask.getPointer() : NULL);
+         GFX->setStorageTexture(2, last ? mAOMask.getPointer() : NULL);
+         GFX->dispatch(groups.x, groups.y, 1);
+         GFX->setStorageTexture(0, NULL);
+         GFX->setStorageTexture(1, NULL);
+         GFX->setStorageTexture(2, NULL);
+         GFX->setTexture(0, NULL);
+      }
       GFX->endGpuTimer();
    }
 
