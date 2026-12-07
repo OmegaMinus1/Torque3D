@@ -64,7 +64,8 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
    const uint material = vk::RawBufferLoad<uint>(rtShadowAddress(rtMaterialSlots) + uint64_t(materialBase + tri.w) * 4, 4);
    if (material >= (uint)rtMaterialCount)
       return true;
-   const uint64_t mat = rtShadowAddress(rtMaterials) + uint64_t(material) * 48;
+   // RTSceneManager::GPUMaterial, 64 bytes.
+   const uint64_t mat = rtShadowAddress(rtMaterials) + uint64_t(material) * 64;
    const float4 baseColor = vk::RawBufferLoad<float4>(mat, 16);
    const uint4 m1 = vk::RawBufferLoad<uint4>(mat + 16, 16);
    const uint4 m2 = vk::RawBufferLoad<uint4>(mat + 32, 16);
@@ -79,7 +80,8 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
       float2 uv = 0;
       [unroll]
       for (uint k = 0; k < 3; k++)
-         uv += w[k] * vk::RawBufferLoad<float2>(vertices + uint64_t(tri[k]) * 20 + 12, 4);
+         // RTSceneManager::VertexStride bytes a vertex, uv at 12.
+         uv += w[k] * vk::RawBufferLoad<float2>(vertices + uint64_t(tri[k]) * 24 + 12, 4);
       // Bilinear over the top mip, wrapping, as the rasteriser's alpha test sees it.
       uint width, height;
       rtTextures[NonUniformResourceIndex(diffuseTex)].GetDimensions(width, height);

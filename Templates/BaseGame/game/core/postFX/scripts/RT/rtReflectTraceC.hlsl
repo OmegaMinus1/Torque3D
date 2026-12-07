@@ -127,13 +127,16 @@ float3 shadeHit(RTSurface s, float3 rayDir)
 {
    const float3 V = -rayDir;
    // Rays may reach a surface from behind (thin or open meshes).
-   if (dot(s.N, V) < 0.0)
+   if (dot(s.Ng, V) < 0.0)
+   {
       s.N = -s.N;
+      s.Ng = -s.Ng;
+   }
 
    float3 light = 0;
    if (dot(sunColor, sunColor) > 0.0 && dot(s.N, sunDir) > 0.0)
    {
-      const float shadow = sunVisible(s.P + s.N * 0.02) ? 1.0 : 0.0;
+      const float shadow = sunVisible(s.P + s.Ng * 0.02) ? 1.0 : 0.0;
       light += rtDirectLight(s, V, sunDir, sunColor, 1.0, shadow);
    }
    light += rtLocalLights(s, V);

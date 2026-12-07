@@ -78,7 +78,7 @@ float3 rtLocalLights(RTSurface s, float3 V)
       if (attenuation <= 0.0)
          continue;
       const float4 color = rtLightColor[i];
-      const float shadow = color.w > 0.5 && !rtLightVisible(s.P + s.N * 0.02, Ln, dist) ? 0.0 : 1.0;
+      const float shadow = color.w > 0.5 && !rtLightVisible(s.P + s.Ng * 0.02, Ln, dist) ? 0.0 : 1.0;
       light += rtDirectLight(s, V, Ln, color.rgb, attenuation, shadow);
    }
    return light;

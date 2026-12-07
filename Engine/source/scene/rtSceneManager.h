@@ -133,11 +133,17 @@ public:
    struct GPUInstance
    {
       U32 triangles[2];    ///< Address: uint4 (three indices, material) per triangle.
-      U32 vertices[2];     ///< Address: float3 normal, float2 uv per vertex.
+      U32 vertices[2];     ///< Address: VertexStride bytes per vertex (packHitVertex).
       U32 materialBase;    ///< First of its slots in the slot table.
       U32 kind;            ///< InstanceKind.
       F32 uvScale[2];      ///< KindPlane: uv = world xy * scale.
    };
+   /// A vertex's hit shading attributes: float3 normal, float2 uv, and the
+   /// tangent packed as four snorm8 (xyz, and w the bitangent's sign; all
+   /// zero for none).
+   enum { VertexStride = 24 };
+   static void packHitVertex(U8* out, const Point3F& normal, const Point2F& uv, const Point4F& tangent);
+
    enum InstanceKind
    {
       KindMesh = 0,        ///< Normals and uvs from the vertex attributes.
@@ -165,6 +171,8 @@ public:
       MatAlphaTest = BIT(1),
       MatGlow = BIT(2),            ///< Emits ten times its colour (Material glow).
       MatTranslucent = BIT(3),
+      MatNormalBC3 = BIT(4),       ///< The normal map holds x, y in a, g (MFT_IsBC3nm).
+      MatNormalBC5 = BIT(5),       ///< The normal map holds x, y in r, g (MFT_IsBC5nm).
    };
 
    struct HitTables
@@ -215,9 +223,11 @@ private:
       Vector<U32> indices;
       Vector<Point3F> positions;  ///< Skinned, shape space.
       Vector<Point3F> normals;
+      Vector<Point4F> restTangents; ///< As the mesh holds them, w the bitangent's sign.
+      Vector<Point4F> tangents;     ///< Skinned.
       Vector<Point2F> uvs;
       Vector<MatrixF> bones;      ///< The pose last skinned.
-      U64 vertexAddress = 0;      ///< This frame's normals and uvs.
+      U64 vertexAddress = 0;      ///< This frame's vertex attributes.
       U32 vertexFrame = 0;
       U32 refits = 0;
       U32 lastSeenFrame = 0;
@@ -276,7 +286,8 @@ private:
 
    /// Uploads triangles (indices and material) and vertex attributes.
    static HitData _makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
-                               const Vector<Point3F>& normals, const Vector<Point2F>& uvs);
+                               const Vector<Point3F>& normals, const Vector<Point2F>& uvs,
+                               const Vector<Point4F>& tangents);
    bool _wantsHitData() const { return mHitDataSupported; }
    /// @a vertexAddress, when not 0, replaces the hit data's vertex attributes.
    void _pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,

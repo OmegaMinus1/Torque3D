@@ -633,6 +633,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
    const S32 firstVert = vertsPerFrame * getMax(frame, 0);
    const bool hitData = _wantsHitData();
    Vector<Point3F> positions, normals;
+   Vector<Point4F> tangents;
    Vector<Point2F> uvs;
    Vector<U32> indices, triMaterials;
    bool alphaTest = false;
@@ -642,6 +643,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
       if (hitData)
       {
          normals.setSize(vertsPerFrame);
+         tangents.setSize(vertsPerFrame);
          uvs.setSize(vertsPerFrame);
       }
       if (mesh->mVertexData.isReady())
@@ -653,6 +655,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
             if (hitData)
             {
                normals[v] = base.normal();
+               tangents[v] = base.tangent();
                uvs[v] = base.tvert();
             }
          }
@@ -665,6 +668,8 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
             if (hitData)
             {
                normals[v] = v + firstVert < (S32)mesh->mNorms.size() ? mesh->mNorms[v + firstVert] : Point3F(0, 0, 1);
+               tangents[v] = v + firstVert < (S32)mesh->mTangents.size() ? mesh->mTangents[v + firstVert]
+                                                                         : Point4F(0, 0, 0, 0);
                uvs[v] = v < (S32)mesh->mTverts.size() ? mesh->mTverts[v] : Point2F(0, 0);
             }
          }
@@ -693,7 +698,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
    entry.blas = GFX->createBottomAccel(&geom, 1);
    if (entry.blas && hitData)
    {
-      entry.hit = _makeHitData(indices, triMaterials, normals, uvs);
+      entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents);
       if (!entry.hit.buffer)
          entry.blas = NULL;
    }
@@ -746,18 +751,22 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
       }
       entry.positions.setSize(vertCount);
       entry.normals.setSize(vertCount);
+      entry.restTangents.setSize(vertCount);
       entry.uvs.setSize(vertCount);
       for (U32 v = 0; v < vertCount; v++)
       {
          entry.positions[v] = batch.initialVerts[v];
          entry.normals[v] = batch.initialNorms[v];
+         entry.restTangents[v] = mesh->mVertexData.isReady() && (S32)v < mesh->mVertexData.size()
+                                ? mesh->mVertexData.getBase(v).tangent()
+                                : (v < mesh->mTangents.size() ? mesh->mTangents[v] : Point4F(0, 0, 0, 0));
          entry.uvs[v] = mesh->mVertexData.isReady() && (S32)v < mesh->mVertexData.size()
                            ? mesh->mVertexData.getBase(v).tvert()
                            : (v < mesh->mTverts.size() ? mesh->mTverts[v] : Point2F(0, 0));
       }
       if (hitData)
       {
-         entry.hit = _makeHitData(entry.indices, mTempTriMaterials, entry.normals, entry.uvs);
+         entry.hit = _makeHitData(entry.indices, mTempTriMaterials, entry.normals, entry.uvs, entry.restTangents);
          mTempTriMaterials.clear();
          if (!entry.hit.buffer)
          {
@@ -773,12 +782,17 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
    if (skin)
    {
       PROFILE_SCOPE(RTSceneManager_skin);
+      // The rest pose's tangents, skinned as the normals are.
+      static Vector<Point3F> skinnedTangents;
+      skinnedTangents.setSize(vertCount);
+      entry.tangents.setSize(vertCount);
       for (U32 v = 0; v < vertCount; v++)
       {
          entry.positions[v].zero();
          entry.normals[v].zero();
+         skinnedTangents[v].zero();
       }
-      Point3F p, n;
+      Point3F p, n, tan;
       for (U32 i = 0; i < batch.vertexBatchOperations.size(); i++)
       {
          const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
@@ -794,10 +808,23 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
             bones[op.transformIndex].mulV(batch.initialNorms[v], &n);
             entry.positions[v] += p * op.weight;
             entry.normals[v] += n * op.weight;
+            if (hitData)
+            {
+               bones[op.transformIndex].mulV(entry.restTangents[v].asPoint3F(), &tan);
+               skinnedTangents[v] += tan * op.weight;
+            }
          }
       }
       for (U32 v = 0; v < vertCount; v++)
+      {
          entry.normals[v].normalizeSafe();
+         if (hitData)
+         {
+            skinnedTangents[v].normalizeSafe();
+            entry.tangents[v].set(skinnedTangents[v].x, skinnedTangents[v].y, skinnedTangents[v].z,
+                                  entry.restTangents[v].w);
+         }
+      }
       entry.bones = bones;
    }
 
@@ -827,21 +854,15 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
       mStats.skinUpdates++;
    }
 
-   // This frame's normals and uvs for hit shading, once per frame.
+   // This frame's vertex attributes for hit shading, once per frame.
    if (hitData && entry.vertexFrame != mFrame)
    {
       entry.vertexFrame = mFrame;
-      static Vector<F32> attrs;
-      attrs.setSize(vertCount * 5);
+      static Vector<U8> attrs;
+      attrs.setSize(vertCount * VertexStride);
       for (U32 v = 0; v < vertCount; v++)
-      {
-         attrs[v * 5 + 0] = entry.normals[v].x;
-         attrs[v * 5 + 1] = entry.normals[v].y;
-         attrs[v * 5 + 2] = entry.normals[v].z;
-         attrs[v * 5 + 3] = entry.uvs[v].x;
-         attrs[v * 5 + 4] = entry.uvs[v].y;
-      }
-      entry.vertexAddress = GFX->allocFrameStorage(attrs.address(), attrs.size() * sizeof(F32));
+         packHitVertex(attrs.address() + v * VertexStride, entry.normals[v], entry.uvs[v], entry.tangents[v]);
+      entry.vertexAddress = GFX->allocFrameStorage(attrs.address(), attrs.size());
    }
    return &entry;
 }
@@ -1101,7 +1122,8 @@ void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 til
    Vector<U32> triMaterials;
    triMaterials.setSize(indices.size() / 3);
    dMemset(triMaterials.address(), 0, triMaterials.memSize());
-   outTile.hit = _makeHitData(indices, triMaterials, normals, uvs);
+   // Terrain hits take no normal map, so no tangents.
+   outTile.hit = _makeHitData(indices, triMaterials, normals, uvs, Vector<Point4F>());
    if (!outTile.hit.buffer)
    {
       delete blas;
@@ -1155,17 +1177,29 @@ void RTSceneManager::_addGroundPlane(SceneObject* plane, const Point3F& camera, 
 // Hit shading tables
 //-----------------------------------------------------------------------------
 
+void RTSceneManager::packHitVertex(U8* out, const Point3F& normal, const Point2F& uv, const Point4F& tangent)
+{
+   const F32 attrs[5] = { normal.x, normal.y, normal.z, uv.x, uv.y };
+   dMemcpy(out, attrs, sizeof(attrs));
+   // snorm8: -127..127 for -1..1.
+   const F32 t[4] = { tangent.x, tangent.y, tangent.z, tangent.w < 0.0f ? -1.0f : 1.0f };
+   const bool none = tangent.x == 0.0f && tangent.y == 0.0f && tangent.z == 0.0f;
+   for (U32 i = 0; i < 4; i++)
+      out[20 + i] = none ? 0 : (U8)(S8)mRound(mClampF(t[i], -1.0f, 1.0f) * 127.0f);
+}
+
 RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
-                                                     const Vector<Point3F>& normals, const Vector<Point2F>& uvs)
+                                                     const Vector<Point3F>& normals, const Vector<Point2F>& uvs,
+                                                     const Vector<Point4F>& tangents)
 {
    HitData hit;
    const U32 tris = indices.size() / 3;
    if (!tris || triMaterials.size() < tris || normals.size() != uvs.size())
       return hit;
 
-   // Triangles: uint4 (indices, material). Vertices: float3 normal, float2 uv.
+   // Triangles: uint4 (indices, material). Vertices: packHitVertex.
    const U32 triBytes = tris * 16;
-   const U32 vertBytes = normals.size() * 20;
+   const U32 vertBytes = normals.size() * VertexStride;
    Vector<U8> data;
    data.setSize(triBytes + vertBytes);
    U32* tri = (U32*)data.address();
@@ -1176,15 +1210,10 @@ RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices,
       tri[t * 4 + 2] = indices[t * 3 + 2];
       tri[t * 4 + 3] = triMaterials[t];
    }
-   F32* vert = (F32*)(data.address() + triBytes);
+   const bool hasTangents = tangents.size() == normals.size();
    for (U32 v = 0; v < normals.size(); v++)
-   {
-      vert[v * 5 + 0] = normals[v].x;
-      vert[v * 5 + 1] = normals[v].y;
-      vert[v * 5 + 2] = normals[v].z;
-      vert[v * 5 + 3] = uvs[v].x;
-      vert[v * 5 + 4] = uvs[v].y;
-   }
+      packHitVertex(data.address() + triBytes + v * VertexStride, normals[v], uvs[v],
+                    hasTangents ? tangents[v] : Point4F(0, 0, 0, 0));
    hit.buffer = GFX->createStorageBuffer(data.address(), data.size());
    hit.vertexOffset = triBytes;
    return hit;
@@ -1254,7 +1283,12 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
       {
          m.diffuseTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_DiffuseMap));
          m.ormTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_OrmMap));
-         m.normalTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_NormalMap));
+         GFXTextureObject* normalMap = pm->getStageTexture(0, MFT_NormalMap);
+         m.normalTex = GFX->getBindlessIndex(normalMap);
+         // As ProcessedShaderMaterial picks the normal map's channels.
+         if (normalMap && !normalMap->mHasTransparency)
+            m.flags |= normalMap->mFormat == GFXFormatBC3 ? MatNormalBC3 :
+                       normalMap->mFormat == GFXFormatBC5 ? MatNormalBC5 : 0;
          m.glowTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_GlowMap));
       }
    }

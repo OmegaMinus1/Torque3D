@@ -65,13 +65,14 @@ class RenderBinManager;
 /// miss, the probes' cubemaps still answer. Only metal pixels trace, as
 /// the probe pass gives other surfaces no environment specular.
 ///
-/// Hits are lit by the sun, the point and spot lights nearest the camera
-/// (reflectLights), the GI volume or skylight, and their own glow.
+/// Hits are shaded with their material's normal map, and lit by the sun,
+/// the point and spot lights nearest the camera (reflectLights), the GI
+/// volume or skylight, and their own glow.
 ///
 /// The history is reprojected with the camera and with the motion of the
 /// object under each pixel (rtMotion.hlsl).
 ///
-/// Not covered yet: normal maps and local probes at hits.
+/// Not covered yet: local probes at hits.
 class RTReflections
 {
 public:

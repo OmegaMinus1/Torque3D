@@ -160,13 +160,16 @@ void main(uint3 id : SV_DispatchThreadID)
    hit.coneWidth = hitT * 0.25;
    RTSurface surf = rtGetSurface(hit);
    const float3 V = -dir;
-   if (dot(surf.N, V) < 0.0)
+   if (dot(surf.Ng, V) < 0.0)
+   {
       surf.N = -surf.N;
+      surf.Ng = -surf.Ng;
+   }
 
    float3 light = 0;
    if (dot(sunColor, sunColor) > 0.0 && dot(surf.N, sunDir) > 0.0)
    {
-      const float shadow = sunVisible(surf.P + surf.N * 0.02) ? 1.0 : 0.0;
+      const float shadow = sunVisible(surf.P + surf.Ng * 0.02) ? 1.0 : 0.0;
       light += rtDirectLight(surf, V, sunDir, sunColor, 1.0, shadow);
    }
 

@@ -51,6 +51,11 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_ALPHA_TEST 2
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
+#define RT_MAT_NORMAL_BC3 16
+#define RT_MAT_NORMAL_BC5 32
+
+// RTSceneManager::packHitVertex: float3 normal, float2 uv, snorm8x4 tangent.
+#define RT_VERTEX_STRIDE 24
 
 #define RT_NO_TEXTURE 0xFFFFFFFFu
 
@@ -151,7 +156,8 @@ struct RTHitInput
 struct RTSurface
 {
    float3 P;
-   float3 N;              ///< World, facing the ray.
+   float3 N;              ///< World, normal mapped. Flip it with Ng.
+   float3 Ng;             ///< World, the triangle's interpolated normal: which side the ray met.
    float3 baseColor;      ///< As the G-buffer's colour target holds it.
    float roughness;       ///< 0-1, as the G-buffer's matinfo.b holds it.
    float metalness;
@@ -195,7 +201,7 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
       float2 uv = 0;
       [unroll]
       for (uint k = 0; k < 3; k++)
-         uv += w[k] * vk::RawBufferLoad<float2>(inst.vertices + uint64_t(tri[k]) * 20 + 12, 4);
+         uv += w[k] * vk::RawBufferLoad<float2>(inst.vertices + uint64_t(tri[k]) * RT_VERTEX_STRIDE + 12, 4);
       // The top mip: lower ones blur cut-outs away.
       alpha *= rtTextures[NonUniformResourceIndex(mat.diffuseTex)].SampleLevel(RT_SAMPLER, uv, 0).a;
    }
@@ -219,6 +225,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.P = hit.position;
    s.valid = false;
    s.N = float3(0, 0, 1);
+   s.Ng = s.N;
    s.baseColor = 0.5;
    s.roughness = 1.0;
    s.metalness = 0.0;
@@ -230,6 +237,7 @@ RTSurface rtGetSurface(RTHitInput hit)
 
    const RTInstance inst = rtLoadInstance(hit.instanceIndex);
    float3 n = 0;
+   float4 t = 0;          // tangent, w the bitangent's sign; 0 for none
    float2 uv = 0;
    uint slot = 0xFFFFFFFFu;
    float uvPerMetre = 1.0;
@@ -238,6 +246,8 @@ RTSurface rtGetSurface(RTHitInput hit)
       uv = hit.position.xy * inst.uvScale;
       uvPerMetre = max(abs(inst.uvScale.x), abs(inst.uvScale.y));
       n = float3(0, 0, 1);
+      // u and v run along x and y, each in its scale's direction.
+      t = float4(sign(inst.uvScale.x), 0.0, 0.0, -sign(inst.uvScale.x) * sign(inst.uvScale.y));
       slot = 0;
    }
    else
@@ -247,16 +257,23 @@ RTSurface rtGetSurface(RTHitInput hit)
       [unroll]
       for (uint k = 0; k < 3; k++)
       {
-         const uint64_t v = inst.vertices + uint64_t(tri[k]) * 20;
+         const uint64_t v = inst.vertices + uint64_t(tri[k]) * RT_VERTEX_STRIDE;
          n += w[k] * vk::RawBufferLoad<float3>(v, 4);
          uv += w[k] * vk::RawBufferLoad<float2>(v + 12, 4);
+         const uint packed = vk::RawBufferLoad<uint>(v + 20, 4);
+         const int4 b = int4(packed << 24, packed << 16, packed << 8, packed) >> 24;
+         t += w[k] * float4(b) / 127.0;
       }
       slot = tri.w;
    }
 
-   // Object to world for normals: the inverse transpose.
+   // Object to world for normals: the inverse transpose. The tangent goes
+   // the same way, which keeps its direction for rotation and even scale;
+   // it is made square to the normal below.
    n = mul(n, (float3x3)hit.worldToObject);
    s.N = normalize(n);
+   s.Ng = s.N;
+   t.xyz = mul(t.xyz, (float3x3)hit.worldToObject);
 
    RTMaterial mat = rtDefaultMaterial();
    if (slot != 0xFFFFFFFFu && inst.materialBase + slot < (uint)rtSlotCount)
@@ -281,6 +298,25 @@ RTSurface rtGetSurface(RTHitInput hit)
       s.emission += base.rgb * 10.0;
    if (mat.glowTex != RT_NO_TEXTURE)
       s.emission += pow(max(rtSample(mat.glowTex, uv, hit.coneWidth, uvPerMetre).rgb * mat.glowMul, 0.0), 3.54406804435);
+   // The normal map, as the deferred NormalMap feature reads it: x along
+   // the tangent, y along the bitangent, cross(T, N) * w.
+   if (mat.normalTex != RT_NO_TEXTURE && dot(t.xyz, t.xyz) > 1e-4)
+   {
+      const float4 m = rtSample(mat.normalTex, uv, hit.coneWidth, uvPerMetre);
+      float3 tn;
+      if (mat.flags & (RT_MAT_NORMAL_BC3 | RT_MAT_NORMAL_BC5))
+      {
+         tn.xy = ((mat.flags & RT_MAT_NORMAL_BC3) ? m.ag : m.gr) * 2.0 - 1.0;
+         tn.z = sqrt(saturate(1.0 - dot(tn.xy, tn.xy)));
+      }
+      else
+         tn = m.xyz * 2.0 - 1.0;
+      const float3 T = normalize(t.xyz - s.N * dot(t.xyz, s.N));
+      const float3 B = cross(T, s.N) * (t.w < 0.0 ? -1.0 : 1.0);
+      const float3 mapped = tn.x * T + tn.y * B + tn.z * s.N;
+      if (dot(mapped, mapped) > 1e-8)
+         s.N = normalize(mapped);
+   }
    s.flags = mat.flags;
    s.valid = true;
    return s;
