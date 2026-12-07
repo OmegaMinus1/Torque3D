@@ -87,11 +87,18 @@ void GFXVulkanDevice::_beginGpuTimerFrame(FrameSlot& frame)
          for (U32 i = 0; i < pairs; i++)
          {
             const F32 ms = F32(F64(ticks[i * 2 + 1] - ticks[i * 2]) * mTimestampPeriod / 1.0e6);
-            Map<StringTableEntry, F32>::Iterator it = results.find(frame.gpuTimerNames[i]);
-            if (it == results.end())
-               results.insert(frame.gpuTimerNames[i], ms);
-            else
-               it->value += ms;
+            // "Group/Pass" also counts toward "Group".
+            StringTableEntry names[2] = { frame.gpuTimerNames[i], NULL };
+            if (const char* slash = dStrrchr(names[0], '/'))
+               names[1] = StringTable->insertn(names[0], (S32)(slash - names[0]));
+            for (U32 n = 0; n < 2 && names[n]; n++)
+            {
+               Map<StringTableEntry, F32>::Iterator it = results.find(names[n]);
+               if (it == results.end())
+                  results.insert(names[n], ms);
+               else
+                  it->value += ms;
+            }
          }
          mGpuTimerMs = results;
       }

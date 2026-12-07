@@ -921,8 +921,9 @@ public:
 
    /// @name GPU timers
    /// Time sections of the GPU's work by name: beginGpuTimer() and
-   /// endGpuTimer() pair up and don't nest. Results arrive once the frame
-   /// has completed on the GPU; devices that can't time report -1.
+   /// endGpuTimer() pair up and don't nest. A section named "Group/Pass"
+   /// also adds its time to "Group". Results arrive once the frame has
+   /// completed on the GPU; devices that can't time report -1.
    /// @{
    virtual void beginGpuTimer( const char *name ) {}
    virtual void endGpuTimer() {}
