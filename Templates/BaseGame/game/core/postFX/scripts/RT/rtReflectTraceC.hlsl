@@ -59,6 +59,8 @@ uniform int giEnabled;
 RaytracingAccelerationStructure rtScene : register(t0, space1);
 RWTexture2D<float4> outTex : register(u0);
 
+#include "rtLocalLights.hlsl"
+
 uniform float3 sunDir;          // toward the sun
 uniform float3 sunColor;        // colour times brightness; 0 without a sun
 uniform int sunShadows;
@@ -134,6 +136,7 @@ float3 shadeHit(RTSurface s, float3 rayDir)
       const float shadow = sunVisible(s.P + s.N * 0.02) ? 1.0 : 0.0;
       light += rtDirectLight(s, V, sunDir, sunColor, 1.0, shadow);
    }
+   light += rtLocalLights(s, V);
 
    float3 irradiance = ambientColor;
    float3 specular = ambientColor;

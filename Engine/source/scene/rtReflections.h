@@ -39,6 +39,9 @@
 #ifndef _MATTEXTURETARGET_H_
 #include "materials/matTextureTarget.h"
 #endif
+#ifndef _RTLOCALLIGHTS_H_
+#include "scene/rtLocalLights.h"
+#endif
 
 class SceneRenderState;
 class RenderBinManager;
@@ -60,8 +63,11 @@ class RenderBinManager;
 /// miss, the probes' cubemaps still answer. Only metal pixels trace, as
 /// the probe pass gives other surfaces no environment specular.
 ///
-/// Not covered yet: normal maps, emissive materials, local probes and
-/// lights other than the sun at hits, object motion in the history.
+/// Hits are lit by the sun, the point and spot lights nearest the camera
+/// (reflectLights), the GI volume or skylight, and their own glow.
+///
+/// Not covered yet: normal maps and local probes at hits, object motion in
+/// the history.
 class RTReflections
 {
 public:
@@ -72,6 +78,7 @@ public:
    static F32 smMaxDistance;      ///< reflectDistance, metres
    static bool smDenoise;         ///< reflectDenoise
    static S32 smHistoryFrames;    ///< reflectHistoryFrames
+   static S32 smMaxLights;        ///< reflectLights, point and spot lights at hits
    /// @}
 
    /// $RTReflections::debugMode: 1-9 debug views of the hit shading and
@@ -133,6 +140,8 @@ private:
    Point3F mPrevEye;
    Point3F mPrevForward;
    RectI mPrevViewport;
+
+   RTLocalLights mLights;
 
    static RTReflections* smInstance;
 };

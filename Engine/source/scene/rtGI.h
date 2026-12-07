@@ -41,6 +41,9 @@
 #ifndef _ALIGNEDARRAY_H_
 #include "core/util/tAlignedArray.h"
 #endif
+#ifndef _RTLOCALLIGHTS_H_
+#include "scene/rtLocalLights.h"
+#endif
 #ifndef _MRANDOM_H_
 #include "math/mRandom.h"
 #endif
@@ -137,9 +140,6 @@ private:
    bool _initShaders();
    bool _sizeVolume();
    bool _sizeTarget(const Point2I& size);
-   /// The point and spot lights reaching the volume, nearest @a camera first,
-   /// into the trace pass's giLight* arrays; returns how many.
-   U32 _gatherLights(const SceneRenderState* state, const Point3F& camera, const Box3F& volume);
    void _release();
    F32 _cascadeSpacing(U32 c) const { return mVolumeSpacing * mPow((F32)CascadeScale, (F32)c); }
    void _fillCascadeConsts();
@@ -183,12 +183,7 @@ private:
    bool mDone;
    RectI mPrevViewport;
    MRandomLCG mRandom;
-
-   enum { MaxLights = 32 };     ///< rtGITraceC.hlsl's GI_MAX_LIGHTS
-   AlignedArray<Point4F> mLightPos;    ///< xyz, radius
-   AlignedArray<Point4F> mLightColor;  ///< colour times intensity, w casts shadows
-   AlignedArray<Point4F> mLightDir;    ///< spot direction, w 1 for a spot
-   AlignedArray<Point4F> mLightSpot;   ///< cos of the outer half angle, inner minus outer
+   RTLocalLights mLights;       ///< Point and spot lights for the trace pass.
 
    static RTGI* smInstance;
 };

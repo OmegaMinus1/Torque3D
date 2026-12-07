@@ -43,6 +43,7 @@ F32 RTReflections::smMaxRoughness = 0.6f;
 F32 RTReflections::smMaxDistance = 500.0f;
 bool RTReflections::smDenoise = true;
 S32 RTReflections::smHistoryFrames = 12;
+S32 RTReflections::smMaxLights = 8;
 S32 RTReflections::smDebugMode = 0;
 RTReflections* RTReflections::smInstance = NULL;
 
@@ -67,6 +68,9 @@ MODULE_BEGIN( RTReflections )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::reflectDistance", TypeF32, &RTReflections::smMaxDistance,
          "How far reflection rays go, in metres; beyond, the probes answer.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::reflectLights", TypeS32, &RTReflections::smMaxLights,
+         "Point and spot lights, nearest the camera first, that light what reflections show (0-32).\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::reflectDenoise", TypeBool, &RTReflections::smDenoise,
          "Blend ray traced reflections over frames and blur them on rough surfaces.\n"
@@ -291,6 +295,11 @@ void RTReflections::_render(const SceneRenderState* state)
    MatrixF worldToScreen = frameState.cameraToScreen;
    worldToScreen.mul(frameState.worldToCamera);
    const Point3F eye = cameraToWorld.getPosition();
+
+   // Lights near enough to light what the reflections are likely to show.
+   const F32 lightReach = mClampF(smMaxDistance, 1.0f, 64.0f);
+   mLights.gather(state, eye, Box3F(eye - Point3F(lightReach, lightReach, lightReach),
+                                    eye + Point3F(lightReach, lightReach, lightReach)), smMaxLights);
    Point3F forward = cameraToWorld.getForwardVector();
    forward.normalizeSafe();
    const Point2F nearFar(state->getNearPlane(), state->getFarPlane());
@@ -358,6 +367,7 @@ void RTReflections::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
       if (gi)
          RTGI::get()->setVolumeConsts(p.shader, c);
+      mLights.setConsts(p.shader, c);
       RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, deferred);
