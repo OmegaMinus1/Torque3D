@@ -39,6 +39,7 @@ SamplerState materialSampler : register(s0);   // wrapping, linear
 SamplerState cubeSampler : register(s1);       // clamped, linear
 
 #define RT_SAMPLER materialSampler
+#define RT_STOCHASTIC_ALPHA
 #include "rtScene.hlsl"
 
 #define GI_SAMPLE_VOLUME
@@ -127,6 +128,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float3 offset = kept ? giOffsets.Load(int3(giProbeTexel(s, c), 0)).xyz : 0;
    const float3 origin = giProbePosition(cell, giCascades[c].w) + offset;
    const float3 dir = giRayDirection(rayIndex, (uint)giRays);
+   rtAlphaSeed = rtHash(rtHash(probe * (uint)giRays + rayIndex) ^ (uint)giFrameIndex * 0x9E3779B9u);
 
    RayDesc ray;
    ray.Origin = origin;

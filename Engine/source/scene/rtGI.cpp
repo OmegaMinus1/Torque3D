@@ -45,6 +45,7 @@ S32 RTGI::smLayers = 8;
 S32 RTGI::smRays = 32;
 F32 RTGI::smHysteresis = 0.97f;
 F32 RTGI::smMaxDistance = 200.0f;
+F32 RTGI::smFoliageOpacity = 0.5f;
 S32 RTGI::smMaxLights = 16;
 bool RTGI::smRelocate = true;
 S32 RTGI::smDebugMode = 0;
@@ -100,6 +101,11 @@ MODULE_BEGIN( RTGI )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giLights", TypeS32, &RTGI::smMaxLights,
          "Point and spot lights, nearest the camera first, whose light ray traced GI bounces (0-32).\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::giFoliageOpacity", TypeF32, &RTGI::smFoliageOpacity,
+         "Ray traced GI probe rays take alpha-tested geometry (foliage) for a cover this opaque (0-1, default "
+         "0.5), stopping at each triangle of it with this chance, in place of testing its cut-outs, which costs "
+         "far more in dense foliage. Below 0, the cut-outs are tested.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giRelocate", TypeBool, &RTGI::smRelocate,
          "Move ray traced GI probes within their cells, out of geometry they're in or away from surfaces "
@@ -458,6 +464,8 @@ void RTGI::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$giVolumeValid"), (S32)mVolumeValid);
       c->setSafe(p.shader->getShaderConstHandle("$giFrameIndex"), (S32)mFrameIndex);
       c->setSafe(p.shader->getShaderConstHandle("$giMaxDistance"), getMax(smMaxDistance, 1.0f));
+      c->setSafe(p.shader->getShaderConstHandle("$rtFoliageOpacity"),
+                 smFoliageOpacity < 0.0f ? -1.0f : mClampF(smFoliageOpacity, 0.0f, 1.0f));
       c->setSafe(p.shader->getShaderConstHandle("$sunDir"), toSun);
       c->setSafe(p.shader->getShaderConstHandle("$sunColor"), sunColor);
       c->setSafe(p.shader->getShaderConstHandle("$sunShadows"), (S32)(sun && sun->getCastShadows()));

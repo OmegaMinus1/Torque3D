@@ -94,6 +94,7 @@ public:
    static S32 smRays;           ///< giRays, per probe each frame
    static F32 smHysteresis;     ///< giHysteresis (0-1)
    static F32 smMaxDistance;    ///< giDistance, metres a ray goes
+   static F32 smFoliageOpacity; ///< giFoliageOpacity, alpha-tested cover's opacity; below 0 tested
    static S32 smMaxLights;      ///< giLights, point and spot lights at hits
    static bool smRelocate;      ///< giRelocate, move probes out of geometry
    /// @}

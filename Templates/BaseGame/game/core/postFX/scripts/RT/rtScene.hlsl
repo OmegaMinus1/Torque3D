@@ -225,6 +225,37 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
    return alpha >= mat.alphaRef;
 }
 
+uint rtHash(uint x)
+{
+   x ^= x >> 16;
+   x *= 0x7FEB352Du;
+   x ^= x >> 15;
+   x *= 0x846CA68Bu;
+   x ^= x >> 16;
+   return x;
+}
+
+#ifdef RT_STOCHASTIC_ALPHA
+/// Shaders that average many rays (GI probes) may take alpha-tested
+/// geometry for a cover of rtFoliageOpacity in place of testing its
+/// cut-outs: each ray stops at each such triangle with that chance, decided
+/// by a hash of rtAlphaSeed (set per ray), the instance and the triangle.
+/// It needs no loads, which in dense foliage are most of a ray's cost.
+uniform float rtFoliageOpacity;   // below 0, the cut-outs are tested
+static uint rtAlphaSeed;
+
+bool rtCandidatePasses(uint instanceIndex, uint primitiveIndex, float2 barycentrics)
+{
+   if (rtFoliageOpacity < 0.0)
+      return rtAlphaTestPasses(instanceIndex, primitiveIndex, barycentrics);
+   const uint h = rtHash(rtAlphaSeed ^ rtHash(instanceIndex * 0x9E3779B9u + primitiveIndex));
+   return (h >> 8) * (1.0 / 16777216.0) < rtFoliageOpacity;
+}
+#define RT_CANDIDATE_PASSES rtCandidatePasses
+#else
+#define RT_CANDIDATE_PASSES rtAlphaTestPasses
+#endif
+
 /// Runs a RayQuery that may meet non-opaque (alpha-tested) geometry to the
 /// end, committing the candidates whose alpha test passes. Use in place of
 /// a single q.Proceed() when the query isn't RAY_FLAG_FORCE_OPAQUE.
@@ -232,7 +263,7 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
    while (q.Proceed()) \
    { \
       if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \
-          rtAlphaTestPasses(q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) \
+          RT_CANDIDATE_PASSES(q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) \
          q.CommitNonOpaqueTriangleHit(); \
    }
 
