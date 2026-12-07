@@ -43,6 +43,7 @@ SamplerState cubeSampler : register(s1);       // clamped, linear
 #define GI_SAMPLE_VOLUME
 #define GI_IRRADIANCE_REGISTER t2
 #define GI_DISTANCE_REGISTER t3
+#define GI_OFFSETS_REGISTER t4
 #define GI_SAMPLER_REGISTER s2
 #include "rtGIVolume.hlsl"
 
@@ -170,10 +171,12 @@ void main(uint3 id : SV_DispatchThreadID)
    const int3 cell = giCellOf(s, giNewCascades[c].xyz);
    // A probe inside geometry waits for its turn (rtGIUpdateC.hlsl skips it
    // too); one that just scrolled in is always traced.
-   if (giVolumeValid != 0 && all(cell == giCellOf(s, giCascades[c].xyz)) &&
-       giSkipProbe(giIrradiance.Load(int3(giTileOrigin(s, c) + 1, 0)).a, probe, (uint)giFrameIndex))
+   const bool kept = giVolumeValid != 0 && all(cell == giCellOf(s, giCascades[c].xyz));
+   if (kept && giSkipProbe(giIrradiance.Load(int3(giTileOrigin(s, c) + 1, 0)).a, probe, (uint)giFrameIndex))
       return;
-   const float3 origin = giProbePosition(cell, giCascades[c].w);
+   // Where the probe was moved to, unless it's new.
+   const float3 offset = kept ? giOffsets.Load(int3(giProbeTexel(s, c), 0)).xyz : 0;
+   const float3 origin = giProbePosition(cell, giCascades[c].w) + offset;
    const float3 dir = giRayDirection(rayIndex, (uint)giRays);
 
    RayDesc ray;

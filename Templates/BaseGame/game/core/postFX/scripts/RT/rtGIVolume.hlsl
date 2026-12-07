@@ -29,7 +29,9 @@
 // what's near and the coarser ones what's further off. A grid is fixed in
 // the world and scrolls a whole cell at a time: a probe's place in the
 // atlases is its world cell modulo the counts, in its cascade's band of
-// rows.
+// rows. A probe may be moved within its cell, out of the geometry it would
+// be in or close to (rtGIUpdateC.hlsl); the offsets texture holds that,
+// a texel a probe.
 
 #ifndef _RTGIVOLUME_HLSL_
 #define _RTGIVOLUME_HLSL_
@@ -85,6 +87,16 @@ int2 giTileOrigin(int3 s, uint c)
    return int2((s.x + s.z * (int)giCounts.x) * GI_TILE_BORDER, (s.y + (int)c * (int)giCounts.y) * GI_TILE_BORDER);
 }
 
+// A probe's texel in the offsets texture.
+int2 giProbeTexel(int3 s, uint c)
+{
+   return int2(s.x + s.z * (int)giCounts.x, s.y + (int)c * (int)giCounts.y);
+}
+
+// How far a probe may be moved from its cell's middle, along each axis, as
+// a share of the spacing.
+#define GI_MAX_OFFSET 0.45
+
 // The cascade and storage index of probe p, counting through every
 // cascade's probes in turn (the ray texture's rows, the update's groups).
 uint giProbeCascade(uint p, out int3 s)
@@ -138,6 +150,7 @@ float2 giTileUV(int3 s, uint c, float3 dir)
 #ifdef GI_SAMPLE_VOLUME
 Texture2D giIrradiance : register(GI_IRRADIANCE_REGISTER);
 Texture2D giDistance : register(GI_DISTANCE_REGISTER);
+Texture2D giOffsets : register(GI_OFFSETS_REGISTER);
 SamplerState giSampler : register(GI_SAMPLER_REGISTER);
 
 // Irradiance (linear) at P on a surface facing N, seen from V (toward the
@@ -170,7 +183,7 @@ float4 giSampleCascade(float3 P, float3 N, float3 V, uint c)
       const int3 offset = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
       const int3 cell = base + offset;
       const int3 s = giStorageOf(cell);
-      const float3 probe = giProbePosition(cell, spacing);
+      const float3 probe = giProbePosition(cell, spacing) + giOffsets.Load(int3(giProbeTexel(s, c), 0)).xyz;
 
       const float3 trilinear = lerp(1.0 - f, f, float3(offset));
       float weight = trilinear.x * trilinear.y * trilinear.z;

@@ -50,6 +50,7 @@ S32 RTGI::smRays = 64;
 F32 RTGI::smHysteresis = 0.97f;
 F32 RTGI::smMaxDistance = 200.0f;
 S32 RTGI::smMaxLights = 16;
+bool RTGI::smRelocate = true;
 S32 RTGI::smDebugMode = 0;
 RTGI* RTGI::smInstance = NULL;
 
@@ -103,6 +104,10 @@ MODULE_BEGIN( RTGI )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giLights", TypeS32, &RTGI::smMaxLights,
          "Point and spot lights, nearest the camera first, whose light ray traced GI bounces (0-32).\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::giRelocate", TypeBool, &RTGI::smRelocate,
+         "Move ray traced GI probes within their cells, out of geometry they're in or away from surfaces "
+         "they're too close to.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$RTGI::debugMode", TypeS32, &RTGI::smDebugMode,
          "Ray traced GI debug views in #rtGI: 1 the irradiance, 2 the probes' irradiance atlas, 3 which probes "
@@ -174,6 +179,7 @@ void RTGI::_release()
    mRays = NULL;
    mIrradiance = NULL;
    mDistance = NULL;
+   mOffsets = NULL;
    mApplied = NULL;
    mCounts.set(0, 0, 0);
    mCascadeCount = 0;
@@ -213,6 +219,11 @@ GFXTextureObject* RTGI::getIrradianceAtlas() const
 GFXTextureObject* RTGI::getDistanceAtlas() const
 {
    return mVolumeValid && ran() ? mDistance.getPointer() : NULL;
+}
+
+GFXTextureObject* RTGI::getOffsets() const
+{
+   return mVolumeValid && ran() ? mOffsets.getPointer() : NULL;
 }
 
 void RTGI::_fillCascadeConsts()
@@ -327,10 +338,11 @@ bool RTGI::_sizeVolume()
    bool ok = mRays.set(rays, probes, fmt, &RTGITargetProfile, "RTGI rays");
    ok = ok && mIrradiance.set(atlasW, atlasH, fmt, &RTGITargetProfile, "RTGI irradiance");
    ok = ok && mDistance.set(atlasW, atlasH, fmt, &RTGITargetProfile, "RTGI distance");
+   ok = ok && mOffsets.set(counts.x * counts.z, counts.y * cascades, fmt, &RTGITargetProfile, "RTGI offsets");
    if (!ok)
    {
       Con::errorf("RTGI - couldn't create the volume's textures (%u probes)", probes);
-      mRays = mIrradiance = mDistance = NULL;
+      mRays = mIrradiance = mDistance = mOffsets = NULL;
       mCounts.set(0, 0, 0);
       mCascadeCount = 0;
    }
@@ -536,10 +548,11 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->setTexture(1, skylightIdx >= 0 ? skyIrradiance : NULL);
       GFX->setTexture(2, mIrradiance);
       GFX->setTexture(3, mDistance);
+      GFX->setTexture(4, mOffsets);
       GFX->setStorageTexture(0, mRays);
       GFX->dispatch(mRaysPerProbe / 32, probes, 1);
       GFX->setStorageTexture(0, NULL);
-      for (U32 i = 0; i < 4; i++)
+      for (U32 i = 0; i < 5; i++)
          GFX->setTexture(i, NULL);
       GFX->endGpuTimer();
    }
@@ -555,6 +568,7 @@ void RTGI::_render(const SceneRenderState* state)
       setMatrix(p.shader, c, "$giRotation", rotation);
       c->setSafe(p.shader->getShaderConstHandle("$giRays"), (S32)mRaysPerProbe);
       c->setSafe(p.shader->getShaderConstHandle("$giReset"), (S32)!mVolumeValid);
+      c->setSafe(p.shader->getShaderConstHandle("$giRelocate"), (S32)smRelocate);
       c->setSafe(p.shader->getShaderConstHandle("$giFrameIndex"), (S32)mFrameIndex);
       c->setSafe(p.shader->getShaderConstHandle("$giHysteresis"), mClampF(smHysteresis, 0.0f, 0.995f));
       c->setSafe(p.shader->getShaderConstHandle("$giMaxDistance"), getMax(smMaxDistance, 1.0f));
@@ -562,9 +576,11 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->setTexture(0, mRays);
       GFX->setStorageTexture(0, mIrradiance);
       GFX->setStorageTexture(1, mDistance);
+      GFX->setStorageTexture(2, mOffsets);
       GFX->dispatch(probes, 1, 1);
       GFX->setStorageTexture(0, NULL);
       GFX->setStorageTexture(1, NULL);
+      GFX->setStorageTexture(2, NULL);
       GFX->setTexture(0, NULL);
       GFX->endGpuTimer();
    }
@@ -593,10 +609,11 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->setTexture(0, deferred);
       GFX->setTexture(1, mIrradiance);
       GFX->setTexture(2, mDistance);
+      GFX->setTexture(3, mOffsets);
       GFX->setStorageTexture(0, mApplied);
       GFX->dispatch((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
       GFX->setStorageTexture(0, NULL);
-      for (U32 i = 0; i < 3; i++)
+      for (U32 i = 0; i < 4; i++)
          GFX->setTexture(i, NULL);
       GFX->endGpuTimer();
    }

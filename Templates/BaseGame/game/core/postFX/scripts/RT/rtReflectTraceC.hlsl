@@ -51,6 +51,7 @@ SamplerState cubeSampler : register(s2);       // clamped, linear
 #define GI_SAMPLE_VOLUME
 #define GI_IRRADIANCE_REGISTER t4
 #define GI_DISTANCE_REGISTER t5
+#define GI_OFFSETS_REGISTER t6
 #define GI_SAMPLER_REGISTER s3
 #include "rtGIVolume.hlsl"
 uniform int giEnabled;

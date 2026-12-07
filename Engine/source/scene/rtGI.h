@@ -67,15 +67,16 @@ class RenderBinManager;
 ///           frame to frame; misses see the skylight
 ///   update  each probe blends its rays into small octahedral maps of the
 ///           irradiance and the ray lengths around it; a probe whose rays
-///           mostly hit back faces is inside something and is left out
+///           mostly hit back faces is inside something and is left out;
+///           it is also moved within its cell, out of geometry it's in or
+///           away from a surface it's too close to
 ///   apply   the volume's irradiance at each G-buffer pixel, weighted
 ///           toward the probes that can see it
 ///
 /// The result is the #rtGI target, which the probe pass uses in place of
 /// its cubemaps' diffuse where the volume covers a pixel (rtGIVolume.hlsl).
 ///
-/// Not covered yet: emissive materials and light cookies at hits, moving
-/// probes out of geometry.
+/// Not covered yet: emissive materials and light cookies at hits.
 class RTGI
 {
 public:
@@ -90,6 +91,7 @@ public:
    static F32 smHysteresis;     ///< giHysteresis (0-1)
    static F32 smMaxDistance;    ///< giDistance, metres a ray goes
    static S32 smMaxLights;      ///< giLights, point and spot lights at hits
+   static bool smRelocate;      ///< giRelocate, move probes out of geometry
    /// @}
 
    /// $RTGI::debugMode: 1 writes #rtGI opaque for viewing, 2 the irradiance
@@ -109,10 +111,12 @@ public:
 
    /// The volume as of its last update, for other ray traced passes to
    /// light their hits with (rtGIVolume.hlsl's giSampleVolume): NULL
-   /// atlases when there's none this frame or last. setVolumeConsts sets
+   /// atlases when there's none this frame or last. getOffsets is where
+   /// each probe was moved to, for GI_OFFSETS_REGISTER. setVolumeConsts sets
    /// the giCascades, giCascadeCount, giCounts and giAtlasSize it needs.
    GFXTextureObject* getIrradianceAtlas() const;
    GFXTextureObject* getDistanceAtlas() const;
+   GFXTextureObject* getOffsets() const;
    void setVolumeConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const;
 
    bool ran() const;
@@ -155,6 +159,7 @@ private:
    GFXTexHandle mRays;          ///< This frame's rays (x ray, y probe).
    GFXTexHandle mIrradiance;    ///< Octahedral irradiance tiles.
    GFXTexHandle mDistance;      ///< Octahedral ray length tiles.
+   GFXTexHandle mOffsets;       ///< Each probe's move from its cell's middle (a texel a probe).
    GFXTexHandle mApplied;       ///< Irradiance per G-buffer texel.
    NamedTexTarget mTarget;
 

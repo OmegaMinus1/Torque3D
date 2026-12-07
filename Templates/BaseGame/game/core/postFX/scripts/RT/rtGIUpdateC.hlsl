@@ -27,12 +27,17 @@
 //    irradiance  rgb the cosine-weighted light from each direction,
 //                a 1, or 0 when many rays hit back faces (inside geometry)
 //    distance    r mean ray length near each direction, g its square
+// It also moves the probe within its cell (the offsets texture): out
+// through the nearest back face when it's inside something, or away from a
+// surface it's too close to, which it would otherwise see through or leak
+// light past. The trace pass uses the new place from the next frame.
 
 #include "rtGIVolume.hlsl"
 
 Texture2D<float4> rays : register(t0);
 RWTexture2D<float4> irradianceAtlas : register(u0);
 RWTexture2D<float4> distanceAtlas : register(u1);
+RWTexture2D<float4> offsets : register(u2);
 
 uniform float4x4 giRotation;    // must match the trace pass
 uniform int giRays;
@@ -43,6 +48,7 @@ uniform int giReset;            // 1 to start every probe afresh
 uniform float giHysteresis;     // share of the old value kept each frame
 uniform float giMaxDistance;
 uniform int giFrameIndex;
+uniform int giRelocate;         // 0 keeps every probe in its cell's middle
 
 #define MAX_RAYS 256
 
@@ -50,6 +56,17 @@ groupshared float4 gRay[MAX_RAYS];
 groupshared float3 gDir[MAX_RAYS];
 groupshared float4 gIrr[GI_TILE][GI_TILE];
 groupshared float2 gDist[GI_TILE][GI_TILE];
+// For moving the probe: the nearest back and front face hits, each as a
+// key that orders like the distance with the ray's index in its low byte,
+// and how many rays hit back faces.
+groupshared uint gClosestBack;
+groupshared uint gClosestFront;
+groupshared uint gBackFaces;
+
+uint giHitKey(float d, uint r)
+{
+   return (asuint(d) & ~0xFFu) | r;
+}
 
 float3 giRayDirection(uint i, uint n)
 {
@@ -92,12 +109,56 @@ void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
       return;
    const uint rayCount = min((uint)giRays, (uint)MAX_RAYS);
    const uint lane = local.y * GI_TILE_BORDER + local.x;
-   for (uint i = lane; i < rayCount; i += GI_TILE_BORDER * GI_TILE_BORDER)
+   if (lane == 0)
    {
-      gRay[i] = rays.Load(int3(i, probe, 0));
-      gDir[i] = giRayDirection(i, (uint)giRays);
+      gClosestBack = 0xFFFFFFFFu;
+      gClosestFront = 0xFFFFFFFFu;
+      gBackFaces = 0;
    }
    GroupMemoryBarrierWithGroupSync();
+   for (uint i = lane; i < rayCount; i += GI_TILE_BORDER * GI_TILE_BORDER)
+   {
+      const float4 ray = rays.Load(int3(i, probe, 0));
+      gRay[i] = ray;
+      gDir[i] = giRayDirection(i, (uint)giRays);
+      if (ray.a < 0.0)
+      {
+         InterlockedAdd(gBackFaces, 1u);
+         InterlockedMin(gClosestBack, giHitKey(-ray.a, i));
+      }
+      else
+         InterlockedMin(gClosestFront, giHitKey(ray.a, i));
+   }
+   GroupMemoryBarrierWithGroupSync();
+
+   if (lane == 0)
+   {
+      // The rays came from the probe's old place.
+      const float spacing = giCascades[c].w;
+      const int2 at = giProbeTexel(s, c);
+      const float3 old = fresh ? 0 : offsets[at].xyz;
+      const float minFront = 0.25 * spacing;
+      float3 offset = old;
+      if (giRelocate == 0)
+         offset = 0;
+      else if (gBackFaces * 4 > rayCount)
+      {
+         // Through the nearest back face.
+         const uint r = gClosestBack & 0xFFu;
+         offset += gDir[r] * (-gRay[r].a + minFront * 0.5);
+      }
+      else if (gClosestFront != 0xFFFFFFFFu)
+      {
+         // Off the nearest surface.
+         const uint r = gClosestFront & 0xFFu;
+         if (gRay[r].a < minFront)
+            offset -= gDir[r] * (minFront - gRay[r].a);
+      }
+      // Kept within its cell; a move that would leave it isn't taken.
+      if (any(abs(offset) > GI_MAX_OFFSET * spacing))
+         offset = old;
+      offsets[at] = float4(offset, 0.0);
+   }
 
    const int2 tileOrigin = giTileOrigin(s, c);
    const bool interior = local.x >= 1 && local.y >= 1 && local.x <= GI_TILE && local.y <= GI_TILE;

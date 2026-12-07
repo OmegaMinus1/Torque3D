@@ -36,6 +36,7 @@ Texture2D deferredTex : register(t0);
 #define GI_SAMPLE_VOLUME
 #define GI_IRRADIANCE_REGISTER t1
 #define GI_DISTANCE_REGISTER t2
+#define GI_OFFSETS_REGISTER t3
 #define GI_SAMPLER_REGISTER s2
 #include "rtGIVolume.hlsl"
 

@@ -353,7 +353,8 @@ void RTReflections::_render(const SceneRenderState* state)
       // Last update of the GI volume, if it runs, lights hits indirectly.
       GFXTextureObject* giIrradiance = RTGI::get()->getIrradianceAtlas();
       GFXTextureObject* giDistance = RTGI::get()->getDistanceAtlas();
-      const bool gi = giIrradiance && giDistance;
+      GFXTextureObject* giOffsets = RTGI::get()->getOffsets();
+      const bool gi = giIrradiance && giDistance && giOffsets;
       c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
       if (gi)
          RTGI::get()->setVolumeConsts(p.shader, c);
@@ -365,10 +366,11 @@ void RTReflections::_render(const SceneRenderState* state)
       GFX->setTexture(3, skylightIdx >= 0 ? skyIrradiance : NULL);
       GFX->setTexture(4, gi ? giIrradiance : NULL);
       GFX->setTexture(5, gi ? giDistance : NULL);
+      GFX->setTexture(6, gi ? giOffsets : NULL);
       GFX->setStorageTexture(0, debugTrace ? mReflection : mRaw);
       GFX->dispatch(groups.x, groups.y, 1);
       GFX->setStorageTexture(0, NULL);
-      for (U32 i = 2; i < 6; i++)
+      for (U32 i = 2; i < 7; i++)
          GFX->setTexture(i, NULL);
    }
 

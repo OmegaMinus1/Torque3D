@@ -12,6 +12,7 @@
 //    $pref::Video::RT::giProbes        probes along each horizontal side of a grid
 //    $pref::Video::RT::giLayers        probes up a grid
 //    $pref::Video::RT::giLights        point and spot lights at hits (0-32)
+//    $pref::Video::RT::giRelocate      move probes out of geometry within their cells
 //    $pref::Video::RT::giRays          rays per probe each frame (32-256)
 //    $pref::Video::RT::giHysteresis    share of the old light each probe keeps a frame (0-1)
 // getRTGIStats() reports what ran and its GPU time.
