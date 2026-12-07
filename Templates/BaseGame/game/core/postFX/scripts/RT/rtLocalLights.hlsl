@@ -34,7 +34,16 @@ uniform int rtLightCount;
 uniform float4 rtLightPos[RT_MAX_LIGHTS];    // xyz, radius
 uniform float4 rtLightColor[RT_MAX_LIGHTS];  // colour times intensity, w casts shadows
 uniform float4 rtLightDir[RT_MAX_LIGHTS];    // spot direction, w 1 for a spot
-uniform float4 rtLightSpot[RT_MAX_LIGHTS];   // cos of the outer half angle, inner minus outer
+uniform float4 rtLightSpot[RT_MAX_LIGHTS];   // cos of the outer half angle, inner minus outer, cookie's bindless index or -1
+// A spot's world to light projection (rows x, y and w), or a point light's
+// world to light rotation (rows x, y and z).
+uniform float4 rtLightCookieX[RT_MAX_LIGHTS];
+uniform float4 rtLightCookieY[RT_MAX_LIGHTS];
+uniform float4 rtLightCookieW[RT_MAX_LIGHTS];
+
+// The device's bindless cube maps (GFXDevice::getBindlessIndex), for point
+// lights' cookies.
+TextureCube rtCubes[] : register(t1, space2);
 
 bool rtLightVisible(float3 origin, float3 toLight, float dist)
 {
@@ -49,9 +58,29 @@ bool rtLightVisible(float3 origin, float3 toLight, float dist)
    return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
 
+// A spot light's cookie at P, as spotLightP applies it: the light's colour
+// times the cookie, times its brightest channel.
+float3 rtSpotCookie(int i, float3 P)
+{
+   const float4 p = float4(P, 1.0);
+   const float w = dot(rtLightCookieW[i], p);
+   const float2 uv = float2(dot(rtLightCookieX[i], p), dot(rtLightCookieY[i], p)) / max(w, 1e-4) * 0.5 + 0.5;
+   const float3 cookie = rtTextures[NonUniformResourceIndex((uint)rtLightSpot[i].z)].SampleLevel(RT_SAMPLER, uv, 0).rgb;
+   return cookie * max(cookie.r, max(cookie.g, cookie.b));
+}
+
+// A point light's cube cookie at P, as pointLightP applies it.
+float3 rtPointCookie(int i, float3 P)
+{
+   const float3 d = P - rtLightPos[i].xyz;
+   const float3 dir = float3(dot(rtLightCookieX[i].xyz, d), dot(rtLightCookieY[i].xyz, d), dot(rtLightCookieW[i].xyz, d));
+   const float3 cookie = rtCubes[NonUniformResourceIndex((uint)rtLightSpot[i].z)].SampleLevel(RT_SAMPLER, dir, 0).rgb;
+   return cookie * max(cookie.r, max(cookie.g, cookie.b));
+}
+
 // The lights' light leaving surface s toward V, as pointLightP and
 // spotLightP compute it (lighting.hlsl's getDistanceAtt and
-// getSpotAngleAtt).
+// getSpotAngleAtt), with their cookies.
 float3 rtLocalLights(RTSurface s, float3 V)
 {
    float3 light = 0;
@@ -77,7 +106,13 @@ float3 rtLocalLights(RTSurface s, float3 V)
       }
       if (attenuation <= 0.0)
          continue;
-      const float4 color = rtLightColor[i];
+      float4 color = rtLightColor[i];
+      if (rtLightSpot[i].z >= 0.0)
+      {
+         color.rgb *= rtLightDir[i].w > 0.5 ? rtSpotCookie(i, s.P) : rtPointCookie(i, s.P);
+         if (all(color.rgb <= 0.0))
+            continue;
+      }
       const float shadow = color.w > 0.5 && !rtLightVisible(s.P + s.Ng * 0.02, Ln, dist) ? 0.0 : 1.0;
       light += rtDirectLight(s, V, Ln, color.rgb, attenuation, shadow);
    }

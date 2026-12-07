@@ -118,8 +118,8 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
       return false;
    }
 
-   if (type == VK_IMAGE_VIEW_TYPE_2D && !info.isDepth)
-      bindlessIndex = device->registerBindless(view);
+   if ((type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_CUBE) && !info.isDepth)
+      bindlessIndex = device->registerBindless(view, type);
 
    // Start out zeroed and readable, as D3D11 textures are.
    VkCommandBuffer cmd = beginTransfer();

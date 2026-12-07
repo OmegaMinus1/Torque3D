@@ -478,12 +478,17 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
 
       ShadowMapParams *lsp = curLightInfo->getExtended<ShadowMapParams>();
 
-      // Ray traced shadows in place of the shadow map. Cookies keep the map: their
-      // lookup uses its projection.
+      // Ray traced shadows in place of the shadow map. A point light's cookie is laid
+      // out as its shadow map would be (cube or paraboloid), so its material keeps
+      // the shadow type for the cookie lookup.
       const bool rtShadow = curLightInfo->getCastShadows() && smAllowLocalLightShadows && !disableShadows &&
-                            !lsp->hasCookieTex() && RTLighting::get()->wantsLocalShadows( state );
+                            RTLighting::get()->wantsLocalShadows( state );
       if ( rtShadow )
-         curLightMat = _getLightMaterial( curLightInfo->getType(), ShadowType_None, false, lsp->hasIesProfile(), true );
+      {
+         const ShadowType cookieLayout = lsp->hasCookieTex() && curLightInfo->getType() == LightInfo::Point ?
+                                         lsp->shadowType : ShadowType_None;
+         curLightMat = _getLightMaterial( curLightInfo->getType(), cookieLayout, lsp->hasCookieTex(), lsp->hasIesProfile(), true );
+      }
 
       // Skip lights which won't affect the scene.
       if (!curLightMat || curLightInfo->getBrightness() * curLightInfo->getFadeAmount() <= 0.001f)
@@ -495,7 +500,8 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
       curLightMat->setLightParameters( curLightInfo, state );
       if ( rtShadow )
          curLightMat->setRTParameters();
-      mShadowManager->setLightShadowMap( curEntry.shadowMap );
+      // With no map the light manager sets the cookie's projection from the light.
+      mShadowManager->setLightShadowMap( rtShadow ? NULL : curEntry.shadowMap );
 
       // Set geometry
       GFX->setVertexBuffer( curEntry.vertBuffer );
@@ -575,6 +581,9 @@ AdvancedLightBinManager::LightMaterialInfo* AdvancedLightBinManager::_getLightMa
          // Traced in the light's shader.
          shadowMacros.push_back( GFXShaderMacro( "RT_LOCAL_SHADOW" ) );
          shadowMacros.push_back( GFXShaderMacro( "TORQUE_RAY_QUERY" ) );
+         // The cookie's layout, for a point light (see _render).
+         if ( useCookieTex && shadowType != ShadowType_None && smShadowTypeMacro[ shadowType ].isNotEmpty() )
+            shadowMacros.push_back( GFXShaderMacro( smShadowTypeMacro[ shadowType ] ) );
       }
       else if ( shadowType == ShadowType_None )
          shadowMacros.push_back( GFXShaderMacro( "NO_SHADOW" ) );

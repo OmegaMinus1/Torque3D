@@ -38,6 +38,9 @@ class SceneRenderState;
 /// The point and spot lights a ray traced pass lights its hits with
 /// (rtLocalLights.hlsl): those reaching an area, nearest the camera first,
 /// with their brightness scaled as the deferred light shaders scale it.
+///
+/// Cookies are applied: spot lights' 2D ones, and point lights' cube maps
+/// (not the paraboloid atlases of point lights with paraboloid shadows).
 class RTLocalLights
 {
 public:
@@ -59,7 +62,14 @@ private:
    AlignedArray<Point4F> mPos;      ///< xyz, radius
    AlignedArray<Point4F> mColor;    ///< colour times intensity, w casts shadows
    AlignedArray<Point4F> mDir;      ///< spot direction, w 1 for a spot
-   AlignedArray<Point4F> mSpot;     ///< cos of the outer half angle, inner minus outer
+   AlignedArray<Point4F> mSpot;     ///< cos of the outer half angle, inner minus outer, cookie's bindless index or -1
+   /// @name The cookie's lookup: a spot's world to light projection (rows x,
+   /// y and w), or a point light's world to light rotation (rows x, y, z)
+   /// @{
+   AlignedArray<Point4F> mCookieX;
+   AlignedArray<Point4F> mCookieY;
+   AlignedArray<Point4F> mCookieW;
+   /// @}
 };
 
 #endif // _RTLOCALLIGHTS_H_

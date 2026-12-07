@@ -61,7 +61,8 @@ struct GFXVulkanImage
    bool attached = false;
 
    /// Slot in the device's bindless texture table, or InvalidBindless.
-   /// Only 2D images that can be sampled get one.
+   /// Only 2D and cube images that can be sampled get one; a cube's slot is
+   /// in the cube table and has GFXVulkanDevice::BindlessCubeBit set.
    U32 bindlessIndex = InvalidBindless;
    static const U32 InvalidBindless = 0xFFFFFFFF;
 

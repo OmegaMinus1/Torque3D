@@ -317,6 +317,7 @@ protected:
    GFXTexHandle mCookieTex;
 
    GFXCubemapHandle mCookieCubeTex;
+   StringTableEntry mCookieCubePath;   ///< The cookie mCookieCubeTex was loaded from.
 
    GFXTexHandle mIesTex;
 

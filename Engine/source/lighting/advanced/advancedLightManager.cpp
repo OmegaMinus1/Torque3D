@@ -426,17 +426,24 @@ void AdvancedLightManager::setLightInfo(  ProcessedMaterial *pmat,
    }
    else
    {
-      if ( lsc->mViewToLightProjSC->isValid() )
+      // No shadow map (none cast, or traced): cookies project from the light.
+      if ( lsc->mWorldToLightProjSC->isValid() || lsc->mViewToLightProjSC->isValid() )
       {
-         // TODO: Should probably cache these results and 
-         // not do this mul here on every material that needs
-         // this transform.
          MatrixF proj;
          light->getWorldToLightProj( &proj );
 
-         shaderConsts->set(   lsc->mViewToLightProjSC, 
-                              proj * state->getCameraTransform(), 
-                              lsc->mViewToLightProjSC->getType() );
+         if ( lsc->mWorldToLightProjSC->isValid() )
+            shaderConsts->set(   lsc->mWorldToLightProjSC, 
+                                 proj, 
+                                 lsc->mWorldToLightProjSC->getType() );
+
+         // TODO: Should probably cache these results and 
+         // not do this mul here on every material that needs
+         // this transform.
+         if ( lsc->mViewToLightProjSC->isValid() )
+            shaderConsts->set(   lsc->mViewToLightProjSC, 
+                                 proj * state->getCameraTransform(), 
+                                 lsc->mViewToLightProjSC->getType() );
       }
    }
 }

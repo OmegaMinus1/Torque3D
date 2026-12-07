@@ -550,7 +550,8 @@ LightInfoExType ShadowMapParams::Type( "" );
 
 ShadowMapParams::ShadowMapParams( LightInfo *light ) 
    :  mShadowMap( NULL ),
-      mLight( light )
+      mLight( light ),
+      mCookieCubePath( NULL )
 {
    attenuationRatio.set( 0.0f, 1.0f, 1.0f );
    shadowType = ShadowType_Spot;
@@ -702,14 +703,18 @@ GFXTextureObject* ShadowMapParams::getIesProfileTex()
 
 GFXCubemap* ShadowMapParams::getCookieCubeTex()
 {
-   if (  hasCookieTex() &&
-         (  mCookieCubeTex.isNull() || 
-            cookie != StringTable->insert(mCookieTex->getPath().c_str())) )
+   // Loads once per cookie (keyed on its own path: mCookieTex may never
+   // have been loaded), so a cookie that fails isn't retried every frame.
+   if (  hasCookieTex() && cookie != mCookieCubePath )
    {
       mCookieCubeTex.set( cookie );
+      mCookieCubePath = cookie;
    }
    else if (!hasCookieTex())
+   {
       mCookieCubeTex = NULL;
+      mCookieCubePath = NULL;
+   }
 
    return mCookieCubeTex.getPointer();
 }

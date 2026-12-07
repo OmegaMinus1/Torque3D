@@ -859,6 +859,11 @@ public:
    /// none or the device has no table.
    virtual U32 getBindlessIndex( GFXTextureObject *texture ) const { return U32_MAX; }
 
+   /// Index of @a cubemap in the device's bindless cube map table, for
+   /// shaders that read it as a TextureCube at space2 t1; U32_MAX if it has
+   /// none or the device has no table.
+   virtual U32 getBindlessIndex( GFXCubemap *cubemap ) const { return U32_MAX; }
+
    /// Copies @a size bytes into a new device-local buffer that shaders read
    /// by address. The copy lands before the next frame's work. NULL on
    /// devices without getRayTracingCaps().bufferDeviceAddress.

@@ -452,6 +452,19 @@ bool GFXVulkanShader::_init()
          if (stages[i].reflection)
             _reflectResources((Stage)i, stages[i]);
 
+      // A sampler takes its type from the texture on its unit, so callers
+      // that pick setCubeTexture by type (light cookies) bind a cube map.
+      for (U32 i = 0; i < mSamplerDescriptions.size(); i++)
+         for (U32 j = 0; j < mTextureSlots.size(); j++)
+            if (mTextureSlots[j].unit == mSamplerDescriptions[i].samplerReg)
+            {
+               if (mTextureSlots[j].viewType == VK_IMAGE_VIEW_TYPE_CUBE)
+                  mSamplerDescriptions[i].constType = GFXSCT_SamplerCube;
+               else if (mTextureSlots[j].viewType == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY)
+                  mSamplerDescriptions[i].constType = GFXSCT_SamplerCubeArray;
+               break;
+            }
+
       // Match each stage's inputs to the previous stage's outputs by
       // semantic, as D3D does.
       StageCode* previous = &stages[StageVertex];
@@ -689,9 +702,10 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
       SpvReflectDescriptorBinding* binding = bindings[b];
       if (binding->set == GFXVulkanDevice::BindlessSet)
       {
-         // space2: the device's bindless table, a runtime array of textures.
-         if (binding->binding != 0 || binding->descriptor_type != SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
-            Con::errorf("GFXVulkanShader - '%s': space2 holds only the bindless texture array at t0 ('%s')",
+         // space2: the device's bindless tables, runtime arrays of 2D textures (t0)
+         // and cube maps (t1).
+         if (binding->binding > 1 || binding->descriptor_type != SPV_REFLECT_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
+            Con::errorf("GFXVulkanShader - '%s': space2 holds only the bindless texture arrays at t0 and t1 ('%s')",
                         files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?");
          else if (!VKDEVICE->hasBindless())
             Con::errorf("GFXVulkanShader - '%s' indexes the bindless table, which this device lacks",

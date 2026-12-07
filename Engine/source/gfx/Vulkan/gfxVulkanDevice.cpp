@@ -2619,6 +2619,15 @@ U32 GFXVulkanDevice::getBindlessIndex(GFXTextureObject* texture) const
    return tex->getImage().bindlessIndex;
 }
 
+U32 GFXVulkanDevice::getBindlessIndex(GFXCubemap* cubemap) const
+{
+   GFXVulkanCubemap* cube = static_cast<GFXVulkanCubemap*>(cubemap);
+   if (!cube || !cube->getImage().isValid() || !(cube->getImage().bindlessIndex & BindlessCubeBit) ||
+       cube->getImage().bindlessIndex == GFXVulkanImage::InvalidBindless)
+      return U32_MAX;
+   return cube->getImage().bindlessIndex & ~BindlessCubeBit;
+}
+
 //-----------------------------------------------------------------------------
 // Bindless texture table
 //-----------------------------------------------------------------------------
@@ -2636,29 +2645,38 @@ bool GFXVulkanDevice::_createBindless()
    mBindlessCapacity = getMin(16384U, getMin(props12.maxDescriptorSetUpdateAfterBindSampledImages,
                                               props12.maxPerStageDescriptorUpdateAfterBindSampledImages));
 
-   VkDescriptorSetLayoutBinding binding = {};
-   binding.binding = 0;
-   binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-   binding.descriptorCount = mBindlessCapacity;
-   binding.stageFlags = VK_SHADER_STAGE_ALL;
-   const VkDescriptorBindingFlags bindingFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
-                                                 VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
-                                                 VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+   // Cube maps (light cookies, probes) are few; they share the limit.
+   mBindlessCubeCapacity = 1024;
+   mBindlessCapacity -= getMin(mBindlessCapacity / 2, mBindlessCubeCapacity);
+
+   // Binding 0: 2D textures (HLSL space2 t0); binding 1: cube maps (t1).
+   VkDescriptorSetLayoutBinding bindings[2] = {};
+   bindings[0].binding = 0;
+   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+   bindings[0].descriptorCount = mBindlessCapacity;
+   bindings[0].stageFlags = VK_SHADER_STAGE_ALL;
+   bindings[1] = bindings[0];
+   bindings[1].binding = 1;
+   bindings[1].descriptorCount = mBindlessCubeCapacity;
+   const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                                          VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+                                          VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+   const VkDescriptorBindingFlags bindingFlags[2] = { flags, flags };
    VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO };
-   flagsInfo.bindingCount = 1;
-   flagsInfo.pBindingFlags = &bindingFlags;
+   flagsInfo.bindingCount = 2;
+   flagsInfo.pBindingFlags = bindingFlags;
    VkDescriptorSetLayoutCreateInfo layoutInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
    layoutInfo.pNext = &flagsInfo;
    layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-   layoutInfo.bindingCount = 1;
-   layoutInfo.pBindings = &binding;
+   layoutInfo.bindingCount = 2;
+   layoutInfo.pBindings = bindings;
    if (!VK_CHECK(vkCreateDescriptorSetLayout(mDevice, &layoutInfo, NULL, &mBindlessLayout)))
    {
       mBindlessLayout = VK_NULL_HANDLE;
       return false;
    }
 
-   VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, mBindlessCapacity };
+   VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, mBindlessCapacity + mBindlessCubeCapacity };
    VkDescriptorPoolCreateInfo poolInfo = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
    poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
    poolInfo.maxSets = 1;
@@ -2676,7 +2694,9 @@ bool GFXVulkanDevice::_createBindless()
 
    mBindlessNext = 0;
    mBindlessFree.clear();
-   Con::printf("Vulkan: bindless texture table with %u slots", mBindlessCapacity);
+   mBindlessCubeNext = 0;
+   mBindlessCubeFree.clear();
+   Con::printf("Vulkan: bindless texture table with %u slots, %u for cube maps", mBindlessCapacity, mBindlessCubeCapacity);
    return true;
 }
 
@@ -2691,21 +2711,26 @@ void GFXVulkanDevice::_destroyBindless()
    mBindlessSet = VK_NULL_HANDLE;
    mBindlessFree.clear();
    mBindlessNext = 0;
+   mBindlessCubeFree.clear();
+   mBindlessCubeNext = 0;
 }
 
-U32 GFXVulkanDevice::registerBindless(VkImageView view)
+U32 GFXVulkanDevice::registerBindless(VkImageView view, VkImageViewType type)
 {
    if (!mBindlessSet || !view)
       return GFXVulkanImage::InvalidBindless;
 
+   const bool cube = type == VK_IMAGE_VIEW_TYPE_CUBE;
+   Vector<U32>& freeSlots = cube ? mBindlessCubeFree : mBindlessFree;
+   U32& next = cube ? mBindlessCubeNext : mBindlessNext;
    U32 index;
-   if (!mBindlessFree.empty())
+   if (!freeSlots.empty())
    {
-      index = mBindlessFree.last();
-      mBindlessFree.pop_back();
+      index = freeSlots.last();
+      freeSlots.pop_back();
    }
-   else if (mBindlessNext < mBindlessCapacity)
-      index = mBindlessNext++;
+   else if (next < (cube ? mBindlessCubeCapacity : mBindlessCapacity))
+      index = next++;
    else
       return GFXVulkanImage::InvalidBindless; // full: the texture just isn't reachable by index
 
@@ -2715,13 +2740,13 @@ U32 GFXVulkanDevice::registerBindless(VkImageView view)
    imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
    write.dstSet = mBindlessSet;
-   write.dstBinding = 0;
+   write.dstBinding = cube ? 1 : 0;
    write.dstArrayElement = index;
    write.descriptorCount = 1;
    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
    write.pImageInfo = &imageInfo;
    vkUpdateDescriptorSets(mDevice, 1, &write, 0, NULL);
-   return index;
+   return cube ? index | BindlessCubeBit : index;
 }
 
 void GFXVulkanDevice::releaseBindless(U32 index)
@@ -2729,5 +2754,8 @@ void GFXVulkanDevice::releaseBindless(U32 index)
    if (index == GFXVulkanImage::InvalidBindless || !mBindlessSet)
       return;
    // Frames already recorded may still read the slot.
-   deferDestroy([this, index]() { mBindlessFree.push_back(index); });
+   if (index & BindlessCubeBit)
+      deferDestroy([this, index]() { mBindlessCubeFree.push_back(index & ~BindlessCubeBit); });
+   else
+      deferDestroy([this, index]() { mBindlessFree.push_back(index); });
 }

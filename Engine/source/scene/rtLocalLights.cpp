@@ -27,6 +27,8 @@
 #include "scene/sceneManager.h"
 #include "scene/sceneContainer.h"
 #include "lighting/lightInfo.h"
+#include "lighting/shadowMap/lightShadowMap.h"
+#include "gfx/gfxDevice.h"
 #include "T3D/lightBase.h"
 #include "T3D/objectTypes.h"
 
@@ -35,7 +37,10 @@ RTLocalLights::RTLocalLights()
      mPos(MaxLights, sizeof(Point4F)),
      mColor(MaxLights, sizeof(Point4F)),
      mDir(MaxLights, sizeof(Point4F)),
-     mSpot(MaxLights, sizeof(Point4F))
+     mSpot(MaxLights, sizeof(Point4F)),
+     mCookieX(MaxLights, sizeof(Point4F)),
+     mCookieY(MaxLights, sizeof(Point4F)),
+     mCookieW(MaxLights, sizeof(Point4F))
 {
 }
 
@@ -77,11 +82,11 @@ U32 RTLocalLights::gather(const SceneRenderState* state, const Point3F& camera, 
    const U32 count = getMin(limit, (U32)lights.size());
    for (U32 i = 0; i < count; i++)
    {
-      const LightInfo* light = lights[i].light;
+      LightInfo* light = lights[i].light;
       const F32 radius = light->getRange().x;
       // As the deferred light shaders scale brightness (AdvancedLightBinManager).
       F32 intensity = light->getBrightness() * light->getFadeAmount() * radius;
-      Point4F spot(-2.0f, 1.0f, 0.0f, 0.0f);
+      Point4F spot(-2.0f, 1.0f, -1.0f, 0.0f);
       const bool isSpot = light->getType() == LightInfo::Spot;
       if (isSpot)
       {
@@ -89,8 +94,40 @@ U32 RTLocalLights::gather(const SceneRenderState* state, const Point3F& camera, 
          const F32 innerCone = getMin(light->getInnerConeAngle(), outerCone - 0.0001f);
          const F32 outerCos = mCos(mDegToRad(outerCone / 2.0f));
          const F32 innerCos = mCos(mDegToRad(innerCone / 2.0f));
-         spot.set(outerCos, getMax(innerCos - outerCos, 0.001f), 0.0f, 0.0f);
+         spot.set(outerCos, getMax(innerCos - outerCos, 0.001f), -1.0f, 0.0f);
          intensity *= 360.0f / getMax(outerCone, 0.001f);
+
+         // The cookie, projected as spotLightP projects it.
+         ShadowMapParams* params = light->getExtended<ShadowMapParams>();
+         const U32 cookie = params && params->hasCookieTex() ? GFX->getBindlessIndex(params->getCookieTex()) : U32_MAX;
+         if (cookie != U32_MAX)
+         {
+            MatrixF proj;
+            light->getWorldToLightProj(&proj);
+            const F32* m = proj;
+            mCookieX[i].set(m[0], m[1], m[2], m[3]);
+            mCookieY[i].set(m[4], m[5], m[6], m[7]);
+            mCookieW[i].set(m[12], m[13], m[14], m[15]);
+            spot.z = (F32)cookie;
+         }
+      }
+      else
+      {
+         // A cube cookie, looked up as pointLightP looks it up: the
+         // direction from the light, turned into the light's space.
+         ShadowMapParams* params = light->getExtended<ShadowMapParams>();
+         const U32 cookie = params && params->hasCookieTex() && params->shadowType == ShadowType_CubeMap ?
+                            GFX->getBindlessIndex(params->getCookieCubeTex()) : U32_MAX;
+         if (cookie != U32_MAX)
+         {
+            MatrixF toLight;
+            light->getWorldToLightProj(&toLight);
+            const F32* m = toLight;
+            mCookieX[i].set(m[0], m[1], m[2], 0.0f);
+            mCookieY[i].set(m[4], m[5], m[6], 0.0f);
+            mCookieW[i].set(m[8], m[9], m[10], 0.0f);
+            spot.z = (F32)cookie;
+         }
       }
       const LinearColorF& c = light->getColor();
       const Point3F pos = light->getPosition();
@@ -113,4 +150,7 @@ void RTLocalLights::setConsts(GFXShader* shader, GFXShaderConstBuffer* c) const
    c->setSafe(shader->getShaderConstHandle("$rtLightColor"), mColor);
    c->setSafe(shader->getShaderConstHandle("$rtLightDir"), mDir);
    c->setSafe(shader->getShaderConstHandle("$rtLightSpot"), mSpot);
+   c->setSafe(shader->getShaderConstHandle("$rtLightCookieX"), mCookieX);
+   c->setSafe(shader->getShaderConstHandle("$rtLightCookieY"), mCookieY);
+   c->setSafe(shader->getShaderConstHandle("$rtLightCookieW"), mCookieW);
 }

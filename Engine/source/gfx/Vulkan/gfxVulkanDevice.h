@@ -181,6 +181,7 @@ public:
    void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
    const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
    U32 getBindlessIndex(GFXTextureObject* texture) const override;
+   U32 getBindlessIndex(GFXCubemap* cubemap) const override;
    GFXStorageBuffer* createStorageBuffer(const void* data, U32 size) override;
    U64 allocFrameStorage(const void* data, U32 size) override;
    /// @}
@@ -314,7 +315,10 @@ public:
    /// reused only once the frames that might read it have completed.
    /// @{
    bool hasBindless() const { return mBindlessLayout != VK_NULL_HANDLE; }
-   U32 registerBindless(VkImageView view);
+   /// A slot for @a view in the 2D table (binding 0) or, for a cube view,
+   /// the cube table (binding 1); a cube slot's index has BindlessCubeBit set.
+   U32 registerBindless(VkImageView view, VkImageViewType type = VK_IMAGE_VIEW_TYPE_2D);
+   static const U32 BindlessCubeBit = 0x80000000;
    void releaseBindless(U32 index);
    VkDescriptorSetLayout getBindlessLayout() const { return mBindlessLayout; }
    VkDescriptorSet getBindlessSet() const { return mBindlessSet; }
@@ -505,6 +509,9 @@ private:
    U32 mBindlessCapacity = 0;
    U32 mBindlessNext = 0;
    Vector<U32> mBindlessFree;
+   U32 mBindlessCubeCapacity = 0;
+   U32 mBindlessCubeNext = 0;
+   Vector<U32> mBindlessCubeFree;
    /// @}
 
    /// @name State tracker
