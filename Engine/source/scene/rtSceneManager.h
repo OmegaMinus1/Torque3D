@@ -79,6 +79,7 @@ public:
    static S32 smTerrainStep;    ///< Terrain squares per triangle edge (1 = full).
    static bool smTerrainSlopeCull; ///< Lets shadow and AO rays skip terrain they outclimb.
    static S32 smTerrainCell;       ///< Terrain squares per cell side.
+   static F32 smTerrainLodDistance; ///< Terrain cells this far out halve their detail, and again at each doubling (0 = off).
    static U32 terrainCellSize();   ///< smTerrainCell as a power of two from 8 to 128.
    static S32 smSkinRebuildInterval; ///< Refits of a skinned BLAS between rebuilds.
    /// @}
@@ -115,6 +116,7 @@ public:
       U32 movingObjects = 0; ///< Moved since the frame before (the denoisers trace these).
       U64 triangles = 0;     ///< In all cached BLAS.
       U64 terrainSlopeClass[4] = { 0, 0, 0, 0 }; ///< Terrain triangles by slope class (MaskTerrainSlope0..3).
+      U32 terrainLevelTiles[4] = { 0, 0, 0, 0 }; ///< Terrain cells by detail level (0 = full) as built.
    };
    const Stats& getStats() const { return mStats; }
 
@@ -228,7 +230,10 @@ private:
       GFXAccelStructureRef blas;
       HitData hit;
       U8 slopeMask = GFXAccelInstance::MaskTerrainSlope3; ///< Its steepest slope's class.
-      bool dirty = true;
+      bool dirty = true;    ///< The heightmap changed under it.
+      U8 level = 0;         ///< Detail level it wants (step = terrainStep << level).
+      U8 builtLevel = 0;    ///< Detail level of blas.
+      U16 builtEdge[4] = { 0, 0, 0, 0 }; ///< Steps of its -x, +x, -y, +y edges in blas.
    };
 
    struct TerrainEntry
@@ -253,7 +258,7 @@ private:
    void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex);
    U32 _addShapeMaterials(TSShapeInstance* shape);
    void _addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius, U32 objectIndex);
-   void _addTerrain(TerrainBlock* terrain, U32 objectIndex);
+   void _addTerrain(TerrainBlock* terrain, const Point3F& camera, U32 objectIndex);
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
 
    /// @a materials numbers the mesh's material slots (may be NULL).
@@ -261,7 +266,11 @@ private:
    /// Skins @a mesh for @a shape's current pose and refits its BLAS.
    SkinEntry* _getSkinBlas(TSShapeInstance* shape, TSMesh* mesh, const Vector<MatrixF>& transforms,
                            TSMaterialList* materials);
-   void _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, TerrainTile& outTile);
+   /// @a step is the tile's squares per triangle edge; @a edgeStep its four
+   /// edges' (-x, +x, -y, +y), each a multiple of @a step: edge vertices
+   /// between that coarser step's samples lie on the line between them.
+   void _buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, U32 step, const U32 edgeStep[4],
+                          TerrainTile& outTile);
 
    /// Uploads triangles (indices and material) and vertex attributes.
    static HitData _makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,

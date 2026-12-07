@@ -54,6 +54,7 @@ S32 RTSceneManager::smSkinRebuildInterval = 30;
 S32 RTSceneManager::smTerrainStep = 1;
 bool RTSceneManager::smTerrainSlopeCull = true;
 S32 RTSceneManager::smTerrainCell = 32;
+F32 RTSceneManager::smTerrainLodDistance = 64.0f;
 RTSceneManager* RTSceneManager::smInstance = NULL;
 
 U32 RTSceneManager::terrainCellSize()
@@ -93,6 +94,10 @@ MODULE_BEGIN( RTSceneManager )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::terrainStep", TypeS32, &RTSceneManager::smTerrainStep,
          "Terrain squares per ray tracing triangle edge (1 is full resolution).\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::terrainLodDistance", TypeF32, &RTSceneManager::smTerrainLodDistance,
+         "Terrain cells at least this far from the camera are traced at half detail, and half again at "
+         "each doubling of the distance (to an eighth). 0 traces all terrain at terrainStep.\n"
          "@ingroup Rendering" );
 
       // Listens from the start; it does nothing until RT is switched on.
@@ -288,7 +293,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       else if (ShapeBase* sb = dynamic_cast<ShapeBase*>(obj))
          _addShape(obj, sb->getShapeInstance(), objectIndex);
       else if (TerrainBlock* terrain = dynamic_cast<TerrainBlock*>(obj))
-         _addTerrain(terrain, objectIndex);
+         _addTerrain(terrain, camera, objectIndex);
       else if (dynamic_cast<GroundPlane*>(obj))
          _addGroundPlane(obj, camera, objectIndex);
       else if (Forest* forest = dynamic_cast<Forest*>(obj))
@@ -354,6 +359,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       }
    mStats.terrainBlas = 0;
    dMemset(mStats.terrainSlopeClass, 0, sizeof(mStats.terrainSlopeClass));
+   dMemset(mStats.terrainLevelTiles, 0, sizeof(mStats.terrainLevelTiles));
    for (Map<SimObjectId, TerrainEntry>::Iterator it = mTerrains.begin(); it != mTerrains.end(); ++it)
       for (U32 t = 0; t < it->value.tiles.size(); t++)
          if (GFXAccelStructure* blas = it->value.tiles[t].blas)
@@ -364,6 +370,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
                c++;
             mStats.terrainBlas++;
             mStats.terrainSlopeClass[c] += blas->getPrimitiveCount();
+            mStats.terrainLevelTiles[getMin((U32)it->value.tiles[t].builtLevel, 3u)]++;
             mStats.triangles += blas->getPrimitiveCount();
          }
 }
@@ -843,7 +850,7 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
 // Terrain
 //-----------------------------------------------------------------------------
 
-void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
+void RTSceneManager::_addTerrain(TerrainBlock* terrain, const Point3F& camera, U32 objectIndex)
 {
    if (!terrain->getFile())
       return;
@@ -869,21 +876,81 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
 
    const MatrixF& xfm = terrain->getRenderTransform();
    const bool upright = xfm.getUpVector().z > 0.9999f && mFabs(xfm.getScale().z - xfm.getScale().x) < 1e-4f;
-   for (U32 ty = 0; ty < entry.tilesPerSide; ty++)
+   const U32 tps = entry.tilesPerSide;
+
+   // Detail by distance: full within terrainLodDistance, then a coarser step
+   // at each doubling. Far cells are seen by few rays, and shadow and AO rays
+   // starting just under a coarser surface meet back faces, which they cull.
+   // A cell keeps its level until the distance passes the boundary by a
+   // tenth, so cells on a boundary don't rebuild as the camera wobbles.
+   const U32 baseStep = (U32)mClamp(smTerrainStep, 1, (S32)cell);
+   U32 maxLevel = 0;
+   if (smTerrainLodDistance > 0.0f)
+      while (maxLevel < 3 && (baseStep << (maxLevel + 1)) <= cell)
+         maxLevel++;
+   MatrixF worldToObj = xfm;
+   worldToObj.inverse();
+   Point3F local = camera;
+   worldToObj.mulP(local);
+   const F32 metersPerUnit = xfm.getScale().x;
+   const F32 cellUnits = cell * terrain->getSquareSize();
+   auto levelAt = [&](F32 dist) -> U32
    {
-      for (U32 tx = 0; tx < entry.tilesPerSide; tx++)
+      U32 level = 0;
+      for (F32 edge = smTerrainLodDistance; level < maxLevel && dist >= edge; edge *= 2.0f)
+         level++;
+      return level;
+   };
+   for (U32 ty = 0; ty < tps; ty++)
+      for (U32 tx = 0; tx < tps; tx++)
       {
-         TerrainTile& tile = entry.tiles[ty * entry.tilesPerSide + tx];
-         if (tile.dirty && _canBuild())
+         TerrainTile& tile = entry.tiles[ty * tps + tx];
+         if (maxLevel == 0)
          {
-            _buildTerrainTile(terrain, tx, ty, entry.cellSize, tile);
+            tile.level = 0;
+            continue;
+         }
+         // Across the ground to the cell's square: a camera high above still
+         // sees the terrain under it at full detail.
+         const F32 dx = getMax(getMax(tx * cellUnits - local.x, local.x - (tx + 1) * cellUnits), 0.0f);
+         const F32 dy = getMax(getMax(ty * cellUnits - local.y, local.y - (ty + 1) * cellUnits), 0.0f);
+         const F32 dist = mSqrt(dx * dx + dy * dy) * metersPerUnit;
+         if (tile.level < levelAt(dist / 1.1f) || tile.level > levelAt(dist * 1.1f))
+            tile.level = levelAt(dist);
+      }
+
+   for (U32 ty = 0; ty < tps; ty++)
+   {
+      for (U32 tx = 0; tx < tps; tx++)
+      {
+         TerrainTile& tile = entry.tiles[ty * tps + tx];
+         // A shared edge takes the coarser of its two cells' steps, so both
+         // build the same line and the seam has no cracks.
+         const U32 step = baseStep << tile.level;
+         const S32 nx[4] = { (S32)tx - 1, (S32)tx + 1, (S32)tx, (S32)tx };
+         const S32 ny[4] = { (S32)ty, (S32)ty, (S32)ty - 1, (S32)ty + 1 };
+         U32 edgeStep[4];
+         bool changed = !tile.blas || tile.builtLevel != tile.level;
+         for (U32 e = 0; e < 4; e++)
+         {
+            edgeStep[e] = step;
+            if (nx[e] >= 0 && ny[e] >= 0 && nx[e] < (S32)tps && ny[e] < (S32)tps)
+               edgeStep[e] = getMax(step, baseStep << entry.tiles[ny[e] * tps + nx[e]].level);
+            changed |= tile.builtEdge[e] != edgeStep[e];
+         }
+         if ((tile.dirty || changed) && _canBuild())
+         {
+            _buildTerrainTile(terrain, tx, ty, entry.cellSize, step, edgeStep, tile);
             tile.dirty = false;
+            tile.builtLevel = tile.level;
+            for (U32 e = 0; e < 4; e++)
+               tile.builtEdge[e] = (U16)edgeStep[e];
             mBuildsThisFrame++;
          }
-         else if (tile.dirty)
+         else if (tile.dirty || changed)
             mStats.pendingBuilds++;
 
-         // An edited tile keeps tracing its old shape until rebuilt.
+         // An edited or re-detailed tile keeps tracing its old shape until rebuilt.
          if (!tile.blas)
             continue;
          GFXAccelInstance inst;
@@ -898,7 +965,8 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, U32 objectIndex)
    }
 }
 
-void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, TerrainTile& outTile)
+void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, U32 step,
+                                       const U32 edgeStep[4], TerrainTile& outTile)
 {
    outTile.blas = NULL;
    outTile.hit = HitData();
@@ -906,7 +974,6 @@ void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 til
    const TerrainFile* file = terrain->getFile();
    const U32 blockSize = terrain->getBlockSize();
    const F32 squareSize = terrain->getSquareSize();
-   const U32 step = (U32)mClamp(smTerrainStep, 1, (S32)cell);
 
    const U32 x0 = tileX * cell, y0 = tileY * cell;
    const U32 squares = getMin(cell, blockSize - getMin(blockSize, x0));
@@ -925,6 +992,31 @@ void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 til
          const U32 gx = getMin(x0 + x * step, blockSize - 1), gy = getMin(y0 + y * step, blockSize - 1);
          positions[y * cols + x].set(gx * squareSize, gy * squareSize, fixedToFloat(file->getHeight(gx, gy)));
       }
+
+   // Edges shared with a coarser cell: the vertices between its samples go
+   // onto the line between them, as the coarser cell draws that edge.
+   for (U32 e = 0; e < 4; e++)
+   {
+      const U32 coarse = edgeStep[e];
+      if (coarse <= step)
+         continue;
+      const bool alongY = e < 2; // the -x and +x edges run along y
+      const U32 count = alongY ? rows : cols;
+      const U32 fixedIndex = e == 0 || e == 2 ? 0 : (alongY ? cols : rows) - 1;
+      for (U32 i = 0; i < count; i++)
+      {
+         const U32 g = (alongY ? y0 : x0) + i * step;
+         const U32 a = g / coarse * coarse;
+         if (a == g)
+            continue;
+         const U32 fixedG = getMin((alongY ? x0 : y0) + fixedIndex * step, blockSize - 1);
+         const U32 ga = getMin(a, blockSize - 1), gb = getMin(a + coarse, blockSize - 1);
+         const F32 ha = fixedToFloat(alongY ? file->getHeight(fixedG, ga) : file->getHeight(ga, fixedG));
+         const F32 hb = fixedToFloat(alongY ? file->getHeight(fixedG, gb) : file->getHeight(gb, fixedG));
+         const U32 v = alongY ? i * cols + fixedIndex : fixedIndex * cols + i;
+         positions[v].z = ha + (hb - ha) * ((F32)(g - a) / (F32)coarse);
+      }
+   }
 
    // Two triangles a square, split the way TerrCell splits them, holes left out.
    Vector<U32> indices;
@@ -1257,13 +1349,15 @@ DefineEngineFunction( getRTStats, String, (), ,
    return String::ToString(
       "active\t%d\tobjects\t%u\tinstances\t%u\tmeshBlas\t%u\tterrainBlas\t%u\tskinnedBlas\t%u\tskinUpdates\t%u\t"
       "pendingBuilds\t%u\tmovingObjects\t%u\ttriangles\t%llu\tterrainSlopeTriangles\t%llu/%llu/%llu/%llu\t"
+      "terrainLevelCells\t%u/%u/%u/%u\t"
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
       "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
       scene.skinUpdates, scene.pendingBuilds, scene.movingObjects,
       (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
       (unsigned long long)scene.terrainSlopeClass[1], (unsigned long long)scene.terrainSlopeClass[2],
-      (unsigned long long)scene.terrainSlopeClass[3], accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
+      (unsigned long long)scene.terrainSlopeClass[3], scene.terrainLevelTiles[0], scene.terrainLevelTiles[1],
+      scene.terrainLevelTiles[2], scene.terrainLevelTiles[3], accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
       accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame);
 }
