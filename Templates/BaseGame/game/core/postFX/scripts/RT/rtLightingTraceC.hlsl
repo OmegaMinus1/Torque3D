@@ -38,6 +38,7 @@ uniform float aoRadius;
 uniform int shadowRays;          // 0 when off
 uniform int aoRays;              // 0 when off
 uniform int frameIndex;
+uniform int halfRate;            // 1: half the pixels a frame, a checkerboard that alternates
 
 // Two numbers in [0, 1) for a pixel, frame and ray.
 float2 random2(uint2 pixel, uint ray)
@@ -70,9 +71,15 @@ bool occluded(float3 origin, float3 dir, float tMax, out float hitT)
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-   if (!inViewport(id.xy))
+   // At half rate the dispatch is half as wide, each thread taking every
+   // other pixel of its row, so no lanes idle on the pixels left out; the
+   // temporal pass fills those from their neighbours.
+   uint2 pixel = id.xy;
+   if (halfRate != 0)
+      pixel.x = id.x * 2u + ((id.y + (uint)frameIndex) & 1u);
+   if (!inViewport(pixel))
       return;
-   const int2 tp = texel(id.xy);
+   const int2 tp = texel(pixel);
 
    const float4 gbuffer = deferredTex.Load(int3(tp, 0));
    const float depth = gbufferDepth(gbuffer);
@@ -84,7 +91,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
    const float3 normal = gbufferNormal(gbuffer);
    float distance;
-   const float3 position = pixelPosition(id.xy, depth, distance);
+   const float3 position = pixelPosition(pixel, depth, distance);
    // Off the surface, further for far pixels whose depth is coarser.
    const float3 origin = position + normal * (0.02 + distance * 0.002);
 
@@ -99,7 +106,7 @@ void main(uint3 id : SV_DispatchThreadID)
          for (int i = 0; i < shadowRays; i++)
          {
             // A point on the sun's disc.
-            const float2 u = random2(id.xy, i);
+            const float2 u = random2(pixel, i);
             const float r = sqrt(u.x) * sunTanHalfAngle;
             const float phi = u.y * 6.2831853;
             const float3 dir = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
@@ -119,7 +126,7 @@ void main(uint3 id : SV_DispatchThreadID)
       for (int i = 0; i < aoRays; i++)
       {
          // Cosine-weighted over the hemisphere.
-         const float2 u = random2(id.xy, 8 + i);
+         const float2 u = random2(pixel, 8 + i);
          const float r = sqrt(u.x);
          const float phi = u.y * 6.2831853;
          const float3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + normal * sqrt(max(1.0 - u.x, 0.0));

@@ -45,6 +45,7 @@ F32 RTLighting::smSunAngle = 1.0f;
 F32 RTLighting::smAORadius = 1.5f;
 bool RTLighting::smDenoise = true;
 S32 RTLighting::smHistoryFrames = 16;
+bool RTLighting::smHalfRate = false;
 bool RTLighting::smSunShadowMap = true;
 S32 RTLighting::smDebugMode = 0;
 RTLighting* RTLighting::smInstance = NULL;
@@ -88,6 +89,11 @@ MODULE_BEGIN( RTLighting )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::denoise", TypeBool, &RTLighting::smDenoise,
          "Blend ray traced shadows and AO over frames and blur them.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::halfRate", TypeBool, &RTLighting::smHalfRate,
+         "Trace shadow and AO rays for half the pixels each frame, alternating in a checkerboard, and "
+         "fill the rest from their neighbours: about half the ray cost, a little softer and slower to "
+         "settle in motion.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::historyFrames", TypeS32, &RTLighting::smHistoryFrames,
          "Most frames the denoiser blends.\n"
@@ -158,7 +164,7 @@ void RTLighting::_release()
    mShadowMask = NULL;
    mAOMask = NULL;
    mHistoryValid = false;
-   mTrace = mTemporal = mSpatial = Pass();
+   mTrace = mTemporal = mTemporalHalf = mSpatial = Pass();
    mShadersFailed = false;
 }
 
@@ -257,6 +263,7 @@ bool RTLighting::_initShaders()
       return false;
    if (_initPass(mTrace, "RTLightingTraceShader") &&
        _initPass(mTemporal, "RTLightingTemporalShader") &&
+       _initPass(mTemporalHalf, "RTLightingTemporalHalfShader") &&
        _initPass(mSpatial, "RTLightingSpatialShader"))
    {
       GFXStateBlockDesc desc;
@@ -265,7 +272,7 @@ bool RTLighting::_initShaders()
       mSamplers = GFX->createStateBlock(desc);
       return true;
    }
-   mTrace = mTemporal = mSpatial = Pass();
+   mTrace = mTemporal = mTemporalHalf = mSpatial = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -339,12 +346,15 @@ void RTLighting::_render(const SceneRenderState* state)
    const S32 historyFrames = smDenoise ? mClamp(smHistoryFrames, 1, 255) : 1;
    const U32 previous = mCurrent ^ 1;
    const Point3I groups((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
+   // At half rate each trace thread takes every other pixel of its row.
+   const S32 halfRate = smHalfRate ? 1 : 0;
+   const Point3I traceGroups(((viewport.extent.x + halfRate) / (1 + halfRate) + 7) / 8, groups.y, 1);
 
-   GFX->beginGpuTimer("RTLighting");
    GFX->setStateBlock(mSamplers);
 
    // Rays.
    {
+      GFX->beginGpuTimer("RTLighting/Trace");
       Pass& p = mTrace;
       _setCommon(p, size, viewportParam);
       GFXShaderConstBuffer* c = p.consts;
@@ -364,18 +374,21 @@ void RTLighting::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$shadowRays"), shadows ? mClamp(smShadowRays, 1, 8) : 0);
       c->setSafe(p.shader->getShaderConstHandle("$aoRays"), ao ? mClamp(smAORays, 1, 8) : 0);
       c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);
+      c->setSafe(p.shader->getShaderConstHandle("$halfRate"), halfRate);
       // Alpha-tested geometry reads its material.
       RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, deferred);
       GFX->setStorageTexture(0, mRaw);
-      GFX->dispatch(groups.x, groups.y, 1);
+      GFX->dispatch(traceGroups.x, traceGroups.y, 1);
       GFX->setStorageTexture(0, NULL);
+      GFX->endGpuTimer();
    }
 
    // Blend into the history.
    {
-      Pass& p = mTemporal;
+      GFX->beginGpuTimer("RTLighting/Temporal");
+      Pass& p = halfRate ? mTemporalHalf : mTemporal;
       _setCommon(p, size, viewportParam);
       GFXShaderConstBuffer* c = p.consts;
       c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
@@ -394,18 +407,23 @@ void RTLighting::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$prevCamForward"), mPrevForward);
       c->setSafe(p.shader->getShaderConstHandle("$historyValid"), (S32)(mHistoryValid && historyFrames > 1));
       c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
+      c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);
       // Object motion, for points on moving objects.
       RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, mRaw);
       GFX->setTexture(1, mHistory[previous]);
+      if (halfRate)
+         GFX->setTexture(2, deferred);
       GFX->setStorageTexture(0, mHistory[mCurrent]);
       GFX->dispatch(groups.x, groups.y, 1);
       GFX->setStorageTexture(0, NULL);
+      GFX->endGpuTimer();
    }
 
    // Blur into the masks.
    {
+      GFX->beginGpuTimer("RTLighting/Spatial");
       Pass& p = mSpatial;
       _setCommon(p, size, viewportParam);
       GFXShaderConstBuffer* c = p.consts;
@@ -420,12 +438,12 @@ void RTLighting::_render(const SceneRenderState* state)
       GFX->dispatch(groups.x, groups.y, 1);
       GFX->setStorageTexture(0, NULL);
       GFX->setStorageTexture(1, NULL);
+      GFX->endGpuTimer();
    }
-
-   GFX->endGpuTimer();
 
    GFX->setTexture(0, NULL);
    GFX->setTexture(1, NULL);
+   GFX->setTexture(2, NULL);
 
    // The masks match the G-buffer texel for texel, viewport included.
    mShadowTarget.setTexture(mShadowMask);

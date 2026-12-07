@@ -1036,6 +1036,28 @@ new SimGroup(VideoSettingsGroup)
          };
       };
 
+      new SimGroup(RTLightingRateOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Traced Shadow and AO Rate";
+         Description = "Half traces half the pixels each frame and fills the rest in: faster, a little softer in motion";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Half";
+
+            key["$pref::Video::RT::halfRate"] = true;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Full";
+
+            key["$pref::Video::RT::halfRate"] = false;
+         };
+      };
+
       new SimGroup(RTReflectionsOptionsGroup)
       {
          class = "OptionsSettings";

@@ -76,6 +76,7 @@ public:
    static F32 smAORadius;        ///< Metres.
    static bool smDenoise;
    static S32 smHistoryFrames;   ///< Most frames blended.
+   static bool smHalfRate;       ///< Rays for half the pixels a frame, in an alternating checkerboard.
    /// Keep rendering the sun's shadow map while ray traced shadows replace
    /// it, for forward lit (translucent) materials, which still read it.
    static bool smSunShadowMap;
@@ -129,6 +130,7 @@ private:
 
    Pass mTrace;
    Pass mTemporal;
+   Pass mTemporalHalf;   ///< Built with RT_HALF_RATE: fills the pixels the trace left out.
    Pass mSpatial;
    bool mShadersFailed;
    GFXStateBlockRef mSamplers;   ///< s0: material textures, for alpha tests.

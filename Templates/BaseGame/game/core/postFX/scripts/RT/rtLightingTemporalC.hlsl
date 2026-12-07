@@ -33,6 +33,9 @@
 RaytracingAccelerationStructure rtScene : register(t0, space1);
 Texture2D rawTex : register(t0);
 Texture2D historyTex : register(t1);
+#ifdef RT_HALF_RATE
+Texture2D deferredTex : register(t2);
+#endif
 RWTexture2D<float4> outTex : register(u0);
 
 uniform float4x4 prevWorldToScreen;
@@ -40,15 +43,118 @@ uniform float3 prevEyePos;
 uniform float3 prevCamForward;
 uniform int historyValid;
 uniform float maxHistory;
+uniform int frameIndex;
+
+// Whether the trace pass ran on this pixel this frame: all of them, or with
+// RT_HALF_RATE one colour of a checkerboard that alternates each frame.
+bool tracedNow(int2 pixel)
+{
+#ifdef RT_HALF_RATE
+   return ((pixel.x + pixel.y + frameIndex) & 1) == 0;
+#else
+   return true;
+#endif
+}
+
+// The 3x3 neighbourhood's range of this frame's rays, which bounds what the
+// history may say; only pixels traced this frame count.
+void neighbourRange(int2 pixel, inout float2 lo, inout float2 hi)
+{
+   [unroll] for (int y = -1; y <= 1; y++)
+   {
+      [unroll] for (int x = -1; x <= 1; x++)
+      {
+         const int2 p = clamp(pixel + int2(x, y), int2(0, 0), int2(viewport.zw) - 1);
+         if (!tracedNow(p))
+            continue;
+         const float4 n = rawTex.Load(int3(texel(p), 0));
+         if (!isSky(n.z))
+         {
+            lo = min(lo, n.xy);
+            hi = max(hi, n.xy);
+         }
+      }
+   }
+}
+
+#ifdef RT_HALF_RATE
+// The group's 8x8 pixels and a 2 pixel border of this frame's rays, loaded
+// once into shared memory: xyz the raw texel, w 1 if traced this frame.
+// Coordinates are clamped to the viewport, as single loads would be.
+groupshared float4 gRaw[12][12];
+
+void loadGroupRaw(uint2 group, uint lane)
+{
+   const int2 base = int2(group) * 8 - 2;
+   for (uint i = lane; i < 144; i += 64)
+   {
+      const int2 o = int2(i % 12, i / 12);
+      const int2 p = clamp(base + o, int2(0, 0), int2(viewport.zw) - 1);
+      gRaw[o.y][o.x] = float4(rawTex.Load(int3(texel(p), 0)).xyz, tracedNow(p) ? 1.0 : 0.0);
+   }
+}
+
+// This frame's rays for a pixel and its neighbourhood's range in one sweep.
+// A pixel the trace left out takes the average of its traced edge
+// neighbours at about its depth (with none, its own ray from two frames
+// ago). The range spans the traced pixels of a 5x5 window, a dozen or so as
+// many as full rate's 3x3 has: a narrower range would hold the history to
+// this frame's noise.
+float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi)
+{
+   const int2 tp = texel(pixel);
+   const float4 own = gRaw[local.y + 2][local.x + 2];
+   const bool traced = own.w > 0.5;
+   const float depth = traced ? own.z : gbufferDepth(deferredTex.Load(int3(tp, 0)));
+   lo = 1.0e9;
+   hi = -1.0e9;
+   float2 sum = 0;
+   float weights = 0;
+   [unroll] for (int y = -2; y <= 2; y++)
+   {
+      [unroll] for (int x = -2; x <= 2; x++)
+      {
+         const float4 n = gRaw[local.y + 2 + y][local.x + 2 + x];
+         if (n.w < 0.5 || isSky(n.z))
+            continue;
+         lo = min(lo, n.xy);
+         hi = max(hi, n.xy);
+         if (abs(x) + abs(y) == 1 && abs(n.z - depth) <= 0.02 * depth + 1e-5)
+         {
+            sum += n.xy;
+            weights += 1.0;
+         }
+      }
+   }
+   float2 xy = own.xy;
+   if (!traced && weights > 0.0)
+      xy = sum / weights;
+   if (isSky(depth))
+      xy = float2(1.0, 0.0);
+   lo = min(lo, xy);
+   hi = max(hi, xy);
+   return float4(xy, depth, 1.0);
+}
+#endif
 
 [numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID)
+void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
+#ifdef RT_HALF_RATE
+   // Every lane loads its share before any leaves.
+   loadGroupRaw(group.xy, local.y * 8 + local.x);
+   GroupMemoryBarrierWithGroupSync();
+#endif
    if (!inViewport(id.xy))
       return;
    const int2 tp = texel(id.xy);
 
+#ifdef RT_HALF_RATE
+   float2 lo, hi;
+   const float4 raw = halfRateSample(int2(id.xy), local.xy, lo, hi);
+#else
    const float4 raw = rawTex.Load(int3(tp, 0));
+#endif
    const float depth = raw.z;
    if (isSky(depth) || historyValid == 0)
    {
@@ -83,21 +189,10 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
    }
 
-   // The neighbourhood's range bounds what the history may say.
+#ifndef RT_HALF_RATE
    float2 lo = raw.xy, hi = raw.xy;
-   [unroll] for (int y = -1; y <= 1; y++)
-   {
-      [unroll] for (int x = -1; x <= 1; x++)
-      {
-         const int2 p = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(viewport.zw) - 1);
-         const float4 n = rawTex.Load(int3(texel(p), 0));
-         if (!isSky(n.z))
-         {
-            lo = min(lo, n.xy);
-            hi = max(hi, n.xy);
-         }
-      }
-   }
+   neighbourRange(int2(id.xy), lo, hi);
+#endif
    const float2 previous = clamp(history.xy, lo, hi);
 
    const float frames = min(history.w + 1.0, maxHistory);
