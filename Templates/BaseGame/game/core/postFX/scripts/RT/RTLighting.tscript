@@ -15,6 +15,13 @@
 //    $pref::Video::RT::filterSteps  steps of the blur (1-4, default 3), each reaching twice as far
 // getRTLightingStats() reports what ran and its GPU time.
 
+// Bakes alpha-tested materials' cut-outs into bit masks for ray queries
+// (RTSceneManager, $pref::Video::RT::alphaMaskSize).
+singleton ShaderData( RTAlphaMaskShader )
+{
+   DXComputeShaderFile = "./rtAlphaMaskC.hlsl";
+};
+
 singleton ShaderData( RTLightingTraceShader )
 {
    DXComputeShaderFile = "./rtLightingTraceC.hlsl";

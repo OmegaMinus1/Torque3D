@@ -70,6 +70,7 @@ struct RTInstance
    uint64_t vertices;
    uint materialBase;
    uint kind;
+   uint split;      // a mesh's second (opaque) geometry's first triangle, 0 for one geometry
    float2 uvScale;
 };
 
@@ -82,7 +83,8 @@ RTInstance rtLoadInstance(uint index)
    inst.triangles = rtAddress(r0.xy);
    inst.vertices = rtAddress(r0.zw);
    inst.materialBase = r1.x;
-   inst.kind = r1.y;
+   inst.kind = r1.y & 0xFFu;
+   inst.split = r1.y >> 8;
    inst.uvScale = asfloat(r1.zw);
    return inst;
 }
@@ -99,6 +101,8 @@ struct RTMaterial
    float alphaRef;
    uint glowTex;     // emission map, as the deferred GlowMap feature reads it
    float glowMul;
+   uint64_t maskAddress; // the alpha test's bit mask, 0 for none (RTSceneManager::AlphaMask)
+   uint maskSize;        // log2 of its width, and of its height << 8
 };
 
 RTMaterial rtDefaultMaterial()
@@ -137,6 +141,8 @@ RTMaterial rtLoadMaterial(uint index)
    m.alphaRef = asfloat(r2.z);
    m.glowTex = r2.w;
    m.glowMul = asfloat(r3.x);
+   m.maskAddress = rtAddress(r3.yz);
+   m.maskSize = r3.w;
    return m;
 }
 
@@ -144,6 +150,7 @@ RTMaterial rtLoadMaterial(uint index)
 struct RTHitInput
 {
    uint instanceIndex;
+   uint geometryIndex;    ///< Committed geometry: a mesh's alpha-tested triangles, then its opaque ones.
    uint primitiveIndex;
    float2 barycentrics;
    float3x4 worldToObject;
@@ -178,7 +185,8 @@ float4 rtSample(uint tex, float2 uv, float coneWidth, float uvPerMetre)
 }
 
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
-/// test keeps the surface there (or it has no alpha test).
+/// test keeps the surface there (or it has no alpha test). Only a mesh's
+/// first geometry is non-opaque, so the primitive is the triangle.
 bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentrics)
 {
    if (rtTablesValid == 0 || instanceIndex >= (uint)rtInstanceCount)
@@ -202,6 +210,15 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
       [unroll]
       for (uint k = 0; k < 3; k++)
          uv += w[k] * vk::RawBufferLoad<float2>(inst.vertices + uint64_t(tri[k]) * RT_VERTEX_STRIDE + 12, 4);
+      // The cut-out's bit mask, with base colour and threshold baked in:
+      // a texture sample inside traversal costs far more.
+      if (mat.maskAddress != 0)
+      {
+         const uint2 size = uint2(1u << (mat.maskSize & 0xFFu), 1u << (mat.maskSize >> 8));
+         const uint2 t = min(uint2(frac(uv) * float2(size)), size - 1);
+         const uint bit = t.y * size.x + t.x;
+         return (vk::RawBufferLoad<uint>(mat.maskAddress + uint64_t(bit >> 5) * 4, 4) >> (bit & 31u)) & 1u;
+      }
       // The top mip: lower ones blur cut-outs away.
       alpha *= rtTextures[NonUniformResourceIndex(mat.diffuseTex)].SampleLevel(RT_SAMPLER, uv, 0).a;
    }
@@ -252,7 +269,8 @@ RTSurface rtGetSurface(RTHitInput hit)
    }
    else
    {
-      const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(hit.primitiveIndex) * 16, 16);
+      const uint triIndex = hit.primitiveIndex + (hit.geometryIndex != 0 ? inst.split : 0);
+      const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(triIndex) * 16, 16);
       const float3 w = float3(1.0 - hit.barycentrics.x - hit.barycentrics.y, hit.barycentrics.x, hit.barycentrics.y);
       [unroll]
       for (uint k = 0; k < 3; k++)

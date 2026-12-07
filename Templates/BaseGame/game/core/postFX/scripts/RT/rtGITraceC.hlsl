@@ -151,6 +151,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
    RTHitInput hit;
    hit.instanceIndex = query.CommittedInstanceIndex();
+   hit.geometryIndex = query.CommittedGeometryIndex();
    hit.primitiveIndex = query.CommittedPrimitiveIndex();
    hit.barycentrics = query.CommittedTriangleBarycentrics();
    hit.worldToObject = query.CommittedWorldToObject3x4();

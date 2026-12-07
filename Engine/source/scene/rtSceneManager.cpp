@@ -42,6 +42,7 @@
 #include "materials/materialDefinition.h"
 #include "materials/materialFeatureTypes.h"
 #include "gfx/gfxShader.h"
+#include "materials/shaderData.h"
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
 #include "core/module.h"
@@ -55,6 +56,7 @@ S32 RTSceneManager::smTerrainStep = 1;
 bool RTSceneManager::smTerrainSlopeCull = true;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
+S32 RTSceneManager::smAlphaMaskSize = 512;
 RTSceneManager* RTSceneManager::smInstance = NULL;
 
 U32 RTSceneManager::terrainCellSize()
@@ -98,6 +100,11 @@ MODULE_BEGIN( RTSceneManager )
       Con::addVariable( "$pref::Video::RT::terrainLodDistance", TypeF32, &RTSceneManager::smTerrainLodDistance,
          "Terrain cells at least this far from the camera are traced at half detail, and half again at "
          "each doubling of the distance (to an eighth). 0 traces all terrain at terrainStep.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::alphaMaskSize", TypeS32, &RTSceneManager::smAlphaMaskSize,
+         "Ray queries test alpha-tested materials against a bit mask of the diffuse texture's cut-out, this "
+         "many texels across at most (a power of two; smaller textures keep their size), instead of sampling "
+         "the texture. 0 samples the texture.\n"
          "@ingroup Rendering" );
 
       // Listens from the start; it does nothing until RT is switched on.
@@ -169,6 +176,12 @@ void RTSceneManager::clear()
    mTextureMaterialIndex.clear();
    mHitTables = HitTables();
    mStats = Stats();
+   mAlphaMasks.clear();
+   mMasksToBake.clear();
+   mMaskShader = NULL;
+   mMaskConsts = NULL;
+   mMaskState = NULL;
+   mMaskShaderFailed = false;
 }
 
 SimObjectId RTSceneManager::getInstanceObject(U32 customIndex) const
@@ -266,6 +279,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mMovingObjects = 0;
    mObjectTransforms.clear();
    mStats.instances = mStats.objects = mStats.pendingBuilds = mStats.skinUpdates = 0;
+   mStats.alphaTested = mStats.maskedMaterials = 0;
    const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
    const bool hitData = caps.bufferDeviceAddress && caps.int64;
    if (hitData != mHitDataSupported)
@@ -349,6 +363,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       return;
    GFX->buildTopAccel(mTop, mInstances.address(), mInstances.size());
    GFX->setAccelStructure(0, mTop);
+   _bakeAlphaMasks();
    _uploadHitTables();
 
    mStats.instances = mInstances.size();
@@ -566,10 +581,16 @@ static bool isAlphaTested(TSMaterialList* materials, U32 slot)
 
 /// A mesh's strips and lists as one triangle list over @a vertCount vertices,
 /// read the way TSMesh::buildPolyList reads them, with each triangle's
-/// material slot (when @a hitData) and whether any material alpha tests.
+/// material slot (when @a hitData). Triangles of alpha-tested materials come
+/// first, @a alphaTris of them, so they can be a geometry of their own.
 static void gatherTriangles(TSMesh* mesh, U32 vertCount, TSMaterialList* materials, bool hitData,
-                            Vector<U32>& indices, Vector<U32>& triMaterials, bool& alphaTest)
+                            Vector<U32>& indices, Vector<U32>& triMaterials, U32& alphaTris)
 {
+   // The opaque materials' triangles, appended after the alpha-tested ones.
+   static Vector<U32> opaqueIndices, opaqueMaterials;
+   opaqueIndices.clear();
+   opaqueMaterials.clear();
+   const U32 firstIndex = indices.size();
    for (S32 p = 0; vertCount && p < mesh->mPrimitives.size(); p++)
    {
       const TSDrawPrimitive& draw = mesh->mPrimitives[p];
@@ -582,18 +603,18 @@ static void gatherTriangles(TSMesh* mesh, U32 vertCount, TSMaterialList* materia
       // The shape's material slot, or none.
       const U32 material = (draw.matIndex & TSDrawPrimitive::NoMaterial) ? U32_MAX
                            : (draw.matIndex & TSDrawPrimitive::MaterialMask);
-      const U32 trisBefore = indices.size() / 3;
-      if (material != U32_MAX && isAlphaTested(materials, material))
-         alphaTest = true;
+      const bool alpha = material != U32_MAX && isAlphaTested(materials, material);
+      Vector<U32>& out = alpha ? indices : opaqueIndices;
+      const U32 trisBefore = out.size() / 3;
 
       if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Triangles)
       {
          for (S32 j = 0; j + 2 < draw.numElements; j += 3)
             if (idx[j] < vertCount && idx[j + 1] < vertCount && idx[j + 2] < vertCount)
             {
-               indices.push_back(idx[j]);
-               indices.push_back(idx[j + 1]);
-               indices.push_back(idx[j + 2]);
+               out.push_back(idx[j]);
+               out.push_back(idx[j + 1]);
+               out.push_back(idx[j + 2]);
             }
       }
       else if ((draw.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Strip)
@@ -604,16 +625,57 @@ static void gatherTriangles(TSMesh* mesh, U32 vertCount, TSMaterialList* materia
             if (a == b || b == c || a == c || a >= vertCount || b >= vertCount || c >= vertCount)
                continue;
             // Every other triangle of a strip is wound the other way.
-            indices.push_back(a);
-            indices.push_back((j & 1) ? c : b);
-            indices.push_back((j & 1) ? b : c);
+            out.push_back(a);
+            out.push_back((j & 1) ? c : b);
+            out.push_back((j & 1) ? b : c);
          }
       }
       if (hitData)
-         for (U32 t = trisBefore; t < indices.size() / 3; t++)
-            triMaterials.push_back(material);
+         for (U32 t = trisBefore; t < out.size() / 3; t++)
+            (alpha ? triMaterials : opaqueMaterials).push_back(material);
    }
+   alphaTris = (indices.size() - firstIndex) / 3;
+   for (U32 i = 0; i < opaqueIndices.size(); i++)
+      indices.push_back(opaqueIndices[i]);
+   for (U32 i = 0; i < opaqueMaterials.size(); i++)
+      triMaterials.push_back(opaqueMaterials[i]);
 }
+
+/// A mesh's geometries: its alpha-tested triangles (the first @a alphaTris)
+/// non-opaque, the rest opaque, so rays meet only the former as candidates.
+/// Returns how many there are; @a split is where the second's triangles
+/// start in the hit data, 0 for one geometry.
+static U32 meshGeometries(GFXAccelGeometryDesc geoms[2], const Point3F* positions, U32 vertexCount,
+                          const Vector<U32>& indices, U32 alphaTris, bool alphaTest, U32& split)
+{
+   const U32 tris = indices.size() / 3;
+   if (!alphaTest)
+      alphaTris = 0;
+   for (U32 g = 0; g < 2; g++)
+   {
+      geoms[g] = GFXAccelGeometryDesc();
+      geoms[g].positions = positions;
+      geoms[g].vertexCount = vertexCount;
+   }
+   split = 0;
+   if (alphaTris == 0 || alphaTris == tris)
+   {
+      geoms[0].indices = indices.address();
+      geoms[0].indexCount = indices.size();
+      geoms[0].opaque = alphaTris == 0;
+      return 1;
+   }
+   geoms[0].indices = indices.address();
+   geoms[0].indexCount = alphaTris * 3;
+   geoms[0].opaque = false;
+   geoms[1].indices = indices.address() + alphaTris * 3;
+   geoms[1].indexCount = (tris - alphaTris) * 3;
+   geoms[1].opaque = true;
+   split = alphaTris;
+   return 2;
+}
+
+
 
 RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame, TSMaterialList* materials)
 {
@@ -640,7 +702,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
    Vector<Point4F> tangents;
    Vector<Point2F> uvs;
    Vector<U32> indices, triMaterials;
-   bool alphaTest = false;
+   U32 alphaTris = 0;
    if (vertsPerFrame > 0)
    {
       positions.setSize(vertsPerFrame);
@@ -682,7 +744,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
          positions.clear();
    }
 
-   gatherTriangles(mesh, positions.size(), materials, hitData, indices, triMaterials, alphaTest);
+   gatherTriangles(mesh, positions.size(), materials, hitData, indices, triMaterials, alphaTris);
 
    MeshEntry& entry = mMeshes[mesh];
    if (indices.empty())
@@ -691,18 +753,17 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
       return NULL;
    }
 
-   GFXAccelGeometryDesc geom;
-   geom.positions = positions.address();
-   geom.vertexCount = positions.size();
-   geom.indices = indices.address();
-   geom.indexCount = indices.size();
    // Without hit data the shaders can't read the material, so it stays opaque.
-   entry.alphaTest = alphaTest && hitData;
-   geom.opaque = !entry.alphaTest;
-   entry.blas = GFX->createBottomAccel(&geom, 1);
+   entry.alphaTest = alphaTris > 0 && hitData;
+   GFXAccelGeometryDesc geoms[2];
+   U32 split = 0;
+   const U32 geomCount = meshGeometries(geoms, positions.address(), positions.size(), indices, alphaTris,
+                                        entry.alphaTest, split);
+   entry.blas = GFX->createBottomAccel(geoms, geomCount);
    if (entry.blas && hitData)
    {
       entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents);
+      entry.hit.split = split;
       if (!entry.hit.buffer)
          entry.blas = NULL;
    }
@@ -747,7 +808,7 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
          mStats.pendingBuilds++;
          return NULL;
       }
-      gatherTriangles(mesh, vertCount, materials, hitData, entry.indices, mTempTriMaterials, entry.alphaTest);
+      gatherTriangles(mesh, vertCount, materials, hitData, entry.indices, mTempTriMaterials, entry.alphaTris);
       if (entry.indices.empty())
       {
          entry.failed = true;
@@ -778,7 +839,7 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
             return NULL;
          }
       }
-      entry.alphaTest = entry.alphaTest && hitData;
+      entry.alphaTest = entry.alphaTris > 0 && hitData;
    }
 
    // Skin when the pose moved (or for the first build).
@@ -832,15 +893,14 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
       entry.bones = bones;
    }
 
-   GFXAccelGeometryDesc geom;
-   geom.positions = entry.positions.address();
-   geom.vertexCount = vertCount;
-   geom.indices = entry.indices.address();
-   geom.indexCount = entry.indices.size();
-   geom.opaque = !entry.alphaTest;
+   GFXAccelGeometryDesc geoms[2];
+   U32 split = 0;
+   const U32 geomCount = meshGeometries(geoms, entry.positions.address(), vertCount, entry.indices, entry.alphaTris,
+                                        entry.alphaTest, split);
+   entry.hit.split = split;
    if (!entry.blas)
    {
-      entry.blas = GFX->createBottomAccel(&geom, 1, false, true);
+      entry.blas = GFX->createBottomAccel(geoms, geomCount, false, true);
       mBuildsThisFrame++;
       if (!entry.blas)
       {
@@ -854,7 +914,7 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
       const bool rebuild = ++entry.refits >= (U32)getMax(smSkinRebuildInterval, 1);
       if (rebuild)
          entry.refits = 0;
-      GFX->updateBottomAccel(entry.blas, &geom, 1, rebuild);
+      GFX->updateBottomAccel(entry.blas, geoms, geomCount, rebuild);
       mStats.skinUpdates++;
    }
 
@@ -1241,7 +1301,8 @@ void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* 
       gpu.vertices[1] = (U32)(verts >> 32);
    }
    gpu.materialBase = materialBase;
-   gpu.kind = kind;
+   // The second geometry's first triangle, for a mesh split in two.
+   gpu.kind = kind | ((hit ? hit->split : 0) << 8);
    gpu.uvScale[0] = uvScale.x;
    gpu.uvScale[1] = uvScale.y;
    mGpuInstances.push_back(gpu);
@@ -1285,7 +1346,22 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
    {
       if (ProcessedMaterial* pm = inst->getProcessedMaterial())
       {
-         m.diffuseTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_DiffuseMap));
+         GFXTextureObject* diffuse = pm->getStageTexture(0, MFT_DiffuseMap);
+         m.diffuseTex = GFX->getBindlessIndex(diffuse);
+         // The alpha test passes where baseColor.a * texture alpha >= alphaRef.
+         if (m.flags & MatAlphaTest)
+            mStats.alphaTested++;
+         if ((m.flags & MatAlphaTest) && diffuse && m.baseColor[3] > 0.0f)
+         {
+            if (const AlphaMask* mask = _alphaMask(diffuse, m.alphaRef / m.baseColor[3]))
+            {
+               const U64 address = mask->buffer->getAddress();
+               m.maskAddress[0] = (U32)address;
+               m.maskAddress[1] = (U32)(address >> 32);
+               m.maskSize = mask->size;
+               mStats.maskedMaterials++;
+            }
+         }
          m.ormTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_OrmMap));
          GFXTextureObject* normalMap = pm->getStageTexture(0, MFT_NormalMap);
          m.normalTex = GFX->getBindlessIndex(normalMap);
@@ -1300,6 +1376,133 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
    mGpuMaterials.push_back(m);
    mMaterialIndex.insert(matInst, index);
    return index;
+}
+
+static U32 floorLog2(U32 v)
+{
+   U32 l = 0;
+   while ((2u << l) <= v)
+      l++;
+   return l;
+}
+
+const RTSceneManager::AlphaMask* RTSceneManager::_alphaMask(GFXTextureObject* texture, F32 threshold)
+{
+   if (smAlphaMaskSize <= 0 || mMaskShaderFailed || !texture || texture->getWidth() < 1 || texture->getHeight() < 1)
+      return NULL;
+   // Pointers leave the top 16 bits free for the threshold.
+   const U16 quantized = (U16)(mClampF(threshold, 0.0f, 1.0f) * 65535.0f + 0.5f);
+   const U64 key = ((U64)(uintptr_t)texture & 0x0000FFFFFFFFFFFFull) | ((U64)quantized << 48);
+   Map<U64, AlphaMask>::Iterator it = mAlphaMasks.find(key);
+   if (it != mAlphaMasks.end())
+   {
+      it->value.lastUsedFrame = mFrame;
+      return it->value.baked ? &it->value : NULL;
+   }
+
+   const U32 maxLog = floorLog2((U32)getMax(smAlphaMaskSize, 32));
+   const U32 w = getMax(getMin(floorLog2(texture->getWidth()), maxLog), 3u);
+   const U32 h = getMax(getMin(floorLog2(texture->getHeight()), maxLog), 2u);
+   static Vector<U8> zeros;
+   zeros.setSize((1u << (w + h)) / 8);
+   dMemset(zeros.address(), 0, zeros.size());
+   AlphaMask mask;
+   mask.buffer = GFX->createStorageBuffer(zeros.address(), zeros.size());
+   if (!mask.buffer)
+      return NULL;
+   mask.texture = texture;
+   mask.size = w | (h << 8);
+   mask.threshold = threshold;
+   mask.lastUsedFrame = mFrame;
+   mAlphaMasks.insert(key, mask);
+   mMasksToBake.push_back(key);
+   return NULL;
+}
+
+bool RTSceneManager::_initMaskShader()
+{
+   if (mMaskShader)
+      return true;
+   if (mMaskShaderFailed)
+      return false;
+   ShaderData* data = NULL;
+   if (Sim::findObject("RTAlphaMaskShader", data))
+      mMaskShader = data->getShader();
+   if (!mMaskShader || !mMaskShader->isComputeShader())
+   {
+      Con::errorf("RTSceneManager - RTAlphaMaskShader didn't compile as a compute shader; alpha tests sample textures");
+      mMaskShader = NULL;
+      mMaskShaderFailed = true;
+      return false;
+   }
+   mMaskConsts = mMaskShader->allocConstBuffer();
+   GFXStateBlockDesc desc;
+   desc.samplersDefined = true;
+   desc.samplers[0] = GFXSamplerStateDesc::getWrapLinear();
+   mMaskState = GFX->createStateBlock(desc);
+   return true;
+}
+
+void RTSceneManager::_bakeAlphaMasks()
+{
+   PROFILE_SCOPE(RTSceneManager_bakeAlphaMasks);
+   // Masks unused for a while go, with their hold on the texture.
+   if ((mFrame & 63) == 0)
+   {
+      for (Map<U64, AlphaMask>::Iterator it = mAlphaMasks.begin(); it != mAlphaMasks.end();)
+      {
+         Map<U64, AlphaMask>::Iterator next = it;
+         ++next;
+         if (mFrame - it->value.lastUsedFrame > 600)
+         {
+            if (it->value.baked)
+               mStats.alphaMasks--;
+            mAlphaMasks.erase(it);
+         }
+         it = next;
+      }
+   }
+   if (mMasksToBake.empty())
+      return;
+   if (!_initMaskShader())
+   {
+      mMasksToBake.clear();
+      mAlphaMasks.clear();
+      return;
+   }
+
+   GFX->setStateBlock(mMaskState);
+   GFX->setShader(mMaskShader);
+   GFXShaderConstHandle* addressConst = mMaskShader->getShaderConstHandle("$maskAddress");
+   GFXShaderConstHandle* sizeConst = mMaskShader->getShaderConstHandle("$maskSize");
+   GFXShaderConstHandle* thresholdConst = mMaskShader->getShaderConstHandle("$maskThreshold");
+   GFXShaderConstHandle* mipConst = mMaskShader->getShaderConstHandle("$maskMip");
+   bool baked = false;
+   for (U32 i = 0; i < mMasksToBake.size(); i++)
+   {
+      Map<U64, AlphaMask>::Iterator it = mAlphaMasks.find(mMasksToBake[i]);
+      if (it == mAlphaMasks.end())
+         continue;
+      AlphaMask& mask = it->value;
+      const U32 w = 1u << (mask.size & 0xFF), h = 1u << (mask.size >> 8);
+      const U64 address = mask.buffer->getAddress();
+      mMaskConsts->setSafe(addressConst, Point2I((S32)(U32)address, (S32)(U32)(address >> 32)));
+      mMaskConsts->setSafe(sizeConst, Point2I(w, h));
+      mMaskConsts->setSafe(thresholdConst, mask.threshold);
+      // The top mip at each cell's middle: lower mips blur the alpha and
+      // shrink the cut-out.
+      mMaskConsts->setSafe(mipConst, 0.0f);
+      GFX->setShaderConstBuffer(mMaskConsts);
+      GFX->setTexture(0, mask.texture);
+      GFX->dispatch((w * h / 32 + 63) / 64, 1, 1);
+      mask.baked = true;
+      baked = true;
+      mStats.alphaMasks++;
+   }
+   mMasksToBake.clear();
+   GFX->setTexture(0, NULL);
+   if (baked)
+      GFX->storageBufferBarrier();
 }
 
 U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse)
@@ -1391,7 +1594,7 @@ DefineEngineFunction( getRTStats, String, (), ,
       "pendingBuilds\t%u\tmovingObjects\t%u\ttriangles\t%llu\tterrainSlopeTriangles\t%llu/%llu/%llu/%llu\t"
       "terrainLevelCells\t%u/%u/%u/%u\t"
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
-      "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f",
+      "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f\talphaMasks\t%u\talphaTested\t%u\tmaskedMaterials\t%u",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
       scene.skinUpdates, scene.pendingBuilds, scene.movingObjects,
       (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
@@ -1399,7 +1602,7 @@ DefineEngineFunction( getRTStats, String, (), ,
       (unsigned long long)scene.terrainSlopeClass[3], scene.terrainLevelTiles[0], scene.terrainLevelTiles[1],
       scene.terrainLevelTiles[2], scene.terrainLevelTiles[3], accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
-      accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame);
+      accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame, scene.alphaMasks, scene.alphaTested, scene.maskedMaterials);
 }
 
 DefineEngineFunction( getRTInstanceObject, S32, (S32 customIndex), ,

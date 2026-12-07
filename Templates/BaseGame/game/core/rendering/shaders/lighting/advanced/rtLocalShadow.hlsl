@@ -53,7 +53,7 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
    const uint64_t inst = rtShadowAddress(rtInstances) + uint64_t(instanceIndex) * 32;
    const uint4 r0 = vk::RawBufferLoad<uint4>(inst, 16);
    const uint4 r1 = vk::RawBufferLoad<uint4>(inst + 16, 16);
-   if (r1.y != 0) // not a mesh
+   if ((r1.y & 0xFFu) != 0) // not a mesh (the high bits hold its geometry split)
       return true;
    const uint64_t triangles = rtShadowAddress(r0.xy);
    const uint64_t vertices = rtShadowAddress(r0.zw);

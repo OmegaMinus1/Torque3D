@@ -82,6 +82,7 @@ public:
    static S32 smTerrainStep;    ///< Terrain squares per triangle edge (1 = full).
    static bool smTerrainSlopeCull; ///< Lets shadow and AO rays skip terrain they outclimb.
    static S32 smTerrainCell;       ///< Terrain squares per cell side.
+   static S32 smAlphaMaskSize;     ///< Largest alpha mask side in texels, 0 for none.
    static F32 smTerrainLodDistance; ///< Terrain cells this far out halve their detail, and again at each doubling (0 = off).
    static U32 terrainCellSize();   ///< smTerrainCell as a power of two from 8 to 128.
    static S32 smSkinRebuildInterval; ///< Refits of a skinned BLAS between rebuilds.
@@ -130,6 +131,9 @@ public:
       U64 triangles = 0;     ///< In all cached BLAS.
       U64 terrainSlopeClass[4] = { 0, 0, 0, 0 }; ///< Terrain triangles by slope class (MaskTerrainSlope0..3).
       U32 terrainLevelTiles[4] = { 0, 0, 0, 0 }; ///< Terrain cells by detail level (0 = full) as built.
+      U32 alphaMasks = 0;       ///< Baked alpha masks in the cache.
+      U32 alphaTested = 0;      ///< Alpha tested materials last frame.
+      U32 maskedMaterials = 0;  ///< Of those, the ones testing a mask.
    };
    const Stats& getStats() const { return mStats; }
 
@@ -148,7 +152,7 @@ public:
       U32 triangles[2];    ///< Address: uint4 (three indices, material) per triangle.
       U32 vertices[2];     ///< Address: VertexStride bytes per vertex (packHitVertex).
       U32 materialBase;    ///< First of its slots in the slot table.
-      U32 kind;            ///< InstanceKind.
+      U32 kind;            ///< InstanceKind in the low 8 bits, HitData::split above.
       F32 uvScale[2];      ///< KindPlane: uv = world xy * scale.
    };
    /// A vertex's hit shading attributes: float3 normal, float2 uv, and the
@@ -176,7 +180,8 @@ public:
       F32 alphaRef;        ///< 0-1, with MatAlphaTest.
       U32 glowTex;         ///< Emission map (Material glowMap), U32_MAX for none.
       F32 glowMul;         ///< Scales the emission map before its curve.
-      U32 pad[3];
+      U32 maskAddress[2];  ///< The alpha test's bit mask (AlphaMask), 0 to sample the texture.
+      U32 maskSize;        ///< log2 of its width, and of its height << 8.
    };
    enum MaterialFlags
    {
@@ -218,6 +223,9 @@ private:
    {
       GFXStorageBufferRef buffer;
       U32 vertexOffset = 0;
+      /// Where the BLAS's second (opaque) geometry starts among the
+      /// triangles, 0 for one geometry; the first holds the alpha-tested.
+      U32 split = 0;
    };
 
    struct MeshEntry
@@ -244,6 +252,7 @@ private:
       U32 vertexFrame = 0;
       U32 refits = 0;
       U32 lastSeenFrame = 0;
+      U32 alphaTris = 0;          ///< The first triangles, alpha-tested.
       bool alphaTest = false;
       bool failed = false;
    };
@@ -306,6 +315,25 @@ private:
    void _pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,
                       const Point2F& uvScale = Point2F(0.0f, 0.0f), U64 vertexAddress = 0);
    U32 _addMaterial(BaseMatInstance* mat);
+
+   /// An alpha-tested texture's cut-out as one bit a texel, baked by
+   /// rtAlphaMaskC.hlsl: ray queries test a bit instead of sampling the
+   /// texture, which costs far more inside traversal.
+   struct AlphaMask
+   {
+      GFXTexHandle texture;        ///< Held while the mask is cached (its address is the key).
+      GFXStorageBufferRef buffer;
+      U32 size = 0;                ///< GPUMaterial::maskSize.
+      F32 threshold = 0.0f;
+      U32 lastUsedFrame = 0;
+      bool baked = false;
+   };
+   /// The mask of @a texture for alpha at least @a threshold, queued to bake
+   /// if new, or NULL if there is none (yet).
+   const AlphaMask* _alphaMask(GFXTextureObject* texture, F32 threshold);
+   /// Bakes the masks queued this frame, then drops those unused a while.
+   void _bakeAlphaMasks();
+   bool _initMaskShader();
    U32 _addTextureMaterial(GFXTextureObject* diffuse);
    void _uploadHitTables();
    bool _canBuild() { return mBuildsThisFrame < (U32)getMax(smBuildBudget, 1); }
@@ -334,6 +362,13 @@ private:
    Map<BaseMatInstance*, U32> mMaterialIndex;
    Map<GFXTextureObject*, U32> mTextureMaterialIndex;
    HitTables mHitTables;
+
+   Map<U64, AlphaMask> mAlphaMasks;  ///< By texture and threshold.
+   Vector<U64> mMasksToBake;
+   GFXShaderRef mMaskShader;
+   GFXShaderConstBufferRef mMaskConsts;
+   GFXStateBlockRef mMaskState;
+   bool mMaskShaderFailed = false;
 
    bool mBuiltThisFrame;
    UpdatedSignal mUpdatedSignal;

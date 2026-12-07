@@ -183,6 +183,7 @@ public:
    U32 getBindlessIndex(GFXTextureObject* texture) const override;
    U32 getBindlessIndex(GFXCubemap* cubemap) const override;
    GFXStorageBuffer* createStorageBuffer(const void* data, U32 size) override;
+   void storageBufferBarrier() override;
    U64 allocFrameStorage(const void* data, U32 size) override;
    /// @}
 

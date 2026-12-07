@@ -869,6 +869,10 @@ public:
    /// devices without getRayTracingCaps().bufferDeviceAddress.
    virtual GFXStorageBuffer* createStorageBuffer( const void *data, U32 size ) { return NULL; }
 
+   /// Makes what compute shaders wrote through device addresses (into
+   /// storage buffers) visible to the shaders that run after it.
+   virtual void storageBufferBarrier() {}
+
    /// Copies @a size bytes into memory that lasts until the current frame
    /// completes, and returns its device address (16-byte aligned), or 0.
    /// For tables rebuilt every frame.

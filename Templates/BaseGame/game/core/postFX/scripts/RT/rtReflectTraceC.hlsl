@@ -185,6 +185,7 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float sprea
       return false;
    hitT = query.CommittedRayT();
    hit.instanceIndex = query.CommittedInstanceIndex();
+   hit.geometryIndex = query.CommittedGeometryIndex();
    hit.primitiveIndex = query.CommittedPrimitiveIndex();
    hit.barycentrics = query.CommittedTriangleBarycentrics();
    hit.worldToObject = query.CommittedWorldToObject3x4();

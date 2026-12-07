@@ -100,3 +100,16 @@ U64 GFXVulkanDevice::allocFrameStorage(const void* data, U32 size)
       dMemcpy(alloc.ptr, data, size);
    return storageAddress(mDevice, alloc.buffer) + alloc.offset;
 }
+
+void GFXVulkanDevice::storageBufferBarrier()
+{
+   VkMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+   barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+   barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+   barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+   barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT;
+   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+   dep.memoryBarrierCount = 1;
+   dep.pMemoryBarriers = &barrier;
+   vkCmdPipelineBarrier2(getInlineTransferCommandBuffer(), &dep);
+}
