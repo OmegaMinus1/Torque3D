@@ -138,28 +138,33 @@ GFXVulkanOcclusionQuery::OcclusionQueryStatus GFXVulkanOcclusionQuery::getStatus
    GFXVulkanDevice* device = VKDEVICE;
    S32 slot = mLatest;
 
-   // A query in the frame still being recorded hasn't been submitted, so
-   // waiting on it would never return. Use the newest older result instead.
-   if (mSlotFrame[slot] >= device->getFrameNumber())
+   if (block)
    {
-      if (!block)
-         return Waiting;
+      // A blocking read takes the newest result from a frame the device has
+      // already waited for, which is always ready. Waiting on a newer one
+      // would stall the CPU until the GPU drains the frame in flight, every
+      // frame (the shadow pass asks for each shadowed light), so the CPU and
+      // GPU would no longer overlap. The answer is a frame older for it.
       slot = -1;
       for (S32 i = 0; i < SlotCount; i++)
-         if (mSlotFrame[i] != NeverUsed && mSlotFrame[i] < device->getFrameNumber() &&
+         if (mSlotFrame[i] != NeverUsed && mSlotFrame[i] <= device->getCompletedFrame() &&
              (slot < 0 || mSlotFrame[i] > mSlotFrame[slot]))
             slot = i;
       if (slot < 0)
          return NotOccluded;
    }
+   else if (mSlotFrame[slot] >= device->getFrameNumber())
+   {
+      // Not submitted yet.
+      return Waiting;
+   }
 
    U64 result[2] = { 0, 0 };
-   VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT;
-   flags |= block ? VK_QUERY_RESULT_WAIT_BIT : VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
+   const VkQueryResultFlags flags = VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
    VkResult res = vkGetQueryPoolResults(device->getDevice(), mPool, slot, 1, sizeof(result), result,
                                         sizeof(result), flags);
-   if (res == VK_NOT_READY || (!block && result[1] == 0))
-      return Waiting;
+   if (res == VK_NOT_READY || result[1] == 0)
+      return block ? NotOccluded : Waiting;
    if (res != VK_SUCCESS)
       return Error;
 
