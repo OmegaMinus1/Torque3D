@@ -29,6 +29,9 @@
 #ifndef _TDICTIONARY_H_
 #include "core/util/tDictionary.h"
 #endif
+#ifndef _TSIGNAL_H_
+#include "core/util/tSignal.h"
+#endif
 
 class SceneManager;
 class SceneRenderState;
@@ -92,6 +95,16 @@ public:
 
    /// The TLAS of the last frame, or NULL.
    GFXAccelStructure* getTop() const { return mTop; }
+
+   /// True once this frame's TLAS and hit tables are built. Until then,
+   /// getTop() and the hit tables are last frame's, which may name
+   /// structures and frame storage that are gone.
+   bool isBuiltThisFrame() const { return mBuiltThisFrame; }
+
+   /// Fires once a frame, just after the TLAS and hit tables are built,
+   /// before the view that gathered them renders.
+   typedef Signal<void()> UpdatedSignal;
+   UpdatedSignal& getUpdatedSignal() { return mUpdatedSignal; }
 
    /// True for the view the TLAS is gathered around: the first diffuse
    /// (not reflection) view each frame. Ray traced effects only run there;
@@ -323,6 +336,7 @@ private:
    HitTables mHitTables;
 
    bool mBuiltThisFrame;
+   UpdatedSignal mUpdatedSignal;
    Point3F mTracedCamera;   ///< Camera of the view gathered this frame.
    U32 mFrame;
    U32 mBuildsThisFrame;

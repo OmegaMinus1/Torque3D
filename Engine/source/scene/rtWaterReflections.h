@@ -56,8 +56,11 @@ class Frustum;
 /// position it covers, so the water shader reads it as it reads the
 /// rendered one.
 ///
-/// It runs before the frame's scene is gathered, so it sees last frame's
-/// (RTSceneManager::getTop()). Mirror reflections need no denoising.
+/// Reflections render before the frame's scene is gathered, when the TLAS
+/// and hit tables are still last frame's and may name memory that is gone,
+/// so a trace asked for then is dispatched once RTSceneManager has built
+/// this frame's, before the water draws. Mirror reflections need no
+/// denoising.
 class RTWaterReflections
 {
 public:
@@ -74,17 +77,37 @@ public:
 
    /// Traces the scene mirrored in @a plane (world space), as seen from the
    /// camera at @a cameraToWorld through @a frustum, into @a target (made or
-   /// resized to @a size). False if it couldn't.
+   /// resized to @a size), now if this frame's TLAS is built, otherwise as
+   /// soon as it is. False if it couldn't.
    bool trace(const PlaneF& plane, const MatrixF& cameraToWorld, const Frustum& frustum,
               const Point2I& size, GFXTexHandle& target);
 
    bool shadersFailed() const { return mShadersFailed; }
 
 private:
+   /// A trace's view, captured when the reflection asks for it.
+   struct Trace
+   {
+      GFXTexHandle target;
+      Point2I size;
+      MatrixF cameraToWorld;
+      MatrixF screenToCamera;
+      Point3F eye;
+      Point3F forward;
+      Point2F nearFar;
+      F32 pixelSpread;
+      Point4F waterPlane;
+      Point3F toSun;
+      Point3F sunColor;
+      bool sunShadows;
+   };
+
    RTWaterReflections();
    ~RTWaterReflections();
 
    bool _onDeviceEvent(GFXDevice::GFXDeviceEventType evt);
+   void _onSceneUpdated();
+   void _dispatch(const Trace& t);
    bool _initShader();
    void _release();
 
@@ -93,6 +116,7 @@ private:
    GFXStateBlockRef mSamplers;
    bool mShadersFailed;
    RTLocalLights mLights;
+   Vector<Trace> mPending;   ///< Waiting for this frame's TLAS.
 
    static RTWaterReflections* smInstance;
 };

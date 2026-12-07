@@ -49,6 +49,7 @@ GFX_ImplementTextureProfile( RTWaterReflectionProfile,
 MODULE_BEGIN( RTWaterReflections )
 
    MODULE_INIT_AFTER( RTReflections )
+   MODULE_SHUTDOWN_BEFORE( RTSceneManager )
 
    MODULE_INIT
    {
@@ -84,16 +85,19 @@ RTWaterReflections::RTWaterReflections()
    : mShadersFailed(false)
 {
    GFXDevice::getDeviceEventSignal().notify(this, &RTWaterReflections::_onDeviceEvent);
+   RTSceneManager::get()->getUpdatedSignal().notify(this, &RTWaterReflections::_onSceneUpdated);
 }
 
 RTWaterReflections::~RTWaterReflections()
 {
    GFXDevice::getDeviceEventSignal().remove(this, &RTWaterReflections::_onDeviceEvent);
+   RTSceneManager::get()->getUpdatedSignal().remove(this, &RTWaterReflections::_onSceneUpdated);
    _release();
 }
 
 void RTWaterReflections::_release()
 {
+   mPending.clear();
    mShader = NULL;
    mConsts = NULL;
    mSamplers = NULL;
@@ -104,6 +108,9 @@ bool RTWaterReflections::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
 {
    if (evt == GFXDevice::deDestroy)
       _release();
+   // A trace not dispatched last frame (no scene was gathered) is dropped.
+   else if (evt == GFXDevice::deStartOfFrame)
+      mPending.clear();
    return true;
 }
 
@@ -175,38 +182,64 @@ bool RTWaterReflections::trace(const PlaneF& plane, const MatrixF& cameraToWorld
       }
    }
 
-   MatrixF screenToCamera;
-   frustum.getProjectionMatrix(&screenToCamera);
-   screenToCamera.fullInverse();
-   const Point3F eye = cameraToWorld.getPosition();
-   Point3F forward = cameraToWorld.getForwardVector();
-   forward.normalizeSafe();
-   const F32 farDist = frustum.getFarDist();
-   const F32 pixelSpread = (frustum.getNearTop() - frustum.getNearBottom()) /
-                           (getMax(frustum.getNearDist(), 0.0001f) * getMax(size.y, 1));
+   Trace t;
+   t.target = target;
+   t.size = size;
+   t.cameraToWorld = cameraToWorld;
+   frustum.getProjectionMatrix(&t.screenToCamera);
+   t.screenToCamera.fullInverse();
+   t.eye = cameraToWorld.getPosition();
+   t.forward = cameraToWorld.getForwardVector();
+   t.forward.normalizeSafe();
+   t.nearFar.set(frustum.getNearDist(), frustum.getFarDist());
+   t.pixelSpread = (frustum.getNearTop() - frustum.getNearBottom()) /
+                   (getMax(frustum.getNearDist(), 0.0001f) * getMax(size.y, 1));
 
    // The world's normal and offset (PlaneF keeps d with dot(n, p) + d = 0).
    Point3F n(plane.x, plane.y, plane.z);
    const F32 len = n.len();
    if (len < 1e-6f)
       return false;
-   const Point4F waterPlane(plane.x / len, plane.y / len, plane.z / len, plane.d / len);
+   t.waterPlane.set(plane.x / len, plane.y / len, plane.z / len, plane.d / len);
 
-   // Lights near the eye, as RTReflections gathers them.
-   const F32 reach = 64.0f;
-   mLights.gather(gClientSceneGraph, eye, Box3F(eye - Point3F(reach, reach, reach), eye + Point3F(reach, reach, reach)),
-                  RTReflections::smMaxLights);
-
+   // The sun, while the reflection has the lights registered.
    LightInfo* sun = LIGHTMGR ? LIGHTMGR->getSpecialLight(LightManager::slSunLightType) : NULL;
-   Point3F toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
-   toSun.normalizeSafe();
-   Point3F sunColor(0, 0, 0);
+   t.toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
+   t.toSun.normalizeSafe();
+   t.sunColor.set(0, 0, 0);
    if (sun)
    {
       const LinearColorF& c = sun->getColor();
-      sunColor.set(c.red, c.green, c.blue);
-      sunColor *= sun->getBrightness();
+      t.sunColor.set(c.red, c.green, c.blue);
+      t.sunColor *= sun->getBrightness();
    }
+   t.sunShadows = sun && sun->getCastShadows();
+
+   if (RTSceneManager::get()->isBuiltThisFrame())
+      _dispatch(t);
+   else
+      mPending.push_back(t);
+   return true;
+}
+
+void RTWaterReflections::_onSceneUpdated()
+{
+   for (U32 i = 0; i < mPending.size(); i++)
+      _dispatch(mPending[i]);
+   mPending.clear();
+}
+
+void RTWaterReflections::_dispatch(const Trace& t)
+{
+   if (!wantsReflections() || !_initShader() || t.target.isNull())
+      return;
+   PROFILE_SCOPE(RTWaterReflections_dispatch);
+
+   // Lights near the eye, as RTReflections gathers them.
+   const F32 reach = 64.0f;
+   const Point3F& eye = t.eye;
+   mLights.gather(gClientSceneGraph, eye, Box3F(eye - Point3F(reach, reach, reach), eye + Point3F(reach, reach, reach)),
+                  RTReflections::smMaxLights);
    const LinearColorF& ambient = gClientSceneGraph->getAmbientLightColor();
 
    RenderProbeMgr* probes = PROBEMGR;
@@ -221,6 +254,7 @@ bool RTWaterReflections::trace(const PlaneF& plane, const MatrixF& cameraToWorld
    GFXTextureObject* giOffsets = RTGI::get()->getOffsets();
    const bool gi = giIrradiance && giDistance && giOffsets;
 
+   const Point2I& size = t.size;
    GFX->beginGpuTimer("RTWaterReflections");
    GFX->setStateBlock(mSamplers);
    GFX->setShader(mShader);
@@ -229,19 +263,19 @@ bool RTWaterReflections::trace(const PlaneF& plane, const MatrixF& cameraToWorld
    c->setSafe(sh->getShaderConstHandle("$targetSize"), Point2F(size.x, size.y));
    c->setSafe(sh->getShaderConstHandle("$viewport"), Point4F(0, 0, size.x, size.y));
    c->setSafe(sh->getShaderConstHandle("$eyePosWorld"), eye);
-   c->setSafe(sh->getShaderConstHandle("$camForward"), forward);
-   c->setSafe(sh->getShaderConstHandle("$nearFar"), Point2F(frustum.getNearDist(), farDist));
-   setMatrix(sh, c, "$cameraToWorld", cameraToWorld);
-   setMatrix(sh, c, "$screenToCamera", screenToCamera);
-   c->setSafe(sh->getShaderConstHandle("$waterPlane"), waterPlane);
-   c->setSafe(sh->getShaderConstHandle("$sunDir"), toSun);
-   c->setSafe(sh->getShaderConstHandle("$sunColor"), sunColor);
-   c->setSafe(sh->getShaderConstHandle("$sunShadows"), (S32)(sun && sun->getCastShadows()));
+   c->setSafe(sh->getShaderConstHandle("$camForward"), t.forward);
+   c->setSafe(sh->getShaderConstHandle("$nearFar"), t.nearFar);
+   setMatrix(sh, c, "$cameraToWorld", t.cameraToWorld);
+   setMatrix(sh, c, "$screenToCamera", t.screenToCamera);
+   c->setSafe(sh->getShaderConstHandle("$waterPlane"), t.waterPlane);
+   c->setSafe(sh->getShaderConstHandle("$sunDir"), t.toSun);
+   c->setSafe(sh->getShaderConstHandle("$sunColor"), t.sunColor);
+   c->setSafe(sh->getShaderConstHandle("$sunShadows"), (S32)t.sunShadows);
    c->setSafe(sh->getShaderConstHandle("$ambientColor"), Point3F(ambient.red, ambient.green, ambient.blue));
    c->setSafe(sh->getShaderConstHandle("$skylightIdx"), skylightIdx);
    c->setSafe(sh->getShaderConstHandle("$cubeMips"), skySpecular ? (F32)skySpecular->getMipLevels() : 1.0f);
-   c->setSafe(sh->getShaderConstHandle("$pixelSpread"), pixelSpread);
-   c->setSafe(sh->getShaderConstHandle("$maxDistance"), farDist);
+   c->setSafe(sh->getShaderConstHandle("$pixelSpread"), t.pixelSpread);
+   c->setSafe(sh->getShaderConstHandle("$maxDistance"), t.nearFar.y);
    c->setSafe(sh->getShaderConstHandle("$giEnabled"), (S32)gi);
    if (gi)
       RTGI::get()->setVolumeConsts(sh, c);
@@ -254,11 +288,10 @@ bool RTWaterReflections::trace(const PlaneF& plane, const MatrixF& cameraToWorld
    GFX->setTexture(4, gi ? giIrradiance : NULL);
    GFX->setTexture(5, gi ? giDistance : NULL);
    GFX->setTexture(6, gi ? giOffsets : NULL);
-   GFX->setStorageTexture(0, target);
+   GFX->setStorageTexture(0, t.target);
    GFX->dispatch((size.x + 7) / 8, (size.y + 7) / 8, 1);
    GFX->setStorageTexture(0, NULL);
    for (U32 i = 2; i < 7; i++)
       GFX->setTexture(i, NULL);
    GFX->endGpuTimer();
-   return true;
 }

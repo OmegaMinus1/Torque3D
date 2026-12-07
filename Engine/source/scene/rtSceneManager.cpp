@@ -238,6 +238,7 @@ void RTSceneManager::_onPreRender(SceneManager* scene, const SceneRenderState* s
    GFX->beginGpuTimer("RTScene");
    _update(scene, state);
    GFX->endGpuTimer();
+   mUpdatedSignal.trigger();
 }
 
 bool RTSceneManager::isTracedView(const SceneRenderState* state) const
