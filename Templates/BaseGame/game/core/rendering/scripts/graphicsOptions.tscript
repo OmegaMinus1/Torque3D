@@ -992,6 +992,28 @@ new SimGroup(VideoSettingsGroup)
          };
       };
 
+      new SimGroup(RTLocalShadowsOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Traced Light Shadows";
+         Description = "Point and spot light shadows traced against the scene";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::localShadows"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::localShadows"] = true;
+         };
+      };
+
       new SimGroup(RTAOOptionsGroup)
       {
          class = "OptionsSettings";

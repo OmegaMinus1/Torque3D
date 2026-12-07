@@ -190,6 +190,15 @@ protected:
       MaterialParameterHandle *lightAmbient;
       MaterialParameterHandle *lightSpotParams;
 
+      /// The RT scene's hit tables, for ray traced local light shadows.
+      MaterialParameterHandle *rtInstances;
+      MaterialParameterHandle *rtMaterialSlots;
+      MaterialParameterHandle *rtMaterials;
+      MaterialParameterHandle *rtInstanceCount;
+      MaterialParameterHandle *rtSlotCount;
+      MaterialParameterHandle *rtMaterialCount;
+      MaterialParameterHandle *rtTablesValid;
+
       LightMaterialInfo(   const String &matName, 
                            const GFXVertexFormat *vertexFormat,
                            const Vector<GFXShaderMacro> &macros = Vector<GFXShaderMacro>() );
@@ -204,6 +213,9 @@ protected:
                               const PlaneF &_vsFarPlane );
 
       void setLightParameters( const LightInfo *light, const SceneRenderState* renderState );
+
+      /// Sets the RT scene's hit tables (RT_LOCAL_SHADOW materials).
+      void setRTParameters();
    };
 
 protected:

@@ -27,6 +27,9 @@
 #include "../../lighting.hlsl"
 #include "../shadowMap/shadowMapIO_HLSL.h"
 #include "../../torque.hlsl"
+#ifdef RT_LOCAL_SHADOW
+#include "rtLocalShadow.hlsl"
+#endif
 
 struct ConvexConnectP
 {
@@ -106,6 +109,9 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
       #ifndef NO_SHADOW      
       if (getFlag(surface.matFlag, 0)) //also skip if we don't recieve shadows
       {  
+      #ifdef RT_LOCAL_SHADOW
+         shadow = rtLocalShadow(surface.P, surface.N, lightPosition);
+      #else
          // Get the shadow texture coordinate
          float4 pxlPosLightProj = mul( worldToLightProj, float4( surface.P, 1 ) );
          float2 shadowCoord = ( ( pxlPosLightProj.xy / pxlPosLightProj.w ) * 0.5 ) + float2( 0.5, 0.5 );
@@ -113,6 +119,7 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
          //distance to light in shadow map space
          float distToLight = pxlPosLightProj.z / lightRange;
          shadow = softShadow_filter(TORQUE_SAMPLER2D_MAKEARG(shadowMap), ssPos.xy, shadowCoord, shadowSoftness, distToLight, surfaceToLight.NdotL, lightParams.y);
+      #endif
       }
       #endif
 

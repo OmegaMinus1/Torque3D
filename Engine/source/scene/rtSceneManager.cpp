@@ -453,6 +453,15 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
    const TSShape* tsShape = shape->getShape();
    TSMaterialList* materials = shape->getMaterialList();
 
+   // Double-sided materials are hit from either side, as the rasteriser draws them.
+   bool doubleSided = false;
+   for (U32 m = 0; materials && m < materials->size() && !doubleSided; m++)
+   {
+      BaseMatInstance* matInst = materials->getMaterialInst(m);
+      Material* mat = matInst ? dynamic_cast<Material*>(matInst->getMaterial()) : NULL;
+      doubleSided = mat && mat->isDoubleSided();
+   }
+
    // The highest visible detail level, less the LOD drop.
    S32 dl = -1;
    S32 visibleCount = 0;
@@ -489,6 +498,7 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
          inst.transform.mul(objToWorld, meshObj.getTransform());
          inst.bottom = skin->blas;
          inst.customIndex = objectIndex;
+         inst.cullDisable = doubleSided;
          inst.mask = (skin->alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
                      GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
          _pushInstance(inst, &skin->hit, materialBase, KindMesh, Point2F(0.0f, 0.0f), skin->vertexAddress);
@@ -505,6 +515,7 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
       inst.transform.mul(objToWorld, meshObj.getTransform());
       inst.bottom = entry->blas;
       inst.customIndex = objectIndex;
+      inst.cullDisable = doubleSided;
       inst.mask = (entry->alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
                   GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
       _pushInstance(inst, &entry->hit, materialBase, KindMesh);

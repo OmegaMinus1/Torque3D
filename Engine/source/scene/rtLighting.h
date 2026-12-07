@@ -69,6 +69,7 @@ public:
    /// @{
    static bool smShadows;        ///< Sun shadows.
    static bool smAO;             ///< Ambient occlusion.
+   static bool smLocalShadows;   ///< Point and spot light shadows, traced in the light shaders.
    static S32 smShadowRays;      ///< Per pixel per frame.
    static S32 smAORays;
    static F32 smSunAngle;        ///< Apparent diameter of the sun, degrees.
@@ -90,6 +91,10 @@ public:
    bool wantsShadows(const SceneRenderState* state) const;
    /// True if ray traced AO replaces SSAO in this view.
    bool wantsAO(const SceneRenderState* state) const;
+
+   /// True if point and spot lights that cast shadows trace them in @a state's
+   /// view rather than use shadow maps.
+   bool wantsLocalShadows(const SceneRenderState* state) const;
 
    /// The masks made for this frame's traced view, or NULL. They match the
    /// G-buffer texel for texel; getMaskViewport() is the view within them.

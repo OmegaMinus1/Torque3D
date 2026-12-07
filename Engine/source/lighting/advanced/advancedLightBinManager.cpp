@@ -27,6 +27,7 @@
 #include "lighting/advanced/advancedLightBufferConditioner.h"
 #include "lighting/shadowMap/shadowMapManager.h"
 #include "scene/rtLighting.h"
+#include "scene/rtSceneManager.h"
 #include "lighting/shadowMap/shadowMapPass.h"
 #include "lighting/shadowMap/lightShadowMap.h"
 #include "lighting/common/lightMapParams.h"
@@ -477,6 +478,13 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
 
       ShadowMapParams *lsp = curLightInfo->getExtended<ShadowMapParams>();
 
+      // Ray traced shadows in place of the shadow map. Cookies keep the map: their
+      // lookup uses its projection.
+      const bool rtShadow = curLightInfo->getCastShadows() && smAllowLocalLightShadows && !disableShadows &&
+                            !lsp->hasCookieTex() && RTLighting::get()->wantsLocalShadows( state );
+      if ( rtShadow )
+         curLightMat = _getLightMaterial( curLightInfo->getType(), ShadowType_None, false, lsp->hasIesProfile(), true );
+
       // Skip lights which won't affect the scene.
       if (!curLightMat || curLightInfo->getBrightness() * curLightInfo->getFadeAmount() <= 0.001f)
          continue;
@@ -485,6 +493,8 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
 
       setupSGData( sgData, state, curLightInfo );
       curLightMat->setLightParameters( curLightInfo, state );
+      if ( rtShadow )
+         curLightMat->setRTParameters();
       mShadowManager->setLightShadowMap( curEntry.shadowMap );
 
       // Set geometry
@@ -558,8 +568,14 @@ AdvancedLightBinManager::LightMaterialInfo* AdvancedLightBinManager::_getLightMa
       Vector<GFXShaderMacro> shadowMacros;
 
       // Setup the shadow type macros for this material.
-      if ( rtShadow )
+      if ( rtShadow && lightType == LightInfo::Vector )
          shadowMacros.push_back( GFXShaderMacro( "RT_SHADOW" ) );
+      else if ( rtShadow )
+      {
+         // Traced in the light's shader.
+         shadowMacros.push_back( GFXShaderMacro( "RT_LOCAL_SHADOW" ) );
+         shadowMacros.push_back( GFXShaderMacro( "TORQUE_RAY_QUERY" ) );
+      }
       else if ( shadowType == ShadowType_None )
          shadowMacros.push_back( GFXShaderMacro( "NO_SHADOW" ) );
       else
@@ -756,7 +772,14 @@ AdvancedLightBinManager::LightMaterialInfo::LightMaterialInfo( const String &mat
    lightRange(NULL),
    lightInvSqrRange(NULL),
    lightAmbient(NULL),
-   lightSpotParams(NULL)
+   lightSpotParams(NULL),
+   rtInstances(NULL),
+   rtMaterialSlots(NULL),
+   rtMaterials(NULL),
+   rtInstanceCount(NULL),
+   rtSlotCount(NULL),
+   rtMaterialCount(NULL),
+   rtTablesValid(NULL)
 {   
    Material *mat = MATMGR->getMaterialDefinitionByName( matName );
    if ( !mat )
@@ -772,6 +795,13 @@ AdvancedLightBinManager::LightMaterialInfo::LightMaterialInfo( const String &mat
    lightDirection = matInstance->getMaterialParameterHandle("$lightDirection");
    lightAmbient = matInstance->getMaterialParameterHandle("$lightAmbient");
    lightSpotParams = matInstance->getMaterialParameterHandle("$lightSpotParams");
+   rtInstances = matInstance->getMaterialParameterHandle("$rtInstances");
+   rtMaterialSlots = matInstance->getMaterialParameterHandle("$rtMaterialSlots");
+   rtMaterials = matInstance->getMaterialParameterHandle("$rtMaterials");
+   rtInstanceCount = matInstance->getMaterialParameterHandle("$rtInstanceCount");
+   rtSlotCount = matInstance->getMaterialParameterHandle("$rtSlotCount");
+   rtMaterialCount = matInstance->getMaterialParameterHandle("$rtMaterialCount");
+   rtTablesValid = matInstance->getMaterialParameterHandle("$rtTablesValid");
    lightRange = matInstance->getMaterialParameterHandle("$lightRange");
    lightInvSqrRange = matInstance->getMaterialParameterHandle("$lightInvSqrRange");
    lightPosition = matInstance->getMaterialParameterHandle("$lightPosition");
@@ -808,6 +838,26 @@ void AdvancedLightBinManager::LightMaterialInfo::setViewParameters(  const F32 _
    }
 
    matParams->setSafe( zNearFarInvNearFar, Point4F( _zNear, _zFar, 1.0f / _zNear, 1.0f / _zFar ) );
+}
+
+static Point2I rtAddressParam(U64 address)
+{
+   return Point2I((S32)(U32)address, (S32)(U32)(address >> 32));
+}
+
+void AdvancedLightBinManager::LightMaterialInfo::setRTParameters()
+{
+   if ( !RTSceneManager::isActive() )
+      return;
+   const RTSceneManager::HitTables& tables = RTSceneManager::get()->getHitTables();
+   MaterialParameters *matParams = matInstance->getMaterialParameters();
+   matParams->setSafe( rtInstances, rtAddressParam( tables.instances ) );
+   matParams->setSafe( rtMaterialSlots, rtAddressParam( tables.slots ) );
+   matParams->setSafe( rtMaterials, rtAddressParam( tables.materials ) );
+   matParams->setSafe( rtInstanceCount, (S32)tables.instanceCount );
+   matParams->setSafe( rtSlotCount, (S32)tables.slotCount );
+   matParams->setSafe( rtMaterialCount, (S32)tables.materialCount );
+   matParams->setSafe( rtTablesValid, (S32)( tables.instances != 0 ) );
 }
 
 void AdvancedLightBinManager::LightMaterialInfo::setLightParameters( const LightInfo *lightInfo, const SceneRenderState* renderState )

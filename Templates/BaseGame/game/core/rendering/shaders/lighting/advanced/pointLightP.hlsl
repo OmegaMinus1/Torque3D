@@ -26,6 +26,9 @@
 #include "../../lighting.hlsl"
 #include "../shadowMap/shadowMapIO_HLSL.h"
 #include "../../torque.hlsl"
+#ifdef RT_LOCAL_SHADOW
+#include "rtLocalShadow.hlsl"
+#endif
 
 struct ConvexConnectP
 {
@@ -171,7 +174,9 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
    #ifndef NO_SHADOW
    if (getFlag(surface.matFlag, 0)) //also skip if we don't recieve shadows
    {
-      #ifdef SHADOW_CUBE
+      #ifdef RT_LOCAL_SHADOW
+         shadow = rtLocalShadow(surface.P, surface.N, lightPosition);
+      #elif defined(SHADOW_CUBE)
 
          // TODO: We need to fix shadow cube to handle soft shadows!
          float occ = TORQUE_TEXCUBE( shadowMap, mul( worldToLightProj, -surfaceToLight.L ) ).r;

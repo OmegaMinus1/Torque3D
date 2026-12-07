@@ -168,6 +168,11 @@ void ShadowMapPass::render(   SceneManager *sceneManager,
       if ( mLights[i]->getType() == LightInfo::Vector && !RTLighting::smSunShadowMap &&
            RTLighting::get()->wantsShadows( diffuseState ) )
          continue;
+
+      // Point and spot lights traced in their light shaders need no map (cookies keep theirs).
+      if ( mLights[i]->getType() != LightInfo::Vector && !params->hasCookieTex() &&
+           RTLighting::get()->wantsLocalShadows( diffuseState ) )
+         continue;
       
       // --- Static Shadow Map ---
       LightShadowMap *lsm = params->getOrCreateShadowMap();

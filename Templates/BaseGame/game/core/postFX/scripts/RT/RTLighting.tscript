@@ -4,6 +4,8 @@
 // is on, and replace the sun's shadow map and SSAO in the main view:
 //    $pref::Video::RT::shadows      sun shadows (default on)
 //    $pref::Video::RT::ao           ambient occlusion (default on)
+//    $pref::Video::RT::localShadows point and spot light shadows, traced in the
+//                                   light shaders (default on; not lights with cookies)
 //    $pref::Video::RT::shadowRays   rays per pixel per frame
 //    $pref::Video::RT::aoRays
 //    $pref::Video::RT::sunAngle     apparent sun diameter, degrees (softness)

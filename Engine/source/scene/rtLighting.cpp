@@ -38,6 +38,7 @@
 
 bool RTLighting::smShadows = true;
 bool RTLighting::smAO = true;
+bool RTLighting::smLocalShadows = true;
 S32 RTLighting::smShadowRays = 1;
 S32 RTLighting::smAORays = 1;
 F32 RTLighting::smSunAngle = 1.0f;
@@ -68,6 +69,10 @@ MODULE_BEGIN( RTLighting )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::ao", TypeBool, &RTLighting::smAO,
          "Ray traced ambient occlusion in place of SSAO, when ray tracing is on.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::localShadows", TypeBool, &RTLighting::smLocalShadows,
+         "Ray traced shadows for point and spot lights in place of their shadow maps, when ray tracing "
+         "is on. Lights with cookie textures keep their shadow maps.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::shadowRays", TypeS32, &RTLighting::smShadowRays,
          "Shadow rays per pixel per frame (1-8).\n"
@@ -172,6 +177,14 @@ static bool canTrace()
 bool RTLighting::wantsShadows(const SceneRenderState* state) const
 {
    return smShadows && !mShadersFailed && canTrace() && RTSceneManager::get()->isTracedView(state);
+}
+
+bool RTLighting::wantsLocalShadows(const SceneRenderState* state) const
+{
+   // The light shaders read the hit tables and bindless textures for alpha testing.
+   const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
+   return smLocalShadows && canTrace() && caps.bufferDeviceAddress && caps.int64 && caps.bindless &&
+          RTSceneManager::get()->isTracedView(state);
 }
 
 bool RTLighting::wantsAO(const SceneRenderState* state) const

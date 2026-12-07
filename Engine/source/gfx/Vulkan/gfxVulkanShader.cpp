@@ -498,9 +498,18 @@ bool GFXVulkanShader::_loadStage(const Torque::Path& path, Stage stage, const Ve
 {
    PROFILE_SCOPE(GFXVulkanShader_loadStage);
 
+   // Shaders that trace rays (TORQUE_RAY_QUERY) need shader model 6.5 in every stage.
+   const char* profile = kProfiles[stage];
+   for (U32 i = 0; i < macros.size(); i++)
+      if (macros[i].name == String("TORQUE_RAY_QUERY"))
+      {
+         static const char* const rayQueryProfiles[StageCount] = { "vs_6_5", "ps_6_5", "gs_6_5", "cs_6_5" };
+         profile = rayQueryProfiles[stage];
+      }
+
    // Cached SPIR-V lives next to the source, like D3D11's .tso files, named
    // by a hash of everything that changes the output.
-   String key = String::ToString("%s;vk3;", kProfiles[stage]);
+   String key = String::ToString("%s;vk3;", profile);
    for (U32 i = 0; i < macros.size(); i++)
       key += macros[i].name + "=" + macros[i].value + ";";
    Torque::Path cachePath = path;
@@ -538,7 +547,7 @@ bool GFXVulkanShader::_loadStage(const Torque::Path& path, Stage stage, const Ve
    }
 
    String log;
-   const bool compiled = GFXVulkanShaderCompiler::compile(path.getFullPath(), kProfiles[stage], compileMacros,
+   const bool compiled = GFXVulkanShaderCompiler::compile(path.getFullPath(), profile, compileMacros,
                                                           kUniformBase[stage], out.code, log);
    if (log.isNotEmpty())
    {
