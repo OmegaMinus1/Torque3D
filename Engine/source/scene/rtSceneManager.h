@@ -155,13 +155,15 @@ public:
       U32 ormTex;          ///< AO, roughness, metalness in r, g, b.
       U32 normalTex;
       F32 alphaRef;        ///< 0-1, with MatAlphaTest.
-      U32 pad;
+      U32 glowTex;         ///< Emission map (Material glowMap), U32_MAX for none.
+      F32 glowMul;         ///< Scales the emission map before its curve.
+      U32 pad[3];
    };
    enum MaterialFlags
    {
       MatInvertRoughness = BIT(0), ///< The ORM texture holds smoothness.
       MatAlphaTest = BIT(1),
-      MatGlow = BIT(2),
+      MatGlow = BIT(2),            ///< Emits ten times its colour (Material glow).
       MatTranslucent = BIT(3),
    };
 

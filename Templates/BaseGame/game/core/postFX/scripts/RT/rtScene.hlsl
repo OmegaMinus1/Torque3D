@@ -92,6 +92,8 @@ struct RTMaterial
    uint ormTex;
    uint normalTex;
    float alphaRef;
+   uint glowTex;     // emission map, as the deferred GlowMap feature reads it
+   float glowMul;
 };
 
 RTMaterial rtDefaultMaterial()
@@ -105,6 +107,8 @@ RTMaterial rtDefaultMaterial()
    m.ormTex = RT_NO_TEXTURE;
    m.normalTex = RT_NO_TEXTURE;
    m.alphaRef = 0.0;
+   m.glowTex = RT_NO_TEXTURE;
+   m.glowMul = 1.0;
    return m;
 }
 
@@ -112,10 +116,11 @@ RTMaterial rtLoadMaterial(uint index)
 {
    if (index >= (uint)rtMaterialCount)
       return rtDefaultMaterial();
-   const uint64_t a = rtAddress(rtMaterials) + uint64_t(index) * 48;
+   const uint64_t a = rtAddress(rtMaterials) + uint64_t(index) * 64;
    const float4 r0 = vk::RawBufferLoad<float4>(a, 16);
    const uint4 r1 = vk::RawBufferLoad<uint4>(a + 16, 16);
    const uint4 r2 = vk::RawBufferLoad<uint4>(a + 32, 16);
+   const uint4 r3 = vk::RawBufferLoad<uint4>(a + 48, 16);
    RTMaterial m;
    m.baseColor = r0;
    m.roughness = asfloat(r1.x);
@@ -125,6 +130,8 @@ RTMaterial rtLoadMaterial(uint index)
    m.ormTex = r2.x;
    m.normalTex = r2.y;
    m.alphaRef = asfloat(r2.z);
+   m.glowTex = r2.w;
+   m.glowMul = asfloat(r3.x);
    return m;
 }
 
@@ -149,6 +156,7 @@ struct RTSurface
    float roughness;       ///< 0-1, as the G-buffer's matinfo.b holds it.
    float metalness;
    float ao;
+   float3 emission;       ///< Light it gives off, as the deferred glow features add it.
    uint flags;
    bool valid;
 };
@@ -215,6 +223,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.roughness = 1.0;
    s.metalness = 0.0;
    s.ao = 1.0;
+   s.emission = 0;
    s.flags = 0;
    if (rtTablesValid == 0 || hit.instanceIndex >= (uint)rtInstanceCount)
       return s;
@@ -266,6 +275,12 @@ RTSurface rtGetSurface(RTHitInput hit)
       s.roughness = (mat.flags & RT_MAT_INVERT_ROUGHNESS) ? 1.0 - orm.g : orm.g;
       s.metalness = orm.b;
    }
+   // Emission, as the deferred GlowMask (glow) and GlowMap features add it
+   // to the light buffer.
+   if (mat.flags & RT_MAT_GLOW)
+      s.emission += base.rgb * 10.0;
+   if (mat.glowTex != RT_NO_TEXTURE)
+      s.emission += pow(max(rtSample(mat.glowTex, uv, hit.coneWidth, uvPerMetre).rgb * mat.glowMul, 0.0), 3.54406804435);
    s.flags = mat.flags;
    s.valid = true;
    return s;

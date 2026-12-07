@@ -26,7 +26,8 @@
 //    rgb  the light coming back along it
 //    a    how far it went; negative when it hit a back face, which means
 //         the probe is inside something
-// Hits are lit by the sun and nearby point and spot lights (each with a
+// Hits glow as their materials do (Material glow and glowMap), and are
+// lit by the sun and nearby point and spot lights (each with a
 // shadow ray) and by last frame's volume,
 // which carries the light bounce after bounce; misses see the sky.
 
@@ -222,6 +223,7 @@ void main(uint3 id : SV_DispatchThreadID)
    }
 
    light += localLights(surf, V);
+   light += surf.emission;
 
    // Last frame's volume at the hit; the skylight where it doesn't reach.
    float3 irradiance = skyIrradianceAt(surf.N);

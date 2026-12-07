@@ -1220,7 +1220,7 @@ static void initGpuMaterial(RTSceneManager::GPUMaterial& m)
    m.baseColor[0] = m.baseColor[1] = m.baseColor[2] = m.baseColor[3] = 1.0f;
    m.roughness = 1.0f;
    m.metalness = 0.0f;
-   m.diffuseTex = m.ormTex = m.normalTex = U32_MAX;
+   m.diffuseTex = m.ormTex = m.normalTex = m.glowTex = U32_MAX;
 }
 
 U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
@@ -1243,6 +1243,7 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
       m.roughness = mat->mRoughness[0];
       m.metalness = mat->mMetalness[0];
       m.alphaRef = mat->mAlphaRef / 255.0f;
+      m.glowMul = mat->mGlowMul[0];
       m.flags = (mat->mInvertRoughness[0] ? MatInvertRoughness : 0) | (mat->mAlphaTest ? MatAlphaTest : 0) |
                 (mat->mGlow[0] ? MatGlow : 0) | (mat->mTranslucent ? MatTranslucent : 0);
    }
@@ -1254,6 +1255,7 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
          m.diffuseTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_DiffuseMap));
          m.ormTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_OrmMap));
          m.normalTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_NormalMap));
+         m.glowTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_GlowMap));
       }
    }
    const U32 index = mGpuMaterials.size();

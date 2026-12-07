@@ -157,6 +157,7 @@ float3 shadeHit(RTSurface s, float3 rayDir)
       specular *= lerp(1.0, occlusion, vol.a);
    }
    light += rtAmbientLight(s, V, irradiance, specular, ambientColor);
+   light += s.emission;
    return light;
 }
 

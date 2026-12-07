@@ -62,7 +62,8 @@ class RenderBinManager;
 ///
 ///   trace   rays from every probe, in a pattern turned at random each
 ///           frame; hits are lit by the sun and the point and spot lights
-///           reaching the volume (each with a shadow ray), and by the
+///           reaching the volume (each with a shadow ray), by their own
+///           glow (Material glow and glowMap), and by the
 ///           volume itself as it was last frame, so light bounces on from
 ///           frame to frame; misses see the skylight
 ///   update  each probe blends its rays into small octahedral maps of the
@@ -76,7 +77,7 @@ class RenderBinManager;
 /// The result is the #rtGI target, which the probe pass uses in place of
 /// its cubemaps' diffuse where the volume covers a pixel (rtGIVolume.hlsl).
 ///
-/// Not covered yet: emissive materials and light cookies at hits.
+/// Not covered yet: light cookies at hits.
 class RTGI
 {
 public:

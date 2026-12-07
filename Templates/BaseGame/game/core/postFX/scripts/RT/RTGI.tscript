@@ -2,7 +2,7 @@
 //
 // It runs on Vulkan devices with ray tracing, when $pref::Video::RT::enable
 // is on: grids of probes around the camera trace rays each frame, and the
-// light they gather (sun, lamps, sky and its own bounces) replaces the
+// light they gather (sun, lamps, glowing materials, sky and its own bounces) replaces the
 // probes' diffuse lighting inside the grids. Outside them the probes still
 // answer. Each grid (cascade) spaces its probes four times wider than the
 // one before, reaching further more coarsely.
