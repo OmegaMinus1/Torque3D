@@ -25,6 +25,7 @@
 #include "scene/rtReflections.h"
 
 #include "scene/rtSceneManager.h"
+#include "scene/rtGI.h"
 #include "scene/sceneRenderState.h"
 #include "renderInstance/renderPassManager.h"
 #include "renderInstance/renderBinManager.h"
@@ -349,17 +350,26 @@ void RTReflections::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$maxDistance"), getMax(smMaxDistance, 1.0f));
       c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);
       c->setSafe(p.shader->getShaderConstHandle("$debugMode"), debugTrace);
+      // Last update of the GI volume, if it runs, lights hits indirectly.
+      GFXTextureObject* giIrradiance = RTGI::get()->getIrradianceAtlas();
+      GFXTextureObject* giDistance = RTGI::get()->getDistanceAtlas();
+      const bool gi = giIrradiance && giDistance;
+      c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
+      if (gi)
+         RTGI::get()->setVolumeConsts(p.shader, c);
       RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, deferred);
       GFX->setTexture(1, matInfo);
       GFX->setTexture(2, skylightIdx >= 0 ? skySpecular : NULL);
       GFX->setTexture(3, skylightIdx >= 0 ? skyIrradiance : NULL);
+      GFX->setTexture(4, gi ? giIrradiance : NULL);
+      GFX->setTexture(5, gi ? giDistance : NULL);
       GFX->setStorageTexture(0, debugTrace ? mReflection : mRaw);
       GFX->dispatch(groups.x, groups.y, 1);
       GFX->setStorageTexture(0, NULL);
-      GFX->setTexture(2, NULL);
-      GFX->setTexture(3, NULL);
+      for (U32 i = 2; i < 6; i++)
+         GFX->setTexture(i, NULL);
    }
 
    if (!debugTrace)

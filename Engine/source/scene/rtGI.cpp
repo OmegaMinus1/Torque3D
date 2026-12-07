@@ -123,6 +123,7 @@ RTGI::RTGI()
      mVolumeSpacing(0.0f),
      mRaysPerProbe(0),
      mCellOrigin(0, 0, 0),
+     mUpdatedCellOrigin(0, 0, 0),
      mVolumeValid(false),
      mFrameIndex(0),
      mRenderedFrame(U32_MAX),
@@ -177,6 +178,26 @@ bool RTGI::ran() const
 {
    const U32 frame = RTSceneManager::get()->getFrame();
    return mDone && (mRenderedFrame == frame || mRenderedFrame + 1 == frame);
+}
+
+GFXTextureObject* RTGI::getIrradianceAtlas() const
+{
+   return mVolumeValid && ran() ? mIrradiance.getPointer() : NULL;
+}
+
+GFXTextureObject* RTGI::getDistanceAtlas() const
+{
+   return mVolumeValid && ran() ? mDistance.getPointer() : NULL;
+}
+
+void RTGI::setVolumeConsts(GFXShader* shader, GFXShaderConstBuffer* c) const
+{
+   c->setSafe(shader->getShaderConstHandle("$giCellOrigin"),
+              Point3F((F32)mUpdatedCellOrigin.x, (F32)mUpdatedCellOrigin.y, (F32)mUpdatedCellOrigin.z));
+   c->setSafe(shader->getShaderConstHandle("$giCounts"), Point3F((F32)mCounts.x, (F32)mCounts.y, (F32)mCounts.z));
+   c->setSafe(shader->getShaderConstHandle("$giSpacing"), mVolumeSpacing);
+   const Point2F atlasSize(mIrradiance ? (F32)mIrradiance.getWidth() : 1.0f, mIrradiance ? (F32)mIrradiance.getHeight() : 1.0f);
+   c->setSafe(shader->getShaderConstHandle("$giAtlasSize"), atlasSize);
 }
 
 GFXTextureObject* RTGI::getIrradiance(const SceneRenderState* state) const
@@ -427,6 +448,7 @@ void RTGI::_render(const SceneRenderState* state)
       GFX->endGpuTimer();
    }
    mVolumeValid = true;
+   mUpdatedCellOrigin = mCellOrigin;
    mFrameIndex++;
 
    // At each pixel.

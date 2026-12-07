@@ -50,7 +50,8 @@ class RenderBinManager;
 ///
 ///   trace     a ray from each glossy metal pixel, drawn from its GGX lobe,
 ///             shaded where it hits from the scene's hit tables (material,
-///             sun with a shadow ray, skylight)
+///             sun with a shadow ray, skylight, or the GI volume where
+///             RTGI runs)
 ///   temporal  blends into last frame's results, reprojected with the camera
 ///   spatial   a blur as wide as the surface is rough
 ///

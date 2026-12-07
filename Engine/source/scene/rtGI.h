@@ -98,6 +98,14 @@ public:
    GFXTextureObject* getIrradiance(const SceneRenderState* state) const;
    const RectI& getViewport() const { return mPrevViewport; }
 
+   /// The volume as of its last update, for other ray traced passes to
+   /// light their hits with (rtGIVolume.hlsl's giSampleVolume): NULL
+   /// atlases when there's none this frame or last. setVolumeConsts sets
+   /// the giCellOrigin, giCounts, giSpacing and giAtlasSize it needs.
+   GFXTextureObject* getIrradianceAtlas() const;
+   GFXTextureObject* getDistanceAtlas() const;
+   void setVolumeConsts(GFXShader* shader, GFXShaderConstBuffer* consts) const;
+
    bool ran() const;
    bool shadersFailed() const { return mShadersFailed; }
    /// Probes and rays in the last update.
@@ -139,6 +147,7 @@ private:
    F32 mVolumeSpacing;
    U32 mRaysPerProbe;
    Point3I mCellOrigin;         ///< The volume's first world cell.
+   Point3I mUpdatedCellOrigin;  ///< mCellOrigin as of the atlases' last update.
    bool mVolumeValid;           ///< The atlases hold a frame for this grid.
    U32 mFrameIndex;
 

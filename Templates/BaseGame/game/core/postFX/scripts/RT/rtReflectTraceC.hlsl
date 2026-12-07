@@ -46,6 +46,15 @@ SamplerState cubeSampler : register(s2);       // clamped, linear
 #define RT_SAMPLER materialSampler
 #include "rtScene.hlsl"
 
+// The ray traced GI volume, when it runs: indirect light at hits in place of
+// the skylight, which would light the inside of a closed room.
+#define GI_SAMPLE_VOLUME
+#define GI_IRRADIANCE_REGISTER t4
+#define GI_DISTANCE_REGISTER t5
+#define GI_SAMPLER_REGISTER s3
+#include "rtGIVolume.hlsl"
+uniform int giEnabled;
+
 RaytracingAccelerationStructure rtScene : register(t0, space1);
 RWTexture2D<float4> outTex : register(u0);
 
@@ -133,6 +142,18 @@ float3 shadeHit(RTSurface s, float3 rayDir)
       irradiance = skyIrradiance.SampleLevel(cubeSampler, float4(s.N, skylightIdx), 0).rgb;
       specular = skySpecular.SampleLevel(cubeSampler, float4(reflect(rayDir, s.N), skylightIdx),
                                          roughness * (cubeMips + 1.0)).rgb;
+   }
+   if (giEnabled != 0)
+   {
+      // The volume holds linear light; the probe pass's irradiance is sRGB
+      // encoded. Its specular dims by as much as the volume's diffuse does
+      // against the skylight's, so an enclosed space doesn't reflect sky.
+      const float4 vol = giSampleVolume(s.P, s.N, V);
+      const float3 gi = giToGamma(vol.rgb);
+      const float skyLum = max(dot(irradiance, float3(0.2126, 0.7152, 0.0722)), 1e-4);
+      const float occlusion = saturate(dot(gi, float3(0.2126, 0.7152, 0.0722)) / skyLum);
+      irradiance = lerp(irradiance, gi, vol.a);
+      specular *= lerp(1.0, occlusion, vol.a);
    }
    light += rtAmbientLight(s, V, irradiance, specular, ambientColor);
    return light;
