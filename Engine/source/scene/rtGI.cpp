@@ -42,7 +42,7 @@ F32 RTGI::smSpacing = 2.0f;
 S32 RTGI::smCascades = 2;
 S32 RTGI::smProbes = 32;
 S32 RTGI::smLayers = 8;
-S32 RTGI::smRays = 64;
+S32 RTGI::smRays = 32;
 F32 RTGI::smHysteresis = 0.97f;
 F32 RTGI::smMaxDistance = 200.0f;
 S32 RTGI::smMaxLights = 16;
@@ -89,7 +89,7 @@ MODULE_BEGIN( RTGI )
          "Ray traced GI probes up each grid around the camera.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giRays", TypeS32, &RTGI::smRays,
-         "Rays each ray traced GI probe traces a frame (32-256).\n"
+         "Rays each ray traced GI probe traces a frame (32-256, default 32).\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::giHysteresis", TypeF32, &RTGI::smHysteresis,
          "Share of its old light a ray traced GI probe keeps each frame (0-1): higher is smoother and "

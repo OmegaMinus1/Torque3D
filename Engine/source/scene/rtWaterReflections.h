@@ -63,6 +63,8 @@ class RTWaterReflections
 public:
    /// $pref::Video::RT::waterReflections
    static bool smEnabled;
+   /// $pref::Video::RT::waterReflectSize: the largest side traced, 0 for none.
+   static S32 smMaxSize;
 
    static RTWaterReflections* get();
    static void shutdown();

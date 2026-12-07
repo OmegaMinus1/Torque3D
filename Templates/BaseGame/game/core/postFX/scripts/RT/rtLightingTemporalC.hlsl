@@ -128,10 +128,20 @@ void loadGroupRaw(uint2 group, uint lane)
    }
 }
 
+// The G-buffer's normal in view space (as rtLightingSpatialC.hlsl reads it).
+float3 viewNormal(float4 gbuffer)
+{
+   const float2 xy = gbuffer.xy;
+   const float q = dot(xy, xy);
+   const float a = sqrt(max(1.0 - q * 0.25, 0.0));
+   return float3(a * xy.x, -1.0 + q * 0.5, a * xy.y);
+}
+
 // This frame's rays for a pixel and its neighbourhood's range in one sweep.
 // A pixel the trace left out takes the average of its traced edge
-// neighbours at about its depth (with none, its own ray from two frames
-// ago). The range spans the traced pixels of a 5x5 window, a dozen or so as
+// neighbours at about its depth and facing about its way (with none, its
+// own ray from two frames ago): where a wall meets the floor, both are at
+// the same depth, and a lit wall must not fill a shadowed floor. The range spans the traced pixels of a 5x5 window, a dozen or so as
 // many as full rate's 3x3 has: a narrower range would hold the history to
 // this frame's noise.
 float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi, inout Spread spread)
@@ -139,7 +149,9 @@ float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi, ino
    const int2 tp = texel(pixel);
    const float4 own = gRaw[local.y + 2][local.x + 2];
    const bool traced = own.w > 0.5;
-   const float depth = traced ? own.z : gbufferDepth(deferredTex.Load(int3(tp, 0)));
+   const float4 gbuffer = traced ? 0 : deferredTex.Load(int3(tp, 0));
+   const float depth = traced ? own.z : gbufferDepth(gbuffer);
+   const float3 normal = viewNormal(gbuffer);
    lo = 1.0e9;
    hi = -1.0e9;
    float2 sum = 0;
@@ -154,10 +166,14 @@ float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi, ino
          lo = min(lo, n.xy);
          hi = max(hi, n.xy);
          addSpread(spread, n.xy);
-         if (abs(x) + abs(y) == 1 && abs(n.z - depth) <= 0.02 * depth + 1e-5)
+         if (!traced && abs(x) + abs(y) == 1 && abs(n.z - depth) <= 0.02 * depth + 1e-5)
          {
-            sum += n.xy;
-            weights += 1.0;
+            const int2 p = clamp(pixel + int2(x, y), int2(0, 0), int2(viewport.zw) - 1);
+            if (dot(viewNormal(deferredTex.Load(int3(texel(p), 0))), normal) >= 0.9)
+            {
+               sum += n.xy;
+               weights += 1.0;
+            }
          }
       }
    }

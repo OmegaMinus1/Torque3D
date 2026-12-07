@@ -36,6 +36,7 @@
 #include "core/module.h"
 
 bool RTWaterReflections::smEnabled = true;
+S32 RTWaterReflections::smMaxSize = 512;
 RTWaterReflections* RTWaterReflections::smInstance = NULL;
 
 GFX_ImplementTextureProfile( RTWaterReflectionProfile,
@@ -53,6 +54,10 @@ MODULE_BEGIN( RTWaterReflections )
    {
       Con::addVariable( "$pref::Video::RT::waterReflections", TypeBool, &RTWaterReflections::smEnabled,
          "Ray trace water's reflections in place of rendering the scene mirrored in it, when ray tracing is on.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::waterReflectSize", TypeS32, &RTWaterReflections::smMaxSize,
+         "The largest side, in texels, water's ray traced reflection is traced at; a water object asking for a larger "
+         "reflectTexSize is traced at this size, 0 for no limit.\n"
          "@ingroup Rendering" );
    }
 
@@ -147,11 +152,20 @@ static void setMatrix(GFXShader* shader, GFXShaderConstBuffer* c, const char* na
 }
 
 bool RTWaterReflections::trace(const PlaneF& plane, const MatrixF& cameraToWorld, const Frustum& frustum,
-                               const Point2I& size, GFXTexHandle& target)
+                               const Point2I& requestedSize, GFXTexHandle& target)
 {
    PROFILE_SCOPE(RTWaterReflections_trace);
    if (!wantsReflections() || !_initShader())
       return false;
+   // The water shader reads the texture at screen positions, so any size
+   // fits it.
+   Point2I size = requestedSize;
+   const S32 largest = getMax(size.x, size.y);
+   if (smMaxSize > 0 && largest > smMaxSize)
+   {
+      size.x = getMax(1, size.x * smMaxSize / largest);
+      size.y = getMax(1, size.y * smMaxSize / largest);
+   }
    if (target.isNull() || target.getWidthHeight() != size)
    {
       if (!target.set(size.x, size.y, GFXFormatR16G16B16A16F, &RTWaterReflectionProfile, "RTWaterReflections"))

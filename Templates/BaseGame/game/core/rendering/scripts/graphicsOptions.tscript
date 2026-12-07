@@ -1128,7 +1128,7 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::aoRays"] = 1;
             key["$pref::Video::RT::radius"] = 500;
             key["$pref::Video::RT::reflectDistance"] = 500;
-            key["$pref::Video::RT::giRays"] = 64;
+            key["$pref::Video::RT::giRays"] = 32;
          };
          new ArrayObject()
          {

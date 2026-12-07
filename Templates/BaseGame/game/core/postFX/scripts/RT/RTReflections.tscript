@@ -14,6 +14,7 @@
 // Water's reflections are traced too, in place of rendering the scene
 // mirrored in its plane (RTWaterReflections):
 //    $pref::Video::RT::waterReflections       on or off (default on)
+//    $pref::Video::RT::waterReflectSize       largest side traced, in texels (default 512, 0 for no limit)
 //
 // toggleRTReflectionDebug(%mode) shows #rtReflection on screen. Modes 1-7
 // trace from the eye and show what rays hit, with the hit shading the
