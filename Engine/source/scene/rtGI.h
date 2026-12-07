@@ -1,0 +1,153 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#ifndef _RTGI_H_
+#define _RTGI_H_
+
+#ifndef _GFXDEVICE_H_
+#include "gfx/gfxDevice.h"
+#endif
+#ifndef _GFXTEXTUREHANDLE_H_
+#include "gfx/gfxTextureHandle.h"
+#endif
+#ifndef _GFXSHADER_H_
+#include "gfx/gfxShader.h"
+#endif
+#ifndef _GFXSTATEBLOCK_H_
+#include "gfx/gfxStateBlock.h"
+#endif
+#ifndef _MATTEXTURETARGET_H_
+#include "materials/matTextureTarget.h"
+#endif
+#ifndef _MRANDOM_H_
+#include "math/mRandom.h"
+#endif
+
+class SceneRenderState;
+class RenderBinManager;
+
+/// Ray traced global illumination: a volume of irradiance probes around
+/// the camera, updated by rays every frame.
+///
+/// The probes sit on a world-aligned grid that scrolls a whole cell at a
+/// time as the camera moves, so they don't swim; a probe that scrolls in
+/// starts afresh. Once a frame, after the G-buffer and before the probes,
+/// three compute passes run for the traced view
+/// (RTSceneManager::isTracedView):
+///
+///   trace   rays from every probe, in a pattern turned at random each
+///           frame; hits are lit by the sun (with a shadow ray) and by the
+///           volume itself as it was last frame, so light bounces on from
+///           frame to frame; misses see the skylight
+///   update  each probe blends its rays into small octahedral maps of the
+///           irradiance and the ray lengths around it; a probe whose rays
+///           mostly hit back faces is inside something and is left out
+///   apply   the volume's irradiance at each G-buffer pixel, weighted
+///           toward the probes that can see it
+///
+/// The result is the #rtGI target, which the probe pass uses in place of
+/// its cubemaps' diffuse where the volume covers a pixel (rtGIVolume.hlsl).
+///
+/// Not covered yet: local lights and emissive materials at hits, more
+/// than one volume (cascades), moving probes out of geometry.
+class RTGI
+{
+public:
+   /// @name Preferences ($pref::Video::RT::*)
+   /// @{
+   static bool smEnabled;       ///< gi
+   static F32 smSpacing;        ///< giSpacing, metres
+   static S32 smProbes;         ///< giProbes, along each horizontal side
+   static S32 smLayers;         ///< giLayers, up
+   static S32 smRays;           ///< giRays, per probe each frame
+   static F32 smHysteresis;     ///< giHysteresis (0-1)
+   static F32 smMaxDistance;    ///< giDistance, metres a ray goes
+   /// @}
+
+   /// $RTGI::debugMode: 1 writes #rtGI opaque for viewing, 2 the irradiance
+   /// atlas, 3 which probes are in use (see rtGIApplyC.hlsl).
+   static S32 smDebugMode;
+
+   static RTGI* get();
+   static void shutdown();
+
+   /// True if ray traced GI runs for this view.
+   bool wantsGI(const SceneRenderState* state) const;
+
+   /// This frame's irradiance for the traced view, or NULL. It matches the
+   /// G-buffer texel for texel; getViewport() is the view within it.
+   GFXTextureObject* getIrradiance(const SceneRenderState* state) const;
+   const RectI& getViewport() const { return mPrevViewport; }
+
+   bool ran() const;
+   bool shadersFailed() const { return mShadersFailed; }
+   /// Probes and rays in the last update.
+   U32 getProbeCount() const { return mCounts.x * mCounts.y * mCounts.z; }
+   U32 getRayCount() const { return mRaysPerProbe; }
+
+private:
+   RTGI();
+   ~RTGI();
+
+   void _onBin(RenderBinManager* bin, const SceneRenderState* state, bool isBinStart);
+   bool _onDeviceEvent(GFXDevice::GFXDeviceEventType evt);
+   void _render(const SceneRenderState* state);
+   bool _initShaders();
+   bool _sizeVolume();
+   bool _sizeTarget(const Point2I& size);
+   void _release();
+
+   struct Pass
+   {
+      GFXShaderRef shader;
+      GFXShaderConstBufferRef consts;
+   };
+   bool _initPass(Pass& pass, const char* shaderDataName);
+
+   Pass mTrace;
+   Pass mUpdate;
+   Pass mApply;
+   bool mShadersFailed;
+   GFXStateBlockRef mSamplers;
+
+   GFXTexHandle mRays;          ///< This frame's rays (x ray, y probe).
+   GFXTexHandle mIrradiance;    ///< Octahedral irradiance tiles.
+   GFXTexHandle mDistance;      ///< Octahedral ray length tiles.
+   GFXTexHandle mApplied;       ///< Irradiance per G-buffer texel.
+   NamedTexTarget mTarget;
+
+   Point3I mCounts;             ///< Probes along x, y, z.
+   F32 mVolumeSpacing;
+   U32 mRaysPerProbe;
+   Point3I mCellOrigin;         ///< The volume's first world cell.
+   bool mVolumeValid;           ///< The atlases hold a frame for this grid.
+   U32 mFrameIndex;
+
+   U32 mRenderedFrame;
+   bool mDone;
+   RectI mPrevViewport;
+   MRandomLCG mRandom;
+
+   static RTGI* smInstance;
+};
+
+#endif // _RTGI_H_

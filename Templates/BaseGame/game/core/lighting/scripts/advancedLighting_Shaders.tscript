@@ -342,6 +342,7 @@ singleton ShaderData( PFX_ReflectionProbeArray )
    samplerNames[7] = "$ssaoMask";
    samplerNames[8] = "$probeAtlas"; // the low LOD atlas
    samplerNames[9] = "$rtReflection"; // ray traced reflections (Vulkan)
+   samplerNames[10] = "$rtGI"; // ray traced GI (Vulkan)
 
    pixVersion = 2.0;
 };  
@@ -374,4 +375,5 @@ singleton GFXStateBlockData( PFX_ReflectionProbeArrayStateBlock )
    samplerStates[7] = SamplerClampPoint;
    samplerStates[8] = SamplerClampPoint; // probeAtlas
    samplerStates[9] = SamplerClampPoint; // rtReflection
+   samplerStates[10] = SamplerClampPoint; // rtGI
 };

@@ -1,0 +1,70 @@
+// Ray traced global illumination (RTGI in the engine).
+//
+// It runs on Vulkan devices with ray tracing, when $pref::Video::RT::enable
+// is on: a grid of probes around the camera traces rays each frame, and
+// the light they gather (sun, sky and its own bounces) replaces the probes'
+// diffuse lighting inside the grid. Outside it the probes still answer.
+//    $pref::Video::RT::gi              on or off
+//    $pref::Video::RT::giSpacing       metres between probes
+//    $pref::Video::RT::giProbes        probes along each horizontal side of the grid
+//    $pref::Video::RT::giLayers        probes up the grid
+//    $pref::Video::RT::giRays          rays per probe each frame (32-256)
+//    $pref::Video::RT::giHysteresis    share of the old light each probe keeps a frame (0-1)
+// getRTGIStats() reports what ran and its GPU time.
+//
+// toggleRTGIDebug() shows the GI irradiance (#rtGI) on screen; while it's
+// on, $RTGI::debugMode = 2 shows the probes' irradiance atlas instead and 3
+// which probes are in use (white) or inside geometry (red).
+
+singleton ShaderData( RTGITraceShader )
+{
+   DXComputeShaderFile = "./rtGITraceC.hlsl";
+};
+
+singleton ShaderData( RTGIUpdateShader )
+{
+   DXComputeShaderFile = "./rtGIUpdateC.hlsl";
+};
+
+singleton ShaderData( RTGIApplyShader )
+{
+   DXComputeShaderFile = "./rtGIApplyC.hlsl";
+};
+
+singleton PostEffect( RTGIDebugPostFX )
+{
+   enabled = false;
+   allowReflectPass = false;
+   renderTime = "PFXBeforeBin";
+   renderBin = "EditorBin";
+   renderPriority = 1;
+   shader = PFX_PassthruShader;
+   stateBlock = PFX_DefaultStateBlock;
+   texture[0] = "#rtGI";
+   target = "$backBuffer";
+};
+
+function RTGIDebugPostFX::onEnabled( %this )
+{
+   if ( !isRayTracingSupported() )
+   {
+      warn( "RTGIDebugPostFX: this device can't ray trace (Vulkan with ray tracing support only)" );
+      return false;
+   }
+   $pref::Video::RT::enable = true;
+   $RTGI::debugMode = 1;
+   return true;
+}
+
+function RTGIDebugPostFX::onDisabled( %this )
+{
+   $RTGI::debugMode = 0;
+}
+
+function toggleRTGIDebug()
+{
+   if ( RTGIDebugPostFX.isEnabled() )
+      RTGIDebugPostFX.disable();
+   else
+      RTGIDebugPostFX.enable();
+}

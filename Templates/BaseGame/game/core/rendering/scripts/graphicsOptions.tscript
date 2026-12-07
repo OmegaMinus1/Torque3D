@@ -1080,11 +1080,33 @@ new SimGroup(VideoSettingsGroup)
          };
       };
 
+      new SimGroup(RTGIOptionsGroup)
+      {
+         class = "OptionsSettings";
+         OptionName = "Ray Traced Global Illumination";
+         Description = "Sun and sky light bouncing around the scene near the camera, in place of the probes' diffuse lighting";
+
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Off";
+
+            key["$pref::Video::RT::gi"] = false;
+         };
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "On";
+
+            key["$pref::Video::RT::gi"] = true;
+         };
+      };
+
       new SimGroup(RTQualityOptionsGroup)
       {
          class = "OptionsSettings";
          OptionName = "Ray Tracing Quality";
-         Description = "Rays per pixel and how far the ray traced scene reaches";
+         Description = "Rays per pixel and per GI probe, and how far the ray traced scene reaches";
 
          new ArrayObject()
          {
@@ -1095,6 +1117,7 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::aoRays"] = 1;
             key["$pref::Video::RT::radius"] = 250;
             key["$pref::Video::RT::reflectDistance"] = 250;
+            key["$pref::Video::RT::giRays"] = 32;
          };
          new ArrayObject()
          {
@@ -1105,6 +1128,7 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::aoRays"] = 1;
             key["$pref::Video::RT::radius"] = 500;
             key["$pref::Video::RT::reflectDistance"] = 500;
+            key["$pref::Video::RT::giRays"] = 64;
          };
          new ArrayObject()
          {
@@ -1115,6 +1139,7 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::aoRays"] = 2;
             key["$pref::Video::RT::radius"] = 1000;
             key["$pref::Video::RT::reflectDistance"] = 1000;
+            key["$pref::Video::RT::giRays"] = 128;
          };
       };
 

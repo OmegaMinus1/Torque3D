@@ -28,6 +28,7 @@
 #include "lighting/advanced/advancedLightBinManager.h" //for ssao
 #include "scene/rtLighting.h"
 #include "scene/rtReflections.h"
+#include "scene/rtGI.h"
 #include "lighting/shadowMap/lightShadowMap.h"
 #include "lighting/shadowMap/pssmLightShadowMap.h"
 #include "lighting/shadowMap/shadowMapPass.h"
@@ -1233,6 +1234,18 @@ void RenderProbeMgr::render( SceneRenderState *state )
    {
       mProbeArrayEffect->removeShaderMacro("USE_RT_REFLECTION");
       mProbeArrayEffect->setTexture(9, GFXTexHandle(NULL));
+   }
+   //ray traced GI, in place of the cubemaps' diffuse where its volume reaches
+   GFXTextureObject* rtGI = RTGI::get()->getIrradiance(state);
+   if (rtGI)
+   {
+      mProbeArrayEffect->setShaderMacro("USE_RT_GI");
+      mProbeArrayEffect->setTexture(10, rtGI, &RTGI::get()->getViewport());
+   }
+   else
+   {
+      mProbeArrayEffect->removeShaderMacro("USE_RT_GI");
+      mProbeArrayEffect->setTexture(10, GFXTexHandle(NULL));
    }
    mProbeArrayEffect->setShaderConst("$numProbes", (S32)mProbeData.effectiveProbeCount);
    mProbeArrayEffect->setShaderConst("$numLowLodProbes", (S32)mProbeData.lowLodProbeCount);
