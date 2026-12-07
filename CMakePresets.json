@@ -1,0 +1,49 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "TORQUE_APP_NAME": "Torque3D",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "VCPKG_ROOT": "${sourceDir}/build/vcpkg"
+      }
+    },
+    {
+      "name": "linux",
+      "displayName": "Linux (OpenGL)",
+      "description": "Optimised build with debug info, OpenGL renderer; the game goes to My Projects/Torque3D/game.",
+      "inherits": "linux-base"
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Linux debug (OpenGL)",
+      "inherits": "linux-base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "linux-vulkan",
+      "displayName": "Linux (OpenGL and experimental Vulkan)",
+      "description": "As linux, with the Vulkan renderer (run with -vulkan); needs a Vulkan driver at run time.",
+      "inherits": "linux-base",
+      "cacheVariables": { "TORQUE_VULKAN": "ON" }
+    },
+    {
+      "name": "linux-vulkan-debug",
+      "displayName": "Linux debug (OpenGL and experimental Vulkan)",
+      "inherits": "linux-vulkan",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux", "configurePreset": "linux" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "linux-vulkan", "configurePreset": "linux-vulkan" },
+    { "name": "linux-vulkan-debug", "configurePreset": "linux-vulkan-debug" }
+  ]
+}

@@ -81,7 +81,7 @@ if (NOT GIT_IN_USE)
     # Classic mode ignores vcpkg.json features; mirror the "vulkan" feature here.
     set(TORQUE_VCPKG_CLASSIC_EXTRA "")
     if(TORQUE_VULKAN)
-        list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA volk vulkan-headers)
+        list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA volk vulkan-headers vulkan-memory-allocator spirv-reflect directx-dxc)
     endif()
     execute_process(
         COMMAND vcpkg install 

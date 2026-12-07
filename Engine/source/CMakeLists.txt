@@ -23,6 +23,9 @@ set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY}
     unofficial::theora::theora unofficial::theora::theoradec unofficial::theora::theoraenc
     SndFile::sndfile
 )
+# Shared vcpkg dependencies: vcpkg copies them next to the executable on
+# Windows only; elsewhere they are copied below, under the name loaded.
+set(TORQUE_SHARED_IMPORTS SndFile::sndfile)
 ################# Helper Function Calls ###################
 forwardDef(TORQUE_OPENGL)
 forwardDef(TORQUE_D3D11)
@@ -497,7 +500,10 @@ elseif (WIN32)
     add_executable(${TORQUE_APP_NAME} WIN32 ${TORQUE_SOURCE_FILES})
 else()
     add_executable(${TORQUE_APP_NAME} ${TORQUE_SOURCE_FILES})
-    set_target_properties(${TORQUE_APP_NAME} PROPERTIES LINK_FLAGS "-Wl,-rpath,./")
+    # Shared libraries are found next to the executable ($ORIGIN), wherever the
+    # game folder is and whatever the working directory, in the build as installed.
+    set_target_properties(${TORQUE_APP_NAME} PROPERTIES
+        BUILD_RPATH "\$ORIGIN" INSTALL_RPATH "\$ORIGIN" BUILD_WITH_INSTALL_RPATH ON)
 endif()
  
 ################# Architecture Detection ###################
@@ -832,6 +838,13 @@ foreach (LIBRARY_BINARY ${TORQUE_ADDITIONAL_LIBRARY_BINARIES})
     add_custom_command(TARGET ${TORQUE_APP_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${LIBRARY_BINARY} "${TORQUE_APP_GAME_DIRECTORY}")
   endif (APPLE)
 endforeach()
+
+if (UNIX AND NOT APPLE)
+  foreach (SHARED_IMPORT ${TORQUE_SHARED_IMPORTS})
+    add_custom_command(TARGET ${TORQUE_APP_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy
+      "$<TARGET_FILE:${SHARED_IMPORT}>" "${TORQUE_APP_GAME_DIRECTORY}/$<TARGET_SONAME_FILE_NAME:${SHARED_IMPORT}>")
+  endforeach()
+endif()
 
 # Process link libraries for dynamic links - we do this on OSX/Linux to ensure the binaries end up in the correct App directory
 # as in the root CMake we force everything to be in game. This is necessary because on these platforms these are considered "libraries"

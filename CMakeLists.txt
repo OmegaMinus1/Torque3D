@@ -16,6 +16,11 @@ if("${TORQUE_APP_NAME}" STREQUAL "")
 endif()
 
 
+# Before vcpkg is fetched: stops early naming any system packages missing.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    include("${CMAKE_SOURCE_DIR}/Tools/CMake/linuxDependencies.cmake")
+endif()
+
 include("${CMAKE_SOURCE_DIR}/Tools/CMake/torque_macros.cmake")
 include("${CMAKE_SOURCE_DIR}/Tools/CMake/torque_configs.cmake")
 
@@ -23,6 +28,11 @@ include("${CMAKE_SOURCE_DIR}/Tools/CMake/torque_configs.cmake")
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/MP>)
 
 project(${TORQUE_APP_NAME})
+
+# vcpkg installs Debug and Release builds of its libraries; the other
+# configurations use Release's rather than whichever CMake meets first.
+set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release;")
+set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;Release;")
 
 # Once an app name is determined, we know what our project pathing structure should look like
 set(TORQUE_APP_ROOT_DIRECTORY "${CMAKE_SOURCE_DIR}/My Projects/${TORQUE_APP_NAME}")

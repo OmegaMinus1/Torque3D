@@ -233,9 +233,11 @@ if(TORQUE_SFX_OPENAL)
     advanced_option(ALSOFT_BACKEND_JACK "Enable Jack backend" OFF)
     advanced_option(ALSOFT_BACKEND_OBOE "Enable OBOE backend" OFF)
     advanced_option(ALSOFT_BACKEND_OPENSL "Enable OpenSL backend" OFF)
-    advanced_option(ALSOFT_BACKEND_PIPEWIRE "Enable PipeWire backend" OFF)
+    # Desktop Linux plays through PipeWire or PulseAudio; ALSA only reaches
+    # them through a plugin. Both load at run time, when installed.
+    advanced_option(ALSOFT_BACKEND_PIPEWIRE "Enable PipeWire backend" ${ALSOFT_REQUIRE_LINUX})
     advanced_option(ALSOFT_BACKEND_PORTAUDIO "Enable PortAudio backend" OFF)
-    advanced_option(ALSOFT_BACKEND_PULSEAUDIO "Enable PulseAudio backend" OFF)
+    advanced_option(ALSOFT_BACKEND_PULSEAUDIO "Enable PulseAudio backend" ${ALSOFT_REQUIRE_LINUX})
     advanced_option(ALSOFT_BACKEND_SDL2 "Use SDL2 Backend" OFF)
     advanced_option(ALSOFT_BACKEND_COREAUDIO "Enable CoreAudio backend" ${ALSOFT_REQUIRE_APPLE})
     advanced_option(ALSOFT_REQUIRE_COREAUDIO "Require CoreAudio backend" ${ALSOFT_REQUIRE_APPLE})

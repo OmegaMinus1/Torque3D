@@ -38,6 +38,62 @@ MIT Licensed Open Source version of [Torque3D](https://torque3d.org) from [Garag
 In addition to GitHub we also have a couple of pre-packaged files for you to download if you would prefer to not compile the code yourself.
 They are available from the [Torque3D Binaries](https://github.com/TorqueGameEngines/Torque3D-Binaries) repo.
 
+## Building on Linux
+
+**1. Install the build tools and system libraries.** Debian and Ubuntu:
+
+```bash
+sudo apt install build-essential cmake ninja-build git curl zip unzip tar pkg-config \
+    libfreetype-dev libx11-dev libxext-dev libxft-dev libasound2-dev libgtk-3-dev \
+    libwayland-dev libxkbcommon-dev wayland-protocols libxrandr-dev libxcursor-dev libxi-dev \
+    libxinerama-dev libxss-dev libpipewire-0.3-dev libpulse-dev libdbus-1-dev libudev-dev
+```
+
+Fedora:
+
+```bash
+sudo dnf install gcc-c++ cmake ninja-build git curl zip unzip tar pkgconf-pkg-config \
+    freetype-devel libX11-devel libXext-devel libXft-devel alsa-lib-devel gtk3-devel \
+    wayland-devel libxkbcommon-devel wayland-protocols-devel libXrandr-devel libXcursor-devel libXi-devel \
+    libXinerama-devel libXScrnSaver-devel pipewire-devel pulseaudio-libs-devel dbus-devel systemd-devel
+```
+
+Arch:
+
+```bash
+sudo pacman -S --needed base-devel cmake ninja git curl zip unzip tar pkgconf \
+    freetype2 libx11 libxext libxft alsa-lib gtk3 wayland libxkbcommon wayland-protocols \
+    libxrandr libxcursor libxi libxinerama libxss pipewire libpulse dbus systemd-libs
+```
+
+The first line of each list (up to `libgtk-3-dev` or its equivalent) is required; the rest add Wayland, PipeWire and PulseAudio sound, several monitors and controller hot plugging. If something is missing, configuring stops early and names the packages to install.
+
+**2. Configure and build** from the repository's root:
+
+```bash
+cmake --preset linux
+cmake --build --preset linux
+```
+
+The first configure fetches [vcpkg](https://vcpkg.io) into `build/vcpkg` and builds the audio libraries with it, which takes a few minutes; set the `VCPKG_ROOT` environment variable to use a vcpkg you already have. The presets are:
+
+| Preset | Build |
+|---|---|
+| `linux` | Optimised with debug info, OpenGL |
+| `linux-debug` | Debug, OpenGL |
+| `linux-vulkan` | Optimised with debug info, OpenGL and the experimental Vulkan renderer |
+| `linux-vulkan-debug` | Debug, OpenGL and Vulkan |
+
+Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>` (and `-DTORQUE_VULKAN=ON` for Vulkan) to `cmake`.
+
+**3. Run.** The game, with the libraries it needs next to it, is in `My Projects/Torque3D/game` (`My Projects/<TORQUE_APP_NAME>/game` without presets); the folder can be moved and run from anywhere:
+
+```bash
+"My Projects/Torque3D/game/Torque3D"
+```
+
+A Vulkan build also needs a Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu, or your GPU vendor's); run it with `-vulkan` to use it.
+
 ### Legacy Links
 * [Legacy Repository](https://github.com/GarageGames/Torque3D)
 * [GarageGames forum](http://www.garagegames.com/community/forums)
