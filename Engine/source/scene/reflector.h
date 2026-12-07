@@ -57,6 +57,11 @@ struct ReflectParams
 };
 
 
+class FRangeValidator;
+
+/// A reflection's priority: 0 or more, or -1 to update it every frame.
+extern FRangeValidator gReflectorPriorityValidator;
+
 class ReflectorDesc : public SimDataBlock
 {
    typedef SimDataBlock Parent;

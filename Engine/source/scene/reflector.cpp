@@ -54,6 +54,8 @@ extern ColorI gCanvasClearColor;
 
 IMPLEMENT_CO_DATABLOCK_V1( ReflectorDesc );
 
+FRangeValidator gReflectorPriorityValidator( -1.0f, F32_MAX );
+
 ConsoleDocClass( ReflectorDesc,
    "@brief A datablock which defines performance and quality properties for "
    "dynamic reflections.\n\n"
@@ -120,8 +122,8 @@ void ReflectorDesc::initPersistFields()
          "Scale applied to lod calculation of objects rendering into "
          "this reflection ( modulates $pref::TS::detailAdjust )." );
 
-      addFieldV( "priority", TypeRangedF32, Offset( priority, ReflectorDesc ), &CommonValidators::PositiveFloat,
-         "Priority for updating this reflection, relative to others." );
+      addFieldV( "priority", TypeRangedF32, Offset( priority, ReflectorDesc ), &gReflectorPriorityValidator,
+         "Priority for updating this reflection, relative to others; -1 updates it every frame." );
 
       addFieldV( "maxRateMs", TypeRangedS32, Offset( maxRateMs, ReflectorDesc ), &CommonValidators::PositiveInt,
          "If less than maxRateMs has elapsed since this relfection was last "
