@@ -1472,6 +1472,18 @@ bool AssetManager::refreshAsset( const char* pAssetId )
     // Fetch asset Id.
     StringTableEntry assetId = StringTable->insert( pAssetId );
 
+    // Refreshing an asset refreshes the assets that depend on it. Assets that
+    // depend on each other, directly or through others, would recurse without
+    // end, so an asset already being refreshed further up is skipped.
+    static Vector<StringTableEntry> refreshing;
+    if ( refreshing.contains( assetId ) )
+        return true;
+    struct RefreshScope
+    {
+        RefreshScope( StringTableEntry id ) { refreshing.push_back( id ); }
+        ~RefreshScope() { refreshing.pop_back(); }
+    } refreshScope( assetId );
+
     // Is the asset private?
     if ( pAssetDefinition->mAssetPrivate )
     {
