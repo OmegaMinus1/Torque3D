@@ -495,7 +495,18 @@ private:
    Vector<PendingCompaction> mPendingCompactions;
    AccelStats mAccelStats;
    AccelStats mAccelFrameStats;             ///< Counters for the frame being recorded.
-   Map<StringTableEntry, F32> mGpuTimerMs;  ///< Latest results by section name.
+   /// A section's times over the frames it last ran in a row, newest
+   /// GpuTimerWindow of them, for their mean: work that alternates between
+   /// frames (RTGI's cascades) reads as what it costs on average.
+   enum { GpuTimerWindow = 16 };
+   struct GpuTimerHistory
+   {
+      F32 ms[GpuTimerWindow];
+      U32 count;
+      U32 next;
+      F32 mean;
+   };
+   Map<StringTableEntry, GpuTimerHistory> mGpuTimerMs;  ///< By section name.
    bool mGpuTimerOpen = false;
    F32 mTimestampPeriod = 0.0f;             ///< Nanoseconds per tick; 0 without timestamps.
    VkDeviceSize mScratchAlignment = 256;    ///< minAccelerationStructureScratchOffsetAlignment

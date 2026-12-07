@@ -73,9 +73,10 @@ void GFXVulkanDevice::_beginGpuTimerFrame(FrameSlot& frame)
    if (!frame.gpuTimers)
       return;
 
-   // This slot's last frame has completed: its sections become the results,
-   // replacing the last ones, so a section that stopped running drops out.
+   // This slot's last frame has completed: its sections join their
+   // histories, and a section that stopped running drops out.
    const U32 pairs = frame.gpuTimersUsed / 2;
+   Map<StringTableEntry, GpuTimerHistory> previous = mGpuTimerMs;
    mGpuTimerMs.clear();
    if (pairs > 0)
    {
@@ -100,7 +101,23 @@ void GFXVulkanDevice::_beginGpuTimerFrame(FrameSlot& frame)
                   it->value += ms;
             }
          }
-         mGpuTimerMs = results;
+         for (Map<StringTableEntry, F32>::Iterator r = results.begin(); r != results.end(); ++r)
+         {
+            GpuTimerHistory history;
+            Map<StringTableEntry, GpuTimerHistory>::Iterator old = previous.find(r->key);
+            if (old != previous.end())
+               history = old->value;
+            else
+               history.count = history.next = 0;
+            history.ms[history.next] = r->value;
+            history.next = (history.next + 1) % GpuTimerWindow;
+            history.count = getMin(history.count + 1, (U32)GpuTimerWindow);
+            F32 sum = 0.0f;
+            for (U32 i = 0; i < history.count; i++)
+               sum += history.ms[i];
+            history.mean = sum / history.count;
+            mGpuTimerMs.insert(r->key, history);
+         }
       }
    }
    vkCmdResetQueryPool(frame.commandBuffer, frame.gpuTimers, 0, kGpuTimerQueries);
@@ -131,6 +148,6 @@ void GFXVulkanDevice::endGpuTimer()
 
 F32 GFXVulkanDevice::getGpuTimerMs(const char* name) const
 {
-   Map<StringTableEntry, F32>::ConstIterator it = mGpuTimerMs.find(StringTable->insert(name));
-   return it != mGpuTimerMs.end() ? it->value : -1.0f;
+   Map<StringTableEntry, GpuTimerHistory>::ConstIterator it = mGpuTimerMs.find(StringTable->insert(name));
+   return it != mGpuTimerMs.end() ? it->value.mean : -1.0f;
 }

@@ -932,8 +932,9 @@ public:
    /// @{
    virtual void beginGpuTimer( const char *name ) {}
    virtual void endGpuTimer() {}
-   /// Milliseconds the named section took in the latest timed frame (summed
-   /// if it ran more than once), or -1 if it has no result.
+   /// Milliseconds the named section takes a frame (summed if it ran more
+   /// than once), averaged over the last frames it ran in a row, or -1 if it
+   /// didn't run in the latest timed frame.
    virtual F32 getGpuTimerMs( const char *name ) const { return -1.0f; }
    /// @}
 

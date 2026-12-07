@@ -1330,8 +1330,9 @@ DefineEngineFunction(ResetGFX, void, (), , "forces the gbuffer to be reinitializ
 }
 
 DefineEngineFunction( getGpuTimerMs, F32, ( const char* name ), ,
-   "Milliseconds of GPU time the named section took in the latest timed frame "
-   "(GFXDevice::beginGpuTimer), or -1 if the device can't time or the section hasn't run.\n"
+   "Milliseconds of GPU time the named section takes (GFXDevice::beginGpuTimer), averaged over "
+   "the last 16 frames it ran in a row, or -1 if the device can't time or the section didn't run "
+   "in the latest timed frame.\n"
    "@ingroup GFX" )
 {
    return GFX ? GFX->getGpuTimerMs( name ) : -1.0f;
