@@ -77,14 +77,18 @@ bool PostEffectManager::_handleDeviceEvent( GFXDevice::GFXDeviceEventType evt )
    {
       case GFXDevice::deStartOfFrame:
          PFXVIS->onStartOfFrame();
-         
-         // Fall through
+
+         // The copy is out of date; keep the texture to copy into again.
+         releaseBackBufferTex();
+
+         break;
 
       case GFXDevice::deDestroy:
 
-         // Free the back buffer as the device or
-         // its content is now invalid.
-         releaseBackBufferTex();
+         // Free the back buffer copies as the device is going away.
+         mBackBufferCopyTex = NULL;
+         mBackBufferCopies.clear();
+         mLastBackBufferTarget = NULL;
 
          break;
 
@@ -139,9 +143,29 @@ GFXTextureObject* PostEffectManager::getBackBufferTex()
       const Point2I &targetSize = target->getSize();
       GFXFormat targetFormat = target->getFormat();
 
-      mBackBufferCopyTex.set( targetSize.x, targetSize.y, 
-                              targetFormat, 
-                              &PostFxTextureSRGBProfile, "mBackBufferCopyTex" );
+      // Copy into a texture kept from an earlier copy when one fits rather than make a new
+      // one for every effect that reads the back buffer.
+      mBackBufferCopyTex = NULL;
+      for ( U32 i = 0; i < mBackBufferCopies.size(); i++ )
+      {
+         GFXTextureObject *copy = mBackBufferCopies[i];
+         if ( copy->getWidth() == targetSize.x && copy->getHeight() == targetSize.y &&
+              copy->getFormat() == targetFormat )
+         {
+            mBackBufferCopyTex = copy;
+            break;
+         }
+      }
+      if ( mBackBufferCopyTex.isNull() )
+      {
+         mBackBufferCopyTex.set( targetSize.x, targetSize.y, 
+                                 targetFormat, 
+                                 &PostFxTextureSRGBProfile, "mBackBufferCopyTex" );
+         // A window resize leaves old sizes behind: keep only the latest few.
+         if ( mBackBufferCopies.size() >= 4 )
+            mBackBufferCopies.pop_front();
+         mBackBufferCopies.push_back( mBackBufferCopyTex );
+      }
 
       target->resolveTo( mBackBufferCopyTex );
       mLastBackBufferTarget = target;
@@ -152,7 +176,7 @@ GFXTextureObject* PostEffectManager::getBackBufferTex()
 
 void PostEffectManager::releaseBackBufferTex()
 {
-   mBackBufferCopyTex = NULL;
+   // Only marks the copy out of date: the next getBackBufferTex() copies again.
    mLastBackBufferTarget = NULL;
 }
 

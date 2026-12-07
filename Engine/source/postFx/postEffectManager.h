@@ -67,6 +67,10 @@ protected:
    /// A copy of the last requested back buffer.
    GFXTexHandle mBackBufferCopyTex;
 
+   /// The textures copies are made into, one for each size and format in use, kept between
+   /// copies (a frame often copies both a float HDR target and the sRGB back buffer).
+   Vector<GFXTexHandle> mBackBufferCopies;
+
    //GFXTexHandle mBackBufferFloatCopyTex;
 
    /// The target at the time the last back buffer
