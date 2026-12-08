@@ -242,14 +242,23 @@ void RenderPassManager::render(SceneRenderState * state)
    GFX->pushWorldMatrix();
    MatrixF proj = GFX->getProjectionMatrix();
 
-   
+   // GPU time of each bin as "Pass/Bin", but in shadow maps, which
+   // ShadowMapPass times whole: they render many times a frame. What the
+   // bin signal runs (ray traced passes) times apart.
+   const bool timeBins = !state->isShadowPass();
+   const char *passName = getName() ? getName() : getClassName();
+
    for (Vector<RenderBinManager *>::iterator itr = mRenderBins.begin();
       itr != mRenderBins.end(); itr++)
    {
       RenderBinManager *curBin = *itr;
       AssertFatal(curBin, "Invalid render manager!");
       getRenderBinSignal().trigger(curBin, state, true);
+      if (timeBins)
+         GFX->beginGpuTimer(String::ToString("%s/%s", passName, curBin->getName() ? curBin->getName() : curBin->getClassName()));
       curBin->render(state);
+      if (timeBins)
+         GFX->endGpuTimer();
       getRenderBinSignal().trigger(curBin, state, false);
    }
 

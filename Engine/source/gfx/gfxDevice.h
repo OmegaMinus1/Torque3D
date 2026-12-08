@@ -930,16 +930,26 @@ public:
 
    /// @name GPU timers
    /// Time sections of the GPU's work by name: beginGpuTimer() and
-   /// endGpuTimer() pair up and don't nest. A section named "Group/Pass"
+   /// endGpuTimer() pair up and nest, each timing what it encloses. A section named "Group/Pass"
    /// also adds its time to "Group". Results arrive once the frame has
    /// completed on the GPU; devices that can't time report -1.
    /// @{
    virtual void beginGpuTimer( const char *name ) {}
    virtual void endGpuTimer() {}
+   /// The sections getGpuTimerMs() has a time for.
+   virtual void getGpuTimerNames( Vector<StringTableEntry> &names ) const {}
    /// Milliseconds the named section takes a frame (summed if it ran more
    /// than once), averaged over the last frames it ran in a row, or -1 if it
    /// didn't run in the latest timed frame.
    virtual F32 getGpuTimerMs( const char *name ) const { return -1.0f; }
+   /// Where a frame's time goes, in milliseconds averaged over the last
+   /// frames: @a cpuFrame from one submit to the next, @a cpuWait the part
+   /// of it the CPU spent blocked on the GPU (a frame slot coming free, a
+   /// swap chain image), @a gpuFrame the GPU's work on the frame. When the
+   /// GPU limits the frame rate, gpuFrame is close to cpuFrame and the CPU
+   /// spends the rest waiting; when the CPU does, gpuFrame is well under
+   /// cpuFrame and cpuWait is near 0. False if the device doesn't measure it.
+   virtual bool getFrameTiming( F32 &cpuFrame, F32 &cpuWait, F32 &gpuFrame ) const { return false; }
    /// @}
 
    /// The parameters to drawIndexedPrimitive are somewhat complicated. From a raw-data stand point

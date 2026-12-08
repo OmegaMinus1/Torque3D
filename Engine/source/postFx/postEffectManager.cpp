@@ -315,7 +315,10 @@ void PostEffectManager::renderEffects( const SceneRenderState *state,
    {
       PostEffect *effect = (*effects)[i];
       AssertFatal( effect != NULL, "Somehow this happened" );
+      // GPU time of each effect, its children included.
+      GFX->beginGpuTimer( String::ToString( "PostFX/%s", effect->getName() ? effect->getName() : effect->getClassName() ) );
       effect->process( state, chainTex );
+      GFX->endGpuTimer();
    }
 }
 

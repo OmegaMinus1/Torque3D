@@ -1070,7 +1070,9 @@ void GFXVulkanDevice::_beginFrame()
 
    // Wait until the GPU is done with this slot's previous submit; frames
    // complete in order, so everything up to it is done too.
+   const F64 waitStart = _cpuNowMs();
    VK_CHECK(vkWaitForFences(mDevice, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+   addCpuWait(_cpuNowMs() - waitStart);
    if (frame.frameNumber > mCompletedFrame)
       mCompletedFrame = frame.frameNumber;
 
@@ -1160,6 +1162,7 @@ void GFXVulkanDevice::submitFrame(VkSemaphore signalSemaphore)
    dep.pMemoryBarriers = &barrier;
    vkCmdPipelineBarrier2(frame.uploadBuffer, &dep);
 
+   _endGpuTimerFrame(frame);
    VK_CHECK(vkEndCommandBuffer(frame.uploadBuffer));
    VK_CHECK(vkEndCommandBuffer(frame.commandBuffer));
 

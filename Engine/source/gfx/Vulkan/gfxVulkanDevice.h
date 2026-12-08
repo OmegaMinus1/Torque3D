@@ -203,6 +203,10 @@ public:
    void beginGpuTimer(const char* name) override;
    void endGpuTimer() override;
    F32 getGpuTimerMs(const char* name) const override;
+   bool getFrameTiming(F32& cpuFrame, F32& cpuWait, F32& gpuFrame) const override;
+   void getGpuTimerNames(Vector<StringTableEntry>& names) const override;
+   /// Adds to the time the CPU spent blocked on the GPU this frame.
+   void addCpuWait(F64 ms) { mCpuWaitThisFrame += ms; }
    /// @}
 
    /// The structure bound to t@a unit (an empty one if none is).
@@ -367,6 +371,12 @@ protected:
    void setVertexStreamFrequency(U32 stream, U32 frequency) override;
 
 private:
+   struct GpuTimerSection
+   {
+      StringTableEntry name;
+      U32 begin;   ///< Its queries; end U32_MAX until it ends.
+      U32 end;
+   };
    struct FrameSlot
    {
       VkCommandPool commandPool = VK_NULL_HANDLE;
@@ -395,7 +405,8 @@ private:
       /// @{
       VkQueryPool gpuTimers = VK_NULL_HANDLE; ///< A pair per timed section.
       U32 gpuTimersUsed = 0;
-      Vector<StringTableEntry> gpuTimerNames; ///< One per pair.
+      Vector<GpuTimerSection> gpuTimerSections;
+      bool frameTimed = false;                ///< The whole-frame pair was written.
       /// @}
    };
 
@@ -434,6 +445,9 @@ private:
    void _createGpuTimers();
    void _destroyGpuTimers();
    void _beginGpuTimerFrame(FrameSlot& frame);
+   /// Before the slot's submit: closes the whole-frame timer, and adds the
+   /// CPU's frame time and waits to getFrameTiming()'s histories.
+   void _endGpuTimerFrame(FrameSlot& frame);
    VkDeviceAddress _allocScratch(VkDeviceSize size);
    /// Before the frame's first in-place update: earlier frames' rays are done.
    void _accelUpdateBarrier(VkCommandBuffer cmd);
@@ -508,7 +522,15 @@ private:
       F32 mean;
    };
    Map<StringTableEntry, GpuTimerHistory> mGpuTimerMs;  ///< By section name.
-   bool mGpuTimerOpen = false;
+   static void _addTimerSample(GpuTimerHistory& history, F32 ms);
+   /// getFrameTiming()'s histories.
+   GpuTimerHistory mGpuFrameMs = {};
+   GpuTimerHistory mCpuFrameMs = {};
+   GpuTimerHistory mCpuWaitMs = {};
+   F64 mCpuWaitThisFrame = 0.0;
+   F64 mLastSubmitMs = 0.0;                 ///< _cpuNowMs() at the last submit; 0 before.
+   static F64 _cpuNowMs();
+   Vector<U32> mGpuTimerStack;              ///< Open sections, innermost last; U32_MAX for one not timed.
    F32 mTimestampPeriod = 0.0f;             ///< Nanoseconds per tick; 0 without timestamps.
    VkDeviceSize mScratchAlignment = 256;    ///< minAccelerationStructureScratchOffsetAlignment
    /// @}

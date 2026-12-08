@@ -25,10 +25,31 @@
 #include "gfx/Vulkan/gfxVulkanUtils.h"
 #include "core/stringTable.h"
 
-// GPU timers: a timestamp pair around each named section, in a query pool
-// per frame slot, read back when the slot comes round again.
+#include <chrono>
 
-static const U32 kGpuTimerQueries = 64; ///< Per frame slot: 32 sections.
+// GPU timers: a timestamp pair around each named section, in a query pool
+// per frame slot, read back when the slot comes round again. Sections nest:
+// each times what it encloses, its inner sections included.
+
+static const U32 kGpuTimerQueries = 512; ///< Per frame slot: 255 sections, then the whole frame.
+static const U32 kGpuSectionQueries = kGpuTimerQueries - 2;
+static const U32 kGpuFrameQuery = kGpuSectionQueries; ///< The frame's start; its end follows.
+
+F64 GFXVulkanDevice::_cpuNowMs()
+{
+   return std::chrono::duration<F64, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void GFXVulkanDevice::_addTimerSample(GpuTimerHistory& history, F32 ms)
+{
+   history.ms[history.next] = ms;
+   history.next = (history.next + 1) % GpuTimerWindow;
+   history.count = getMin(history.count + 1, (U32)GpuTimerWindow);
+   F32 sum = 0.0f;
+   for (U32 i = 0; i < history.count; i++)
+      sum += history.ms[i];
+   history.mean = sum / history.count;
+}
 
 void GFXVulkanDevice::_createGpuTimers()
 {
@@ -49,7 +70,11 @@ void GFXVulkanDevice::_createGpuTimers()
          mFrames[i].gpuTimers = VK_NULL_HANDLE;
    // The other slots reset theirs as their frames begin; this one has begun.
    if (mFrames[mFrameSlot].gpuTimers)
+   {
       vkCmdResetQueryPool(getCommandBuffer(), mFrames[mFrameSlot].gpuTimers, 0, kGpuTimerQueries);
+      vkCmdWriteTimestamp2(getCommandBuffer(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, mFrames[mFrameSlot].gpuTimers,
+                           kGpuFrameQuery);
+   }
 }
 
 void GFXVulkanDevice::_destroyGpuTimers()
@@ -61,35 +86,38 @@ void GFXVulkanDevice::_destroyGpuTimers()
          vkDestroyQueryPool(mDevice, frame.gpuTimers, NULL);
       frame.gpuTimers = VK_NULL_HANDLE;
       frame.gpuTimersUsed = 0;
-      frame.gpuTimerNames.clear();
+      frame.gpuTimerSections.clear();
    }
    mGpuTimerMs.clear();
-   mGpuTimerOpen = false;
+   mGpuTimerStack.clear();
+   mGpuFrameMs = GpuTimerHistory();
 }
 
 void GFXVulkanDevice::_beginGpuTimerFrame(FrameSlot& frame)
 {
-   mGpuTimerOpen = false;
+   mGpuTimerStack.clear();
    if (!frame.gpuTimers)
       return;
 
    // This slot's last frame has completed: its sections join their
    // histories, and a section that stopped running drops out.
-   const U32 pairs = frame.gpuTimersUsed / 2;
    Map<StringTableEntry, GpuTimerHistory> previous = mGpuTimerMs;
    mGpuTimerMs.clear();
-   if (pairs > 0)
+   if (frame.gpuTimersUsed > 0)
    {
-      U64 ticks[kGpuTimerQueries];
-      if (vkGetQueryPoolResults(mDevice, frame.gpuTimers, 0, pairs * 2, sizeof(ticks), ticks, sizeof(U64),
+      static U64 ticks[kGpuTimerQueries];
+      if (vkGetQueryPoolResults(mDevice, frame.gpuTimers, 0, frame.gpuTimersUsed, sizeof(ticks), ticks, sizeof(U64),
                                 VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
       {
          Map<StringTableEntry, F32> results;
-         for (U32 i = 0; i < pairs; i++)
+         for (U32 i = 0; i < frame.gpuTimerSections.size(); i++)
          {
-            const F32 ms = F32(F64(ticks[i * 2 + 1] - ticks[i * 2]) * mTimestampPeriod / 1.0e6);
+            const GpuTimerSection& section = frame.gpuTimerSections[i];
+            if (section.end == U32_MAX)
+               continue;
+            const F32 ms = F32(F64(ticks[section.end] - ticks[section.begin]) * mTimestampPeriod / 1.0e6);
             // "Group/Pass" also counts toward "Group".
-            StringTableEntry names[2] = { frame.gpuTimerNames[i], NULL };
+            StringTableEntry names[2] = { section.name, NULL };
             if (const char* slash = dStrrchr(names[0], '/'))
                names[1] = StringTable->insertn(names[0], (S32)(slash - names[0]));
             for (U32 n = 0; n < 2 && names[n]; n++)
@@ -109,41 +137,94 @@ void GFXVulkanDevice::_beginGpuTimerFrame(FrameSlot& frame)
                history = old->value;
             else
                history.count = history.next = 0;
-            history.ms[history.next] = r->value;
-            history.next = (history.next + 1) % GpuTimerWindow;
-            history.count = getMin(history.count + 1, (U32)GpuTimerWindow);
-            F32 sum = 0.0f;
-            for (U32 i = 0; i < history.count; i++)
-               sum += history.ms[i];
-            history.mean = sum / history.count;
+            _addTimerSample(history, r->value);
             mGpuTimerMs.insert(r->key, history);
          }
       }
    }
+   if (frame.frameTimed)
+   {
+      U64 ticks[2];
+      if (vkGetQueryPoolResults(mDevice, frame.gpuTimers, kGpuFrameQuery, 2, sizeof(ticks), ticks, sizeof(U64),
+                                VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+         _addTimerSample(mGpuFrameMs, F32(F64(ticks[1] - ticks[0]) * mTimestampPeriod / 1.0e6));
+   }
    vkCmdResetQueryPool(frame.commandBuffer, frame.gpuTimers, 0, kGpuTimerQueries);
    frame.gpuTimersUsed = 0;
-   frame.gpuTimerNames.clear();
+   frame.gpuTimerSections.clear();
+   frame.frameTimed = false;
+   vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.gpuTimers, kGpuFrameQuery);
+}
+
+void GFXVulkanDevice::_endGpuTimerFrame(FrameSlot& frame)
+{
+   // Sections still open end with the submit; their ends do nothing.
+   while (!mGpuTimerStack.empty())
+      endGpuTimer();
+   if (frame.gpuTimers)
+   {
+      vkCmdWriteTimestamp2(frame.commandBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.gpuTimers,
+                           kGpuFrameQuery + 1);
+      frame.frameTimed = true;
+   }
+   // The CPU's side: submit to submit, and the waits in between.
+   const F64 now = _cpuNowMs();
+   if (mLastSubmitMs > 0.0)
+   {
+      _addTimerSample(mCpuFrameMs, F32(now - mLastSubmitMs));
+      _addTimerSample(mCpuWaitMs, F32(mCpuWaitThisFrame));
+   }
+   mLastSubmitMs = now;
+   mCpuWaitThisFrame = 0.0;
+}
+
+bool GFXVulkanDevice::getFrameTiming(F32& cpuFrame, F32& cpuWait, F32& gpuFrame) const
+{
+   if (mCpuFrameMs.count == 0)
+      return false;
+   cpuFrame = mCpuFrameMs.mean;
+   cpuWait = mCpuWaitMs.mean;
+   gpuFrame = mGpuFrameMs.count ? mGpuFrameMs.mean : -1.0f;
+   return true;
 }
 
 void GFXVulkanDevice::beginGpuTimer(const char* name)
 {
-   FrameSlot& frame = mFrames[mFrameSlot];
-   if (!frame.gpuTimers || mGpuTimerOpen || frame.gpuTimersUsed + 2 > kGpuTimerQueries)
-      return;
    VkCommandBuffer cmd = getCommandBuffer();
-   vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.gpuTimers, frame.gpuTimersUsed++);
-   frame.gpuTimerNames.push_back(StringTable->insert(name));
-   mGpuTimerOpen = true;
+   FrameSlot& frame = mFrames[mFrameSlot];
+   // Room for its end, and for the ends of those already open.
+   if (!frame.gpuTimers || frame.gpuTimersUsed + 2 + mGpuTimerStack.size() > kGpuSectionQueries)
+   {
+      mGpuTimerStack.push_back(U32_MAX); // Not timed; its end pops this.
+      return;
+   }
+   GpuTimerSection section;
+   section.name = StringTable->insert(name);
+   section.begin = frame.gpuTimersUsed++;
+   section.end = U32_MAX;
+   vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.gpuTimers, section.begin);
+   mGpuTimerStack.push_back(frame.gpuTimerSections.size());
+   frame.gpuTimerSections.push_back(section);
 }
 
 void GFXVulkanDevice::endGpuTimer()
 {
-   if (!mGpuTimerOpen)
+   if (mGpuTimerStack.empty())
+      return;
+   const U32 index = mGpuTimerStack.last();
+   mGpuTimerStack.pop_back();
+   if (index == U32_MAX)
       return;
    FrameSlot& frame = mFrames[mFrameSlot];
-   vkCmdWriteTimestamp2(getCommandBuffer(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.gpuTimers,
-                        frame.gpuTimersUsed++);
-   mGpuTimerOpen = false;
+   GpuTimerSection& section = frame.gpuTimerSections[index];
+   section.end = frame.gpuTimersUsed++;
+   vkCmdWriteTimestamp2(getCommandBuffer(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, frame.gpuTimers, section.end);
+}
+
+void GFXVulkanDevice::getGpuTimerNames(Vector<StringTableEntry>& names) const
+{
+   for (Map<StringTableEntry, GpuTimerHistory>::ConstIterator it = mGpuTimerMs.begin(); it != mGpuTimerMs.end(); ++it)
+      names.push_back(it->key);
 }
 
 F32 GFXVulkanDevice::getGpuTimerMs(const char* name) const

@@ -335,8 +335,10 @@ bool GFXVulkanWindowTarget::acquireImage()
    for (U32 attempt = 0; attempt < 2; attempt++)
    {
       U32 index = 0;
+      const F64 waitStart = GFXVulkanDevice::_cpuNowMs();
       const VkResult result = vkAcquireNextImageKHR(mDevice->getDevice(), mSwapchain, UINT64_MAX,
                                                     acquireSemaphore, VK_NULL_HANDLE, &index);
+      mDevice->addCpuWait(GFXVulkanDevice::_cpuNowMs() - waitStart);
       if (result == VK_ERROR_OUT_OF_DATE_KHR)
       {
          if (!_createSwapchain())
@@ -561,7 +563,9 @@ bool GFXVulkanWindowTarget::present()
    presentInfo.pSwapchains = &mSwapchain;
    presentInfo.pImageIndices = &index;
 
+   const F64 presentStart = GFXVulkanDevice::_cpuNowMs();
    const VkResult result = vkQueuePresentKHR(mDevice->getQueue(), &presentInfo);
+   mDevice->addCpuWait(GFXVulkanDevice::_cpuNowMs() - presentStart);
    if (result >= VK_SUCCESS)
       mDevice->mPresentCount++;
    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)

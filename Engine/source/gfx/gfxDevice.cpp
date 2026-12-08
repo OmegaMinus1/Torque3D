@@ -1337,3 +1337,27 @@ DefineEngineFunction( getGpuTimerMs, F32, ( const char* name ), ,
 {
    return GFX ? GFX->getGpuTimerMs( name ) : -1.0f;
 }
+
+DefineEngineFunction( getGpuTimerNames, String, (), ,
+   "The sections getGpuTimerMs() has a time for, tab separated.\n"
+   "@ingroup GFX" )
+{
+   Vector<StringTableEntry> names;
+   if ( GFX )
+      GFX->getGpuTimerNames( names );
+   String list;
+   for ( U32 i = 0; i < names.size(); i++ )
+      list += ( i ? "\t" : "" ) + String( names[i] );
+   return list;
+}
+
+DefineEngineFunction( getFrameTiming, String, (), ,
+   "Where a frame's time goes, as \"cpuFrame cpuWait gpuFrame\" in milliseconds averaged over the last "
+   "16 frames (see GFXDevice::getFrameTiming), or \"\" if the device doesn't measure it.\n"
+   "@ingroup GFX" )
+{
+   F32 cpuFrame, cpuWait, gpuFrame;
+   if ( !GFX || !GFX->getFrameTiming( cpuFrame, cpuWait, gpuFrame ) )
+      return String();
+   return String::ToString( "%.3f %.3f %.3f", cpuFrame, cpuWait, gpuFrame );
+}
