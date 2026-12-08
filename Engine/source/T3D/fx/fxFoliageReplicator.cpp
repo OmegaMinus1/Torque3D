@@ -276,8 +276,10 @@ void fxFoliageCulledList::FindCandidates(const Box3F& SearchBox, fxFoliageCulled
 
 fxFoliageReplicator::fxFoliageReplicator()
 {
-   // Setup NetObject.
-   mTypeMask |= StaticObjectType;
+   // Setup NetObject. StaticShapeObjectType puts it in the scene's default
+   // render mask (as GroundCover): with StaticObjectType alone only the
+   // water reflection drew it, never the main view.
+   mTypeMask |= StaticObjectType | StaticShapeObjectType;
    mNetFlags.set(Ghostable | ScopeAlways);
 
    // Reset Client Replication Started.
