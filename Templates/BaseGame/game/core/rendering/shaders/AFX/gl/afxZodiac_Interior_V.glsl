@@ -8,17 +8,22 @@
 // Copyright (C) Faust Logic, Inc.
 //~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~~//
 
+#include "../../gl/hlslCompat.glsl"
+
 uniform mat4 modelview;
 
-varying vec2 texCoord;
-varying vec4 position, color;
+out vec2 texCoord;
+
+in vec4 vPosition;
+in vec2 vTexCoord0;
 
 //~~~~~~~~~~~~~~~~~~~~//
 
 void main()
 {
-   texCoord = gl_MultiTexCoord0.st;
-   gl_Position = modelview * gl_Vertex;
+   texCoord = vTexCoord0.st;
+   gl_Position = modelview * vPosition;
+   correctSSP(gl_Position);
 }
 
 //~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~~//

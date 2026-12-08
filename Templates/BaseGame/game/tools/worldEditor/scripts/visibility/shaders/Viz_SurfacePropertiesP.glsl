@@ -34,7 +34,6 @@ uniform sampler2D ssaoMaskTex;
 uniform sampler2D backbufferTex;
 
 uniform float mode;
-uniform vec3 eyePosWorld;
 uniform mat4 cameraToWorld;
 
 out vec4 OUT_col;

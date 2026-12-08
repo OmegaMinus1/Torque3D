@@ -24,6 +24,8 @@ singleton shaderData( Viz_TexelDensity )
    OGLVertexShaderFile = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
    OGLPixelShaderFile  = "./shaders/Viz_TexelDensityP.glsl";
 
+   samplerNames[0] = "$checkerboard";
+
    pixVersion = 2.0;
 };
 
@@ -233,7 +235,7 @@ singleton shaderData( Viz_ColorBlindness )
    OGLVertexShaderFile = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
    OGLPixelShaderFile  = "./shaders/Viz_ColorblindnessP.glsl";
    
-   samplerNames[0] = "$backBuffer";
+   samplerNames[0] = "$backBufferTex";
    
    pixVersion = 2.0;
 };
@@ -334,8 +336,8 @@ singleton shaderData( Viz_MaterialComplexity )
    DXVertexShaderFile   = "./shaders/Viz_materialComplexityV.hlsl";
    DXPixelShaderFile    = "./shaders/Viz_materialComplexityP.hlsl";
  
-   OGLVertexShaderFile   = "./shaders/basicRibbonShaderV.glsl";
-   OGLPixelShaderFile    = "./shaders/basicRibbonShaderP.glsl";
+   OGLVertexShaderFile   = "./shaders/Viz_materialComplexityV.glsl";
+   OGLPixelShaderFile    = "./shaders/Viz_materialComplexityP.glsl";
  
    //samplerNames[0] = "$ribTex";
  

@@ -6,13 +6,14 @@
 
 singleton ShaderData( PFX_afxHighlightShader )
 {
-   DXVertexShaderFile   = "shaders/common/postFX/postFxV.hlsl";
-   DXPixelShaderFile    = "shaders/AFX/afxPostFX_Highlight_P.hlsl";
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile    = $Core::CommonShaderPath @ "/AFX/afxPostFX_Highlight_P.hlsl";
 
    //OGLVertexShaderFile  = "shaders/common/postFX/gl//postFxV.glsl";
    //OGLPixelShaderFile   = "shaders/common/postFX/gl/passthruP.glsl";
 
-   samplerNames[0] = "$inputTex";
+   samplerNames[0] = "$highlightBuffer";
+   samplerNames[1] = "$backBuffer";
 
    pixVersion = 2.0;
 };  

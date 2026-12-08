@@ -138,19 +138,6 @@ singleton ShaderData( VolumetricFogReflectionShader )
 
    pixVersion = 3.0;
 };
-singleton ShaderData( CubemapSaveShader )
-{
-   DXVertexShaderFile = $Core::CommonShaderPath @ "/common/cubemapSaveV.hlsl";
-   DXPixelShaderFile = $Core::CommonShaderPath @ "/common/cubemapSaveP.hlsl";
-	
-   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/common/gl/cubemapSaveV.glsl";
-   OGLPixelShaderFile   = $Core::CommonShaderPath @ "/common/gl/cubemapSaveP.glsl";
-   
-   samplerNames[0] = "$cubemapTex";
-	
-   pixVersion = 3.0;
-};
-
 //-----------------------------------------------------------------------------
 // GUI shaders
 //-----------------------------------------------------------------------------

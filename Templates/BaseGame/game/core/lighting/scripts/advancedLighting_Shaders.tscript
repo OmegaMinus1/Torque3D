@@ -287,31 +287,6 @@ singleton Material( AL_DefaultShadowMaterial )
    doubleSided = true;
 };
 
-// Particle System Point Light Material
-singleton shaderData( AL_ParticlePointLightShader )
-{
-   DXVertexShaderFile = $Core::CommonShaderPath @ "/lighting/advanced/particlePointLightV.hlsl";
-   DXPixelShaderFile  = $Core::CommonShaderPath @ "/lighting/advanced/particlePointLightP.hlsl";
-
-   OGLVertexShaderFile = $Core::CommonShaderPath @ "/lighting/advanced/gl/convexGeometryV.glsl";
-   OGLPixelShaderFile  = $Core::CommonShaderPath @ "/lighting/advanced/gl/pointLightP.glsl";
-   
-   samplerNames[0] = "$deferredBuffer";   
-      
-   pixVersion = 3.0;
-};
-
-singleton CustomMaterial( AL_ParticlePointLightMaterial )
-{
-   shader = AL_ParticlePointLightShader;
-   stateBlock = AL_ConvexLightState;
-   
-   sampler["deferredBuffer"] = "#deferred";
-   target = "diffuseLighting";
-   
-   pixVersion = 3.0;
-};
-
 //Probe Processing
 singleton shaderData( IrradianceShader )
 {

@@ -28,5 +28,8 @@ singleton shaderData(BlurDepthShader)
    
    OGLVertexShaderFile = $Core::CommonShaderPath @ "/lighting/shadowMap/gl/boxFilterV.glsl";
    OGLPixelShaderFile = $Core::CommonShaderPath @ "/lighting/shadowMap/gl/boxFilterP.glsl";
+
+   samplerNames[0] = "$diffuseMap0";
+
    pixVersion = 2.0;
 };
