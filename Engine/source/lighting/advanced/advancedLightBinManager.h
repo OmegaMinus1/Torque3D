@@ -201,6 +201,10 @@ protected:
       MaterialParameterHandle *rtSlotCount;
       MaterialParameterHandle *rtMaterialCount;
       MaterialParameterHandle *rtTablesValid;
+      /// Which of RTLighting's local shadow masks holds the light's shadow.
+      MaterialParameterHandle *rtShadowChannel;
+      MaterialParameterHandle *rtShadowMask;
+      MaterialParameterHandle *rtShadowOffset;
 
       LightMaterialInfo(   const String &matName, 
                            const GFXVertexFormat *vertexFormat,
@@ -217,8 +221,9 @@ protected:
 
       void setLightParameters( const LightInfo *light, const SceneRenderState* renderState );
 
-      /// Sets the RT scene's hit tables (RT_LOCAL_SHADOW materials).
-      void setRTParameters();
+      /// Sets the RT scene's hit tables (RT_LOCAL_SHADOW materials), and the
+      /// light's slot in RTLighting's local shadow masks, -1 to trace per pixel.
+      void setRTParameters( S32 shadowSlot );
    };
 
 protected:

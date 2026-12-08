@@ -29,6 +29,7 @@
 #include "renderInstance/renderBinManager.h"
 #include "lighting/lightManager.h"
 #include "lighting/lightInfo.h"
+#include "core/util/tAlignedArray.h"
 #include "materials/shaderData.h"
 #include "postFx/postEffectManager.h"
 #include "gfx/gfxShader.h"
@@ -39,6 +40,7 @@
 bool RTLighting::smShadows = true;
 bool RTLighting::smAO = true;
 bool RTLighting::smLocalShadows = true;
+bool RTLighting::smLocalShadowsHalfRes = true;
 S32 RTLighting::smShadowRays = 1;
 S32 RTLighting::smAORays = 1;
 F32 RTLighting::smSunAngle = 1.0f;
@@ -75,6 +77,11 @@ MODULE_BEGIN( RTLighting )
       Con::addVariable( "$pref::Video::RT::localShadows", TypeBool, &RTLighting::smLocalShadows,
          "Ray traced shadows for point and spot lights in place of their shadow maps, when ray tracing "
          "is on. Lights with cookie textures keep their shadow maps.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::localShadowsHalfRes", TypeBool, &RTLighting::smLocalShadowsHalfRes,
+         "Trace the shadows of the first 8 shadowed point and spot lights once per 2x2 pixels, which "
+         "their light shaders upsample by depth and normal (tracing a pixel where no sample matches it), "
+         "rather than per pixel. About a quarter of the rays.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::shadowRays", TypeS32, &RTLighting::smShadowRays,
          "Shadow rays per pixel per frame (1-8).\n"
@@ -134,6 +141,8 @@ void RTLighting::shutdown()
 
 RTLighting::RTLighting()
    : mShadersFailed(false),
+     mLocalShaderFailed(false),
+     mLocalOffset(0, 0),
      mCurrent(0),
      mHistoryValid(false),
      mRenderedFrame(U32_MAX),
@@ -147,6 +156,8 @@ RTLighting::RTLighting()
 {
    mShadowTarget.registerWithName("rtShadowMask");
    mAOTarget.registerWithName("rtAOMask");
+   mLocalTarget[0].registerWithName("rtLocalShadowMask0");
+   mLocalTarget[1].registerWithName("rtLocalShadowMask1");
    RenderPassManager::getRenderBinSignal().notify(this, &RTLighting::_onBin);
    GFXDevice::getDeviceEventSignal().notify(this, &RTLighting::_onDeviceEvent);
 }
@@ -158,12 +169,21 @@ RTLighting::~RTLighting()
    _release();
    mShadowTarget.unregister();
    mAOTarget.unregister();
+   mLocalTarget[0].unregister();
+   mLocalTarget[1].unregister();
 }
 
 void RTLighting::_release()
 {
    mShadowTarget.setTexture(NULL);
    mAOTarget.setTexture(NULL);
+   for (U32 i = 0; i < 2; i++)
+   {
+      mLocalTarget[i].setTexture(NULL);
+      mLocalMask[i] = NULL;
+   }
+   mLocalTrace = Pass();
+   mLocalShaderFailed = false;
    mRaw = NULL;
    mHistory[0] = mHistory[1] = NULL;
    mMoments[0] = mMoments[1] = NULL;
@@ -507,4 +527,116 @@ DefineEngineFunction( getRTLightingStats, const char*, (), ,
             (S32)rt->shadowsRan(), (S32)rt->aoRan(), (S32)rt->shadersFailed(),
             ms, tex ? tex->getWidth() : 0, tex ? tex->getHeight() : 0);
    return buf;
+}
+
+bool RTLighting::traceLocalShadows(const SceneRenderState* state, const Vector<LightInfo*>& lights)
+{
+   PROFILE_SCOPE(RTLighting_traceLocalShadows);
+
+   if (!smLocalShadowsHalfRes || lights.empty() || mLocalShaderFailed || !wantsLocalShadows(state))
+      return false;
+   NamedTexTarget* deferredTarget = NamedTexTarget::find("deferred");
+   GFXTextureObject* deferred = deferredTarget ? deferredTarget->getTexture() : NULL;
+   if (!deferred)
+      return false;
+   if (!mLocalTrace.shader && !_initPass(mLocalTrace, "RTLocalShadowTraceShader"))
+   {
+      mLocalTrace = Pass();
+      mLocalShaderFailed = true;
+      return false;
+   }
+   if (!mSamplers)
+   {
+      GFXStateBlockDesc desc;
+      desc.samplersDefined = true;
+      desc.samplers[0] = GFXSamplerStateDesc::getWrapLinear();
+      mSamplers = GFX->createStateBlock(desc);
+   }
+
+   const Point2I size(deferred->getWidth(), deferred->getHeight());
+   RectI viewport = deferredTarget->getViewport();
+   if (!viewport.isValidRect())
+      viewport.set(0, 0, size.x, size.y);
+   viewport.intersect(RectI(0, 0, size.x, size.y));
+   // A texel for each 2x2 block of the view.
+   const Point2I maskSize((viewport.extent.x + 1) / 2, (viewport.extent.y + 1) / 2);
+   for (U32 i = 0; i < 2; i++)
+   {
+      if (mLocalMask[i] && mLocalMask[i].getWidthHeight() == maskSize)
+         continue;
+      if (!mLocalMask[i].set(maskSize.x, maskSize.y, GFXFormatR8G8B8A8, &RTLightingTargetProfile, "RTLocalShadows"))
+      {
+         Con::errorf("RTLighting - couldn't create its %dx%d local shadow masks", maskSize.x, maskSize.y);
+         mLocalMask[0] = mLocalMask[1] = NULL;
+         return false;
+      }
+   }
+
+   const PFXFrameState& frameState = PFXMGR->getFrameState();
+   MatrixF cameraToWorld = frameState.worldToCamera;
+   cameraToWorld.inverse();
+   MatrixF screenToCamera = frameState.cameraToScreen;
+   screenToCamera.fullInverse();
+   Point3F forward = cameraToWorld.getForwardVector();
+   forward.normalizeSafe();
+
+   AlignedArray<Point4F> pos(LocalShadowSlots, sizeof(Point4F));
+   AlignedArray<Point4F> spotDir(LocalShadowSlots, sizeof(Point4F));
+   AlignedArray<Point4F> spot(LocalShadowSlots, sizeof(Point4F));
+   const U32 count = getMin((U32)lights.size(), LocalShadowSlots);
+   for (U32 i = 0; i < LocalShadowSlots; i++)
+   {
+      pos[i] = spot[i] = Point4F(0, 0, 0, 0);
+      spotDir[i] = Point4F(0, 0, 1, 0);
+      if (i >= count)
+         continue;
+      // As AdvancedLightBinManager::LightMaterialInfo::setLightParameters.
+      const LightInfo* light = lights[i];
+      const Point3F& p = light->getPosition();
+      pos[i].set(p.x, p.y, p.z, 1.0f / mSquared(light->getRange().x));
+      if (light->getType() == LightInfo::Spot)
+      {
+         const F32 outerCone = light->getOuterConeAngle();
+         const F32 innerCone = getMin(light->getInnerConeAngle(), outerCone - 0.0001f);
+         const F32 outerCos = mCos(mDegToRad(outerCone / 2.0f));
+         const F32 innerCos = mCos(mDegToRad(innerCone / 2.0f));
+         const Point3F& d = light->getDirection();
+         spotDir[i].set(d.x, d.y, d.z, 1.0f);
+         spot[i].set(outerCos, mMax(innerCos - outerCos, 0.001f), 0, 0);
+      }
+   }
+
+   GFX->beginGpuTimer("RTLocalShadows");
+   GFX->setStateBlock(mSamplers);
+   Pass& p = mLocalTrace;
+   _setCommon(p, size, Point4F(viewport.point.x, viewport.point.y, viewport.extent.x, viewport.extent.y));
+   GFXShaderConstBuffer* c = p.consts;
+   c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), cameraToWorld.getPosition());
+   c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
+   c->setSafe(p.shader->getShaderConstHandle("$nearFar"), Point2F(state->getNearPlane(), state->getFarPlane()));
+   GFXShaderConstHandle* h = p.shader->getShaderConstHandle("$cameraToWorld");
+   if (h->isValid())
+      c->set(h, cameraToWorld, h->getType());
+   h = p.shader->getShaderConstHandle("$screenToCamera");
+   if (h->isValid())
+      c->set(h, screenToCamera, h->getType());
+   c->setSafe(p.shader->getShaderConstHandle("$lightCount"), (S32)count);
+   c->setSafe(p.shader->getShaderConstHandle("$lightPos"), pos);
+   c->setSafe(p.shader->getShaderConstHandle("$lightSpotDir"), spotDir);
+   c->setSafe(p.shader->getShaderConstHandle("$lightSpot"), spot);
+   RTSceneManager::get()->setHitTableConsts(p.shader, c);
+   GFX->setShaderConstBuffer(c);
+   GFX->setTexture(0, deferred);
+   GFX->setStorageTexture(0, mLocalMask[0]);
+   GFX->setStorageTexture(1, mLocalMask[1]);
+   GFX->dispatch((maskSize.x + 7) / 8, (maskSize.y + 7) / 8, 1);
+   GFX->setStorageTexture(0, NULL);
+   GFX->setStorageTexture(1, NULL);
+   GFX->setTexture(0, NULL);
+   GFX->endGpuTimer();
+
+   for (U32 i = 0; i < 2; i++)
+      mLocalTarget[i].setTexture(mLocalMask[i]);
+   mLocalOffset = viewport.point;
+   return true;
 }

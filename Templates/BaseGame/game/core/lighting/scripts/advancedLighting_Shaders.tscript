@@ -177,6 +177,8 @@ singleton shaderData( AL_PointLightShader )
    samplerNames[4] = "$matInfoBuffer";
    samplerNames[5] = "$cookieMap";
    samplerNames[6] = "$iesProfile";
+   samplerNames[7] = "$rtLocalShadowMask0";   // RT_LOCAL_SHADOW only
+   samplerNames[8] = "$rtLocalShadowMask1";
    
    pixVersion = 3.0;
 };
@@ -192,6 +194,8 @@ singleton CustomMaterial( AL_PointLightMaterial )
    sampler["colorBuffer"] = "#color";
    sampler["matInfoBuffer"] = "#matinfo";
    sampler["iesProfile"] = "$photometricmask";
+   sampler["rtLocalShadowMask0"] = "#rtLocalShadowMask0";
+   sampler["rtLocalShadowMask1"] = "#rtLocalShadowMask1";
    target = "AL_FormatToken";
    
    pixVersion = 3.0;
@@ -213,6 +217,8 @@ singleton shaderData( AL_SpotLightShader )
    samplerNames[4] = "$matInfoBuffer";
    samplerNames[5] = "$cookieMap";
    samplerNames[6] = "$iesProfile";
+   samplerNames[7] = "$rtLocalShadowMask0";   // RT_LOCAL_SHADOW only
+   samplerNames[8] = "$rtLocalShadowMask1";
 
    pixVersion = 3.0;
 };
@@ -225,6 +231,8 @@ singleton CustomMaterial( AL_SpotLightMaterial )
    sampler["deferredBuffer"] = "#deferred";
    sampler["shadowMap"] = "$dynamiclight";
    sampler["iesProfile"] = "$photometricmask";
+   sampler["rtLocalShadowMask0"] = "#rtLocalShadowMask0";
+   sampler["rtLocalShadowMask1"] = "#rtLocalShadowMask1";
    sampler["cookieMap"] = "$dynamiclightmask";
    sampler["colorBuffer"] = "#color";
    sampler["matInfoBuffer"] = "#matinfo";

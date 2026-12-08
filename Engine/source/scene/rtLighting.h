@@ -42,6 +42,7 @@
 class SceneRenderState;
 class RenderBinManager;
 class ShaderData;
+class LightInfo;
 
 /// Ray traced sun shadows and ambient occlusion.
 ///
@@ -72,6 +73,10 @@ public:
    static bool smShadows;        ///< Sun shadows.
    static bool smAO;             ///< Ambient occlusion.
    static bool smLocalShadows;   ///< Point and spot light shadows, traced in the light shaders.
+   /// localShadowsHalfRes: trace the first LocalShadowSlots shadowed lights
+   /// once per 2x2 pixels in a pass of their own, which the light shaders
+   /// upsample, rather than per pixel in the light shaders.
+   static bool smLocalShadowsHalfRes;
    static S32 smShadowRays;      ///< Per pixel per frame.
    static S32 smAORays;
    static F32 smSunAngle;        ///< Apparent diameter of the sun, degrees.
@@ -106,6 +111,17 @@ public:
    GFXTextureObject* getAOMask(const SceneRenderState* state) const;
    const RectI& getMaskViewport() const { return mPrevViewport; }
 
+   /// Lights whose shadows traceLocalShadows() can trace: a channel each of two masks.
+   static const U32 LocalShadowSlots = 8;
+
+   /// Traces the shadows of @a lights (point and spot, at most
+   /// LocalShadowSlots) into the named targets rtLocalShadowMask0 and 1 at
+   /// half resolution; light i is channel i % 4 of mask i / 4. Returns false
+   /// if it couldn't, and the light shaders should trace per pixel.
+   bool traceLocalShadows(const SceneRenderState* state, const Vector<LightInfo*>& lights);
+   /// The view's offset in the G-buffer, which the masks leave out.
+   const Point2I& getLocalShadowOffset() const { return mLocalOffset; }
+
    /// What the last frame did, for getRTLightingStats().
    bool shadowsRan() const { return mShadowsDone && _isCurrent(); }
    bool aoRan() const { return mAODone && _isCurrent(); }
@@ -135,7 +151,9 @@ private:
    Pass mTemporal;
    Pass mTemporalHalf;   ///< Built with RT_HALF_RATE: fills the pixels the trace left out.
    Pass mSpatial;
+   Pass mLocalTrace;
    bool mShadersFailed;
+   bool mLocalShaderFailed;
    GFXStateBlockRef mSamplers;   ///< s0: material textures, for alpha tests.
 
    GFXTexHandle mRaw;          ///< This frame's rays: shadow, occlusion, depth.
@@ -149,6 +167,10 @@ private:
 
    NamedTexTarget mShadowTarget;
    NamedTexTarget mAOTarget;
+
+   GFXTexHandle mLocalMask[2];       ///< Local light visibility, a light a channel, half size.
+   NamedTexTarget mLocalTarget[2];
+   Point2I mLocalOffset;
 
    U32 mRenderedFrame;         ///< RTSceneManager frame the masks are for.
    bool mShadowsDone;

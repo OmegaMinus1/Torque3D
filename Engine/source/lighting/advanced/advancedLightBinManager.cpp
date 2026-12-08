@@ -469,6 +469,31 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
    if(smUseLightFade || smMaximumNumOfLights != -1)
       _scoreLights(cameraTrans);
 
+   // The lights this frame draws with ray traced shadows, as the loop below
+   // picks them; the first RTLighting::LocalShadowSlots get their shadows
+   // traced at half resolution in one pass, before any is drawn.
+   const bool rtLocalShadows = smAllowLocalLightShadows && !disableShadows &&
+                               RTLighting::get()->wantsLocalShadows( state );
+   Vector<LightInfo*> tracedLights;
+   if ( rtLocalShadows )
+   {
+      S32 considered = 0;
+      for ( LightBinIterator itr = mLightBin.begin(); itr != mLightBin.end(); itr++ )
+      {
+         if ( smMaximumNumOfLights != -1 && considered >= smMaximumNumOfLights )
+            break;
+         considered++;
+         LightInfo *light = itr->lightInfo;
+         if ( light->getType() >= LightInfo::Vector || !light->getCastShadows() ||
+              light->getBrightness() * light->getFadeAmount() <= 0.001f )
+            continue;
+         tracedLights.push_back( light );
+         if ( tracedLights.size() == RTLighting::LocalShadowSlots )
+            break;
+      }
+   }
+   const bool tracedAhead = RTLighting::get()->traceLocalShadows( state, tracedLights );
+
    S32 lightCount = 0;
    smLightsDrawn = 0;
    smRTShadowedLightsDrawn = 0;
@@ -494,8 +519,7 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
       // Ray traced shadows in place of the shadow map. A point light's cookie is laid
       // out as its shadow map would be (cube or paraboloid), so its material keeps
       // the shadow type for the cookie lookup.
-      const bool rtShadow = curLightInfo->getCastShadows() && smAllowLocalLightShadows && !disableShadows &&
-                            RTLighting::get()->wantsLocalShadows( state );
+      const bool rtShadow = curLightInfo->getCastShadows() && rtLocalShadows;
       if ( rtShadow )
       {
          const ShadowType cookieLayout = lsp->hasCookieTex() && curLightInfo->getType() == LightInfo::Point ?
@@ -516,7 +540,15 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
       setupSGData( sgData, state, curLightInfo );
       curLightMat->setLightParameters( curLightInfo, state );
       if ( rtShadow )
-         curLightMat->setRTParameters();
+      {
+         S32 slot = -1;
+         if ( tracedAhead )
+         {
+            const S32 index = tracedLights.find_next( curLightInfo );
+            slot = index >= 0 ? index : -1;
+         }
+         curLightMat->setRTParameters( slot );
+      }
       // With no map the light manager sets the cookie's projection from the light.
       mShadowManager->setLightShadowMap( rtShadow ? NULL : curEntry.shadowMap );
 
@@ -806,7 +838,10 @@ AdvancedLightBinManager::LightMaterialInfo::LightMaterialInfo( const String &mat
    rtInstanceCount(NULL),
    rtSlotCount(NULL),
    rtMaterialCount(NULL),
-   rtTablesValid(NULL)
+   rtTablesValid(NULL),
+   rtShadowChannel(NULL),
+   rtShadowMask(NULL),
+   rtShadowOffset(NULL)
 {   
    Material *mat = MATMGR->getMaterialDefinitionByName( matName );
    if ( !mat )
@@ -829,6 +864,9 @@ AdvancedLightBinManager::LightMaterialInfo::LightMaterialInfo( const String &mat
    rtSlotCount = matInstance->getMaterialParameterHandle("$rtSlotCount");
    rtMaterialCount = matInstance->getMaterialParameterHandle("$rtMaterialCount");
    rtTablesValid = matInstance->getMaterialParameterHandle("$rtTablesValid");
+   rtShadowChannel = matInstance->getMaterialParameterHandle("$rtShadowChannel");
+   rtShadowMask = matInstance->getMaterialParameterHandle("$rtShadowMask");
+   rtShadowOffset = matInstance->getMaterialParameterHandle("$rtShadowOffset");
    lightRange = matInstance->getMaterialParameterHandle("$lightRange");
    lightInvSqrRange = matInstance->getMaterialParameterHandle("$lightInvSqrRange");
    lightPosition = matInstance->getMaterialParameterHandle("$lightPosition");
@@ -872,7 +910,7 @@ static Point2I rtAddressParam(U64 address)
    return Point2I((S32)(U32)address, (S32)(U32)(address >> 32));
 }
 
-void AdvancedLightBinManager::LightMaterialInfo::setRTParameters()
+void AdvancedLightBinManager::LightMaterialInfo::setRTParameters( S32 shadowSlot )
 {
    if ( !RTSceneManager::isActive() )
       return;
@@ -885,6 +923,13 @@ void AdvancedLightBinManager::LightMaterialInfo::setRTParameters()
    matParams->setSafe( rtSlotCount, (S32)tables.slotCount );
    matParams->setSafe( rtMaterialCount, (S32)tables.materialCount );
    matParams->setSafe( rtTablesValid, (S32)( tables.instances != 0 ) );
+   Point4F channel( 0.0f, 0.0f, 0.0f, 0.0f );
+   if ( shadowSlot >= 0 )
+      channel[ shadowSlot % 4 ] = 1.0f;
+   matParams->setSafe( rtShadowChannel, channel );
+   matParams->setSafe( rtShadowMask, shadowSlot >= 0 ? shadowSlot / 4 : -1 );
+   const Point2I& offset = RTLighting::get()->getLocalShadowOffset();
+   matParams->setSafe( rtShadowOffset, Point2F( offset.x, offset.y ) );
 }
 
 void AdvancedLightBinManager::LightMaterialInfo::setLightParameters( const LightInfo *lightInfo, const SceneRenderState* renderState )

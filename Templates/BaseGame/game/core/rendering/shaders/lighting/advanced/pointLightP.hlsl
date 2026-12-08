@@ -179,7 +179,7 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
          // falloff. Elsewhere it adds nothing, shadowed or not.
          [branch]
          if (surfaceToLight.NdotL > 0.0 && getDistanceAtt(surfaceToLight.Lu, lightInvSqrRange) > 0.0)
-            shadow = rtLocalShadow(surface.P, surface.N, lightPosition);
+            shadow = rtLocalShadowAt(texture_deferredBuffer, IN.pos.xy, surface.P, surface.N, lightPosition);
       #elif defined(SHADOW_CUBE)
 
          // TODO: We need to fix shadow cube to handle soft shadows!

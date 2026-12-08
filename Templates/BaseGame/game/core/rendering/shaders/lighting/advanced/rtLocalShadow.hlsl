@@ -82,6 +82,17 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
       for (uint k = 0; k < 3; k++)
          // RTSceneManager::VertexStride bytes a vertex, uv at 12.
          uv += w[k] * vk::RawBufferLoad<float2>(vertices + uint64_t(tri[k]) * 24 + 12, 4);
+      // The cut-out's bit mask (RTSceneManager::AlphaMask), with base colour
+      // and threshold baked in: texel loads inside traversal cost far more.
+      const uint4 m3 = vk::RawBufferLoad<uint4>(mat + 48, 16);
+      const uint64_t maskAddress = rtShadowAddress(m3.yz);
+      if (maskAddress != 0)
+      {
+         const uint2 maskSize = uint2(1u << (m3.w & 0xFFu), 1u << (m3.w >> 8));
+         const uint2 m = min(uint2(frac(uv) * float2(maskSize)), maskSize - 1);
+         const uint bit = m.y * maskSize.x + m.x;
+         return (vk::RawBufferLoad<uint>(maskAddress + uint64_t(bit >> 5) * 4, 4) >> (bit & 31u)) & 1u;
+      }
       // Bilinear over the top mip, wrapping, as the rasteriser's alpha test sees it.
       uint width, height;
       rtTextures[NonUniformResourceIndex(diffuseTex)].GetDimensions(width, height);
@@ -147,6 +158,81 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
          query.CommitNonOpaqueTriangleHit();
    }
    return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+}
+
+// The first lights' shadows, traced once per 2x2 pixels in a pass of their
+// own (RTLighting::traceLocalShadows, rtLocalShadowTraceC.hlsl): texel h of
+// the masks is the view's pixel 2h, a light a channel.
+TORQUE_UNIFORM_SAMPLER2D(rtLocalShadowMask0, 7);
+TORQUE_UNIFORM_SAMPLER2D(rtLocalShadowMask1, 8);
+uniform float4 rtShadowChannel;   // one-hot: this light's channel
+uniform int rtShadowMask;         // the mask holding it, or -1 to trace per pixel
+uniform float2 rtShadowOffset;    // the view's offset in the G-buffer
+
+// A G-buffer texel's linear depth and view space normal (as rtCommon.hlsl).
+float rtShadowGBuffer(Texture2D deferredTex, int2 t, out float3 n)
+{
+   const float4 g = deferredTex.Load(int3(t, 0));
+   const float q = dot(g.xy, g.xy);
+   const float a = sqrt(max(1.0 - q * 0.25, 0.0));
+   n = float3(a * g.x, -1.0 + q * 0.5, a * g.y);
+   return dot(g.zw, float2(1.0, 1.0 / 65535.0));
+}
+
+// The light's visibility at pixel @a svPos from the traced samples around it
+// (the pixel's own when it was traced, else the two or four nearest), each
+// weighted by how near its depth and normal are to the pixel's; where none
+// is near, as on geometry thinner than a block, the one nearest in depth.
+// The pixel doesn't trace its own then: one such pixel would hold its whole
+// wave for the length of a ray, which costs as much as tracing them all.
+float rtLocalShadowUpsampled(Texture2D deferredTex, float2 svPos)
+{
+   const int2 t = int2(svPos);
+   const int2 view = max(t - int2(rtShadowOffset), 0);
+   float3 n;
+   const float depth = rtShadowGBuffer(deferredTex, t, n);
+   uint width, height;
+   texture_rtLocalShadowMask0.GetDimensions(width, height);
+   const int2 last = int2(width, height) - 1;
+   const int2 h0 = view >> 1;
+   const int2 odd = view & 1;
+   float sum = 0.0;
+   float weight = 0.0;
+   float nearest = 1.0;
+   float nearestGap = 1.0e30;
+   [unroll]
+   for (int k = 0; k < 4; k++)
+   {
+      const int2 o = int2(k & 1, k >> 1);
+      if (o.x > odd.x || o.y > odd.y)
+         continue;
+      const int2 h = min(h0 + o, last);
+      float3 hn;
+      const float hd = rtShadowGBuffer(deferredTex, h * 2 + int2(rtShadowOffset), hn);
+      // Normals carry their normal maps, so only turns past about 70
+      // degrees, a different surface rather than bumps on this one, count.
+      const float w = saturate(1.0 - abs(hd - depth) / (depth * 0.05 + 1.0e-5)) * saturate(dot(hn, n) * 3.0);
+      const float4 m = rtShadowMask == 0 ? texture_rtLocalShadowMask0.Load(int3(h, 0))
+                                         : texture_rtLocalShadowMask1.Load(int3(h, 0));
+      const float v = dot(m, rtShadowChannel);
+      sum += w * v;
+      weight += w;
+      if (abs(hd - depth) < nearestGap)
+      {
+         nearestGap = abs(hd - depth);
+         nearest = v;
+      }
+   }
+   return weight >= 0.05 ? sum / weight : nearest;
+}
+
+// The light's visibility at the pixel: from the masks when it has a channel, else traced.
+float rtLocalShadowAt(Texture2D deferredTex, float2 svPos, float3 position, float3 normal, float3 lightPos)
+{
+   [branch]
+   if (rtShadowMask >= 0)
+      return rtLocalShadowUpsampled(deferredTex, svPos);
+   return rtLocalShadow(position, normal, lightPos);
 }
 
 #endif

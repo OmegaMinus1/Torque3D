@@ -70,3 +70,8 @@ function setRTLighting( %on )
    }
    return true;
 }
+
+singleton ShaderData( RTLocalShadowTraceShader )
+{
+   DXComputeShaderFile = "./rtLocalShadowTraceC.hlsl";
+};

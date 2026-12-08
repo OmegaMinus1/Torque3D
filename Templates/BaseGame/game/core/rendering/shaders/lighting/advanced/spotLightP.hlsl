@@ -115,7 +115,7 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
          [branch]
          if (surfaceToLight.NdotL > 0.0 && getDistanceAtt(surfaceToLight.Lu, lightInvSqrRange) > 0.0 &&
              getSpotAngleAtt(-surfaceToLight.L, lightDirection, lightSpotParams) > 0.0)
-            shadow = rtLocalShadow(surface.P, surface.N, lightPosition);
+            shadow = rtLocalShadowAt(texture_deferredBuffer, IN.pos.xy, surface.P, surface.N, lightPosition);
       #else
          // Get the shadow texture coordinate
          float4 pxlPosLightProj = mul( worldToLightProj, float4( surface.P, 1 ) );
