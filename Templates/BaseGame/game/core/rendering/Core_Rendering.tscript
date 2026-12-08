@@ -61,9 +61,7 @@ function Core_Rendering::initClient(%this)
 
    //load prefs
    exec("data/defaults." @ $TorqueScriptFileExtension);
-   %prefPath = getPrefpath();
-   if ( isFile( %prefPath @ "/clientPrefs." @ $TorqueScriptFileExtension ) )
-      exec( %prefPath @ "/clientPrefs." @ $TorqueScriptFileExtension );
+   loadClientPrefs();
       
    postFXInit();
    

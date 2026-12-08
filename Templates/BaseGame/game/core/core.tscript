@@ -28,9 +28,7 @@ function CoreModule::onCreate(%this)
    ModuleDatabase.LoadExplicit( "Core_GameObjects" );
    
    exec("data/defaults." @ $TorqueScriptFileExtension);
-   %prefPath = getPrefpath();
-   if ( isFile( %prefPath @ "/clientPrefs." @ $TorqueScriptFileExtension ) )
-      exec( %prefPath @ "/clientPrefs." @ $TorqueScriptFileExtension );
+   loadClientPrefs();
       
    // Seed the random number generator.
    setRandomSeed();
@@ -88,6 +86,24 @@ function CoreModule::onCreate(%this)
    $RemapCount = 0;
    
    $editorCameraMode = "1st Person"; //largely just used for camera mode toggling
+}
+
+// Loads the saved client prefs over the defaults. They keep every $pref::
+// as it was, defaults included, so a default that changes would never reach
+// a game that has run before: each change is brought forward here, once for
+// a file saved before it.
+function loadClientPrefs()
+{
+   %file = getPrefpath() @ "/clientPrefs." @ $TorqueScriptFileExtension;
+   $pref::clientPrefsVersion = 0;
+   if ( isFile( %file ) )
+      exec( %file );
+
+   // 1: ray traced sun shadows no longer keep a shadow map (sunShadowMap
+   // defaults to off), which nothing on screen read.
+   if ( $pref::clientPrefsVersion < 1 )
+      $pref::Video::RT::sunShadowMap = false;
+   $pref::clientPrefsVersion = 1;
 }
 
 function CoreModule::onDestroy(%this)
