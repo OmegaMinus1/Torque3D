@@ -2922,12 +2922,13 @@ void ImposterVertFeatureHLSL::processVert(   Vector<ShaderComponent*> &component
    wsPosition->setName( "wsPosition" );
    meta->addStatement( new GenOp( "   @ = @.xyz;\r\n", new DecOp( wsPosition ), outInPosition ) ); 
 
-   // If we new viewToTangent... its the same as the
-   // world to tangent for an imposter.
+   // The deferred normal is in view space: view to world (imposters
+   // are drawn with an identity world) then world to tangent.
+   Var *viewToObj = getInvWorldView( componentList, false, meta );
    Var *viewToTangent = new Var;
    viewToTangent->setType( "float3x3" );
    viewToTangent->setName( "viewToTangent" );
-   meta->addStatement( new GenOp( "   @ = @;\r\n", new DecOp( viewToTangent ), outWorldToTangent ) );       
+   meta->addStatement( new GenOp( "   @ = mul( @, (float3x3)@ );\r\n", new DecOp( viewToTangent ), outWorldToTangent, viewToObj ) );
 }
 
 void ImposterVertFeatureHLSL::processPix( Vector<ShaderComponent*> &componentList,

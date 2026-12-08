@@ -78,6 +78,10 @@ void imposter_v(
     float3 rightVec  = camRight * sCornerRight[corner];
     float3 upVec     = camUp * sCornerUp[corner];
 
+    // The billboard's own right and up, for its normals.
+    float3 billboardRight = normalize( camRight );
+    float3 billboardUp = camUp;
+
     float lookPitch = acos( dot( imposterUp, lookVec ) );
 
     // First check to see if we need to render the top billboard.   
@@ -90,10 +94,13 @@ void imposter_v(
       // a fixed vector that matches the rotation of the object.
       rightVec = float3( 1, 0, 0 ) * sCornerRight[corner];
       upVec = float3( 0, -1, 0 ) * sCornerUp[corner];
+      billboardRight = float3( 1, 0, 0 );
+      billboardUp = float3( 0, -1, 0 );
 
       if ( lookPitch < polarHalfStep )
       {
          upVec = -upVec;
+         billboardUp = -billboardUp;
          index++;
       }
     }
@@ -144,7 +151,11 @@ void imposter_v(
     outTexCoord.y = uvSet.y + ( uvSet.w * sUVCornerExtent[corner].y );
 
     // Needed for normal mapping and lighting.    
-    outWorldToTangent[0] = float3( 1, 0, 0 );
-    outWorldToTangent[1] = float3( 0, 1, 0 );
-    outWorldToTangent[2] = float3( 0, 0, -1 );
+    // The normal map holds -N in the capture's frame: x is the image's
+    // left, y towards the camera and z up. Its rows are those axes in
+    // the world, as the billboard faces the camera now.
+    float3 billboardToCam = normalize( cross( billboardRight, billboardUp ) );
+    outWorldToTangent[0] = billboardRight;
+    outWorldToTangent[1] = -billboardToCam;
+    outWorldToTangent[2] = -billboardUp;
 }
