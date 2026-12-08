@@ -357,13 +357,21 @@ singleton CustomMaterial( Viz_MaterialComplexityMat )
    preload = true;
 };
 
+// Draws each mesh coloured by the number of shader features its material
+// has: green for minComplexity or fewer, through yellow, to red for
+// maxComplexity or more. A second call turns it off.
 function toggleMatComplexityViz()
 {
-   if(!isObject(MatComplexityVizBin))
-      DiffuseRenderPassManager.addManager( new MaterailComplexityVisualizerBin(MatComplexityVizBin) { renderOrder = 1.55; processAddOrder = 1.55; } );
+   if(isObject(MatComplexityVizBin))
+   {
+      MatComplexityVizBin.delete();
+      return;
+   }
+   DiffuseRenderPassManager.addManager( new MaterialComplexityVisualizerBin(MatComplexityVizBin) { renderOrder = 1.55; processAddOrder = 1.55; } );
       
    MatComplexityVizBin.material = Viz_MaterialComplexityMat;
-   MatComplexityVizBin.maxComplexity = 10;
+   MatComplexityVizBin.minComplexity = 6;
+   MatComplexityVizBin.maxComplexity = 16;
 }
 
 //
