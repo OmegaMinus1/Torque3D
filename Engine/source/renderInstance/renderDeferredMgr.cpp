@@ -320,6 +320,9 @@ void RenderDeferredMgr::render( SceneRenderState *state )
    // Tell the superclass we're about to render
    const bool isRenderingToTarget = _onPreRender(state);
 
+   // GPU time of each stage as "Deferred/Stage", the clear and setup first.
+   GFX->beginGpuTimer( "Deferred/Clear" );
+
    // Clear z-buffer and g-buffer.
    GFX->clear(GFXClearZBuffer | GFXClearStencil, LinearColorF::ZERO, 0.0f, 0);
    GFX->clearColorAttachment(0, LinearColorF::ONE);//normdepth
@@ -341,8 +344,12 @@ void RenderDeferredMgr::render( SceneRenderState *state )
       mDeferredMatInstance->setTransforms(matrixSet, state);
    }
 
+   GFX->endGpuTimer();
+
    // Signal start of deferred
+   GFX->beginGpuTimer( "Deferred/StartSignal" );
    getRenderSignal().trigger( state, this, true );
+   GFX->endGpuTimer();
    
    // First do a loop and render all the terrain... these are 
    // usually the big blockers in a scene and will save us fillrate
@@ -353,6 +360,7 @@ void RenderDeferredMgr::render( SceneRenderState *state )
    SceneData sgData;
    sgData.init( state, SceneData::DeferredBin );
 
+   GFX->beginGpuTimer( "Deferred/Terrain" );
    Vector< MainSortElem >::const_iterator itr = mTerrainElementList.begin();
    for ( ; itr != mTerrainElementList.end(); itr++ )
    {
@@ -372,6 +380,8 @@ void RenderDeferredMgr::render( SceneRenderState *state )
          GFX->drawPrimitive( ri->prim );
    }
 
+   GFX->endGpuTimer();
+
    // init loop data
    GFXTextureObject *lastLM = NULL;
    GFXTexHandle lastCubemap = NULL;
@@ -379,6 +389,7 @@ void RenderDeferredMgr::render( SceneRenderState *state )
    GFXTextureObject *lastAccuTex = NULL;
    
    // Next render all the meshes.
+   GFX->beginGpuTimer( "Deferred/Meshes" );
    itr = mElementList.begin();
    for ( ; itr != mElementList.end(); )
    {
@@ -511,7 +522,10 @@ void RenderDeferredMgr::render( SceneRenderState *state )
       itr = ( itr == endOfBatchItr ) ? itr + 1 : endOfBatchItr;
    }
 
+   GFX->endGpuTimer();
+
    // The final loop is for object render instances.
+   GFX->beginGpuTimer( "Deferred/Objects" );
    itr = mObjectElementList.begin();
    for ( ; itr != mObjectElementList.end(); itr++ )
    {
@@ -519,9 +533,12 @@ void RenderDeferredMgr::render( SceneRenderState *state )
       if ( ri->renderDelegate )
          ri->renderDelegate( ri, state, mDeferredMatInstance );
    }
+   GFX->endGpuTimer();
 
    // Signal end of pre-pass
+   GFX->beginGpuTimer( "Deferred/EndSignal" );
    getRenderSignal().trigger( state, this, false );
+   GFX->endGpuTimer();
 
    if(isRenderingToTarget)
       _onPostRender();

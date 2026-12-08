@@ -56,6 +56,8 @@ bool AdvancedLightBinManager::smSpecularLightViz = false;
 bool AdvancedLightBinManager::smDetailLightingViz = false;
 
 S32 AdvancedLightBinManager::smMaximumNumOfLights = -1;
+S32 AdvancedLightBinManager::smLightsDrawn = 0;
+S32 AdvancedLightBinManager::smRTShadowedLightsDrawn = 0;
 bool AdvancedLightBinManager::smUseLightFade = false;
 F32 AdvancedLightBinManager::smLightFadeStart = 50;
 F32 AdvancedLightBinManager::smLightFadeEnd = 75;
@@ -199,6 +201,13 @@ void AdvancedLightBinManager::consoleInit()
    Con::addVariable("$pref::maximumNumOfLights",
       TypeS32, &smMaximumNumOfLights,
       "The maximum number of local lights that can be rendered at a time. If set to -1, then no limit.\n");
+
+   Con::addVariable("$AL::lightsDrawn", TypeS32, &smLightsDrawn,
+      "Local lights drawn last frame (read only).\n"
+      "@ingroup AdvancedLighting\n");
+   Con::addVariable("$AL::rtShadowedLightsDrawn", TypeS32, &smRTShadowedLightsDrawn,
+      "Of the local lights drawn last frame, those with ray traced shadows (read only).\n"
+      "@ingroup AdvancedLighting\n");
 
    Con::addVariable("$pref::useLightFade", TypeBool, &smUseLightFade, "Indicates if local lights should utilize the distance-based object fadeout logic.\n");
    Con::addVariable("$pref::lightFadeStart", TypeF32, &smLightFadeStart, "Distance at which light fading begins if $pref::useLightFade is on.\n");
@@ -425,6 +434,7 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
    // Draw sunlight/ambient
    if ( sunLight && vectorMatInfo )
    {
+      GFX->beginGpuTimer( "Lights/Sun" );
       GFXDEBUGEVENT_SCOPE( AdvancedLightBinManager_Render_Sunlight, ColorI::RED );
 
       // Set up SG data
@@ -447,6 +457,7 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
          vectorMatInfo->matInstance->setTransforms( matrixSet, state );
          GFX->drawPrimitive( GFXTriangleStrip, 0, 2 );
       }
+      GFX->endGpuTimer();
    }
 
    const Frustum& frustum = state->getCameraFrustum();
@@ -459,6 +470,8 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
       _scoreLights(cameraTrans);
 
    S32 lightCount = 0;
+   smLightsDrawn = 0;
+   smRTShadowedLightsDrawn = 0;
 
    // Blend the lights in the bin to the light buffer
    for( LightBinIterator itr = mLightBin.begin(); itr != mLightBin.end(); itr++ )
@@ -495,6 +508,10 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
          continue;
 
       GFXDEBUGEVENT_SCOPE( AdvancedLightBinManager_Render_Light, ColorI::RED );
+      GFX->beginGpuTimer( rtShadow ? "Lights/RTShadowed" : "Lights/Unshadowed" );
+      smLightsDrawn++;
+      if ( rtShadow )
+         smRTShadowedLightsDrawn++;
 
       setupSGData( sgData, state, curLightInfo );
       curLightMat->setLightParameters( curLightInfo, state );
@@ -526,6 +543,7 @@ void AdvancedLightBinManager::render( SceneRenderState *state )
       }
 
       lsp->getOcclusionQuery()->end();
+      GFX->endGpuTimer();
    }
 
    // Set NULL for active shadow map (so nothing gets confused)

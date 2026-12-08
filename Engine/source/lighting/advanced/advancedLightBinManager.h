@@ -114,6 +114,9 @@ public:
    static bool smDetailLightingViz;
 
    static S32 smMaximumNumOfLights;
+   /// Last frame's local lights drawn, and of those with ray traced shadows.
+   static S32 smLightsDrawn;
+   static S32 smRTShadowedLightsDrawn;
    static bool smUseLightFade;
    static F32 smLightFadeEnd;
    static F32 smLightFadeStart;
