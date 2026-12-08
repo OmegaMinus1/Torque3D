@@ -22,44 +22,10 @@
 
 #include "platform/platform.h"
 #include "core/stream/fileStream.h"
-#include "platform/threads/threadPool.h"
 
 //-----------------------------------------------------------------------------
 // FileStream methods...
 //-----------------------------------------------------------------------------
-
-struct FileCloseWorkItem : public ThreadPool::WorkItem
-{
-   Torque::FS::FileRef mFile;
-
-public:
-   FileCloseWorkItem(Torque::FS::FileRef file)
-      : mFile(file)
-   {
-   }
-
-protected:
-   void execute() override
-   {
-      if (!mFile)
-         return;
-
-      // When platforms free a file they
-      // remove the handle which causes the stall
-      // as they write metadata.
-      mFile->close();
-   }
-};
-
-void FileStream::dispatchAsyncClose()
-{
-   if (!mFile)
-      return;
-
-   FileCloseWorkItem* job = new FileCloseWorkItem(mFile);
-
-   ThreadPool::GLOBAL().queueWorkItem(job);
-}
 
 //-----------------------------------------------------------------------------
 FileStream::FileStream(AsyncMode flushMode)
@@ -224,16 +190,13 @@ void FileStream::close()
       if (mDirty)
          flush();
 
-      // and close the file
+      // and close the file. A Background stream used to hand the file to a
+      // pool thread here, but it is already closed, so all that moved was
+      // the file's last reference: the pool thread then freed its path
+      // strings, whose reference counts are not atomic, while this thread
+      // built others (ShaderGen writing shaders crashed in path resolving).
       mFile->close();
-
-      if (mAsyncMode == Background)
-         dispatchAsyncClose();
-      else
-      {
-         mFile->close();
-         AssertFatal(mFile->getStatus() == Torque::FS::FileNode::Closed, "FileStream::close: close failed");
-      }
+      AssertFatal(mFile->getStatus() == Torque::FS::FileNode::Closed, "FileStream::close: close failed");
 
       mFile = NULL;
    }
