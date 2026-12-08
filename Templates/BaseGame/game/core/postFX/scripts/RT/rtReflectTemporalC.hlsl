@@ -22,8 +22,8 @@
 
 
 // Ray traced reflections, pass 2: blends this frame's rays into the
-// history, reprojected with the camera by the reflecting surface and the
-// object it is on. As reflections move with the view, the history is
+// history, reprojected by the reflecting surface's motion (the #rtVelocity
+// target, rtMotionC.hlsl: the camera's and the object's it is on). As reflections move with the view, the history is
 // clamped to this frame's neighbourhood and kept short on smooth surfaces,
 // whose single ray is already close to the answer.
 //    u0  rgb, a as pass 1 gives them, blended
@@ -39,20 +39,17 @@
 #include "rtCommon.hlsl"
 #include "rtMotion.hlsl"
 
-RaytracingAccelerationStructure rtScene : register(t0, space1);
 Texture2D rawTex : register(t0);
 Texture2D historyTex : register(t1);
 Texture2D historyMetaTex : register(t2);
 Texture2D deferredTex : register(t3);
 Texture2D matInfoTex : register(t4);
+Texture2D velocityTex : register(t5);
 RWTexture2D<float4> outTex : register(u0);
 RWTexture2D<float4> outMeta : register(u1);
 RWTexture2D<float4> outVariance : register(u2);
 RWTexture2D<float4> outGuide : register(u3);
 
-uniform float4x4 prevWorldToScreen;
-uniform float3 prevEyePos;
-uniform float3 prevCamForward;
 uniform int historyValid;
 uniform float maxHistory;
 uniform float maxRoughness;
@@ -119,27 +116,17 @@ void main(uint3 id : SV_DispatchThreadID)
    float2 prevMoments = 0;
    if (historyValid != 0)
    {
-      float distance;
-      const float3 position = pixelPosition(id.xy, depth, distance);
-      // Moved with the object under the pixel.
-      const float3 prevPosition = rtPreviousPosition(rtScene, position, distance);
-      const float4 clip = mul(prevWorldToScreen, float4(prevPosition, 1.0));
-      if (clip.w > 0.0)
+      int2 pixel;
+      float expected;
+      if (rtPreviousPixel(velocityTex.Load(int3(tp, 0)), id.xy, pixel, expected))
       {
-         const float2 ndc = clip.xy / clip.w;
-         const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-         const int2 pixel = int2(floor(uv * viewport.zw));
-         if (all(pixel >= 0) && all(pixel < int2(viewport.zw)))
+         const float4 meta = historyMetaTex.Load(int3(texel(pixel), 0));
+         if (meta.x > 0.0 && abs(meta.y - expected) <= 0.02 * expected + 1e-5)
          {
-            const float4 meta = historyMetaTex.Load(int3(texel(pixel), 0));
-            const float expected = dot(prevPosition - prevEyePos, prevCamForward) / nearFar.y;
-            if (meta.x > 0.0 && abs(meta.y - expected) <= 0.02 * expected + 1e-5)
-            {
-               history = historyTex.Load(int3(texel(pixel), 0));
-               prevFrames = meta.x;
-               prevMoments = meta.zw;
-               reuse = true;
-            }
+            history = historyTex.Load(int3(texel(pixel), 0));
+            prevFrames = meta.x;
+            prevMoments = meta.zw;
+            reuse = true;
          }
       }
    }

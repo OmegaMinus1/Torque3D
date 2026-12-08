@@ -25,6 +25,7 @@
 #include "scene/rtReflections.h"
 
 #include "scene/rtSceneManager.h"
+#include "scene/rtMotion.h"
 #include "scene/rtGI.h"
 #include "scene/sceneRenderState.h"
 #include "renderInstance/renderPassManager.h"
@@ -117,9 +118,6 @@ RTReflections::RTReflections()
      mRenderedFrame(U32_MAX),
      mDone(false),
      mFrameIndex(0),
-     mPrevWorldToScreen(true),
-     mPrevEye(Point3F::Zero),
-     mPrevForward(0.0f, 1.0f, 0.0f),
      mPrevViewport(0, 0, 0, 0)
 {
    mTarget.registerWithName("rtReflection");
@@ -303,8 +301,6 @@ void RTReflections::_render(const SceneRenderState* state)
    cameraToWorld.inverse();
    MatrixF screenToCamera = frameState.cameraToScreen;
    screenToCamera.fullInverse();
-   MatrixF worldToScreen = frameState.cameraToScreen;
-   worldToScreen.mul(frameState.worldToCamera);
    const Point3F eye = cameraToWorld.getPosition();
 
    // Lights near enough to light what the reflections are likely to show.
@@ -399,7 +395,8 @@ void RTReflections::_render(const SceneRenderState* state)
 
    if (!debugTrace)
    {
-      // Blend into the history.
+      // Blend into the history, reprojected by where each pixel was last frame.
+      GFXTextureObject* velocity = RTMotion::get()->update(state);
       {
          GFX->beginGpuTimer("RTReflections/Temporal");
          Pass& p = mTemporal;
@@ -410,22 +407,17 @@ void RTReflections::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
          c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
          c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
-         setMatrix(p.shader, c, "$cameraToWorld", cameraToWorld);
-         setMatrix(p.shader, c, "$screenToCamera", screenToCamera);
-         setMatrix(p.shader, c, "$prevWorldToScreen", mPrevWorldToScreen);
-         c->setSafe(p.shader->getShaderConstHandle("$prevEyePos"), mPrevEye);
-         c->setSafe(p.shader->getShaderConstHandle("$prevCamForward"), mPrevForward);
-         c->setSafe(p.shader->getShaderConstHandle("$historyValid"), (S32)(mHistoryValid && historyFrames > 1));
+         c->setSafe(p.shader->getShaderConstHandle("$historyValid"),
+                    (S32)(mHistoryValid && velocity && historyFrames > 1));
          c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
          c->setSafe(p.shader->getShaderConstHandle("$maxRoughness"), maxRoughness);
-         // Object motion, for points on moving objects.
-         RTSceneManager::get()->setHitTableConsts(p.shader, c);
          GFX->setShaderConstBuffer(c);
          GFX->setTexture(0, mRaw);
          GFX->setTexture(1, mHistory[previous]);
          GFX->setTexture(2, mHistoryMeta[previous]);
          GFX->setTexture(3, deferred);
          GFX->setTexture(4, matInfo);
+         GFX->setTexture(5, velocity);
          GFX->setStorageTexture(0, mHistory[mCurrent]);
          GFX->setStorageTexture(1, mHistoryMeta[mCurrent]);
          GFX->setStorageTexture(2, mVariance[0]);
@@ -436,6 +428,7 @@ void RTReflections::_render(const SceneRenderState* state)
          GFX->setStorageTexture(2, NULL);
          GFX->setStorageTexture(3, NULL);
          GFX->setTexture(4, NULL);
+         GFX->setTexture(5, NULL);
          GFX->endGpuTimer();
       }
 
@@ -490,9 +483,6 @@ void RTReflections::_render(const SceneRenderState* state)
    if (!debugTrace)
       mCurrent = previous;
    mFrameIndex++;
-   mPrevWorldToScreen = worldToScreen;
-   mPrevEye = eye;
-   mPrevForward = forward;
    mPrevViewport = viewport;
 }
 

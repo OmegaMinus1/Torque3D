@@ -145,9 +145,6 @@ private:
    bool mDone;
    U32 mFrameIndex;
 
-   MatrixF mPrevWorldToScreen;
-   Point3F mPrevEye;
-   Point3F mPrevForward;
    RectI mPrevViewport;
 
    RTLocalLights mLights;

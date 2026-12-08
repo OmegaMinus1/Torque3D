@@ -21,8 +21,8 @@
 //-----------------------------------------------------------------------------
 
 // Ray traced lighting, pass 2: blends this frame's rays into the history.
-// The history is reprojected with the camera and the object under each
-// pixel (rtMotion.hlsl), and dropped where the depth it saw doesn't match
+// The history is reprojected by the #rtVelocity target (rtMotionC.hlsl),
+// which moves each pixel with the camera and the object under it, and dropped where the depth it saw doesn't match
 // (disocclusion); it is also clamped to the range of this frame's
 // neighbourhood, so moving shadows don't smear for long.
 //    u0  x sun visibility   y occlusion   z linear depth   w frames blended
@@ -36,20 +36,17 @@
 #include "rtCommon.hlsl"
 #include "rtMotion.hlsl"
 
-RaytracingAccelerationStructure rtScene : register(t0, space1);
 Texture2D rawTex : register(t0);
 Texture2D historyTex : register(t1);
 #ifdef RT_HALF_RATE
 Texture2D deferredTex : register(t2);
 #endif
 Texture2D historyMomentsTex : register(t3);
+Texture2D velocityTex : register(t4);
 RWTexture2D<float4> outTex : register(u0);
 RWTexture2D<float4> outMoments : register(u1);
 RWTexture2D<float4> outFilter : register(u2);
 
-uniform float4x4 prevWorldToScreen;
-uniform float3 prevEyePos;
-uniform float3 prevCamForward;
 uniform int historyValid;
 uniform float maxHistory;
 uniform int frameIndex;
@@ -245,27 +242,17 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 
       return;
    }
 
-   float distance;
-   const float3 position = pixelPosition(id.xy, depth, distance);
-
    // Where this point was on screen last frame, moved with its object.
-   const float3 prevPosition = rtPreviousPosition(rtScene, position, distance);
    bool reuse = false;
    float4 history = 0;
    float2 historyMoments = 0;
-   const float4 clip = mul(prevWorldToScreen, float4(prevPosition, 1.0));
-   if (clip.w > 0.0)
+   int2 pixel;
+   float expected;
+   if (rtPreviousPixel(velocityTex.Load(int3(tp, 0)), id.xy, pixel, expected))
    {
-      const float2 ndc = clip.xy / clip.w;
-      const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-      const int2 pixel = int2(floor(uv * viewport.zw));
-      if (all(pixel >= 0) && all(pixel < int2(viewport.zw)))
-      {
-         history = historyTex.Load(int3(texel(pixel), 0));
-         historyMoments = historyMomentsTex.Load(int3(texel(pixel), 0)).xy;
-         const float expected = dot(prevPosition - prevEyePos, prevCamForward) / nearFar.y;
-         reuse = !isSky(history.z) && abs(history.z - expected) <= 0.02 * expected + 1e-5;
-      }
+      history = historyTex.Load(int3(texel(pixel), 0));
+      historyMoments = historyMomentsTex.Load(int3(texel(pixel), 0)).xy;
+      reuse = !isSky(history.z) && abs(history.z - expected) <= 0.02 * expected + 1e-5;
    }
 
    if (!reuse)

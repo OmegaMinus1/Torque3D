@@ -30,12 +30,38 @@ uniform float4x4 matWorldToScreen;
 // Passed in from setShaderConsts()
 uniform float velocityMultiplier;
 uniform float samples;
+// 1 when ray tracing's #rtVelocity is this frame's: each pixel's motion,
+// the camera's and its object's, in pixels (rtMotionC.hlsl).
+uniform float useRTVelocity;
+uniform float rtShutter;   // how much of the frame's motion blurs, 0-1
+uniform float2 oneOverTargetSize;
 
 TORQUE_UNIFORM_SAMPLER2D(backBuffer, 0);
 TORQUE_UNIFORM_SAMPLER2D(deferredTex, 1);
+TORQUE_UNIFORM_SAMPLER2D(rtVelocity, 2);
 
 float4 main(PFXVertToPix IN) : TORQUE_TARGET0
 {
+   if (useRTVelocity > 0.5)
+   {
+      // Along the way the pixel came this frame, centred on it.
+      const float4 motion = TORQUE_TEX2DLOD(rtVelocity, float4(IN.uv0, 0, 0));
+      // 2: the velocity over the image, |x| red and |y| green up to 16
+      // pixels, blue where it doesn't hold.
+      if (useRTVelocity > 1.5)
+         return float4(lerp(TORQUE_TEX2DLOD(backBuffer, float4(IN.uv0, 0, 0)).rgb,
+                            float3(saturate(abs(motion.xy) / 16.0), motion.w > 0.0 ? 0.0 : 1.0), 0.7), 1.0);
+      const float2 span = motion.w > 0.0 ? motion.xy * oneOverTargetSize * rtShutter : float2(0, 0);
+      const int count = max((int)samples, 1);
+      float4 sum = 0;
+      for (int k = 0; k < count; k++)
+      {
+         const float t = count > 1 ? (float)k / (float)(count - 1) - 0.5 : 0.0;
+         sum += TORQUE_TEX2DLOD(backBuffer, float4(IN.uv0 + span * t, 0, 0));
+      }
+      return sum / count;
+   }
+
    // First get the deferred texture for uv channel 0
    float4 deferred = TORQUE_DEFERRED_UNCONDITION( deferredTex, IN.uv0 );
    

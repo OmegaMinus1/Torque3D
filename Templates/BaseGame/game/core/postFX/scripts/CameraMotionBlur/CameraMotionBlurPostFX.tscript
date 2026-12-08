@@ -22,6 +22,9 @@
 
 $PostFX::CameraMotionBlurPostFX::samples = 5;
 $PostFX::CameraMotionBlurPostFX::velocityMultiplier = 3000;
+// With ray tracing on, the blur follows each pixel's own motion (#rtVelocity,
+// moving objects included) over this much of a frame, 0-1.
+$PostFX::CameraMotionBlurPostFX::rtShutter = 0.5;
 
 singleton ShaderData( CameraMotionBlurPostFX_Shader )
 {
@@ -32,6 +35,7 @@ singleton ShaderData( CameraMotionBlurPostFX_Shader )
    
    samplerNames[0] = "$backBuffer";
    samplerNames[1] = "$deferredTex";
+   samplerNames[2] = "$rtVelocity";
    
    pixVersion = 3.0;
 };
@@ -44,6 +48,7 @@ singleton GFXStateBlockData( CameraMotionBlurPostFX_StateBlock )
       
    samplersDefined = true;
    samplerStates[0] = SamplerClampLinear;
+   samplerStates[2] = SamplerClampPoint;
 };
 
 
@@ -51,6 +56,10 @@ function CameraMotionBlurPostFX::setShaderConsts( %this )
 {
    %this.setShaderConst( "$velocityMultiplier", $PostFX::CameraMotionBlurPostFX::velocityMultiplier );
    %this.setShaderConst( "$samples", $PostFX::CameraMotionBlurPostFX::samples );
+   // $PostFX::CameraMotionBlurPostFX::rtDebug shows the velocity instead.
+   %rt = isFunction("isRTVelocityCurrent") && isRTVelocityCurrent();
+   %this.setShaderConst( "$useRTVelocity", %rt ? ($PostFX::CameraMotionBlurPostFX::rtDebug ? 2 : 1) : 0 );
+   %this.setShaderConst( "$rtShutter", mClamp($PostFX::CameraMotionBlurPostFX::rtShutter, 0, 1) );
 }
 
 function CameraMotionBlurPostFX::preProcess( %this )
@@ -82,6 +91,7 @@ function CameraMotionBlurPostFX::populatePostFXSettings(%this)
    PostEffectEditorInspector.addCallbackField("$PostFX::CameraMotionBlurPostFX::Enabled", "Enabled", "bool", "", $PostFX::CameraMotionBlurPostFX::Enabled, "", "toggleCameraMotionBlurPostFX");
    PostEffectEditorInspector.addField("$PostFX::CameraMotionBlurPostFX::velocityMultiplier", "Velocity Multiplier", "float", "", $PostFX::CameraMotionBlurPostFX::velocityMultiplier, "");
    PostEffectEditorInspector.addField("$PostFX::CameraMotionBlurPostFX::samples", "Sample Count", "float", "", $PostFX::CameraMotionBlurPostFX::samples, "");
+   PostEffectEditorInspector.addField("$PostFX::CameraMotionBlurPostFX::rtShutter", "RT Shutter", "float", "", $PostFX::CameraMotionBlurPostFX::rtShutter, "");
    PostEffectEditorInspector.endGroup();
 }
 
@@ -108,6 +118,7 @@ function CameraMotionBlurPostFX::savePresetSettings(%this)
    PostFXManager::savePresetSetting("$PostFX::CameraMotionBlurPostFX::Enabled");
    PostFXManager::savePresetSetting("$PostFX::CameraMotionBlurPostFX::velocityMultiplier");
    PostFXManager::savePresetSetting("$PostFX::CameraMotionBlurPostFX::samples");
+   PostFXManager::savePresetSetting("$PostFX::CameraMotionBlurPostFX::rtShutter");
 }
 
 //Our actual postFX
@@ -120,5 +131,6 @@ singleton PostEffect( CameraMotionBlurPostFX )
    stateBlock = CameraMotionBlurPostFX_StateBlock;
    texture[0] = "$backbuffer";
    texture[1] = "#deferred";
+   texture[2] = "#rtVelocity";
    target = "$backBuffer";
 };

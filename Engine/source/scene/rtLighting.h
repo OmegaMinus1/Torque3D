@@ -51,8 +51,10 @@ class LightInfo;
 ///
 ///   trace     rays toward the sun's disc and over the hemisphere, from
 ///             each G-buffer pixel, against the RT scene
-///   temporal  blends them into last frame's results, reprojected with
-///             the camera; rejected where the depth doesn't match
+///   temporal  blends them into last frame's results, reprojected by the
+///             #rtVelocity target (RTMotion: the camera's motion and the
+///             object's under each pixel); rejected where the depth doesn't
+///             match
 ///   spatial   an edge-aware a-trous blur in a few steps (filterSteps),
 ///             guided by how noisy each pixel is: wide where the history is
 ///             short and the rays disagree, narrow where it has settled
@@ -62,9 +64,8 @@ class LightInfo;
 /// the probe pass reads in place of the SSAO mask. Views and devices
 /// without RT keep the raster versions.
 ///
-/// Not covered yet: object motion (only the camera is reprojected, so
-/// moving shadows trail for a few frames), skinned and alpha-tested
-/// geometry (see RTSceneManager).
+/// Skinned meshes move as their object does: their animation isn't
+/// reprojected (see RTMotion).
 class RTLighting
 {
 public:
@@ -181,13 +182,7 @@ private:
    bool mAODone;
    U32 mFrameIndex;            ///< Seeds the ray directions.
 
-   /// @name Last frame's camera, to reproject the history
-   /// @{
-   MatrixF mPrevWorldToScreen;
-   Point3F mPrevEye;
-   Point3F mPrevForward;
-   RectI mPrevViewport;
-   /// @}
+   RectI mPrevViewport;        ///< Last frame's: the history is dropped when it changes.
 
    static RTLighting* smInstance;
 };

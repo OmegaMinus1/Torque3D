@@ -24,6 +24,7 @@
 #include "scene/rtLighting.h"
 
 #include "scene/rtSceneManager.h"
+#include "scene/rtMotion.h"
 #include "scene/sceneRenderState.h"
 #include "renderInstance/renderPassManager.h"
 #include "renderInstance/renderBinManager.h"
@@ -164,9 +165,6 @@ RTLighting::RTLighting()
      mShadowsDone(false),
      mAODone(false),
      mFrameIndex(0),
-     mPrevWorldToScreen(true),
-     mPrevEye(Point3F::Zero),
-     mPrevForward(0.0f, 1.0f, 0.0f),
      mPrevViewport(0, 0, 0, 0)
 {
    mShadowTarget.registerWithName("rtShadowMask");
@@ -377,8 +375,6 @@ void RTLighting::_render(const SceneRenderState* state)
    cameraToWorld.inverse();
    MatrixF screenToCamera = frameState.cameraToScreen;
    screenToCamera.fullInverse();
-   MatrixF worldToScreen = frameState.cameraToScreen;
-   worldToScreen.mul(frameState.worldToCamera);
    const Point3F eye = cameraToWorld.getPosition();
    Point3F forward = cameraToWorld.getForwardVector();
    forward.normalizeSafe();
@@ -390,6 +386,11 @@ void RTLighting::_render(const SceneRenderState* state)
    const bool ao = wantsAO(state);
    Point3F toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
    toSun.normalizeSafe();
+
+   // Where each pixel was last frame, to reproject the history by.
+   GFXTextureObject* velocity = RTMotion::get()->update(state);
+   if (!velocity)
+      mHistoryValid = false;
 
    const S32 historyFrames = smDenoise ? mClamp(smHistoryFrames, 1, 255) : 1;
    const U32 previous = mCurrent ^ 1;
@@ -446,28 +447,16 @@ void RTLighting::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
       c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
       c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
-      GFXShaderConstHandle* h = p.shader->getShaderConstHandle("$cameraToWorld");
-      if (h->isValid())
-         c->set(h, cameraToWorld, h->getType());
-      h = p.shader->getShaderConstHandle("$screenToCamera");
-      if (h->isValid())
-         c->set(h, screenToCamera, h->getType());
-      h = p.shader->getShaderConstHandle("$prevWorldToScreen");
-      if (h->isValid())
-         c->set(h, mPrevWorldToScreen, h->getType());
-      c->setSafe(p.shader->getShaderConstHandle("$prevEyePos"), mPrevEye);
-      c->setSafe(p.shader->getShaderConstHandle("$prevCamForward"), mPrevForward);
       c->setSafe(p.shader->getShaderConstHandle("$historyValid"), (S32)(mHistoryValid && historyFrames > 1));
       c->setSafe(p.shader->getShaderConstHandle("$maxHistory"), (F32)historyFrames);
       c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);
-      // Object motion, for points on moving objects.
-      RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, mRaw);
       GFX->setTexture(1, mHistory[previous]);
       if (halfRate)
          GFX->setTexture(2, deferred);
       GFX->setTexture(3, mMoments[previous]);
+      GFX->setTexture(4, velocity);
       GFX->setStorageTexture(0, mHistory[mCurrent]);
       GFX->setStorageTexture(1, mMoments[mCurrent]);
       GFX->setStorageTexture(2, mFilter[0]);
@@ -476,6 +465,7 @@ void RTLighting::_render(const SceneRenderState* state)
       GFX->setStorageTexture(1, NULL);
       GFX->setStorageTexture(2, NULL);
       GFX->setTexture(3, NULL);
+      GFX->setTexture(4, NULL);
       GFX->endGpuTimer();
    }
 
@@ -526,9 +516,6 @@ void RTLighting::_render(const SceneRenderState* state)
    mHistoryValid = true;
    mCurrent = previous;
    mFrameIndex++;
-   mPrevWorldToScreen = worldToScreen;
-   mPrevEye = eye;
-   mPrevForward = forward;
    mPrevViewport = viewport;
 }
 

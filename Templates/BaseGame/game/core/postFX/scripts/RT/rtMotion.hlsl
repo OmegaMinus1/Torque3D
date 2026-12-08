@@ -79,4 +79,14 @@ float3 rtPreviousPosition(RaytracingAccelerationStructure scene, float3 position
    return rtObjectPreviousPosition(query.CommittedInstanceID(), position);
 }
 
+// For readers of the #rtVelocity target (rtMotionC.hlsl): the pixel of
+// the viewport @a pixel's point was on last frame, and its linear depth
+// then; false if it was off screen or behind the camera.
+bool rtPreviousPixel(float4 velocity, uint2 pixel, out int2 prevPixel, out float prevDepth)
+{
+   prevPixel = int2(floor(float2(pixel) + 0.5 + velocity.xy));
+   prevDepth = velocity.z;
+   return velocity.w > 0.0 && all(prevPixel >= 0) && all(prevPixel < int2(viewport.zw));
+}
+
 #endif
