@@ -86,7 +86,7 @@ public:
    static S32 smFilterSteps;     ///< filterSteps: a-trous steps after the blend (1-4).
    static bool smHalfRate;       ///< Rays for half the pixels a frame, in an alternating checkerboard.
    /// Keep rendering the sun's shadow map while ray traced shadows replace
-   /// it, for forward lit (translucent) materials, which still read it.
+   /// it (default off: nothing on screen reads it then).
    static bool smSunShadowMap;
    /// 1 writes the frames of history each pixel has into both masks
    /// (white = full), to check the reprojection.

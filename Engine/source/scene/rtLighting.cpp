@@ -49,7 +49,7 @@ bool RTLighting::smDenoise = true;
 S32 RTLighting::smHistoryFrames = 16;
 S32 RTLighting::smFilterSteps = 3;
 bool RTLighting::smHalfRate = true;
-bool RTLighting::smSunShadowMap = true;
+bool RTLighting::smSunShadowMap = false;
 S32 RTLighting::smDebugMode = 0;
 RTLighting* RTLighting::smInstance = NULL;
 
@@ -111,8 +111,10 @@ MODULE_BEGIN( RTLighting )
          "are noisy: 1 pixel with one step, 15 with four.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::sunShadowMap", TypeBool, &RTLighting::smSunShadowMap,
-         "Keep rendering the sun's shadow map under ray traced shadows, for forward lit (translucent) "
-         "materials. Off saves its cost; those materials then read a stale map.\n"
+         "Keep rendering the sun's shadow map under ray traced shadows (default off). Nothing on screen "
+         "reads it then: the sun's light shader reads the ray traced mask, and forward lit (translucent) "
+         "materials draw after the light bin, which sets no shadow map for them. Views that aren't ray "
+         "traced render it whatever this says.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$RTLighting::debugMode", TypeS32, &RTLighting::smDebugMode,
          "1 shows the denoiser's history length in the ray traced masks.\n"
