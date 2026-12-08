@@ -22,20 +22,21 @@
 
 // Shadows of point and spot lights, one ray a light from one pixel of each
 // 2x2 block (the block's top left): texel h of the masks is pixel 2h of the
-// view. Up to 8 lights, a channel each: mask 0 holds lights 0-3, mask 1
-// lights 4-7. 1 is lit, 0 shadowed; a pixel the light doesn't reach (facing
+// view. Up to 16 lights, a channel each: mask m holds lights 4m to 4m+3. 1 is lit, 0 shadowed; a pixel the light doesn't reach (facing
 // away, beyond its range, outside its cone) is 1. The light shaders read
 // their channel and upsample it (rtLocalShadow.hlsl).
 
 #include "rtCommon.hlsl"
 #include "rtScene.hlsl"
 
-#define RT_LOCAL_SLOTS 8
+#define RT_LOCAL_SLOTS 16
 
 Texture2D deferredTex : register(t0);
 RaytracingAccelerationStructure rtScene : register(t0, space1);
 RWTexture2D<float4> outMask0 : register(u0);
 RWTexture2D<float4> outMask1 : register(u1);
+RWTexture2D<float4> outMask2 : register(u2);
+RWTexture2D<float4> outMask3 : register(u3);
 
 uniform int lightCount;
 uniform float4 lightPos[RT_LOCAL_SLOTS];     // xyz, 1 / range squared
@@ -87,7 +88,9 @@ void main(uint3 id : SV_DispatchThreadID)
    if (!inViewport(pixel))
       return;
 
-   float vis[RT_LOCAL_SLOTS] = { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };
+   float vis[RT_LOCAL_SLOTS];
+   for (int j = 0; j < RT_LOCAL_SLOTS; j++)
+      vis[j] = 1.0;
    const float4 gbuffer = deferredTex.Load(int3(texel(pixel), 0));
    const float depth = gbufferDepth(gbuffer);
    if (!isSky(depth))
@@ -105,4 +108,9 @@ void main(uint3 id : SV_DispatchThreadID)
    const int2 h = int2(id.xy);
    outMask0[h] = float4(vis[0], vis[1], vis[2], vis[3]);
    outMask1[h] = float4(vis[4], vis[5], vis[6], vis[7]);
+   // Masks past the lights in use are left as they were: nothing reads them.
+   if (lightCount > 8)
+      outMask2[h] = float4(vis[8], vis[9], vis[10], vis[11]);
+   if (lightCount > 12)
+      outMask3[h] = float4(vis[12], vis[13], vis[14], vis[15]);
 }

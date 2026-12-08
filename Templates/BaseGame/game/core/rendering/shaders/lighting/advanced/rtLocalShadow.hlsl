@@ -165,6 +165,8 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
 // the masks is the view's pixel 2h, a light a channel.
 TORQUE_UNIFORM_SAMPLER2D(rtLocalShadowMask0, 7);
 TORQUE_UNIFORM_SAMPLER2D(rtLocalShadowMask1, 8);
+TORQUE_UNIFORM_SAMPLER2D(rtLocalShadowMask2, 9);
+TORQUE_UNIFORM_SAMPLER2D(rtLocalShadowMask3, 10);
 uniform float4 rtShadowChannel;   // one-hot: this light's channel
 uniform int rtShadowMask;         // the mask holding it, or -1 to trace per pixel
 uniform float2 rtShadowOffset;    // the view's offset in the G-buffer
@@ -212,8 +214,15 @@ float rtLocalShadowUpsampled(Texture2D deferredTex, float2 svPos)
       // Normals carry their normal maps, so only turns past about 70
       // degrees, a different surface rather than bumps on this one, count.
       const float w = saturate(1.0 - abs(hd - depth) / (depth * 0.05 + 1.0e-5)) * saturate(dot(hn, n) * 3.0);
-      const float4 m = rtShadowMask == 0 ? texture_rtLocalShadowMask0.Load(int3(h, 0))
-                                         : texture_rtLocalShadowMask1.Load(int3(h, 0));
+      float4 m;
+      if (rtShadowMask == 0)
+         m = texture_rtLocalShadowMask0.Load(int3(h, 0));
+      else if (rtShadowMask == 1)
+         m = texture_rtLocalShadowMask1.Load(int3(h, 0));
+      else if (rtShadowMask == 2)
+         m = texture_rtLocalShadowMask2.Load(int3(h, 0));
+      else
+         m = texture_rtLocalShadowMask3.Load(int3(h, 0));
       const float v = dot(m, rtShadowChannel);
       sum += w * v;
       weight += w;

@@ -111,11 +111,12 @@ public:
    GFXTextureObject* getAOMask(const SceneRenderState* state) const;
    const RectI& getMaskViewport() const { return mPrevViewport; }
 
-   /// Lights whose shadows traceLocalShadows() can trace: a channel each of two masks.
-   static const U32 LocalShadowSlots = 8;
+   /// Lights whose shadows traceLocalShadows() can trace: a channel each of LocalShadowMasks masks.
+   static const U32 LocalShadowMasks = 4;
+   static const U32 LocalShadowSlots = LocalShadowMasks * 4;
 
    /// Traces the shadows of @a lights (point and spot, at most
-   /// LocalShadowSlots) into the named targets rtLocalShadowMask0 and 1 at
+   /// LocalShadowSlots) into the named targets rtLocalShadowMask0 to 3 at
    /// half resolution; light i is channel i % 4 of mask i / 4. Returns false
    /// if it couldn't, and the light shaders should trace per pixel.
    bool traceLocalShadows(const SceneRenderState* state, const Vector<LightInfo*>& lights);
@@ -168,8 +169,8 @@ private:
    NamedTexTarget mShadowTarget;
    NamedTexTarget mAOTarget;
 
-   GFXTexHandle mLocalMask[2];       ///< Local light visibility, a light a channel, half size.
-   NamedTexTarget mLocalTarget[2];
+   GFXTexHandle mLocalMask[LocalShadowMasks];   ///< Local light visibility, a light a channel, half size.
+   NamedTexTarget mLocalTarget[LocalShadowMasks];
    Point2I mLocalOffset;
 
    U32 mRenderedFrame;         ///< RTSceneManager frame the masks are for.

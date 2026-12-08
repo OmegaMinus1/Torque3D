@@ -158,8 +158,8 @@ RTLighting::RTLighting()
 {
    mShadowTarget.registerWithName("rtShadowMask");
    mAOTarget.registerWithName("rtAOMask");
-   mLocalTarget[0].registerWithName("rtLocalShadowMask0");
-   mLocalTarget[1].registerWithName("rtLocalShadowMask1");
+   for (U32 i = 0; i < LocalShadowMasks; i++)
+      mLocalTarget[i].registerWithName(String::ToString("rtLocalShadowMask%u", i));
    RenderPassManager::getRenderBinSignal().notify(this, &RTLighting::_onBin);
    GFXDevice::getDeviceEventSignal().notify(this, &RTLighting::_onDeviceEvent);
 }
@@ -171,15 +171,15 @@ RTLighting::~RTLighting()
    _release();
    mShadowTarget.unregister();
    mAOTarget.unregister();
-   mLocalTarget[0].unregister();
-   mLocalTarget[1].unregister();
+   for (U32 i = 0; i < LocalShadowMasks; i++)
+      mLocalTarget[i].unregister();
 }
 
 void RTLighting::_release()
 {
    mShadowTarget.setTexture(NULL);
    mAOTarget.setTexture(NULL);
-   for (U32 i = 0; i < 2; i++)
+   for (U32 i = 0; i < LocalShadowMasks; i++)
    {
       mLocalTarget[i].setTexture(NULL);
       mLocalMask[i] = NULL;
@@ -562,14 +562,15 @@ bool RTLighting::traceLocalShadows(const SceneRenderState* state, const Vector<L
    viewport.intersect(RectI(0, 0, size.x, size.y));
    // A texel for each 2x2 block of the view.
    const Point2I maskSize((viewport.extent.x + 1) / 2, (viewport.extent.y + 1) / 2);
-   for (U32 i = 0; i < 2; i++)
+   for (U32 i = 0; i < LocalShadowMasks; i++)
    {
       if (mLocalMask[i] && mLocalMask[i].getWidthHeight() == maskSize)
          continue;
       if (!mLocalMask[i].set(maskSize.x, maskSize.y, GFXFormatR8G8B8A8, &RTLightingTargetProfile, "RTLocalShadows"))
       {
          Con::errorf("RTLighting - couldn't create its %dx%d local shadow masks", maskSize.x, maskSize.y);
-         mLocalMask[0] = mLocalMask[1] = NULL;
+         for (U32 j = 0; j < LocalShadowMasks; j++)
+            mLocalMask[j] = NULL;
          return false;
       }
    }
@@ -629,15 +630,15 @@ bool RTLighting::traceLocalShadows(const SceneRenderState* state, const Vector<L
    RTSceneManager::get()->setHitTableConsts(p.shader, c);
    GFX->setShaderConstBuffer(c);
    GFX->setTexture(0, deferred);
-   GFX->setStorageTexture(0, mLocalMask[0]);
-   GFX->setStorageTexture(1, mLocalMask[1]);
+   for (U32 i = 0; i < LocalShadowMasks; i++)
+      GFX->setStorageTexture(i, mLocalMask[i]);
    GFX->dispatch((maskSize.x + 7) / 8, (maskSize.y + 7) / 8, 1);
-   GFX->setStorageTexture(0, NULL);
-   GFX->setStorageTexture(1, NULL);
+   for (U32 i = 0; i < LocalShadowMasks; i++)
+      GFX->setStorageTexture(i, NULL);
    GFX->setTexture(0, NULL);
    GFX->endGpuTimer();
 
-   for (U32 i = 0; i < 2; i++)
+   for (U32 i = 0; i < LocalShadowMasks; i++)
       mLocalTarget[i].setTexture(mLocalMask[i]);
    mLocalOffset = viewport.point;
    return true;
