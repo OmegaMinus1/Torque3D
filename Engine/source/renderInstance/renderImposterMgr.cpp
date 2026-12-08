@@ -134,7 +134,11 @@ void RenderImposterMgr::_renderDeferred( const SceneRenderState *state, RenderDe
 
 void RenderImposterMgr::_innerRender( const SceneRenderState *state, RenderDeferredMgr *deferredBin )
 {
-   if (deferredBin == NULL) return;
+   // With deferred shading the deferred pass draws the imposters. Without
+   // it (Basic Lighting) they are drawn here, forward lit, or not at all.
+   if ( deferredBin == NULL && MATMGR->getDeferredEnabled() )
+      return;
+
    PROFILE_SCOPE( RenderImposterMgr_InnerRender );
 
    // Capture the GFX stats for this render.

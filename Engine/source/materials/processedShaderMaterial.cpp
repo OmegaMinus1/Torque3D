@@ -330,6 +330,7 @@ void ProcessedShaderMaterial::_determineFeatures(  U32 stageNum,
    if (String::compare(LIGHTMGR->getId(), "BLM") == 0)
    {
       fd.features.addFeature(MFT_ForwardShading);
+      fd.features.addFeature(MFT_RTLighting);
       if (!mMaterial->mDynamicCubemap)
          fd.features.addFeature(MFT_ReflectionProbes);
    }
