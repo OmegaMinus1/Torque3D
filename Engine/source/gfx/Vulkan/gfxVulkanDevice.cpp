@@ -446,6 +446,7 @@ GFXVulkanDevice::GFXVulkanDevice(U32 adapterIndex)
      mPixVersion(5.0f),
      mInstance(VK_NULL_HANDLE),
      mDebugMessenger(VK_NULL_HANDLE),
+     mDebugUtils(false),
      mPhysicalDevice(VK_NULL_HANDLE),
      mDevice(VK_NULL_HANDLE),
      mQueueFamily(0),
@@ -613,6 +614,7 @@ bool GFXVulkanDevice::_createInstance(PlatformWindow* window)
 
    if (debugUtils)
       VK_CHECK(vkCreateDebugUtilsMessengerEXT(mInstance, &messengerInfo, NULL, &mDebugMessenger));
+   mDebugUtils = debugUtils;
 
    return true;
 }
@@ -1043,14 +1045,32 @@ VKAPI_ATTR VkBool32 VKAPI_CALL GFXVulkanDevice::_debugCallback(VkDebugUtilsMessa
                                                                const VkDebugUtilsMessengerCallbackDataEXT* data,
                                                                void* userData)
 {
+   // The named objects involved (shader modules carry their file names).
+   String names;
+   for (U32 i = 0; i < data->objectCount; i++)
+      if (data->pObjects[i].pObjectName && data->pObjects[i].pObjectName[0])
+         names += String::ToString("%s'%s'", names.isEmpty() ? " [objects: " : ", ", data->pObjects[i].pObjectName);
+   if (names.isNotEmpty())
+      names += "]";
    if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
    {
       smValidationErrors++;
-      Con::errorf("Vulkan validation: %s", data->pMessage);
+      Con::errorf("Vulkan validation: %s%s", data->pMessage, names.c_str());
    }
    else
-      Con::warnf("Vulkan validation: %s", data->pMessage);
+      Con::warnf("Vulkan validation: %s%s", data->pMessage, names.c_str());
    return VK_FALSE;
+}
+
+void GFXVulkanDevice::setObjectName(VkObjectType type, U64 handle, const char* name)
+{
+   if (!mDebugUtils || !vkSetDebugUtilsObjectNameEXT || handle == 0 || !name)
+      return;
+   VkDebugUtilsObjectNameInfoEXT info = { VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT };
+   info.objectType = type;
+   info.objectHandle = handle;
+   info.pObjectName = name;
+   vkSetDebugUtilsObjectNameEXT(mDevice, &info);
 }
 
 void GFXVulkanDevice::enumerateVideoModes()

@@ -946,6 +946,9 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
       info.pCode = stages[i].code.address();
       if (!VK_CHECK(vkCreateShaderModule(dev, &info, NULL, &mModules[i])))
          return false;
+      const Torque::Path& file = i == StageVertex ? mVertexFile : i == StagePixel ? mPixelFile :
+                                 i == StageGeometry ? mGeometryFile : mComputeFile;
+      device->setObjectName(VK_OBJECT_TYPE_SHADER_MODULE, (U64)mModules[i], file.getFullPath().c_str());
    }
 
    // Set 0: one dynamic uniform buffer per constant block.

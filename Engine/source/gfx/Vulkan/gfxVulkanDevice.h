@@ -350,6 +350,10 @@ public:
    /// Validation messages of error severity since start-up.
    static U32 getValidationErrorCount() { return smValidationErrors; }
 
+   /// Names a Vulkan object for validation messages and graphics debuggers;
+   /// does nothing without VK_EXT_debug_utils (validation off).
+   void setObjectName(VkObjectType type, U64 handle, const char* name);
+
    /// Swapchain images presented since start-up.
    U32 getPresentCount() const { return mPresentCount; }
    /// @}
@@ -468,6 +472,7 @@ private:
 
    VkInstance mInstance;
    VkDebugUtilsMessengerEXT mDebugMessenger;
+   bool mDebugUtils;   // VK_EXT_debug_utils is on (with validation)
    VkPhysicalDevice mPhysicalDevice;
    VkPhysicalDeviceProperties mDeviceProperties;
    VkDevice mDevice;
