@@ -290,6 +290,7 @@ private:
    void _addObjectMotion(SceneObject* obj);
    /// @a materialBase is the shape's first slot, from _addShapeMaterials.
    void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex);
+   void _extendObjectGeometryBox(const MatrixF& meshToWorld, TSMesh* mesh);
    U32 _addShapeMaterials(TSShapeInstance* shape);
    void _addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius, U32 objectIndex);
    void _addTerrain(TerrainBlock* terrain, const Point3F& camera, U32 objectIndex);
@@ -355,6 +356,9 @@ private:
    Vector<F32> mObjectMotion;             ///< 12 per object, by custom index.
    Vector<F32> mMovingBoxes;              ///< 8 per object that moved since last frame.
    U32 mMovingObjects;
+   /// The world box of the meshes the object being added put in the scene,
+   /// for its moving box: a shape's declared bounds needn't hold its geometry.
+   Box3F mObjectGeometryBox;
    /// Past this many moving objects the denoisers look under every pixel instead.
    static const U32 MaxMovingBoxes = 64;
    Map<SimObjectId, MatrixF> mObjectTransforms;      ///< This frame's, object to world.

@@ -305,6 +305,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          continue;
       const U32 before = mInstances.size();
       const U32 objectIndex = mInstanceObjects.size();
+      mObjectGeometryBox = Box3F::Invalid;
 
       if (TSStatic* ts = dynamic_cast<TSStatic*>(obj))
          _addShape(obj, ts->getShapeInstance(), objectIndex);
@@ -425,8 +426,12 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
    if (mMovingObjects > MaxMovingBoxes)
       return;
    // From the transform the motion uses; the object's world box can lag it.
+   // With the meshes' own bounds too: a shape's declared bounds needn't hold
+   // its geometry (the Prototyping cube's sit half a unit above it).
    Box3F box = obj->getObjBox();
    objToWorld.mul(box);
+   if (mObjectGeometryBox.isValidBox())
+      box.intersect(mObjectGeometryBox);
    const Point3F pad(0.05f, 0.05f, 0.05f);
    box.minExtents -= pad;
    box.maxExtents += pad;
@@ -495,6 +500,18 @@ void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F&
    }
 }
 
+void RTSceneManager::_extendObjectGeometryBox(const MatrixF& meshToWorld, TSMesh* mesh)
+{
+   Box3F bounds = mesh->getBounds();
+   if (!bounds.isValidBox())
+      return;
+   meshToWorld.mul(bounds);
+   if (mObjectGeometryBox.isValidBox())
+      mObjectGeometryBox.intersect(bounds);
+   else
+      mObjectGeometryBox = bounds;
+}
+
 void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase,
                                        U32 objectIndex)
 {
@@ -544,6 +561,7 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
             continue;
          GFXAccelInstance inst;
          inst.transform.mul(objToWorld, meshObj.getTransform());
+         _extendObjectGeometryBox(inst.transform, mesh);
          inst.bottom = skin->blas;
          inst.customIndex = objectIndex;
          inst.cullDisable = doubleSided;
@@ -561,6 +579,7 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
 
       GFXAccelInstance inst;
       inst.transform.mul(objToWorld, meshObj.getTransform());
+      _extendObjectGeometryBox(inst.transform, mesh);
       inst.bottom = entry->blas;
       inst.customIndex = objectIndex;
       inst.cullDisable = doubleSided;
