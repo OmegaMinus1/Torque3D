@@ -37,6 +37,7 @@ uniform float sunTanHalfAngle;   // the sun's disc
 uniform float aoRadius;
 uniform int shadowRays;          // 0 when off
 uniform int aoRays;              // 0 when off
+uniform float aoFoliageOpacity;   // below 0, AO rays test foliage's cut-outs
 uniform int frameIndex;
 uniform int halfRate;            // 1: half the pixels a frame, a checkerboard that alternates;
                                  // 2: a quarter, one pixel of each 2x2 block in turn
@@ -67,6 +68,32 @@ bool occluded(float3 origin, float3 dir, float tMax, out float hitT)
    const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
    hitT = hit ? query.CommittedRayT() : tMax;
    return hit;
+}
+
+// How much what lies within tMax occludes an AO ray, by the hit's distance,
+// at hitT. With aoFoliageOpacity at 0 or more, alpha-tested geometry
+// (foliage) is taken for solid and its hits count that much: rays starting
+// in grass and leaves meet so many of its triangles that testing their
+// cut-outs costs several times the rest of the ray.
+float aoOcclusion(float3 origin, float3 dir, float tMax)
+{
+   float hitT;
+   if (aoFoliageOpacity < 0.0)
+      return occluded(origin, dir, tMax, hitT) ? 1.0 - (hitT / tMax) * (hitT / tMax) : 0.0;
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = dir;
+   ray.TMin = 0.0;
+   ray.TMax = tMax;
+   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_FORCE_OPAQUE> query;
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(dir), ray);
+   query.Proceed();
+   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+      return 0.0;
+   // Near hits count fully, ones at the edge of the radius fade out.
+   const float f = query.CommittedRayT() / tMax;
+   const float weight = rtIsAlphaTested(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex()) ? aoFoliageOpacity : 1.0;
+   return (1.0 - f * f) * weight;
 }
 
 [numthreads(8, 8, 1)]
@@ -133,13 +160,7 @@ void main(uint3 id : SV_DispatchThreadID)
          const float r = sqrt(u.x);
          const float phi = u.y * 6.2831853;
          const float3 dir = t * (r * cos(phi)) + b * (r * sin(phi)) + normal * sqrt(max(1.0 - u.x, 0.0));
-         float hitT;
-         if (occluded(origin, dir, aoRadius, hitT))
-         {
-            // Near hits count fully, ones at the edge of the radius fade out.
-            const float f = hitT / aoRadius;
-            occlusion += 1.0 - f * f;
-         }
+         occlusion += aoOcclusion(origin, dir, aoRadius);
       }
       occlusion /= aoRays;
    }

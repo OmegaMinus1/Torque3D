@@ -184,6 +184,22 @@ float4 rtSample(uint tex, float2 uv, float coneWidth, float uvPerMetre)
    return rtTextures[NonUniformResourceIndex(tex)].SampleLevel(RT_SAMPLER, uv, lod);
 }
 
+/// True if the triangle's material is alpha-tested (foliage).
+bool rtIsAlphaTested(uint instanceIndex, uint primitiveIndex)
+{
+   if (rtTablesValid == 0 || instanceIndex >= (uint)rtInstanceCount)
+      return false;
+   const RTInstance inst = rtLoadInstance(instanceIndex);
+   if (inst.kind != RT_KIND_MESH)
+      return false;
+   const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(primitiveIndex) * 16, 16);
+   if (tri.w == 0xFFFFFFFFu || inst.materialBase + tri.w >= (uint)rtSlotCount)
+      return false;
+   const RTMaterial mat =
+      rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + tri.w) * 4, 4));
+   return (mat.flags & RT_MAT_ALPHA_TEST) != 0;
+}
+
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
 /// test keeps the surface there (or it has no alpha test). Only a mesh's
 /// first geometry is non-opaque, so the primitive is the triangle.

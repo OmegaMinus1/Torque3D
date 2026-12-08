@@ -45,6 +45,7 @@ S32 RTLighting::smShadowRays = 1;
 S32 RTLighting::smAORays = 1;
 F32 RTLighting::smSunAngle = 1.0f;
 F32 RTLighting::smAORadius = 1.5f;
+F32 RTLighting::smAOFoliageOpacity = 0.5f;
 bool RTLighting::smDenoise = true;
 S32 RTLighting::smHistoryFrames = 16;
 S32 RTLighting::smFilterSteps = 3;
@@ -95,6 +96,12 @@ MODULE_BEGIN( RTLighting )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::aoRadius", TypeF32, &RTLighting::smAORadius,
          "Ambient occlusion ray length in metres.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::aoFoliageOpacity", TypeF32, &RTLighting::smAOFoliageOpacity,
+         "Ray traced AO rays take alpha-tested geometry (foliage) for solid and count its hits this much (0-1, "
+         "default 0.5), in place of testing its cut-outs, which costs several times the rest of the ray for "
+         "rays starting in grass and leaves. Below 0, the cut-outs are tested. Sun shadow rays always test "
+         "them.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::denoise", TypeBool, &RTLighting::smDenoise,
          "Blend ray traced shadows and AO over frames and blur them.\n"
@@ -414,6 +421,8 @@ void RTLighting::_render(const SceneRenderState* state)
       c->setSafe(p.shader->getShaderConstHandle("$sunTanHalfAngle"),
                  mTan(mDegToRad(mClampF(smSunAngle, 0.0f, 20.0f)) * 0.5f));
       c->setSafe(p.shader->getShaderConstHandle("$aoRadius"), getMax(smAORadius, 0.01f));
+      c->setSafe(p.shader->getShaderConstHandle("$aoFoliageOpacity"),
+                 smAOFoliageOpacity < 0.0f ? -1.0f : mClampF(smAOFoliageOpacity, 0.0f, 1.0f));
       c->setSafe(p.shader->getShaderConstHandle("$shadowRays"), shadows ? mClamp(smShadowRays, 1, 8) : 0);
       c->setSafe(p.shader->getShaderConstHandle("$aoRays"), ao ? mClamp(smAORays, 1, 8) : 0);
       c->setSafe(p.shader->getShaderConstHandle("$frameIndex"), (S32)mFrameIndex);

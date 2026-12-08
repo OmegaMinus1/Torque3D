@@ -81,6 +81,7 @@ public:
    static S32 smAORays;
    static F32 smSunAngle;        ///< Apparent diameter of the sun, degrees.
    static F32 smAORadius;        ///< Metres.
+   static F32 smAOFoliageOpacity; ///< Cover AO rays take foliage for; below 0, its cut-outs are tested.
    static bool smDenoise;
    static S32 smHistoryFrames;   ///< Most frames blended.
    static S32 smFilterSteps;     ///< filterSteps: a-trous steps after the blend (1-4).
