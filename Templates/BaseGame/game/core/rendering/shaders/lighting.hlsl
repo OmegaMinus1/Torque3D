@@ -387,10 +387,10 @@ float4 compute4Lights( Surface surface,
       SurfaceToLight surfaceToVecLight = createSurfaceToLight(surface, -vectorLightDirection.xyz);
 
       float3 vecLighting = getDirectionalLight(surface, surfaceToVecLight, vectorLightingColor.rgb, vectorLightBrightness, 1);
-      finalLighting += vecLighting;
+      // The mask's first channel is the sun's shadow (the terrain
+      // lightmap under Basic Lighting); the sun is the vector light.
+      finalLighting += vecLighting * shadowMask.x;
    }
-
-   finalLighting *= shadowMask.rgb;
 
    return float4(finalLighting,1);
 }

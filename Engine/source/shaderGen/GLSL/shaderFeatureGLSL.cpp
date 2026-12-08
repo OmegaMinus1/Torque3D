@@ -2233,6 +2233,11 @@ void RTLightingFeatGLSL::processPix(   Vector<ShaderComponent*> &componentList,
       new DecOp(lighting), surface, lightMask, inLightPos, inLightConfigData, inLightColor, inLightSpotDir, lightSpotParams,
          hasVectorLight, vectorLightDirection, vectorLightColor, vectorLightBrightness));
 
+   // Without probes nothing has lit the colour yet: the ambient light
+   // lights the albedo, and the lights add to that.
+   if (!fd.features[MFT_ReflectionProbes])
+      meta->addStatement(new GenOp("   @.rgb *= @.rgb;\r\n", curColor, ambient));
+
    meta->addStatement(new GenOp("   @.rgb += @.rgb;\r\n", curColor, lighting));
 
    output = meta;  
