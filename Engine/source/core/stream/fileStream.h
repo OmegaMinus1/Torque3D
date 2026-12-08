@@ -48,7 +48,6 @@ public:
    typedef char Ch;    //!< Character type. Only support char.
 public:
    AsyncMode mAsyncMode;
-   void dispatchAsyncClose();
    FileStream(AsyncMode flushMode = Blocking);// default constructor
    virtual ~FileStream();              // destructor
 
