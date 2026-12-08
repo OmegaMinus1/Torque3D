@@ -1026,7 +1026,7 @@ void fxFoliageReplicator::SetupBuffers()
                      vert->texCoord.x = 1.0f - vert->texCoord.x;
                   // Handle sway. Sway is stored in a texture coord. The x coordinate is the sway phase multiplier, 
                   // the y coordinate determines if this vertex actually sways or not.
-                  if ((vertIndex == 0) || (vertIndex == 3)) {
+                  if (mFieldData.mSwayOn && ((vertIndex == 0) || (vertIndex == 3))) {
                      vert->texCoord2.set(pFoliageItem->SwayTimeRatio / mGlobalSwayTimeRatio, 1.0f);
                   } else {
                      vert->texCoord2.set(0.0f, 0.0f);
@@ -1538,11 +1538,15 @@ void fxFoliageReplicator::renderObject(ObjectRenderInst *ri, SceneRenderState *s
       }
 
       if (!mFieldData.mHideFoliage) {
-         // Animate Global Sway Phase (Modulus).  
-         mGlobalSwayPhase = mGlobalSwayPhase + (mGlobalSwayTimeRatio * ElapsedTime);
+         // Animate Global Sway Phase (Modulus): only with sway on, as the
+         // shader sways by it whatever the field says.
+         if (mFieldData.mSwayOn)
+            mGlobalSwayPhase = mGlobalSwayPhase + (mGlobalSwayTimeRatio * ElapsedTime);
 
-         // Animate Global Light Phase (Modulus).
-         mGlobalLightPhase = mGlobalLightPhase + (mGlobalLightTimeRatio * ElapsedTime);
+         // Animate Global Light Phase (Modulus): with lighting off the
+         // luminance stays at its maximum.
+         if (mFieldData.mLightOn)
+            mGlobalLightPhase = mGlobalLightPhase + (mGlobalLightTimeRatio * ElapsedTime);
 
          // Compute other light parameters
          const F32	LuminanceMidPoint		= (mFieldData.mMinLuminance + mFieldData.mMaxLuminance) / 2.0f;

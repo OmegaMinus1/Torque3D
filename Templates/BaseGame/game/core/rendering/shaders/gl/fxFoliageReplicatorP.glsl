@@ -23,8 +23,11 @@
 //-----------------------------------------------------------------------------
 // Data
 //-----------------------------------------------------------------------------
-uniform sampler2D diffuseMap, alphaMap;
+uniform sampler2D diffuseMap;
+// One texel tall: the GL device makes it a 1D texture.
+uniform sampler1D alphaMap;
 uniform vec4 groundAlpha;
+uniform vec4 ambient;
 
 in vec4 color, groundAlphaCoeff;
 in vec2 outTexCoord, alphaLookup;
@@ -36,7 +39,7 @@ out vec4 OUT_col;
 //-----------------------------------------------------------------------------
 void main()
 {
-   vec4 alpha = texture(alphaMap, alphaLookup);
-   OUT_col = color * texture(diffuseMap, outTexCoord);
+   vec4 alpha = texture(alphaMap, alphaLookup.x);
+   OUT_col = vec4(ambient.rgb * color.rgb, 1.0) * texture(diffuseMap, outTexCoord);
    OUT_col.a = OUT_col.a * min(alpha, groundAlpha + groundAlphaCoeff.x).x;
 }

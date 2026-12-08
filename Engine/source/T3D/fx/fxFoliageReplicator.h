@@ -74,10 +74,12 @@ public:
    F32         Height;        
    Box3F       FoliageBox;    
    bool        Flipped;       
-   F32         SwayPhase;     
-   F32         SwayTimeRatio; 
-   F32         LightPhase;    
-   F32         LightTimeRatio; 
+   // Set only with sway or lighting on: start them still (left unset, they
+   // could hold anything, a NaN at times, and draw the item black).
+   F32         SwayPhase = 0.0f;
+   F32         SwayTimeRatio = 0.0f;
+   F32         LightPhase = 0.0f;
+   F32         LightTimeRatio = 1.0f;
    U32         LastFrameSerialID; 
 };
 

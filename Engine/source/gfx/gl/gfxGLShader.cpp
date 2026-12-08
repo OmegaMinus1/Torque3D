@@ -442,6 +442,21 @@ void GFXGLShaderConstBuffer::addBuffer(const GFXShaderConstDesc desc)
       // we dont create a bufferhandle for this one.
       U8* buf = new U8[desc.size];
       dMemset(buf, 0, desc.size);
+      // The samplers' units live in this buffer too: start them at the units
+      // the shader gave them, not 0. A buffer that never sets them (the
+      // foliage replicator's) would otherwise point every sampler at unit 0.
+      for (GFXGLShader::HandleMap::Iterator i = mShader->mHandles.begin(); i != mShader->mHandles.end(); ++i)
+      {
+         const GFXGLShaderConstHandle* handle = i->value;
+         if (!handle->isValid() || handle->mUBOUniform || handle->mInstancingConstant)
+            continue;
+         const GFXShaderConstType type = handle->getType();
+         if (type != GFXSCT_Sampler && type != GFXSCT_SamplerCube &&
+            type != GFXSCT_SamplerCubeArray && type != GFXSCT_SamplerTextureArray)
+            continue;
+         if (handle->mDesc.offset + sizeof(S32) <= desc.size)
+            dMemcpy(buf + handle->mDesc.offset, &handle->mDesc.samplerReg, sizeof(S32));
+      }
       mBufferMap[-1].data = buf;
       mBufferMap[-1].size = desc.size;
       mBufferMap[-1].isDirty = true;
