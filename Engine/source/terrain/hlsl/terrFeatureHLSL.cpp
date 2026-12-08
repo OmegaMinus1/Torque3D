@@ -1543,7 +1543,16 @@ void TerrainHeightMapBlendHLSL::processPix(Vector<ShaderComponent*>& componentLi
 
    meta->addStatement(new GenOp(");\r\n"));
 
-    // Compute normals
+   // Compute normals, for the deferred pass only: processVert passes
+   // viewToTangent there alone (and only with detail maps), and forward
+   // shading has no use for gbNormal.
+   if (!fd.features.hasFeature(MFT_DeferredConditioner) ||
+       fd.features.getNextFeatureIndex(MFT_TerrainDetailMap, -1) < 0)
+   {
+      output = meta;
+      return;
+   }
+
    Var* viewToTangent = getInViewToTangent(componentList);
    Var* bumpSum = new Var("bumpNorm", "float3");
 

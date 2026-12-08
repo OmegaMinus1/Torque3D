@@ -2126,7 +2126,7 @@ void RTLightingFeatGLSL::processVert(  Vector<ShaderComponent*> &componentList,
 	
    // If there isn't a normal map then we need to pass
    // the world space normal to the pixel shader ourselves.
-   if ( !fd.features[MFT_NormalMap] )
+   if ( !fd.features[MFT_NormalMap] && !LangElement::find( "wsNormal" ) )
    {
       Var *outNormal = connectComp->getElement( RT_TEXCOORD );
       outNormal->setName( "wsNormal" );
@@ -2951,11 +2951,38 @@ ReflectionProbeFeatGLSL::ReflectionProbeFeatGLSL()
 void ReflectionProbeFeatGLSL::processVert(Vector<ShaderComponent*>& componentList,
    const MaterialFeatureData& fd)
 {
-   //MultiLine* meta = new MultiLine;
-   //output = meta;
-   // Also output the worldToTanget transform which
-   // we use to create the world space normal.
-   //getOutWorldToTangent(componentList, meta, fd);
+   // processPix reads the world space position, the world to tangent
+   // transform and the world space normal from the connector: pass them, in
+   // the same order, or the pixel shader's inputs fall out of step with what
+   // this vertex shader writes.
+   if (fd.features[MFT_LightMap] || fd.features[MFT_ToneMap] || fd.features[MFT_VertLit])
+      return;
+
+   MultiLine* meta = new MultiLine;
+   output = meta;
+
+   addOutWsPosition(componentList, fd.features[MFT_UseInstancing], meta);
+   getOutWorldToTangent(componentList, meta, fd);
+
+   // With a normal map, the bump feature makes the world space normal in the
+   // pixel shader.
+   if (fd.features[MFT_NormalMap] || LangElement::find("wsNormal"))
+      return;
+
+   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+   Var* outNormal = connectComp->getElement(RT_TEXCOORD);
+   outNormal->setName("wsNormal");
+   outNormal->setStructName("OUT");
+   outNormal->setType("vec3");
+
+   Var* inNormal = (Var*)LangElement::find("normal");
+   if (inNormal)
+   {
+      Var* objTrans = getObjTrans(componentList, fd.features[MFT_UseInstancing], meta);
+      meta->addStatement(new GenOp("   @ = tMul( @, normalize( vec4( @, 0.0 ) ) ).xyz;\r\n", outNormal, objTrans, inNormal));
+   }
+   else
+      meta->addStatement(new GenOp("   @ = vec3( 0.0, 0.0, 1.0 );\r\n", outNormal));
 }
 
 void ReflectionProbeFeatGLSL::processPix(Vector<ShaderComponent*>& componentList,
