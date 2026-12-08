@@ -182,3 +182,24 @@ void DebugVizHLSL::processPix(Vector<ShaderComponent*>& componentList,
       return;
    }
 }
+
+void ComplexityVizHLSL::processPix(Vector<ShaderComponent*>& componentList,
+   const MaterialFeatureData& fd)
+{
+   Var* color = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::DefaultTarget));
+   if (!color)
+      return;
+
+   Var* vizColor = new Var("complexityVizColor", "float4");
+   vizColor->uniform = true;
+   vizColor->constSortPos = cspPass;
+
+   output = new GenOp("   @.rgb = @.rgb;\r\n", color, vizColor);
+}
+
+void ComplexityVizHLSL::determineFeature(Material *material, const GFXVertexFormat *vertexFormat, U32 stageNum,
+   const FeatureType &type, const FeatureSet &features, MaterialFeatureData *outFeatureData)
+{
+   if (features.hasFeature(MFT_ComplexityViz))
+      outFeatureData->features.addFeature(type);
+}

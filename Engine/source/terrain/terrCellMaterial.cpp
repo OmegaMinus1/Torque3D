@@ -73,6 +73,7 @@ TerrainCellMaterial::TerrainCellMaterial()
       mReflectMat( NULL ),
       mShader( NULL ),
       mCurrPass( 0 ),
+      mFeatureCount( 0 ),
       mMaterials( 0 )
 {
    smAllMaterials.push_back( this );
@@ -485,7 +486,10 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
 
       // If we got a shader then we can continue.
       if (mShader)
+      {
+         mFeatureCount = featureData.features.getCount();
          break;
+      }
 
       // If the material count is already 1 then this
       // is a real shader error... give up!

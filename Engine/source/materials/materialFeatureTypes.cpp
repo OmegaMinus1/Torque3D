@@ -73,6 +73,8 @@ ImplementFeatureType(MFT_DebugViz, MFG_PostProcess, 998.0f, true);
 
 ImplementFeatureType( MFT_HDROut, MFG_PostProcess, 999.0f, true );
 
+ImplementFeatureType( MFT_ComplexityViz, MFG_PostProcess, 1000.0f, false );
+
 ImplementFeatureType( MFT_IsBC3nm, U32(-1), -1, true );
 ImplementFeatureType( MFT_IsBC5nm, U32(-1), -1, true);
 ImplementFeatureType( MFT_IsTranslucent, U32(-1), -1, true );

@@ -29,15 +29,25 @@
 #ifndef _TDICTIONARY_H_
 #include "core/util/tDictionary.h"
 #endif
+#ifndef _GFXPRIMITIVEBUFFER_H_
+#include "gfx/gfxPrimitiveBuffer.h"
+#endif
 
 class MaterialParameterHandle;
+class SceneData;
+struct MeshRenderInst;
+struct TerrainRenderInst;
+struct ImposterBaseRenderInst;
 
 /// The editor's material complexity view (toggleMatComplexityViz): draws
-/// each mesh again with a material of its own (a CustomMaterial whose
-/// shader takes the complexity as $materialComplexity, $minComplexity and
-/// $maxComplexity), green for the simplest materials through yellow to red.
-/// A material's complexity is the number of shader features it was built
-/// with. Skinned meshes are left out (the view's material can't skin).
+/// meshes, imposters and terrain cells again, each coloured by the number of
+/// shader features its material was built with, green at minComplexity
+/// through yellow to red at maxComplexity.
+///
+/// Each object is drawn with its own material, made again with
+/// MFT_ComplexityViz added: the material's vertex work (skinning, imposter
+/// billboards, wind) and alpha test cut-outs apply as when it is drawn, and
+/// only the colour is replaced.
 class MaterialComplexityVisualizerBin : public RenderBinManager
 {
    typedef RenderBinManager Parent;
@@ -52,27 +62,30 @@ public:
    DECLARE_CONOBJECT( MaterialComplexityVisualizerBin );
 
 protected:
-   /// The CustomMaterial to draw with.
-   String mMaterialName;
    F32 mMinComplexity;
    F32 mMaxComplexity;
 
-   /// The view's material, made for each vertex format met.
+   /// An object's material made again with MFT_ComplexityViz.
    struct VizMat
    {
       BaseMatInstance *mat;
-      MaterialParameterHandle *complexity;
-      MaterialParameterHandle *minComplexity;
-      MaterialParameterHandle *maxComplexity;
+      MaterialParameterHandle *color;
    };
-   /// By the format's description: a format's address may be reused.
+   /// By material, user object and vertex format (the format's
+   /// description: an address may be reused).
    typedef HashTable<String, VizMat> VizMatTable;
    VizMatTable mVizMats;
-   /// The material the instances above were made from.
-   String mVizMatsName;
 
-   VizMat* _getVizMat( const GFXVertexFormat *format );
-   void _clearVizMats();
+   /// Two triangles for each of a run of single imposters' four corners.
+   GFXPrimitiveBufferHandle mImposterIB;
+   GFXStateBlockRef mImposterSB;
+
+   VizMat* _getVizMat( BaseMatInstance *original );
+   LinearColorF _getColor( F32 complexity ) const;
+
+   void _renderMesh( SceneRenderState *state, SceneData &sgData, MeshRenderInst *ri );
+   void _renderTerrain( SceneRenderState *state, SceneData &sgData, TerrainRenderInst *ri );
+   void _renderImposter( SceneRenderState *state, SceneData &sgData, ImposterBaseRenderInst *ri );
 };
 
 #endif // _RENDERMATCOMPLEXITYVIZMGR_H_

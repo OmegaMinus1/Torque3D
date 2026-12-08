@@ -331,35 +331,10 @@ function Viz_ColorBlindnessPFX::onEnabled( %this )
 
 //
 //Material Complexity Viz
-singleton shaderData( Viz_MaterialComplexity )
-{
-   DXVertexShaderFile   = "./shaders/Viz_materialComplexityV.hlsl";
-   DXPixelShaderFile    = "./shaders/Viz_materialComplexityP.hlsl";
- 
-   OGLVertexShaderFile   = "./shaders/Viz_materialComplexityV.glsl";
-   OGLPixelShaderFile    = "./shaders/Viz_materialComplexityP.glsl";
- 
-   //samplerNames[0] = "$ribTex";
- 
-   pixVersion = 2.0;
-};
- 
-singleton CustomMaterial( Viz_MaterialComplexityMat )
-{
-   shader = Viz_MaterialComplexity;
-   version = 2.0;
-   
-   emissive[0] = true;
-   
-   doubleSided = true;
-   translucent = true;
-   
-   preload = true;
-};
-
-// Draws each mesh coloured by the number of shader features its material
-// has: green for minComplexity or fewer, through yellow, to red for
-// maxComplexity or more. A second call turns it off.
+// Draws meshes, imposters and terrain coloured by the number of shader
+// features their materials were built with: green for minComplexity or
+// fewer, through yellow, to red for maxComplexity or more. A second call
+// turns it off.
 function toggleMatComplexityViz()
 {
    if(isObject(MatComplexityVizBin))
@@ -368,8 +343,7 @@ function toggleMatComplexityViz()
       return;
    }
    DiffuseRenderPassManager.addManager( new MaterialComplexityVisualizerBin(MatComplexityVizBin) { renderOrder = 1.55; processAddOrder = 1.55; } );
-      
-   MatComplexityVizBin.material = Viz_MaterialComplexityMat;
+
    MatComplexityVizBin.minComplexity = 6;
    MatComplexityVizBin.maxComplexity = 16;
 }

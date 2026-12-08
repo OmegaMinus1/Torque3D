@@ -88,6 +88,7 @@ void _initShaderGenHLSL( ShaderGen *shaderGen )
    FEATUREMGR->registerFeature( MFT_HDROut, new HDROutHLSL );
 
    FEATUREMGR->registerFeature( MFT_DebugViz, new DebugVizHLSL);
+   FEATUREMGR->registerFeature( MFT_ComplexityViz, new ComplexityVizHLSL );
 
    FEATUREMGR->registerFeature( MFT_ParaboloidVertTransform, new ParaboloidVertTransformHLSL );
    FEATUREMGR->registerFeature( MFT_IsSinglePassParaboloid, new NamedFeatureHLSL( "Single Pass Paraboloid" ) );

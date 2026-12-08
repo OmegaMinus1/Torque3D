@@ -126,6 +126,9 @@ protected:
 
    U32 mCurrPass;
 
+   /// The shader's feature count (the editor's material complexity view).
+   U32 mFeatureCount;
+
    U64 mMaterials;
    Vector<MaterialInfo*> mMaterialInfos;
 
@@ -168,6 +171,9 @@ public:
 
    /// Returns the reflection material from this material.
    TerrainCellMaterial* getReflectMat();
+
+   /// The number of shader features this cell's shader was made with.
+   U32 getFeatureCount() const { return mFeatureCount; }
 
    void setTransformAndEye(   const MatrixF &modelXfm, 
                               const MatrixF &viewXfm,

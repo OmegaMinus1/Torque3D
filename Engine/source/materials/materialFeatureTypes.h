@@ -156,6 +156,11 @@ DeclareFeatureType( MFT_HDROut );
 
 DeclareFeatureType( MFT_DebugViz );
 
+/// The editor's material complexity view (MaterialComplexityVisualizerBin):
+/// replaces the output colour with $complexityVizColor, after everything
+/// else, so the material's own vertex work and cut-outs still apply.
+DeclareFeatureType( MFT_ComplexityViz );
+
 ///
 DeclareFeatureType( MFT_DeferredConditioner );
 DeclareFeatureType( MFT_InterlacedDeferred );

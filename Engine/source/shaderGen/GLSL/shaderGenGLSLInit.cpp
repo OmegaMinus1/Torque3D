@@ -29,6 +29,7 @@
 #include "shaderGen/GLSL/bumpGLSL.h"
 #include "shaderGen/GLSL/depthGLSL.h"
 #include "shaderGen/GLSL/paraboloidGLSL.h"
+#include "shaderGen/GLSL/debugVizFeatureGLSL.h"
 #include "materials/materialFeatureTypes.h"
 #include "core/module.h"
 #include "shaderGen/GLSL/accuFeatureGLSL.h"
@@ -82,6 +83,7 @@ void _initShaderGenGLSL( ShaderGen *shaderGen )
    FEATUREMGR->registerFeature(MFT_EyeSpaceDepthOut, new EyeSpaceDepthOutGLSL());
 
 	FEATUREMGR->registerFeature( MFT_HDROut, new HDROutGLSL );
+   FEATUREMGR->registerFeature( MFT_ComplexityViz, new ComplexityVizGLSL );
 	
    FEATUREMGR->registerFeature( MFT_ParaboloidVertTransform, new ParaboloidVertTransformGLSL );
    FEATUREMGR->registerFeature( MFT_IsSinglePassParaboloid, new NamedFeatureGLSL( "Single Pass Paraboloid" ) );

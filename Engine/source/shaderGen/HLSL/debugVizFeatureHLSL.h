@@ -39,3 +39,17 @@ public:
 
    String getName() override { return "Debug Viz"; }
 };
+
+/// MFT_ComplexityViz: the output colour becomes $complexityVizColor.
+class ComplexityVizHLSL : public ShaderFeatureHLSL
+{
+public:
+   /// Kept when asked for: no material adds it of its own.
+   void determineFeature(Material *material, const GFXVertexFormat *vertexFormat, U32 stageNum,
+      const FeatureType &type, const FeatureSet &features, MaterialFeatureData *outFeatureData) override;
+
+   void processPix(Vector<ShaderComponent*>& componentList,
+      const MaterialFeatureData& fd) override;
+
+   String getName() override { return "Complexity Viz"; }
+};
