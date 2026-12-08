@@ -152,6 +152,11 @@ Profiler::Profiler()
    mEnabled = TORQUE_PROFILE_AT_ENGINE_START;
    mNextEnable = TORQUE_PROFILE_AT_ENGINE_START;
    mStackDepth = 0;
+#ifdef TORQUE_PROFILER_DEBUG
+   mCountOnlyWhenOff = false;
+#else
+   mCountOnlyWhenOff = true;
+#endif
    gProfiler = this;
    mDumpToConsole   = false;
    mDumpToFile      = false;
@@ -289,14 +294,17 @@ const char * Profiler::constructProfilePath(ProfilerData * pd)
    return "root";
 }
 #endif
-void Profiler::hashPush(ProfilerRootData *root)
+bool Profiler::_isMainThread()
 {
 #ifdef TORQUE_MULTITHREAD
-   // Ignore non-main-thread profiler activity.
-   if( !ThreadManager::isMainThread() )
-      return;
+   return ThreadManager::isMainThread();
+#else
+   return true;
 #endif
+}
 
+void Profiler::_hashPush(ProfilerRootData *root)
+{
    mStackDepth++;
    PROFILER_DEBUG_PUSH_NODE(root->mName);
    AssertFatal(mStackDepth <= mMaxStackDepth,
@@ -384,14 +392,8 @@ void Profiler::dumpToFile(const char* fileName)
    dStrcpy(mDumpFileName, fileName, DumpFileNameLength);
 }
 
-void Profiler::hashPop(ProfilerRootData *expected)
+void Profiler::_hashPop(ProfilerRootData *expected)
 {
-#ifdef TORQUE_MULTITHREAD
-   // Ignore non-main-thread profiler activity.
-   if( !ThreadManager::isMainThread() )
-      return;
-#endif
-
    mStackDepth--;
    PROFILER_DEBUG_POP_NODE();
    AssertFatal(mStackDepth >= 0, "Stack underflow in profiler.  You may have mismatched PROFILE_START and PROFILE_ENDs");

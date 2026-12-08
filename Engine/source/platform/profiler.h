@@ -86,9 +86,24 @@ class Profiler
    U32 mMaxStackDepth;
    bool mDumpToConsole;
    bool mDumpToFile;
+   /// While off, push and pop only count the depth, inline (false with
+   /// TORQUE_PROFILER_DEBUG, whose node stack the full versions keep).
+   bool mCountOnlyWhenOff;
    char mDumpFileName[DumpFileNameLength];
    void dump();
    void validate();
+   void _hashPush(ProfilerRootData *data);
+   void _hashPop(ProfilerRootData *expected);
+   static bool _isMainThread();
+   /// Only the main thread profiles. Asked thousands of times a frame, so
+   /// each thread asks the thread manager once.
+   static bool _onMainThread()
+   {
+      static thread_local S8 onMain = -1;
+      if (onMain < 0)
+         onMain = _isMainThread() ? 1 : 0;
+      return onMain != 0;
+   }
 public:
    Profiler();
    ~Profiler();
@@ -103,10 +118,32 @@ public:
    /// Enable profiling
    void enable(bool enabled);
    bool isEnabled() { return mNextEnable; }
-   /// Helper function for macro definition PROFILE_START
-   void hashPush(ProfilerRootData *data);
+   /// Helper function for macro definition PROFILE_START. While the profiler
+   /// is off it only counts the depth (an enable takes effect back at depth
+   /// 0, between frames), here rather than in a call.
+   void hashPush(ProfilerRootData *data)
+   {
+      if (!_onMainThread())
+         return;
+      if (!mEnabled && mCountOnlyWhenOff)
+      {
+         mStackDepth++;
+         return;
+      }
+      _hashPush(data);
+   }
    /// Helper function for macro definition PROFILE_END
-   void hashPop(ProfilerRootData *expected=NULL);
+   void hashPop(ProfilerRootData *expected=NULL)
+   {
+      if (!_onMainThread())
+         return;
+      if (!mEnabled && mCountOnlyWhenOff && mStackDepth > 1)
+      {
+         mStackDepth--;
+         return;
+      }
+      _hashPop(expected);
+   }
    /// Enable a profiler marker
    void enableMarker(const char *marker, bool enabled);
 #ifdef TORQUE_ENABLE_PROFILE_PATH
