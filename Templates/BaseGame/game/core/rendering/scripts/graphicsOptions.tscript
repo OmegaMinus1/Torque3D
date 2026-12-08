@@ -1116,7 +1116,7 @@ new SimGroup(VideoSettingsGroup)
       {
          class = "OptionsSettings";
          OptionName = "Ray Tracing Quality";
-         Description = "Rays per pixel and per GI probe, and how far the ray traced scene reaches";
+         Description = "Rays per pixel and per GI probe, and how far the ray traced scene reaches; Low also traces shadows and AO at quarter rate";
 
          new ArrayObject()
          {
@@ -1128,6 +1128,9 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::radius"] = 250;
             key["$pref::Video::RT::reflectDistance"] = 250;
             key["$pref::Video::RT::giRays"] = 32;
+            // Shadows and AO traced for a quarter of the pixels a frame.
+            key["$pref::Video::RT::halfRate"] = true;
+            key["$pref::Video::RT::quarterRate"] = true;
          };
          new ArrayObject()
          {
@@ -1139,6 +1142,7 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::radius"] = 500;
             key["$pref::Video::RT::reflectDistance"] = 500;
             key["$pref::Video::RT::giRays"] = 32;
+            key["$pref::Video::RT::quarterRate"] = false;
          };
          new ArrayObject()
          {
@@ -1150,6 +1154,7 @@ new SimGroup(VideoSettingsGroup)
             key["$pref::Video::RT::radius"] = 1000;
             key["$pref::Video::RT::reflectDistance"] = 1000;
             key["$pref::Video::RT::giRays"] = 128;
+            key["$pref::Video::RT::quarterRate"] = false;
          };
       };
 

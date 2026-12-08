@@ -10,7 +10,7 @@
 //    $pref::Video::RT::aoRays
 //    $pref::Video::RT::halfRate     rays for half the pixels a frame, the rest filled in (default on)
 //    $pref::Video::RT::quarterRate  rays for a quarter of the pixels a frame, one of each 2x2 block
-//                                   in turn (default off; over halfRate)
+//                                   in turn (default off; over halfRate; on at Low ray tracing quality)
 //    $pref::Video::RT::sunAngle     apparent sun diameter, degrees (softness)
 //    $pref::Video::RT::aoRadius     metres
 //    $pref::Video::RT::denoise      blend over frames and blur
