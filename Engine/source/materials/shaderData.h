@@ -122,6 +122,10 @@ public:
    /// all loaded ShaderData objects in the system.
    static void reloadAllShaders();
 
+   /// Builds every ShaderData's base shader for this device and logs the
+   /// ones that fail; returns how many failed (compileAllShaderData()).
+   static S32 compileAll(bool verbose = false);
+
    void setPixVersion(F32 pixVersion) { mPixVersion = pixVersion; }
    /// Returns the required pixel shader version for this shader.
    F32 getPixVersion() const { return mPixVersion; }

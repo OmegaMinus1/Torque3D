@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "materials/shaderData.h"
+#include "materials/matTextureTarget.h"
 
 #include "console/consoleTypes.h"
 #include "gfx/gfxDevice.h"
@@ -468,4 +469,60 @@ DefineEngineMethod( ShaderData, reload, void, (),,
 				   "@endtsexample\n\n")
 {
 	object->reloadShaders();
+}
+
+S32 ShaderData::compileAll(bool verbose)
+{
+   const bool hlsl = GFX->getShaderLanguage() == GFXShaderLanguage_HLSL;
+   U32 tried = 0, skipped = 0;
+   Vector<ShaderData*> failed;
+   // Effects add a named target's macros (deferredUncondition, say) when they
+   // bind it; give every shader those of all targets, as extra macros do no harm.
+   Vector<GFXShaderMacro> targetMacros;
+   NamedTexTarget::TargetMap targets = NamedTexTarget::getTargetMap();
+   for ( NamedTexTarget::TargetMap::Iterator iter = targets.begin(); iter != targets.end(); iter++ )
+      iter->value->getShaderMacros( &targetMacros );
+   // A copy: building a shader may run script that adds ShaderData.
+   Vector<ShaderData*> all = ShaderData::smAllShaderData;
+   for ( U32 i = 0; i < all.size(); i++ )
+   {
+      ShaderData* data = all[i];
+      const bool hasFile = hlsl
+         ? ( data->mDXVertexShaderName != StringTable->EmptyString() || data->mDXPixelShaderName != StringTable->EmptyString() ||
+             data->mDXComputeShaderName != StringTable->EmptyString() )
+         : ( data->mOGLVertexShaderName != StringTable->EmptyString() || data->mOGLPixelShaderName != StringTable->EmptyString() );
+      // Nothing for this device's language, or a compute shader where there is no compute.
+      if ( !hasFile || ( data->mDXComputeShaderName != StringTable->EmptyString() && !GFX->supportsCompute() ) )
+      {
+         skipped++;
+         continue;
+      }
+      tried++;
+      if ( verbose )
+         Con::printf( "compileAllShaderData: building %s", data->getName() ? data->getName() : "(unnamed)" );
+      if ( !data->getShader( targetMacros ) )
+         failed.push_back( data );
+   }
+   Con::printf( "compileAllShaderData: %u built, %u failed, %u skipped (no shader for this device)",
+      tried - failed.size(), failed.size(), skipped );
+   for ( U32 i = 0; i < failed.size(); i++ )
+   {
+      ShaderData* data = failed[i];
+      Con::errorf( "compileAllShaderData: failed %s (%s %s %s)", data->getName() ? data->getName() : "(unnamed)",
+         hlsl ? data->mDXVertexShaderName : data->mOGLVertexShaderName,
+         hlsl ? data->mDXPixelShaderName : data->mOGLPixelShaderName,
+         hlsl ? data->mDXComputeShaderName : "" );
+   }
+   return failed.size();
+}
+
+DefineEngineFunction( compileAllShaderData, S32, ( bool verbose ), ( false ),
+   "@brief Builds the base shader (its own defines only) of every ShaderData that exists, "
+   "for this device, and lists the ones that fail.\n\n"
+   "Finds shaders a device can't build without having to draw with each one. Shaders "
+   "built with other defines at run time (by a PostEffect's macros, say) aren't covered.\n"
+   "@param verbose Names each ShaderData before building it.\n"
+   "@return The number that failed.")
+{
+   return ShaderData::compileAll( verbose );
 }
