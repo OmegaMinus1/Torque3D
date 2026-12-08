@@ -552,6 +552,38 @@ void TerrainDetailMapFeatHLSL::processVert(  Vector<ShaderComponent*> &component
    output = meta;
 }
 
+// A layer's samples are skipped where it doesn't blend in: at most four of
+// a cell's layers meet at a pixel, and a cell may have many. Textures read
+// inside the branch take the gradients of the layer's detail coordinates,
+// found here before any branch: implicit ones would be undefined where
+// neighbouring pixels branch differently.
+static void getDetailGradients( Var *detCoord, S32 index, MultiLine *meta, Var *&dx, Var *&dy )
+{
+   dx = (Var*)LangElement::find( String::ToString( "detDx%d", index ) );
+   dy = (Var*)LangElement::find( String::ToString( "detDy%d", index ) );
+   if ( dx && dy )
+      return;
+   dx = new Var( String::ToString( "detDx%d", index ), "float3" );
+   dy = new Var( String::ToString( "detDy%d", index ), "float3" );
+   meta->addStatement( new GenOp( "   @ = ddx( @.xyz );\r\n", new DecOp( dx ), detCoord ) );
+   meta->addStatement( new GenOp( "   @ = ddy( @.xyz );\r\n", new DecOp( dy ), detCoord ) );
+}
+
+// Samples a layer's texture array at its detail coordinates with the given
+// gradients; side projected layers blend three projections.
+static LangElement *sampleLayerGrad( Var *texArray, Var *sampler, Var *detCoord, LangElement *layerId,
+                                     Var *dx, Var *dy, Var *inTex, bool sideProject )
+{
+   if ( !sideProject )
+      return new GenOp( "@.SampleGrad( @, float3(@.xy, @.x), @.xy, @.xy )", texArray, sampler, detCoord, layerId, dx, dy );
+   return new GenOp( "lerp( @.SampleGrad( @, float3(@.xy, @.x), @.xy, @.xy ), "
+                     "lerp( @.SampleGrad( @, float3(@.yz, @.x), @.yz, @.yz ), @.SampleGrad( @, float3(@.xz, @.x), @.xz, @.xz ), @.z ), @.w )",
+                     texArray, sampler, detCoord, layerId, dx, dy,
+                     texArray, sampler, detCoord, layerId, dx, dy,
+                     texArray, sampler, detCoord, layerId, dx, dy,
+                     inTex, inTex );
+}
+
 void TerrainDetailMapFeatHLSL::processPix(   Vector<ShaderComponent*> &componentList, 
                                              const MaterialFeatureData &fd )
 {
@@ -635,8 +667,26 @@ void TerrainDetailMapFeatHLSL::processPix(   Vector<ShaderComponent*> &component
    meta->addStatement( new GenOp( "   @ = calcBlend( @.x, @.xy, @, @ );\r\n", 
                                     new DecOp( detailBlend ), new IndexOp(detailInfo, detailIndex), inTexCoord, layerSize, layerSample ) );
 
+   Var *detDx, *detDy;
+   getDetailGradients( detCoord, detailIndex, meta, detDx, detDy );
+
+   Var *detailColor = (Var*)LangElement::find(String::ToString("detailColor%d", detailIndex));
+   if ( !detailColor )
+   {
+      detailColor = new Var;
+      detailColor->setType( "float4" );
+      detailColor->setName( String::ToString("detailColor%d", detailIndex) );
+      meta->addStatement( new GenOp( "   @ = 0;\r\n", new DecOp( detailColor ) ) );
+   }
+   else
+      meta->addStatement( new GenOp( "   @ = 0;\r\n", detailColor ) );
+
+   meta->addStatement( new GenOp( "   [branch] if ( @ > 0.0f )\r\n   {\r\n", detailBlend ) );
+
    // If we had a parallax feature... then factor in the parallax
-   // amount so that it fades out with the layer blending.
+   // amount so that it fades out with the layer blending. (Its samples
+   // take implicit gradients, but its offset fades to nothing where the
+   // branch above may differ between neighbours.)
    if (fd.features.hasFeature(MFT_TerrainParallaxMap, detailIndex))
    {
       Var* normalMapArray = _getNormalMapArray();
@@ -656,33 +706,14 @@ void TerrainDetailMapFeatHLSL::processPix(   Vector<ShaderComponent*> &component
      
    }
 
-   Var *detailColor = (Var*)LangElement::find(String::ToString("detailColor%d", detailIndex));
-   if ( !detailColor )
-   {
-      detailColor = new Var;
-      detailColor->setType( "float4" );
-      detailColor->setName( String::ToString("detailColor%d", detailIndex) );
-      meta->addStatement( new GenOp( "   @;\r\n", new DecOp( detailColor ) ) );
-   }
-
    //Sampled detail texture that is not expanded
    Var* detailMapArray = _getDetailMapArray();
    Var* detailMapSampler = _getDetailMapSampler();
 
-   if (fd.features.hasFeature(MFT_TerrainSideProject, detailIndex))
-   {
-      meta->addStatement(new GenOp("   @ = ( lerp( @.Sample( @, float3(@.xy, @.x) ), lerp( @.Sample( @, float3(@.yz, @.x) ), @.Sample( @, float3(@.xz, @.x) ), @.z ), @.w) * 2.0 ) - 1.0;\r\n",
-         detailColor,
-         detailMapArray, detailMapSampler, detCoord, new IndexOp(detailInfo, detailIndex),
-         detailMapArray, detailMapSampler, detCoord, new IndexOp(detailInfo, detailIndex),
-         detailMapArray, detailMapSampler, detCoord, new IndexOp(detailInfo, detailIndex),
-         inTexCoord, inTexCoord));
-   }
-   else
-   {
-      meta->addStatement(new GenOp("   @ = ( @.Sample( @, float3(@.xy, @.x) ) * 2.0 ) - 1.0;\r\n",
-         detailColor, detailMapArray, detailMapSampler, detCoord, new IndexOp(detailInfo, detailIndex)));
-   }
+   meta->addStatement(new GenOp("      @ = ( @ * 2.0 ) - 1.0;\r\n", detailColor,
+      sampleLayerGrad(detailMapArray, detailMapSampler, detCoord, new IndexOp(detailInfo, detailIndex), detDx, detDy,
+                      inTexCoord, fd.features.hasFeature(MFT_TerrainSideProject, detailIndex))));
+   meta->addStatement( new GenOp( "   }\r\n" ) );
 
    meta->addStatement(new GenOp("   @ *= @.y;\r\n",
       detailColor, new IndexOp(detailInfo, detailIndex)));
@@ -1016,24 +1047,20 @@ void TerrainNormalMapFeatHLSL::processPix(   Vector<ShaderComponent*> &component
    Var* normalMapSampler = _getNormalMapSampler();
    Var* normalMapArray = _getNormalMapArray();
 
-   if (fd.features.hasFeature(MFT_TerrainSideProject, normalIndex))
-   {
-      texOp = new GenOp("lerp( @.Sample( @, float3(@.xy, @.x) ), lerp( @.Sample( @, float3(@.yz, @.x) ), @.Sample( @, float3(@.xz, @.x) ), @.z ), @.w )",
-         normalMapArray, normalMapSampler, inDet, new IndexOp(detailInfo, normalIndex),
-         normalMapArray, normalMapSampler, inDet, new IndexOp(detailInfo, normalIndex),
-         normalMapArray, normalMapSampler, inDet, new IndexOp(detailInfo, normalIndex),
-         inTex, inTex);
-   }
-   else
-      texOp = new GenOp("@.Sample(@, float3(@.xy, @.x))", normalMapArray, normalMapSampler, inDet, new IndexOp(detailInfo, normalIndex));
+   Var *detDx, *detDy;
+   getDetailGradients( inDet, normalIndex, meta, detDx, detDy );
+   texOp = sampleLayerGrad( normalMapArray, normalMapSampler, inDet, new IndexOp(detailInfo, normalIndex), detDx, detDy,
+                            inTex, fd.features.hasFeature(MFT_TerrainSideProject, normalIndex) );
 
-   // create bump normal
+   // create bump normal, flat where the layer doesn't blend in
    Var* bumpNorm = new Var;
    bumpNorm->setName(String::ToString("bumpNormal%d", normalIndex));
    bumpNorm->setType("float4");
 
-   LangElement* bumpNormDecl = new DecOp(bumpNorm);
-   meta->addStatement(expandNormalMap(texOp, bumpNormDecl, bumpNorm, fd));
+   meta->addStatement(new GenOp("   @ = float4( 0.0, 0.0, 1.0, 0.0 );\r\n", new DecOp(bumpNorm)));
+   meta->addStatement(new GenOp("   [branch] if ( @ > 0.0f )\r\n   {\r\n", detailBlend));
+   meta->addStatement(expandNormalMap(texOp, bumpNorm, bumpNorm, fd));
+   meta->addStatement(new GenOp("   }\r\n"));
 
    if (!fd.features.hasFeature(MFT_TerrainNormalMap))
    {
@@ -1187,18 +1214,12 @@ void TerrainORMMapFeatHLSL::processPix(Vector<ShaderComponent*> &componentList,
 
    Var* ormMapArray = _getOrmMapArray();
    Var* ormMapSampler = _getOrmMapSampler();
-   if (fd.features.hasFeature(MFT_TerrainSideProject, compositeIndex))
-   {
-      texOp = new GenOp("lerp( @.Sample( @, float3(@.xy, @.x) ), lerp( @.Sample( @, float3(@.yz, @.x) ), @.Sample( @, float3(@.xz, @.x) ), @.z ), @.w )",
-         ormMapArray, ormMapSampler, inDet, new IndexOp(detailInfo, compositeIndex),
-         ormMapArray, ormMapSampler, inDet, new IndexOp(detailInfo, compositeIndex),
-         ormMapArray, ormMapSampler, inDet, new IndexOp(detailInfo, compositeIndex),
-         inTex, inTex);
-   }
-   else
-      texOp = new GenOp("@.Sample(@, float3(@.xy, @.x))", ormMapArray, ormMapSampler, inDet, new IndexOp(detailInfo, compositeIndex));
 
    MultiLine* meta = new MultiLine;
+   Var *detDx, *detDy;
+   getDetailGradients( inDet, compositeIndex, meta, detDx, detDy );
+   texOp = sampleLayerGrad( ormMapArray, ormMapSampler, inDet, new IndexOp(detailInfo, compositeIndex), detDx, detDy,
+                            inTex, fd.features.hasFeature(MFT_TerrainSideProject, compositeIndex) );
    // search for material var
    Var* ormConfig;
    if ((fd.features[MFT_isDeferred]))
@@ -1235,12 +1256,16 @@ void TerrainORMMapFeatHLSL::processPix(Vector<ShaderComponent*> &componentList,
    String matinfoName(String::ToString("matinfoCol%d", compositeIndex));
    Var *matinfoCol = new Var(matinfoName, "float3");
 
-   meta->addStatement(new GenOp("   @ = @.rgb;\r\n", new DecOp(matinfoCol), texOp));
+   // The layer's ORM where it blends in; it counts for nothing elsewhere.
+   meta->addStatement(new GenOp("   @ = float3( 1.0, 1.0, 0.0 );\r\n", new DecOp(matinfoCol)));
+   meta->addStatement(new GenOp("   [branch] if ( @ > 0.0f )\r\n   {\r\n", detailBlend));
+   meta->addStatement(new GenOp("      @ = @.rgb;\r\n", matinfoCol, texOp));
 
    if (fd.features.hasFeature(MFT_InvertRoughness, compositeIndex))
    {
-      meta->addStatement(new GenOp("   @.b = 1.0 - @.b;\r\n", matinfoCol, matinfoCol));
+      meta->addStatement(new GenOp("      @.b = 1.0 - @.b;\r\n", matinfoCol, matinfoCol));
    }
+   meta->addStatement(new GenOp("   }\r\n"));
 
    meta->addStatement(new GenOp("   @ = lerp(float3(1.0, 1.0, 0.0), @, @.y * @.w);\r\n", matinfoCol, matinfoCol, new IndexOp(detailInfo, compositeIndex), inDet));
 

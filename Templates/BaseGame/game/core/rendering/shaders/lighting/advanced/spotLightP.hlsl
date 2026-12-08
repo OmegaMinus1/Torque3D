@@ -110,7 +110,12 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
       if (getFlag(surface.matFlag, 0)) //also skip if we don't recieve shadows
       {  
       #ifdef RT_LOCAL_SHADOW
-         shadow = rtLocalShadow(surface.P, surface.N, lightPosition);
+         // A ray only where the light reaches: facing it, inside its falloff
+         // and its cone. Elsewhere it adds nothing, shadowed or not.
+         [branch]
+         if (surfaceToLight.NdotL > 0.0 && getDistanceAtt(surfaceToLight.Lu, lightInvSqrRange) > 0.0 &&
+             getSpotAngleAtt(-surfaceToLight.L, lightDirection, lightSpotParams) > 0.0)
+            shadow = rtLocalShadow(surface.P, surface.N, lightPosition);
       #else
          // Get the shadow texture coordinate
          float4 pxlPosLightProj = mul( worldToLightProj, float4( surface.P, 1 ) );

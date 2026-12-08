@@ -479,6 +479,38 @@ void TerrainDetailMapFeatGLSL::processVert(  Vector<ShaderComponent*> &component
    output = meta;
 }
 
+// A layer's samples are skipped where it doesn't blend in: at most four of
+// a cell's layers meet at a pixel, and a cell may have many. Textures read
+// inside the branch take the gradients of the layer's detail coordinates,
+// found here before any branch: implicit ones would be undefined where
+// neighbouring pixels branch differently.
+static void getDetailGradients( Var *detCoord, S32 index, MultiLine *meta, Var *&dx, Var *&dy )
+{
+   dx = (Var*)LangElement::find( String::ToString( "detDx%d", index ) );
+   dy = (Var*)LangElement::find( String::ToString( "detDy%d", index ) );
+   if ( dx && dy )
+      return;
+   dx = new Var( String::ToString( "detDx%d", index ), "vec3" );
+   dy = new Var( String::ToString( "detDy%d", index ), "vec3" );
+   meta->addStatement( new GenOp( "   @ = dFdx( @.xyz );\r\n", new DecOp( dx ), detCoord ) );
+   meta->addStatement( new GenOp( "   @ = dFdy( @.xyz );\r\n", new DecOp( dy ), detCoord ) );
+}
+
+// Samples a layer's texture array at its detail coordinates with the given
+// gradients; side projected layers blend three projections.
+static LangElement *sampleLayerGrad( Var *texArray, Var *detCoord, LangElement *layerId,
+                                     Var *dx, Var *dy, Var *inTex, bool sideProject )
+{
+   if ( !sideProject )
+      return new GenOp( "textureGrad( @, vec3(@.xy, @.x), @.xy, @.xy )", texArray, detCoord, layerId, dx, dy );
+   return new GenOp( "lerp( textureGrad( @, vec3(@.xy, @.x), @.xy, @.xy ), "
+                     "lerp( textureGrad( @, vec3(@.yz, @.x), @.yz, @.yz ), textureGrad( @, vec3(@.xz, @.x), @.xz, @.xz ), @.z ), @.w )",
+                     texArray, detCoord, layerId, dx, dy,
+                     texArray, detCoord, layerId, dx, dy,
+                     texArray, detCoord, layerId, dx, dy,
+                     inTex, inTex );
+}
+
 void TerrainDetailMapFeatGLSL::processPix(   Vector<ShaderComponent*> &componentList, 
                                              const MaterialFeatureData &fd )
 {
@@ -556,8 +588,26 @@ void TerrainDetailMapFeatGLSL::processPix(   Vector<ShaderComponent*> &component
    meta->addStatement( new GenOp( "   @ = calcBlend( @.x, @.xy, @, @ );\r\n", 
                                     new DecOp( detailBlend ), new IndexOp(detailInfo, detailIndex), inTexCoord, layerSize, layerSample ) );
 
+   Var *detDx, *detDy;
+   getDetailGradients( detCoord, detailIndex, meta, detDx, detDy );
+
+   Var *detailColor = (Var*)LangElement::find(String::ToString("detailColor%d", detailIndex));
+   if ( !detailColor )
+   {
+      detailColor = new Var;
+      detailColor->setType( "vec4" );
+      detailColor->setName( String::ToString("detailColor%d", detailIndex) );
+      meta->addStatement( new GenOp( "   @ = vec4(0.0);\r\n", new DecOp( detailColor ) ) );
+   }
+   else
+      meta->addStatement( new GenOp( "   @ = vec4(0.0);\r\n", detailColor ) );
+
+   meta->addStatement( new GenOp( "   if ( @ > 0.0f )\r\n   {\r\n", detailBlend ) );
+
    // If we had a parallax feature... then factor in the parallax
-   // amount so that it fades out with the layer blending.
+   // amount so that it fades out with the layer blending. (Its samples
+   // take implicit gradients, but its offset fades to nothing where the
+   // branch above may differ between neighbours.)
    if (fd.features.hasFeature(MFT_TerrainParallaxMap, detailIndex))
    {
       // Get the normal map textures.
@@ -576,34 +626,13 @@ void TerrainDetailMapFeatGLSL::processPix(   Vector<ShaderComponent*> &component
       }
    }
 
-   Var *detailColor = (Var*)LangElement::find(String::ToString("detailColor%d", detailIndex));
-   if ( !detailColor )
-   {
-      detailColor = new Var;
-      detailColor->setType( "vec4" );
-      detailColor->setName( String::ToString("detailColor%d", detailIndex) );
-      meta->addStatement( new GenOp( "   @;\r\n", new DecOp( detailColor ) ) );
-   }
-
    // Get the detail texture.
    Var *detailMapArray = _getDetailMapSampler();
 
-   // If we had a parallax feature... then factor in the parallax
-  // amount so that it fades out with the layer blending.
-   if (fd.features.hasFeature(MFT_TerrainSideProject, detailIndex))
-   {
-      meta->addStatement(new GenOp("   @ = ( lerp( tex2D( @, vec3(@.xy, @.x) ), lerp( tex2D( @, vec3(@.yz, @.x) ), tex2D( @, vec3(@.xz, @.x) ), @.z ), @.w) * 2.0 ) - 1.0;\r\n",
-         detailColor,
-         detailMapArray, detCoord, new IndexOp(detailInfo, detailIndex),
-         detailMapArray, detCoord, new IndexOp(detailInfo, detailIndex),
-         detailMapArray, detCoord, new IndexOp(detailInfo, detailIndex),
-         inTexCoord, inTexCoord));
-   }
-   else
-   {
-	   meta->addStatement(new GenOp("   @ = ( tex2D( @, vec3(@.xy, @.x) ) * 2.0 ) - 1.0;\r\n",
-		   detailColor, detailMapArray, detCoord, new IndexOp(detailInfo, detailIndex)));
-   }
+   meta->addStatement(new GenOp("      @ = ( @ * 2.0 ) - 1.0;\r\n", detailColor,
+      sampleLayerGrad(detailMapArray, detCoord, new IndexOp(detailInfo, detailIndex), detDx, detDy,
+                      inTexCoord, fd.features.hasFeature(MFT_TerrainSideProject, detailIndex))));
+   meta->addStatement( new GenOp( "   }\r\n" ) );
 
    meta->addStatement(new GenOp("   @ *= @.y;\r\n",
       detailColor, new IndexOp(detailInfo, detailIndex)));
@@ -931,25 +960,20 @@ void TerrainNormalMapFeatGLSL::processPix(   Vector<ShaderComponent*> &component
    //
    // We take two normal samples and lerp between them for
    // side projection layers... else a single sample.
-   LangElement* texOp;
-   if (fd.features.hasFeature(MFT_TerrainSideProject, normalIndex))
-   {
-      texOp = new GenOp("lerp( tex2D( @, float3(@.xy, @.x) ), lerp( tex2D( @, float3(@.yz, @.x) ), tex2D( @, float3(@.xz, @.x) ), @.z ), @.w )",
-         normalMapArray, inDet, new IndexOp(detailInfo, normalIndex),
-         normalMapArray, inDet, new IndexOp(detailInfo, normalIndex),
-         normalMapArray, inDet, new IndexOp(detailInfo, normalIndex),
-         inTex, inTex);
-   }
-   else
-      texOp = new GenOp( String::ToString("tex2D(@, vec3(@.xy, @.x))", normalIndex), normalMapArray, inDet, new IndexOp(detailInfo, normalIndex));
+   Var *detDx, *detDy;
+   getDetailGradients( inDet, normalIndex, meta, detDx, detDy );
+   LangElement* texOp = sampleLayerGrad( normalMapArray, inDet, new IndexOp(detailInfo, normalIndex), detDx, detDy,
+                                         inTex, fd.features.hasFeature(MFT_TerrainSideProject, normalIndex) );
 
-   // create bump normal
+   // create bump normal, flat where the layer doesn't blend in
    Var* bumpNorm = new Var;
    bumpNorm->setName(String::ToString("bumpNormal%d", normalIndex));
    bumpNorm->setType("vec4");
 
-   LangElement* bumpNormDecl = new DecOp(bumpNorm);
-   meta->addStatement(expandNormalMap(texOp, bumpNormDecl, bumpNorm, fd));
+   meta->addStatement(new GenOp("   @ = vec4( 0.0, 0.0, 1.0, 0.0 );\r\n", new DecOp(bumpNorm)));
+   meta->addStatement(new GenOp("   if ( @ > 0.0f )\r\n   {\r\n", detailBlend));
+   meta->addStatement(expandNormalMap(texOp, bumpNorm, bumpNorm, fd));
+   meta->addStatement(new GenOp("   }\r\n"));
 
    if (!fd.features.hasFeature(MFT_TerrainNormalMap))
    {
@@ -1094,18 +1118,6 @@ void TerrainORMMapFeatGLSL::processPix(Vector<ShaderComponent*> &componentList,
 	//
 	// We take two normal samples and lerp between them for
 	// side projection layers... else a single sample.
-	LangElement *texOp;
-	
-	if (fd.features.hasFeature(MFT_TerrainSideProject, compositeIndex))
-	{
-      texOp = new GenOp("lerp( tex2D( @, vec3(@.xy, @.x) ), lerp( tex2D( @, vec3(@.yz, @.x) ), tex2D( @, vec3(@.xz, @.x) ), @.z ), @.w )",
-            ormConfigMap, inDet, new IndexOp(detailInfo, compositeIndex),
-            ormConfigMap, inDet, new IndexOp(detailInfo, compositeIndex),
-            ormConfigMap, inDet, new IndexOp(detailInfo, compositeIndex),
-            inTex, inTex);
-	}
-	else
-		texOp = new GenOp("tex2D(@, vec3(@.xy, @.x))", ormConfigMap, inDet, new IndexOp(detailInfo, compositeIndex));
 
    MultiLine* meta = new MultiLine;
    // search for material var
@@ -1144,12 +1156,20 @@ void TerrainORMMapFeatGLSL::processPix(Vector<ShaderComponent*> &componentList,
 	String matinfoName(String::ToString("matinfoCol%d", compositeIndex));
 	Var *matinfoCol = new Var(matinfoName, "vec3");
 
-   meta->addStatement(new GenOp("   @ = @.rgb;\r\n", new DecOp(matinfoCol), texOp));
+   // The layer's ORM where it blends in; it counts for nothing elsewhere.
+   Var *detDx, *detDy;
+   getDetailGradients( inDet, compositeIndex, meta, detDx, detDy );
+   LangElement *texOp = sampleLayerGrad( ormConfigMap, inDet, new IndexOp(detailInfo, compositeIndex), detDx, detDy,
+                                         inTex, fd.features.hasFeature(MFT_TerrainSideProject, compositeIndex) );
+   meta->addStatement(new GenOp("   @ = vec3( 1.0, 1.0, 0.0 );\r\n", new DecOp(matinfoCol)));
+   meta->addStatement(new GenOp("   if ( @ > 0.0f )\r\n   {\r\n", detailBlend));
+   meta->addStatement(new GenOp("      @ = @.rgb;\r\n", matinfoCol, texOp));
 
    if (fd.features.hasFeature(MFT_InvertRoughness, compositeIndex))
    {
-      meta->addStatement(new GenOp("   @.b = 1.0 - @.b;\r\n", matinfoCol, matinfoCol));
+      meta->addStatement(new GenOp("      @.b = 1.0 - @.b;\r\n", matinfoCol, matinfoCol));
    }
+   meta->addStatement(new GenOp("   }\r\n"));
 
 
    meta->addStatement(new GenOp("   @ = lerp(float3(1.0, 1.0, 0.0), @, @.y * @.w);\r\n", matinfoCol, matinfoCol, new IndexOp(detailInfo, compositeIndex), inDet));
