@@ -803,9 +803,14 @@ void ScatterSky::_initVBIB()
    //clear vecs
    clearVectors();
 
-   for (U32 i = 0; i <= height; ++i)
+   // One ring below the horizon: a skirt, so a view at the horizon (a
+   // water reflection) never shows past the dome's edge, whichever way the
+   // device rounds that edge.
+   const F32 skirtAng = mDegToRad( 2.0f );
+
+   for (U32 i = 0; i <= height + 1; ++i)
    {
-      heightAng = M_PI / 2 - (F32)i * heightStep;
+      heightAng = ( i <= height ) ? M_PI / 2 - (F32)i * heightStep : -skirtAng;
       xy = radius * mCos(heightAng);
       z = radius * mSin(heightAng);
 
@@ -824,7 +829,7 @@ void ScatterSky::_initVBIB()
    SphereVertex v1, v2, v3, v4;
    U32 vi1, vi2 = 0;
 
-   for (U32 i = 0; i < height; ++i)
+   for (U32 i = 0; i < height + 1; ++i)
    {
       vi1 = i * (rings + 1);
       vi2 = (i + 1) * (rings + 1);
