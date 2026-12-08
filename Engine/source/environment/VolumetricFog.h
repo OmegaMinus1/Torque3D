@@ -214,6 +214,10 @@ class VolumetricFog : public SceneObject
    
       bool LoadShape();
       bool setupRenderer();
+      /// Whether setupRenderer() succeeded: the fog draws only with a deferred
+      /// target (not under Basic Lighting). Set again at each light manager switch.
+      bool mRendererReady;
+      void _onLMActivate(const char *lm, bool activate);
       void InitTexture();
       bool UpdateBuffers(U32 dl,bool force=true);
    

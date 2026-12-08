@@ -101,6 +101,7 @@ VolumetricFog::VolumetricFog()
    mTypeMask |= EnvironmentObjectType | StaticObjectType;
 
    mDeferredTarget = NULL;
+   mRendererReady = false;
    mDepthBufferTarget = NULL;
    mFrontBufferTarget = NULL;
 
@@ -281,7 +282,10 @@ bool VolumetricFog::onAdd()
       GuiCanvas::getCanvasSizeChangeSignal().notify(this, &VolumetricFog::handleCanvasResize);
 
       InitTexture();
-      return setupRenderer();
+      // Without the renderer the fog is still added, but isn't drawn: failing
+      // here would fail the ghost and drop the connection.
+      LightManager::smActivateSignal.notify(this, &VolumetricFog::_onLMActivate);
+      mRendererReady = setupRenderer();
    }
    
    return true;
@@ -303,6 +307,7 @@ void VolumetricFog::onRemove()
       }
       VolumetricFogRTManager::getVolumetricFogRTMResizeSignal().remove(this, &VolumetricFog::handleResize);
       GuiCanvas::getCanvasSizeChangeSignal().remove(this, &VolumetricFog::handleCanvasResize);
+      LightManager::smActivateSignal.remove(this, &VolumetricFog::_onLMActivate);
    }
    removeFromScene();
    if (VFRTM)
@@ -796,13 +801,19 @@ void VolumetricFog::_leaveFog(ShapeBase *control)
 // Setting up the renderers
 //-----------------------------------------------------------------------------
 
+void VolumetricFog::_onLMActivate(const char *lm, bool activate)
+{
+   // The deferred target goes with the light manager that made it.
+   mRendererReady = activate && setupRenderer();
+}
+
 bool VolumetricFog::setupRenderer()
 {
    // Search for the deferred rendertarget and shadermacros.
    mDeferredTarget = NamedTexTarget::find("deferred");
    if (!mDeferredTarget.isValid())
    {
-      Con::errorf("VolumetricFog::setupRenderer - could not find DeferredTarget");
+      Con::warnf("VolumetricFog::setupRenderer - no deferred target (Basic Lighting): the fog isn't drawn");
       return false;
    }
 
@@ -984,7 +995,7 @@ bool VolumetricFog::setupRenderer()
 
 void VolumetricFog::prepRenderImage(SceneRenderState *state)
 {
-   if (!mShapeLoaded || mFogDensity <= 0.0f || mResizing)
+   if (!mShapeLoaded || !mRendererReady || mFogDensity <= 0.0f || mResizing)
       return;
 
    if (!state->isDiffusePass())
