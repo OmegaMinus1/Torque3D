@@ -168,7 +168,7 @@ void main()
    //OUT_hpos.z = mix( OUT_hpos.z, OUT_hpos.w, IN_horizonFactor.x );
    
    // Save world space camera dist/depth of the outgoing pixel
-   OUT_pixelDist = OUT_hpos.z;              
+   OUT_pixelDist = OUT_hpos.w; // the view depth, with either projection
 
    // Convert to reflection texture space   
    OUT_posPostWave = tMul( texGen, OUT_posPostWave );

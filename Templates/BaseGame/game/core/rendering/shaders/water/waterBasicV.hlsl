@@ -165,7 +165,7 @@ ConnectData main( VertData IN )
    //OUT.hpos.z = lerp( OUT.hpos.z, OUT.hpos.w, IN.horizonFactor.x );
    
    // Save world space camera dist/depth of the outgoing pixel
-   OUT.pixelDist = OUT.hpos.z;              
+   OUT.pixelDist = OUT.hpos.w; // the view depth, with either projection
 
    // Convert to reflection texture space   
    OUT.posPostWave = mul( texGen, OUT.posPostWave );
