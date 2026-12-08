@@ -1040,14 +1040,23 @@ new SimGroup(VideoSettingsGroup)
       {
          class = "OptionsSettings";
          OptionName = "Ray Traced Shadow and AO Rate";
-         Description = "Half traces half the pixels each frame and fills the rest in: faster, a little softer in motion";
+         Description = "Half traces half the pixels each frame and quarter a quarter, filling the rest in: faster, softer in motion";
 
+         new ArrayObject()
+         {
+            class = "OptionsQualityLevel";
+            displayName = "Quarter";
+
+            key["$pref::Video::RT::halfRate"] = true;
+            key["$pref::Video::RT::quarterRate"] = true;
+         };
          new ArrayObject()
          {
             class = "OptionsQualityLevel";
             displayName = "Half";
 
             key["$pref::Video::RT::halfRate"] = true;
+            key["$pref::Video::RT::quarterRate"] = false;
          };
          new ArrayObject()
          {
@@ -1055,6 +1064,7 @@ new SimGroup(VideoSettingsGroup)
             displayName = "Full";
 
             key["$pref::Video::RT::halfRate"] = false;
+            key["$pref::Video::RT::quarterRate"] = false;
          };
       };
 

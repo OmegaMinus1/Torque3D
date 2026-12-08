@@ -85,6 +85,7 @@ public:
    static S32 smHistoryFrames;   ///< Most frames blended.
    static S32 smFilterSteps;     ///< filterSteps: a-trous steps after the blend (1-4).
    static bool smHalfRate;       ///< Rays for half the pixels a frame, in an alternating checkerboard.
+   static bool smQuarterRate;    ///< Rays for a quarter of them, one of each 2x2 block in turn (over halfRate).
    /// Keep rendering the sun's shadow map while ray traced shadows replace
    /// it (default off: nothing on screen reads it then).
    static bool smSunShadowMap;
@@ -151,6 +152,7 @@ private:
    Pass mTrace;
    Pass mTemporal;
    Pass mTemporalHalf;   ///< Built with RT_HALF_RATE: fills the pixels the trace left out.
+   Pass mTemporalQuarter;   ///< And with RT_QUARTER_RATE.
    Pass mSpatial;
    Pass mLocalTrace;
    bool mShadersFailed;

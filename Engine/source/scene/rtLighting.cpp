@@ -49,6 +49,7 @@ bool RTLighting::smDenoise = true;
 S32 RTLighting::smHistoryFrames = 16;
 S32 RTLighting::smFilterSteps = 3;
 bool RTLighting::smHalfRate = true;
+bool RTLighting::smQuarterRate = false;
 bool RTLighting::smSunShadowMap = false;
 S32 RTLighting::smDebugMode = 0;
 RTLighting* RTLighting::smInstance = NULL;
@@ -79,7 +80,7 @@ MODULE_BEGIN( RTLighting )
          "is on. Lights with cookie textures keep their shadow maps.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::localShadowsHalfRes", TypeBool, &RTLighting::smLocalShadowsHalfRes,
-         "Trace the shadows of the first 8 shadowed point and spot lights once per 2x2 pixels, which "
+         "Trace the shadows of the first 16 shadowed point and spot lights once per 2x2 pixels, which "
          "their light shaders upsample by depth and normal (tracing a pixel where no sample matches it), "
          "rather than per pixel. About a quarter of the rays.\n"
          "@ingroup Rendering" );
@@ -102,6 +103,11 @@ MODULE_BEGIN( RTLighting )
          "Trace shadow and AO rays for half the pixels each frame, alternating in a checkerboard, and "
          "fill the rest from their neighbours: about half the ray cost, a little softer and slower to "
          "settle in motion.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::quarterRate", TypeBool, &RTLighting::smQuarterRate,
+         "Trace shadow and AO rays for a quarter of the pixels each frame, one of each 2x2 block in "
+         "turn (over halfRate): about a quarter of the ray cost, softer and slower to settle in motion "
+         "than half rate.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::historyFrames", TypeS32, &RTLighting::smHistoryFrames,
          "Most frames the denoiser blends.\n"
@@ -193,7 +199,7 @@ void RTLighting::_release()
    mShadowMask = NULL;
    mAOMask = NULL;
    mHistoryValid = false;
-   mTrace = mTemporal = mTemporalHalf = mSpatial = Pass();
+   mTrace = mTemporal = mTemporalHalf = mTemporalQuarter = mSpatial = Pass();
    mShadersFailed = false;
 }
 
@@ -293,6 +299,7 @@ bool RTLighting::_initShaders()
    if (_initPass(mTrace, "RTLightingTraceShader") &&
        _initPass(mTemporal, "RTLightingTemporalShader") &&
        _initPass(mTemporalHalf, "RTLightingTemporalHalfShader") &&
+       _initPass(mTemporalQuarter, "RTLightingTemporalQuarterShader") &&
        _initPass(mSpatial, "RTLightingSpatialShader"))
    {
       GFXStateBlockDesc desc;
@@ -301,7 +308,7 @@ bool RTLighting::_initShaders()
       mSamplers = GFX->createStateBlock(desc);
       return true;
    }
-   mTrace = mTemporal = mTemporalHalf = mSpatial = Pass();
+   mTrace = mTemporal = mTemporalHalf = mTemporalQuarter = mSpatial = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -380,9 +387,11 @@ void RTLighting::_render(const SceneRenderState* state)
    const S32 historyFrames = smDenoise ? mClamp(smHistoryFrames, 1, 255) : 1;
    const U32 previous = mCurrent ^ 1;
    const Point3I groups((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
-   // At half rate each trace thread takes every other pixel of its row.
-   const S32 halfRate = smHalfRate ? 1 : 0;
-   const Point3I traceGroups(((viewport.extent.x + halfRate) / (1 + halfRate) + 7) / 8, groups.y, 1);
+   // At half rate each trace thread takes every other pixel of its row, at
+   // quarter rate one pixel of a 2x2 block.
+   const S32 halfRate = smQuarterRate ? 2 : smHalfRate ? 1 : 0;
+   const Point3I traceGroups(halfRate ? ((viewport.extent.x + 1) / 2 + 7) / 8 : groups.x,
+                             halfRate == 2 ? ((viewport.extent.y + 1) / 2 + 7) / 8 : groups.y, 1);
 
    GFX->setStateBlock(mSamplers);
 
@@ -422,7 +431,7 @@ void RTLighting::_render(const SceneRenderState* state)
    // Blend into the history.
    {
       GFX->beginGpuTimer("RTLighting/Temporal");
-      Pass& p = halfRate ? mTemporalHalf : mTemporal;
+      Pass& p = halfRate == 2 ? mTemporalQuarter : halfRate ? mTemporalHalf : mTemporal;
       _setCommon(p, size, viewportParam);
       GFXShaderConstBuffer* c = p.consts;
       c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);

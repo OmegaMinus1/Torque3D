@@ -90,6 +90,14 @@ float3 pixelPosition(uint2 pixel, float depth, out float distance)
 }
 
 // A hash for random numbers per pixel, frame and ray.
+// At quarter rate, the pixel of each 2x2 block traced in frame @a frame:
+// diagonal opposites in turn, so two frames cover the block's span.
+uint2 quarterRateOffset(uint frame)
+{
+   const uint k = frame & 3u;
+   return uint2(k == 1u || k == 2u ? 1u : 0u, k & 1u);
+}
+
 uint pcgHash(uint v)
 {
    uint state = v * 747796405u + 2891336453u;

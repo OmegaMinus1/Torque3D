@@ -38,7 +38,8 @@ uniform float aoRadius;
 uniform int shadowRays;          // 0 when off
 uniform int aoRays;              // 0 when off
 uniform int frameIndex;
-uniform int halfRate;            // 1: half the pixels a frame, a checkerboard that alternates
+uniform int halfRate;            // 1: half the pixels a frame, a checkerboard that alternates;
+                                 // 2: a quarter, one pixel of each 2x2 block in turn
 
 // Two numbers in [0, 1) for a pixel, frame and ray.
 float2 random2(uint2 pixel, uint ray)
@@ -75,8 +76,10 @@ void main(uint3 id : SV_DispatchThreadID)
    // other pixel of its row, so no lanes idle on the pixels left out; the
    // temporal pass fills those from their neighbours.
    uint2 pixel = id.xy;
-   if (halfRate != 0)
+   if (halfRate == 1)
       pixel.x = id.x * 2u + ((id.y + (uint)frameIndex) & 1u);
+   else if (halfRate == 2)
+      pixel = id.xy * 2u + quarterRateOffset((uint)frameIndex);
    if (!inViewport(pixel))
       return;
    const int2 tp = texel(pixel);

@@ -54,11 +54,14 @@ uniform int historyValid;
 uniform float maxHistory;
 uniform int frameIndex;
 
-// Whether the trace pass ran on this pixel this frame: all of them, or with
-// RT_HALF_RATE one colour of a checkerboard that alternates each frame.
+// Whether the trace pass ran on this pixel this frame: all of them, with
+// RT_HALF_RATE one colour of a checkerboard that alternates each frame, or
+// with RT_QUARTER_RATE too one pixel of each 2x2 block in turn.
 bool tracedNow(int2 pixel)
 {
-#ifdef RT_HALF_RATE
+#if defined(RT_QUARTER_RATE)
+   return all(uint2(pixel & 1) == quarterRateOffset((uint)frameIndex));
+#elif defined(RT_HALF_RATE)
    return ((pixel.x + pixel.y + frameIndex) & 1) == 0;
 #else
    return true;
@@ -166,7 +169,13 @@ float4 halfRateSample(int2 pixel, uint2 local, out float2 lo, out float2 hi, ino
          lo = min(lo, n.xy);
          hi = max(hi, n.xy);
          addSpread(spread, n.xy);
-         if (!traced && abs(x) + abs(y) == 1 && abs(n.z - depth) <= 0.02 * depth + 1e-5)
+#ifdef RT_QUARTER_RATE
+         // A quarter rate pixel's traced neighbours may be diagonal.
+         const bool adjacent = abs(x) <= 1 && abs(y) <= 1;
+#else
+         const bool adjacent = abs(x) + abs(y) == 1;
+#endif
+         if (!traced && adjacent && abs(n.z - depth) <= 0.02 * depth + 1e-5)
          {
             const int2 p = clamp(pixel + int2(x, y), int2(0, 0), int2(viewport.zw) - 1);
             if (dot(viewNormal(deferredTex.Load(int3(texel(p), 0))), normal) >= 0.9)

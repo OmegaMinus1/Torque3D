@@ -9,6 +9,8 @@
 //    $pref::Video::RT::shadowRays   rays per pixel per frame
 //    $pref::Video::RT::aoRays
 //    $pref::Video::RT::halfRate     rays for half the pixels a frame, the rest filled in (default on)
+//    $pref::Video::RT::quarterRate  rays for a quarter of the pixels a frame, one of each 2x2 block
+//                                   in turn (default off; over halfRate)
 //    $pref::Video::RT::sunAngle     apparent sun diameter, degrees (softness)
 //    $pref::Video::RT::aoRadius     metres
 //    $pref::Video::RT::denoise      blend over frames and blur
@@ -37,6 +39,12 @@ singleton ShaderData( RTLightingTemporalHalfShader )
 {
    DXComputeShaderFile = "./rtLightingTemporalC.hlsl";
    defines = "RT_HALF_RATE";
+};
+
+singleton ShaderData( RTLightingTemporalQuarterShader )
+{
+   DXComputeShaderFile = "./rtLightingTemporalC.hlsl";
+   defines = "RT_HALF_RATE;RT_QUARTER_RATE";
 };
 
 singleton ShaderData( RTLightingSpatialShader )
