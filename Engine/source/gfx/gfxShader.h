@@ -344,6 +344,15 @@ public:
    /// Reloads the shader from disk.
    bool reload();
 
+   /// Gives the macros this shader was made with that share a name with one
+   /// of these the value it has here, for the next reload. Returns true if
+   /// any changed.
+   bool refreshMacros( const Vector<GFXShaderMacro> &current );
+
+   /// True if a macro of this shader names a conditioner function
+   /// (autogen...) that none of these does: its target is gone.
+   bool namesMissingConditioner( const Vector<GFXShaderMacro> &current ) const;
+
    Signal<void()> getReloadSignal() { return mReloadSignal; }
 
    /// Allocate a constant buffer

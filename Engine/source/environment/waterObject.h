@@ -194,6 +194,10 @@ protected:
 
    bool initMaterial( S32 idx );   
    void cleanupMaterials();
+   /// Drops the materials when the light manager goes: those of the other
+   /// lighting mode don't build under the next one (Basic Lighting has no
+   /// deferred target). They are made again when next drawn.
+   void _onLMActivate( const char *lm, bool activate );
    S32 getMaterialIndex( const Point3F &camPos );
 
    void initTextures();

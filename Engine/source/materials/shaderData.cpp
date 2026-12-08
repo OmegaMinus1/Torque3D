@@ -159,7 +159,9 @@ void ShaderData::initPersistFields()
    Parent::initPersistFields();
 
    // Make sure we get activation signals.
-   LightManager::smActivateSignal.notify(&ShaderData::_onLMActivate);
+   // Late, after the owners of shaders (particles, post effects) have asked
+   // for the variants they need under the new light manager.
+   LightManager::smActivateSignal.notify(&ShaderData::_onLMActivate, 9998.0f);
 }
 
 bool ShaderData::onAdd()
@@ -231,7 +233,17 @@ GFXShader* ShaderData::getShader( const Vector<GFXShaderMacro> &macros )
    // Lookup the shader for this instance.
    ShaderCache::Iterator iter = mShaders.find( cacheKey );
    if ( iter != mShaders.end() )
+   {
+      // Left for later at a light manager switch: rebuild it now.
+      S32 stale = mStaleShaders.find_next( cacheKey );
+      if ( stale >= 0 )
+      {
+         mStaleShaders.erase_fast( stale );
+         iter->value->refreshMacros( finalMacros );
+         iter->value->reload();
+      }
       return iter->value;
+   }
 
    // Create the shader instance... if it fails then
    // bail out and return nothing to the caller.
@@ -393,8 +405,36 @@ void ShaderData::_onLMActivate( const char *lm, bool activate )
    // Since the light manager usually swaps shadergen features
    // and changes system wide shader defines we need to completely
    // flush and rebuild all shaders.
+   //
+   // A shader made with a named target's macros (deferredUncondition, say)
+   // names that target's conditioner function (autogenUncondition_...), and
+   // the new light manager's targets have conditioners of their own, or none
+   // (Basic Lighting has no deferred target). Give the shaders the current
+   // names. Rebuild now only those still in use (held outside this cache)
+   // that name no conditioner that is gone; the rest rebuild when next asked
+   // for, so a variant made for the other light manager (one without the
+   // deferred target's macros, or with them) is not built under this one,
+   // where it may not compile.
+   Vector<GFXShaderMacro> targetMacros;
+   NamedTexTarget::TargetMap targets = NamedTexTarget::getTargetMap();
+   for ( NamedTexTarget::TargetMap::Iterator iter = targets.begin(); iter != targets.end(); iter++ )
+      iter->value->getShaderMacros( &targetMacros );
 
-   reloadAllShaders();
+   for ( U32 i = 0; i < smAllShaderData.size(); i++ )
+   {
+      ShaderData *data = smAllShaderData[i];
+      data->mStaleShaders.clear();
+      ShaderCache::Iterator iter = data->mShaders.begin();
+      for ( ; iter != data->mShaders.end(); iter++ )
+      {
+         GFXShader *shader = iter->value;
+         shader->refreshMacros( targetMacros );
+         if ( shader->getRefCount() > 1 && !shader->namesMissingConditioner( targetMacros ) )
+            shader->reload();
+         else
+            data->mStaleShaders.push_back( iter->key );
+      }
+   }
 }
 
 bool ShaderData::hasSamplerDef(const String &_samplerName, int &pos) const

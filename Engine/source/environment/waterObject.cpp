@@ -46,6 +46,7 @@
 #include "sfx/sfxTypes.h"
 #include "console/typeValidators.h"
 #include "gfx/gfxTransformSaver.h"
+#include "lighting/lightManager.h"
 
 GFXImplementVertexFormat( GFXWaterVertex )
 {
@@ -891,6 +892,8 @@ bool WaterObject::onAdd()
       mUnderwaterSB = GFX->createStateBlock( desc );
 
       initTextures();
+
+      LightManager::smActivateSignal.notify( this, &WaterObject::_onLMActivate );
       
       if ( mFullReflect && smEnableTrueReflections )
          mPlaneReflector.registerReflector( this, &mReflectorDesc );
@@ -907,6 +910,7 @@ void WaterObject::onRemove()
    if ( isClientObject() )
    {
       mPlaneReflector.unregisterReflector();
+      LightManager::smActivateSignal.remove( this, &WaterObject::_onLMActivate );
       cleanupMaterials();
 
       PostEffect *underWaterEffect = getUnderwaterEffect( );
@@ -1183,6 +1187,12 @@ void WaterObject::initTextures()
       Sim::findObject( mCubemapName, mCubemap );   
    if ( mCubemap )
       mCubemap->createMap();
+}
+
+void WaterObject::_onLMActivate( const char*, bool activate )
+{
+   if ( !activate )
+      cleanupMaterials();
 }
 
 void WaterObject::cleanupMaterials()

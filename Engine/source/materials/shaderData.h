@@ -51,6 +51,10 @@ protected:
 
    ShaderCache mShaders;
 
+   /// The keys of cached shaders to rebuild when next asked for: those a
+   /// light manager switch left alone (see _onLMActivate).
+   Vector<String> mStaleShaders;
+
    bool mUseDevicePixVersion;
 
    F32 mPixVersion;

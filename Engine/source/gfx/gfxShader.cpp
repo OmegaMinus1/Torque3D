@@ -128,6 +128,41 @@ bool GFXShader::reload()
    return success;
 }
 
+bool GFXShader::refreshMacros( const Vector<GFXShaderMacro> &current )
+{
+   bool changed = false;
+   for ( U32 i = 0; i < mMacros.size(); i++ )
+   {
+      for ( U32 j = 0; j < current.size(); j++ )
+      {
+         if ( mMacros[i].name != current[j].name )
+            continue;
+         if ( mMacros[i].value != current[j].value )
+         {
+            mMacros[i].value = current[j].value;
+            changed = true;
+         }
+         break;
+      }
+   }
+   return changed;
+}
+
+bool GFXShader::namesMissingConditioner( const Vector<GFXShaderMacro> &current ) const
+{
+   for ( U32 i = 0; i < mMacros.size(); i++ )
+   {
+      if ( !mMacros[i].value.startsWith( "autogen" ) )
+         continue;
+      bool found = false;
+      for ( U32 j = 0; j < current.size() && !found; j++ )
+         found = current[j].value == mMacros[i].value;
+      if ( !found )
+         return true;
+   }
+   return false;
+}
+
 void GFXShader::_updateDesc()
 {
    mDescription = String::ToString( "Files: %s, %s Pix Version: %0.2f\nMacros: ",
