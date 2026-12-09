@@ -282,8 +282,10 @@ bool SplashData::preload(bool server, String &errorStr)
    {
       if (mSoundAssetRef.isNull())
       {
-         Con::errorf(ConsoleLogEntry::General, "SplashData::preload: Invalid Sound asset.");
-         //return false;
+         // A splash needs no sound (playback checks for one); warn only when
+         // the named asset didn't resolve.
+         if (mSoundAssetRef.assetId && mSoundAssetRef.assetId[0])
+            Con::errorf(ConsoleLogEntry::General, "SplashData::preload: Invalid Sound asset '%s'.", mSoundAssetRef.assetId);
       }
       else
       {
