@@ -29,7 +29,9 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#if defined(__clang__)
 #pragma GCC diagnostic ignored "-Wnullability-completeness"
+#endif
 #endif
 
 #define VMA_IMPLEMENTATION
