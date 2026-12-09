@@ -1453,7 +1453,7 @@ void TonemapFeatGLSL::processPix(  Vector<ShaderComponent*> &componentList,
    if ( fd.features[MFT_DiffuseMap] )
    {
       // Reverse the tonemap
-      meta->addStatement( new GenOp( "   @ = -1.0f * log(1.0f - @);\r\n", toneMapColor, toneMapColor ) );
+      meta->addStatement( new GenOp( "   @ = -1.0f * log(1.0f - min(@, 0.999f));\r\n", toneMapColor, toneMapColor ) );
 
       // Re-tonemap with the current color factored in
       blendOp = Material::ToneMap;
@@ -1602,7 +1602,7 @@ void VertLitGLSL::processPix(   Vector<ShaderComponent*> &componentList,
       LangElement *finalVertColorDecl = new DecOp( finalVertColor );
       
       // Reverse the tonemap
-      meta->addStatement( new GenOp( "   @ = -1.0f * log(1.0f - @);\r\n", finalVertColorDecl, vertColor ) );
+      meta->addStatement( new GenOp( "   @ = -1.0f * log(1.0f - min(@, 0.999f));\r\n", finalVertColorDecl, vertColor ) );
       
       // Set the blend op to tonemap
       blendOp = Material::ToneMap;
@@ -2548,6 +2548,10 @@ void GlowMaskGLSL::processPix(   Vector<ShaderComponent*> &componentList,
    }
    Var* inCol = (Var*)LangElement::find(getOutputTargetVarName(inTarg));
    Var* outCol = (Var*)LangElement::find(getOutputTargetVarName(outTarg));
+   // A pass that declares no such target (a vertex-lit deferred pass has no
+   // light buffer) has nothing to glow into.
+   if (!inCol || !outCol)
+      return;
    output = new GenOp("   @.rgb += @.rgb*10;\r\n", outCol, inCol);
 }
 
