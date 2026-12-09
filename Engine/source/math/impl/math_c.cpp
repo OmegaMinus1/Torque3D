@@ -156,7 +156,7 @@ namespace math_backend::float3::dispatch
          }
          else
          {
-            a[0] = 1.0f; a[1] = 0.0f; a[2] = 0.0f;
+            a[0] = 0.0f; a[1] = 0.0f; a[2] = 1.0f; // z axis, as the SIMD backends and the old C version give
          }
       };
 
@@ -169,7 +169,7 @@ namespace math_backend::float3::dispatch
          }
          else
          {
-            a[0] = f; a[1] = 0.0f; a[2] = 0.0f;
+            a[0] = 0.0f; a[1] = 0.0f; a[2] = f;
          }
       };
 

@@ -257,9 +257,11 @@ void ClippedPolyList::end()
 
             mNormalList.increment();
             VectorF& n1 = mNormalList[mIndexList[i1]];
-            VectorF& n2 = mNormalList[mIndexList[i1]];
+            VectorF& n2 = mNormalList[mIndexList[i2]];
             VectorF nn = mLerp( n1, n2, t );
-            nn.normalizeSafe();
+            // Leave a missing normal at zero so generateNormals() fills it in
+            if ( !nn.isZero() )
+               nn.normalizeSafe();
             mNormalList.last() = nn;
 
             mIndexList.push_back/*_noresize*/(mVertexList.size() - 1);
@@ -460,7 +462,7 @@ void ClippedPolyList::generateNormals()
          for ( ; polyIter != mPolyList.end(); polyIter++ )
          {
             const Poly& poly = *polyIter;
-            if ( i < poly.vertexStart || i > poly.vertexStart + poly.vertexCount )
+            if ( i < poly.vertexStart || i >= poly.vertexStart + poly.vertexCount )
                continue;
 
             ++polyCount;
