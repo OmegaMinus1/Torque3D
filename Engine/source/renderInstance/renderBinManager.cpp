@@ -139,8 +139,75 @@ void RenderBinManager::clear()
 
 void RenderBinManager::sort()
 {
-   dQsort( mElementList.address(), mElementList.size(), sizeof(MainSortElem), cmpKeyFunc);
+   sortElements( mElementList.address(), mElementList.size() );
 }
+
+#if defined(__GLIBC__)
+
+// glibc's qsort is a top-down merge sort (msort_with_tmp). The keys are often
+// pointers, so cmpKeyFunc's subtraction wraps and the order it defines isn't
+// transitive: the result depends on which pairs get compared. This performs
+// glibc's comparisons in glibc's order, with cmpKeyFunc inlined, so it leaves
+// the elements exactly as dQsort did.
+
+/// cmpKeyFunc( a, b ) <= 0, with the subtraction's wrap made explicit.
+static inline bool sortTakeLeft( const RenderBinManager::MainSortElem &a, const RenderBinManager::MainSortElem &b )
+{
+   const S32 test1 = S32( b.key - a.key );
+   return ( test1 == 0 ? S32( a.key2 - b.key2 ) : test1 ) <= 0;
+}
+
+static void sortMerge( RenderBinManager::MainSortElem *b, U32 n, RenderBinManager::MainSortElem *tmp )
+{
+   if ( n <= 1 )
+      return;
+
+   U32 n1 = n / 2;
+   U32 n2 = n - n1;
+   RenderBinManager::MainSortElem *b1 = b;
+   RenderBinManager::MainSortElem *b2 = b + n1;
+   sortMerge( b1, n1, tmp );
+   sortMerge( b2, n2, tmp );
+
+   RenderBinManager::MainSortElem *t = tmp;
+   while ( n1 > 0 && n2 > 0 )
+   {
+      if ( sortTakeLeft( *b1, *b2 ) )
+      {
+         *t++ = *b1++;
+         --n1;
+      }
+      else
+      {
+         *t++ = *b2++;
+         --n2;
+      }
+   }
+   if ( n1 > 0 )
+      dMemcpy( t, b1, n1 * sizeof( RenderBinManager::MainSortElem ) );
+   dMemcpy( b, tmp, ( n - n2 ) * sizeof( RenderBinManager::MainSortElem ) );
+}
+
+void RenderBinManager::sortElements( MainSortElem *elems, U32 count )
+{
+   if ( count <= 1 )
+      return;
+
+   // Render bins are sorted on the main thread only.
+   static Vector<MainSortElem> smScratch;
+   if ( smScratch.size() < count )
+      smScratch.setSize( count );
+   sortMerge( elems, count, smScratch.address() );
+}
+
+#else
+
+void RenderBinManager::sortElements( MainSortElem *elems, U32 count )
+{
+   dQsort( elems, count, sizeof(MainSortElem), cmpKeyFunc );
+}
+
+#endif
 
 S32 FN_CDECL RenderBinManager::cmpKeyFunc(const void* p1, const void* p2)
 {

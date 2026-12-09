@@ -93,6 +93,9 @@ public:
       U32 key2;
    };
 
+   /// Sorts elements by cmpKeyFunc, in the order dQsort leaves them.
+   static void sortElements( MainSortElem *elems, U32 count );
+
 protected:
    void setRenderPass( RenderPassManager *rpm );
 

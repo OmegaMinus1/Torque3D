@@ -73,15 +73,22 @@ public:
 
    U32 getHashValue() const override { return mHash; }
    const GFXStateBlockDesc& getDesc() const override { return mDesc; }
-   void zombify() override {}
+   /// The device's samplers go with it.
+   void zombify() override { _clearSamplers(); }
    void resurrect() override {}
 
    U64 getPipelineHash() const { return mPipelineHash; }
 
+   /// GFXVulkanDevice::getSampler for mDesc.samplers[unit], looked up once.
+   VkSampler getSampler(U32 unit);
+
 private:
+   void _clearSamplers();
+
    GFXStateBlockDesc mDesc;
    U32 mHash;
    U64 mPipelineHash;
+   VkSampler mSamplers[GFX_TEXTURE_STAGE_COUNT];
 };
 
 #endif // _GFXVULKANRESOURCES_H_

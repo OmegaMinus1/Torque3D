@@ -2274,7 +2274,7 @@ bool GFXVulkanDevice::_prepareDraw(GFXPrimitiveType primType)
       mBoundStencilRef = 0;
    }
 
-   shader->bindResources(cmd, mCurrentConstBuffer, mUnitImages, &desc);
+   shader->bindResources(cmd, mCurrentConstBuffer, mUnitImages, mCurrentVkState);
    return true;
 }
 
@@ -2635,7 +2635,7 @@ void GFXVulkanDevice::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
       }
    }
 
-   shader->bindResources(cmd, mCurrentConstBuffer, mUnitImages, mCurrentVkState ? &mCurrentVkState->getDesc() : NULL,
+   shader->bindResources(cmd, mCurrentConstBuffer, mUnitImages, mCurrentVkState,
                          VK_PIPELINE_BIND_POINT_COMPUTE, images, mips);
    vkCmdDispatch(cmd, groupsX, groupsY, groupsZ);
    mDeviceStatistics.mDrawCalls++;

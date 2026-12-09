@@ -29,7 +29,7 @@
 
 class GFXVulkanShader;
 struct GFXVulkanImage;
-struct GFXStateBlockDesc;
+class GFXVulkanStateBlock;
 
 /// A named constant, possibly present in several stages (as on D3D11).
 class GFXVulkanShaderConstHandle : public GFXShaderConstHandle
@@ -211,9 +211,10 @@ public:
    U32 getPipelineId() const { return mPipelineId; }
 
    /// Binds descriptor sets 0 (constants), 1 (textures, samplers and storage
-   /// images) and, if the shader uses it, 2 (the bindless table).
+   /// images) and, if the shader uses it, 2 (the bindless table). Samplers
+   /// come from the state block (default ones without it).
    void bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuffer* constants,
-                      GFXVulkanImage* const* units, const GFXStateBlockDesc* stateDesc,
+                      GFXVulkanImage* const* units, GFXVulkanStateBlock* state,
                       VkPipelineBindPoint bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
                       GFXVulkanImage* const* storageImages = NULL, const U32* storageMips = NULL);
 

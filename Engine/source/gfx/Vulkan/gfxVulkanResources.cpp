@@ -123,5 +123,23 @@ GFXVulkanStateBlock::GFXVulkanStateBlock(const GFXStateBlockDesc& desc)
    mix(desc.stencilMask);
    mix(desc.stencilWriteMask);
    mPipelineHash = h;
+
+   _clearSamplers();
+}
+
+void GFXVulkanStateBlock::_clearSamplers()
+{
+   for (U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
+      mSamplers[i] = VK_NULL_HANDLE;
+}
+
+VkSampler GFXVulkanStateBlock::getSampler(U32 unit)
+{
+   AssertFatal(unit < GFX_TEXTURE_STAGE_COUNT, "GFXVulkanStateBlock::getSampler - bad unit");
+   // The device keeps every sampler it makes until it goes, so the first
+   // answer for a description stays the answer.
+   if (!mSamplers[unit])
+      mSamplers[unit] = VKDEVICE->getSampler(mDesc.samplers[unit]);
+   return mSamplers[unit];
 }
 

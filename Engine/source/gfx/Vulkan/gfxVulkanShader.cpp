@@ -23,6 +23,7 @@
 #include "platform/platform.h"
 #include "gfx/Vulkan/gfxVulkanShader.h"
 #include "gfx/Vulkan/gfxVulkanDevice.h"
+#include "gfx/Vulkan/gfxVulkanResources.h"
 #include "gfx/Vulkan/gfxVulkanShaderCompiler.h"
 #include "gfx/Vulkan/gfxVulkanTexture.h"
 
@@ -1085,7 +1086,7 @@ bool GFXVulkanShader::_createVulkanObjects(StageCode* stages)
 }
 
 void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuffer* constants,
-                                    GFXVulkanImage* const* units, const GFXStateBlockDesc* stateDesc,
+                                    GFXVulkanImage* const* units, GFXVulkanStateBlock* state,
                                     VkPipelineBindPoint bindPoint, GFXVulkanImage* const* storageImages,
                                     const U32* storageMips)
 {
@@ -1188,8 +1189,8 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
       for (U32 i = 0; i < mSamplerUnits.size(); i++)
       {
          const U32 unit = mSamplerUnits[i];
-         samplers[i] = device->getSampler(stateDesc && unit < GFX_TEXTURE_STAGE_COUNT ? stateDesc->samplers[unit]
-                                                                                      : GFXSamplerStateDesc());
+         samplers[i] = state && unit < GFX_TEXTURE_STAGE_COUNT ? state->getSampler(unit)
+                                                               : device->getSampler(GFXSamplerStateDesc());
          hash = (hash ^ (U64)samplers[i]) * 1099511628211ULL;
       }
       for (U32 i = 0; i < mStorageUnits.size(); i++)
