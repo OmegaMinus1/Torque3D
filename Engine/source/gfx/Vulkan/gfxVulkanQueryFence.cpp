@@ -191,6 +191,32 @@ const String GFXVulkanOcclusionQuery::describeSelf() const
 
 //-----------------------------------------------------------------------------
 
+void GFXVulkanFence::issue()
+{
+   // Recording or not, everything so far belongs to frame mFrameNumber or
+   // earlier.
+   mFrame = VKDEVICE->getFrameNumber();
+   mIssued = true;
+}
+
+GFXFence::FenceStatus GFXVulkanFence::getStatus() const
+{
+   if (!mIssued)
+      return Unset;
+   return VKDEVICE->isFrameDone(mFrame) ? Processed : Pending;
+}
+
+void GFXVulkanFence::block()
+{
+   if (mIssued)
+      VKDEVICE->waitForFrame(mFrame);
+}
+
+GFXFence* GFXVulkanDevice::createFence()
+{
+   return new GFXVulkanFence(this);
+}
+
 GFXOcclusionQuery* GFXVulkanDevice::createOcclusionQuery()
 {
    GFXVulkanOcclusionQuery* query = new GFXVulkanOcclusionQuery(this);

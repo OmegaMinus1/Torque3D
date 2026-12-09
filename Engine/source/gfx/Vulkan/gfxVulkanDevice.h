@@ -224,7 +224,7 @@ public:
    U32 getMaxDynamicVerts() override { return GFX_MAX_DYNAMIC_VERTS; }
    U32 getMaxDynamicIndices() override { return GFX_MAX_DYNAMIC_INDICES; }
 
-   GFXFence* createFence() override { return new GFXGeneralFence(this); }
+   GFXFence* createFence() override;
    GFXOcclusionQuery* createOcclusionQuery() override;
 
    /// @name Vulkan access for the backend's own classes
@@ -269,6 +269,14 @@ public:
    /// have finished on the GPU.
    U64 getFrameNumber() const { return mFrameNumber; }
    U64 getCompletedFrame() const { return mCompletedFrame; }
+
+   /// True once frame @p frame has finished on the GPU. Doesn't wait.
+   bool isFrameDone(U64 frame) const;
+
+   /// Waits until frame @p frame has finished on the GPU, submitting it
+   /// first if it is the frame being recorded. Returns false, without
+   /// waiting, when that frame can't be submitted yet (a target is rendering).
+   bool waitForFrame(U64 frame);
 
    /// Ends and submits the current frame's command buffers, if any are being
    /// recorded, then moves to the next frame slot.

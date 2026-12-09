@@ -1318,6 +1318,51 @@ void GFXVulkanDevice::flushUploadsIfNeeded()
    submitFrame();
 }
 
+bool GFXVulkanDevice::isFrameDone(U64 frame) const
+{
+   if (frame <= mCompletedFrame)
+      return true;
+   if (mRecording && frame >= mFrameNumber)
+      return false;
+   // Frames finish in order: the oldest submitted slot at or past the frame
+   // decides it.
+   const FrameSlot* oldest = NULL;
+   for (U32 i = 0; i < FramesInFlight; i++)
+   {
+      const FrameSlot& slot = mFrames[i];
+      if (slot.frameNumber >= frame && !(mRecording && i == mFrameSlot) &&
+          (!oldest || slot.frameNumber < oldest->frameNumber))
+         oldest = &slot;
+   }
+   return !oldest || vkGetFenceStatus(mDevice, oldest->fence) == VK_SUCCESS;
+}
+
+bool GFXVulkanDevice::waitForFrame(U64 frame)
+{
+   if (frame <= mCompletedFrame)
+      return true;
+   if (mRecording && frame >= mFrameNumber)
+   {
+      if (mRenderingTarget)
+         return false;
+      submitFrame();
+   }
+   const FrameSlot* oldest = NULL;
+   for (U32 i = 0; i < FramesInFlight; i++)
+   {
+      const FrameSlot& slot = mFrames[i];
+      if (slot.frameNumber >= frame && (!oldest || slot.frameNumber < oldest->frameNumber))
+         oldest = &slot;
+   }
+   if (oldest)
+   {
+      const F64 waitStart = _cpuNowMs();
+      VK_CHECK(vkWaitForFences(mDevice, 1, &oldest->fence, VK_TRUE, UINT64_MAX));
+      addCpuWait(_cpuNowMs() - waitStart);
+   }
+   return true;
+}
+
 void GFXVulkanDevice::waitIdle()
 {
    if (mDevice)

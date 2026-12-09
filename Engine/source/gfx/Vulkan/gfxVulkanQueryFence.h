@@ -24,6 +24,7 @@
 #define _GFXVULKANQUERYFENCE_H_
 
 #include "gfx/gfxOcclusionQuery.h"
+#include "gfx/gfxFence.h"
 #include "gfx/Vulkan/gfxVulkanDevice.h"
 
 /// An occlusion query backed by a small VkQueryPool. Each begin() takes a
@@ -59,6 +60,28 @@ private:
    U64 mSlotFrame[SlotCount];   ///< Frame each slot's query ran in.
    S32 mLatest;                  ///< Slot of the last ended query, or -1.
    S32 mActive;                  ///< Slot running now, or -1.
+};
+
+/// A fence on the frame it was issued in: processed once the GPU has
+/// finished that frame's submit. The canvas uses these to keep the CPU at
+/// most $pref::Video::defaultFenceCount frames ahead of the GPU.
+class GFXVulkanFence : public GFXFence
+{
+public:
+   explicit GFXVulkanFence(GFXDevice* device) : GFXFence(device), mFrame(0), mIssued(false) {}
+
+   void issue() override;
+   FenceStatus getStatus() const override;
+   void block() override;
+
+   // Holds no Vulkan objects.
+   void zombify() override {}
+   void resurrect() override {}
+   const String describeSelf() const override { return String::ToString(" Vulkan fence on frame %llu", (unsigned long long)mFrame); }
+
+private:
+   U64 mFrame;    ///< Frame recorded (or last submitted) when issued.
+   bool mIssued;
 };
 
 #endif
