@@ -1,6 +1,7 @@
 function callGamemodeFunction(%gameModeFuncName, %arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6)
 {
    %validGameModeCall = false;
+   %hasActiveGameMode = false;
    %gamemodeList = getGameModesList();
    %gameModeCount = %gamemodeList.count();
    for(%i=0; %i < %gameModeCount; %i++)
@@ -11,11 +12,22 @@ function callGamemodeFunction(%gameModeFuncName, %arg0, %arg1, %arg2, %arg3, %ar
       if(!isObject(%gameModeObj) || !%active)
          continue;
       
+      %hasActiveGameMode = true;
       if(%gameModeObj.isMethod(%gameModeFuncName))
       {
          eval(%gameModeObj @ "."@%gameModeFuncName@"(\""@%arg0@"\", \""@%arg1@"\", \""@%arg2@"\", \""@%arg3@"\", \""@%arg4@"\", \""@%arg5@"\", \""@%arg6@"\");" );
          %validGameModeCall = true;
       }
+   }
+   
+   // No game mode is active: a level whose LevelInfo carries its own game
+   // logic (an older-style game class with onClientEnterGame) plays as its
+   // own game mode, so its callbacks (onClientEnterGame, onDeath...) still run.
+   if(!%hasActiveGameMode && isObject(theLevelInfo) && theLevelInfo.isMethod("onClientEnterGame")
+      && theLevelInfo.isMethod(%gameModeFuncName))
+   {
+      eval(theLevelInfo @ "."@%gameModeFuncName@"(\""@%arg0@"\", \""@%arg1@"\", \""@%arg2@"\", \""@%arg3@"\", \""@%arg4@"\", \""@%arg5@"\", \""@%arg6@"\");" );
+      %validGameModeCall = true;
    }
    
    return %validGameModeCall;
