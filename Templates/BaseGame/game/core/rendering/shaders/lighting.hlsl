@@ -656,6 +656,13 @@ float4 computeForwardProbes(Surface surface,
       irradiance = lerp(irradiance,TORQUE_TEXCUBEARRAYLOD(irradianceCubemapAR, surface.N, skylightCubemapIdx, 0).xyz,alpha);
       specular = lerp(specular,TORQUE_TEXCUBEARRAYLOD(specularCubemapAR, surface.R, skylightCubemapIdx, lod).xyz,alpha);
    }
+   else if (skylightCubemapIdx == -1 && alpha >= 0.001)
+   {
+      //No skylight: what the probes don't cover falls back to the scene's ambient color so it isn't black.
+      //ShaderGen multiplies the result by the ambient uniform afterwards, so white here comes out as ambient
+      irradiance = lerp(irradiance, float3(1.0, 1.0, 1.0), alpha);
+      specular = lerp(specular, float3(1.0, 1.0, 1.0), alpha);
+   }
 
    float2 envBRDF = TORQUE_TEX2DLOD(BRDFTexture, float4(surface.NdotV, surface.roughness,0,0)).rg;
    float3 diffuse = irradiance * lerp(surface.baseColor.rgb, 0.04f, surface.metalness);

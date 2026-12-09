@@ -649,6 +649,13 @@ vec4 computeForwardProbes(Surface surface,
       irradiance = mix(irradiance,textureLod(irradianceCubemapAR, vec4(surface.N, skylightCubemapIdx), 0).xyz, alpha);
       specular = mix(specular,textureLod(specularCubemapAR, vec4(surface.R, skylightCubemapIdx), lod).xyz, alpha);
    }
+   else if (skylightCubemapIdx == -1 && alpha >= 0.001)
+   {
+      //No skylight: what the probes don't cover falls back to the scene's ambient color so it isn't black.
+      //ShaderGen multiplies the result by the ambient uniform afterwards, so white here comes out as ambient
+      irradiance = mix(irradiance, vec3(1.0, 1.0, 1.0), alpha);
+      specular = mix(specular, vec3(1.0, 1.0, 1.0), alpha);
+   }
 
    vec2 envBRDF = textureLod(BRDFTexture, vec2(surface.NdotV, surface.roughness),0).rg;
    vec3 diffuse = irradiance * lerp(surface.baseColor.rgb, vec3(0.04f,0.04f,0.04f), surface.metalness);
