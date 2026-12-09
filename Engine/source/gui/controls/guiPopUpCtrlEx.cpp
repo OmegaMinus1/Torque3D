@@ -1430,7 +1430,7 @@ bool GuiPopUpMenuCtrlEx::onKeyDown(const GuiEvent &event)
 //------------------------------------------------------------------------------
 void GuiPopUpMenuCtrlEx::onAction()
 {
-   if (!mActive || dynamic_cast<GuiPopupTextListCtrlEx*>(mTl) == NULL )
+   if (!mActive || mTl.isNull() )
       return;
 
    GuiControl *canCtrl = getParent();

@@ -102,8 +102,10 @@ class GuiPopUpMenuCtrlEx : public GuiTextCtrl
    bool mBackgroundCancel; //  Added
 
   protected:
-   GuiPopupTextListCtrlEx *mTl;
-   GuiScrollCtrl *mSc;
+   // Smart pointers: the background owns the scroll, list and search edit,
+   // and a parent group can delete them before onRemove() gets to them.
+   SimObjectPtr<GuiPopupTextListCtrlEx> mTl;
+   SimObjectPtr<GuiScrollCtrl> mSc;
    SimObjectPtr<GuiPopUpBackgroundCtrlEx> mBackground;
    Vector<Entry> mEntries;
    Vector<Scheme> mSchemes;
@@ -139,7 +141,7 @@ class GuiPopUpMenuCtrlEx : public GuiTextCtrl
 
 	S32 mIdMax;
 
-   GuiTextEditCtrl* mSearchEdit; //  Added
+   SimObjectPtr<GuiTextEditCtrl> mSearchEdit; //  Added
 
    virtual void addChildren();
    virtual void removeChildren();
