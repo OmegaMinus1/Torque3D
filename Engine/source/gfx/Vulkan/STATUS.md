@@ -1,0 +1,246 @@
+# Vulkan GFX device: completeness against D3D11 and GL
+
+Date: 2026-12-09. Branch: `vulkan/m0-shader-prep`.
+
+This compares `Engine/source/gfx/Vulkan` with the reference backends `gfx/D3D11` and `gfx/gl`. It covers every virtual in `GFXDevice` (`gfxDevice.h`) and in the other abstract GFX classes (`GFXTextureManager`, `GFXTextureObject`, `GFXTarget` / `GFXWindowTarget` / `GFXTextureTarget`, `GFXCubemap` / `GFXCubemapArray`, `GFXTextureArray`, `GFXShader` / `GFXShaderConstBuffer` / `GFXShaderConstHandle`, `GFXStateBlock`, `GFXOcclusionQuery`, `GFXFence`, `GFXCardProfiler`, `GFXVertexBuffer`, `GFXPrimitiveBuffer`, `ScreenShot`, `GFXResource`). It also covers the capabilities D3D11 and GL implement behind those interfaces.
+
+Everything here comes from reading the code. Nothing was built or run for this document. "Done" means the code path exists and is complete as far as reading can tell. "Unverified" means the code exists but whether it works needs a runtime test, which the row names.
+
+Legend: **Done** / **Partial** (what is missing is stated) / **Missing** / **N/A** (not applicable to Vulkan, or no backend implements it) / **Unverified**.
+In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = partly.
+
+## Summary
+
+| Status | Count |
+|---|---|
+| Done | 83 |
+| Partial | 6 |
+| Missing | 4 |
+| N/A | 4 |
+| Unverified | 2 |
+| **Total parity rows** | **99** |
+
+The Vulkan backend also implements features that neither D3D11 nor GL has. They are listed separately at the end and are not counted above.
+
+Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `HACK` comments. No function body is a "not implemented" stub. The only empty overrides that matter for parity are the debug-event trio (see the debug-events row in section I). See the list at the end.
+
+---
+
+## A. Device lifecycle and adapters
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Lifecycle | Adapter enumeration | Yes | Yes | Done | `gfxVulkanDevice.cpp: GFXVulkanDevice::enumerateAdapters`. Needs Vulkan 1.3 with dynamicRendering, synchronization2, timelineSemaphore and scalarBlockLayout (`isDeviceSuitable`). Returns nothing in `TORQUE_TESTS_ENABLED` builds. |
+| Lifecycle | Device init | Yes | Yes | Done | `GFXVulkanDevice::init`, `_createInstance`, `_createDevice`, `_createFrameSlots`. Calls `AssertISV` on failure. |
+| Lifecycle | preDestroy / shutdown | Yes | Yes | Done | `GFXVulkanDevice::preDestroy` (waitIdle, drops generic shaders) and `_destroy` (zombifies the remaining resources, `mTextureManager->kill()`, frees pools and the device). |
+| Lifecycle | enumerateVideoModes | Yes | Yes | Done | `GFXVulkanDevice::enumerateVideoModes` uses SDL modes, display 0 only (`enumerateSDLVideoModes`). |
+| Lifecycle | getAdapterType / getShaderLanguage | Yes | Yes | Done | `gfxVulkanDevice.h`: `Vulkan`, `GFXShaderLanguage_HLSL`. |
+| Lifecycle | Card profiler (strings, VRAM, maxTexture*, autoMipMapLevel, _queryFormat) | Yes | Yes | Done | `gfxVulkanResources.cpp: GFXVulkanCardProfiler::setupCardCapabilities`, `_queryFormat`. `_queryCardCap` returns false, as on D3D11 and GL. |
+| Lifecycle | Device-loss handling | Part (AssertFatal on DXGI_ERROR_DEVICE_REMOVED/RESET in present) | No | **Partial** | `VK_CHECK` (`gfxVulkanUtils.h`) only logs `VK_ERROR_DEVICE_LOST`, and keeps logging every frame. Nothing asserts and nothing recovers. |
+| Lifecycle | zombify / resurrect for device reset | Yes | Yes | N/A | Vulkan resources survive mode changes. `zombify()` frees objects only at device teardown, and every Vulkan `resurrect()` is empty (e.g. `gfxVulkanTexture.h`, `gfxVulkanBuffer.h`). `_freeTexture(zombify=true)` does nothing on purpose (`gfxVulkanTexture.cpp: GFXVulkanTextureManager::_freeTexture`). |
+| Lifecycle | Validation layer, object names | not checked | not checked | Done | `validationRequested`, `_debugCallback`, `setObjectName` (only with validation on). Validation errors are counted (`getValidationErrorCount`). With the best-practices setting on (or `$pref::Video::vulkanPerformanceWarnings`), performance messages print as warnings, not counted. |
+| Lifecycle | interpretDebugResult | Yes | No (stub) | **Missing** | Not overridden, so the base returns "Not Implemented". `vkResultToString` exists but is not wired to it. Trivial. |
+
+## B. Frames and presentation
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Frame | beginSceneInternal / endSceneInternal | Yes | Yes | Done | `GFXVulkanDevice::beginSceneInternal/endSceneInternal`. Recording starts lazily (`_beginFrame`). |
+| Frame | Frames in flight | Yes (driver) | Yes (driver) | Done | `FramesInFlight = 2`. Each frame slot has a fence, transient/uniform rings and descriptor pools (`_beginFrame`, `submitFrame`). |
+| Present | GFXWindowTarget::present | Yes | Yes | Done | `gfxVulkanTarget.cpp: GFXVulkanWindowTarget::present`. Still submits when nothing was acquired (minimized). |
+| Present | Swapchain recreate on resize / OUT_OF_DATE / SUBOPTIMAL | Yes | Yes | Done | `acquireImage`, `_createSwapchain`. |
+| Present | Fullscreen / resolution change (resetMode) | Yes (DXGI) | Yes (SDL) | Done | `GFXVulkanWindowTarget::resetMode`. SDL handles the window and the swapchain follows its size. No exclusive fullscreen, same as GL. |
+| Present | Minimized window | Yes | Yes | Done | `acquireImage` returns false when the extent is 0 or the window is minimized. |
+| Present | VSync / present modes | Yes | Yes | Done | FIFO when vsync is on. Without it, MAILBOX then IMMEDIATE (`$Video::vulkanImmediatePresent` reverses that order). Toggling recreates the swapchain (`acquireImage`). |
+| Present | sRGB back buffer | Yes | Yes | Done | `_createSwapchain` picks B8G8R8A8/R8G8B8A8_SRGB with SRGB_NONLINEAR. |
+| Present | Multiple windows / canvases | Yes | Yes | **Unverified** | Code is there: one surface and swapchain per window (`allocWindowTarget`), and `submitFrame` waits on every pending acquire (up to 8). The default depth buffer is the first window's (`getDefaultDepthImage`). Confirm by opening a second GuiCanvas, e.g. an editor popout. |
+| Present | Window target resolveTo (copy back buffer) | Yes | Yes | Done | `GFXVulkanWindowTarget::resolveTo` via `GFXVulkanCopyToTexture`, which blits when the formats differ. |
+| Readback | Screenshot (`_captureBackBuffer`) | Yes | Yes | Done | `GFXVulkanScreenShot` → `captureBackBuffer`. `present()` records the copy when `gScreenShot->isPending()` (`_recordCapture`). Output is RGB8, as on D3D11 and GL. |
+| Readback | Tiled screenshots (view matrix in setClipRect) | Yes | Yes | Done | `GFXVulkanDevice::setClipRect` transforms by the view matrix, as D3D11 does. |
+
+## C. Render targets
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| RT | Multiple render targets (MRT) | Yes (reports 8) | Yes (reports GL max) | **Partial** | `GFXVulkanTextureTarget::getAttachments` fills Color0..Color5 (`MaxColorAttachments = 6`), but `getNumRenderTargets()` returns 4 (`gfxVulkanDevice.h:163`). The two should agree. |
+| RT | Depth attachment, `sDefaultDepthStencil` | Yes | Yes | Done | `attachTexture` marks `defaultDepth`. `getAttachments` drops the default depth when a colour target is larger than the window's depth buffer, so the target renders without depth rather than being clipped. |
+| RT | Cubemap face targets | Yes | Yes | Done | `GFXVulkanTextureTarget::attachTexture(RenderSlot, GFXCubemap*, face, mip)`. |
+| RT | Texture-array / cube-texture slice (faceIndex) | Yes | Yes | Done | `attachTexture(..., faceIndex)` → `s.layer`. |
+| RT | Render to a mip level | Yes | Yes | Done | `_fillAttachment` → `getAttachmentView(mip, layer)`. |
+| RT | 3D texture slice targets (zOffset) | No | Yes | **Missing** | `zOffset` is ignored. `GFXVulkanImage::getAttachmentView` always makes 2D views, and 3D images are created without `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT`. Only GL has this. |
+| RT | Mip generation after rendering (genMips) | Yes | Yes | Done | `GFXVulkanTextureTarget::deactivate` → `generateMipMaps`. |
+| RT | Texture target resolveTo | Yes | Yes | Done | `GFXVulkanTextureTarget::resolveTo`. |
+| RT | MSAA textures / targets and `resolve()` | Part (MSAA textures via antialiasLevel; back buffer 1x) | No | **Missing** | Images are always created with `VK_SAMPLE_COUNT_1_BIT` (`gfxVulkanTexture.cpp:85`, pipelines at `gfxVulkanDevice.cpp:2019`). `mAntialiasLevel` is stored but never used (`gfxVulkanTexture.cpp:930`), and `resolve()` is empty (`gfxVulkanTarget.h:140`). The engine forces AA to 0 with Advanced Lighting (`guiCanvas.cpp`, `gameFunctions.cpp`). |
+| RT | clear (colour/depth/stencil, whole target) | Yes | Yes | Done | `GFXVulkanDevice::clear` (vkCmdClearAttachments over the scope extent). Stencil is cleared only when the format has stencil. |
+| RT | clearColorAttachment | Yes | Yes | Done | `GFXVulkanDevice::clearColorAttachment`. |
+| RT | copyResource (cube face → 2D) | Yes | Yes | Done | `GFXVulkanDevice::copyResource`. |
+
+## D. Textures
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Texture | 2D create and load from GBitmap | Yes | Yes | Done | `GFXVulkanTextureManager::_createTextureObject`, `_createImage`, `_loadTexture(GBitmap*)`. Mips below the top level are built on the GPU. |
+| Texture | DDS load (incl. BC, cubemap DDS) | Yes | Yes | Done | `_loadTexture(DDSFile*)` swaps R and B for 32-bit DDS (`ddsNeedsRedBlueSwap`). Cube DDS goes through `GFXVulkanCubemap::initStatic(DDSFile*)` with `zUpFaceIndex`. |
+| Texture | Colour formats: 8/16/32/64/128-bit, float, sRGB, BC1–BC5, BC1–3 sRGB | Yes | Yes | Done | `gfxVulkanFormats.cpp: GFXVulkanInitFormats`. A8 uses a view swizzle; RGB8 is stored as RGBA8 (`expandRGB`). `GFXFormatA4L4` and `GFXFormatR5G5B5X1` have no mapping, and D3D11 has none for them either. |
+| Texture | Depth formats (D16, D24X8, D24S8, D24FS8, D32, D32FS8X24) | Yes (no D24FS8) | Yes | Done | D24S8 falls back to D32_SFLOAT_S8 where unsupported (AMD) (`GFXVulkanInitFormats`). A sampled depth view reads depth (`GFXVulkanImage::create`). |
+| Texture | 3D (volume) textures | Yes | Yes | Done | `_createImage` (depth > 0 → VIEW_TYPE_3D) and `_loadTexture(void* raw)`, which is the only volume upload path, as on D3D11. |
+| Texture | Cubemaps (static faces, DDS, dynamic) | Yes | Yes | Done | `gfxVulkanTexture.cpp: GFXVulkanCubemap::initStatic` ×2, `initDynamic`, `generateMipMaps`, `setToTexUnit`. |
+| Texture | Cubemap arrays | Yes | Yes | Done | `GFXVulkanCubemapArray::init` ×2, `updateTexture`, `copyTo`. Needs the `imageCubeArray` feature (enabled when present). |
+| Texture | Texture arrays | Yes | Yes | Done | `GFXVulkanTextureArray::init` zeroes every layer and mip; `_setTexture`. |
+| Texture | Mip generation | Yes | Yes | Done | `GFXVulkanImage::generateMips` (blit chain). It returns without making mips for formats that can't be blitted with linear filtering. `_queryFormat` reports autogen off for those formats. |
+| Texture | lock / unlock | Yes (write-only staging map) | Yes | Done | `GFXVulkanTextureObject::lock/unlock` is write-only, like D3D11's `D3D11_MAP_WRITE`. It uploads on unlock. |
+| Texture | copyToBmp / readback | Yes | Yes | Done | `GFXVulkanTextureObject::copyToBmp` → `GFXVulkanImage::readback`. Handles RGBA8/sRGB/RGB8/BGRA8/RGBA16F, cube faces and mips. It blocks (`flushAndWait`), as D3D11's Map does. |
+| Texture | copyTo / updateTextureSlot | Yes | Yes | Done | `GFXVulkanTextureObject::copyTo`, `updateTextureSlot`. |
+| Texture | _refreshTexture / _freeTexture | Yes | Yes | Done | `GFXVulkanTextureManager::_refreshTexture`, `_freeTexture`. |
+| Texture | selectSupportedFormat | Yes | Yes | Done | `GFXVulkanDevice::selectSupportedFormat` checks format features. |
+| Texture | Unbound texture units read zero | Yes | Yes | Done | `_createDummyResources` creates zero-filled 1×1 images per view type. Used in `GFXVulkanShader::bindResources`. |
+
+## E. Shaders
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Shader | Compile path (HLSL → SPIR-V via DXC, #include) | Yes (FXC) | Yes (GLSL) | Done | `gfxVulkanShaderCompiler.cpp: GFXVulkanShaderCompiler::compile` with `IncludeHandler`. Needs the DXC library at run time (`isAvailable`). |
+| Shader | Macros (global, per-shader, TORQUE_SM, TORQUE_VULKAN) | Yes | Yes | Done | `GFXVulkanShader::_init`. `TORQUE_RAY_QUERY` switches the profiles to SM 6.5 (`_loadStage`). |
+| Shader | Compiled-shader cache | Yes (.tso) | No | Done | `_loadStage` keeps `<name>_<hash>.spv` next to the source and checks its modification time against the source. |
+| Shader | Vertex and pixel shaders | Yes | Yes | Done | `_loadStage`, `_reflectResources`, `_linkStages` (matched by semantic). |
+| Shader | Geometry shaders | Yes | No | Done | Stage is wired into `_createPipeline`. The `geometryShader` feature is enabled when present, but nothing checks it before using a GS. |
+| Shader | Constants: float/int/uint/bool scalars and vectors, arrays | Yes | Yes | Done | `GFXVulkanShaderConstBuffer::set` overloads, `_internalSet`. Reflection in `constTypeFromReflection`. |
+| Shader | Matrix constants (2x2, 3x3, 3x4, 4x3, 4x4, arrays) | Yes | Yes | Done | `set(MatrixF)`, `set(MatrixF*, arraySize)`, `_setMatrix`. `getAlignmentValue` has no Float3x4 case and asserts (`gfxVulkanShader.cpp:1478`); D3D11 has the same gap. |
+| Shader | Sampler-register constants | Yes | Yes | Done | `set(handle, S32)` ignores samplers, as D3D11 does (registers are fixed in HLSL). |
+| Shader | Instancing constants | Yes | Yes | Done | `GFXVulkanShader::_buildInstancingShaderConstantHandles`. |
+| Shader | Reload (const buffers follow, pipelines dropped) | Yes | Yes | Done | `_init` → `onShaderReload`; `GFXVulkanDevice::releaseShaderPipelines`. |
+| Shader | Resource kinds bound | cbuffer/Texture/Sampler | uniforms/samplers | Done | Binds uniform buffers, sampled images, samplers, RWTexture2D (u0–u7) and acceleration structures. Anything else (e.g. StructuredBuffer, RWTexture3D) logs "doesn't bind yet" (`gfxVulkanShader.cpp:906`). D3D11 doesn't bind those either. |
+| Shader | Generic (fixed-function) shaders | Yes | Yes | Done | `GFXVulkanDevice::setupGenericShaders` uses the same HLSL files as D3D11. `GSTargetRestore` asserts on all three backends. |
+| Shader | getDisassembly | No | No | N/A | No backend overrides it. |
+
+## F. State blocks
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| State | Blend factors and ops (incl. min/max, SrcAlphaSat) | Yes | Yes | Done | `kBlendFactors`, `kBlendOps`, `alphaFactor` in `gfxVulkanDevice.cpp`, used in `_createPipeline`. |
+| State | Separate alpha blend | Yes | Yes | Done | `_createPipeline`. |
+| State | Colour write mask | Yes | Yes | Done | `_createPipeline`. |
+| State | Blend across MRT | Yes (same blend for all) | Yes | Done | The same blend applies to every target. Formats without `COLOR_ATTACHMENT_BLEND` draw unblended (`_createPipeline`). |
+| State | Depth test, write, func | Yes | Yes | Done | `_createPipeline`. Disabled when the scope has no depth attachment. |
+| State | Depth bias (constant + slope) | Yes | Yes | **Partial** | `gfxVulkanDevice.cpp:2013` scales `zBias` by 2^24−1, as D3D11 does for 24-bit UNORM. Where D24S8 falls back to D32_SFLOAT_S8 (AMD), Vulkan applies the constant factor relative to the float exponent, so the bias differs from D3D11. Confirm by comparing shadow acne and decals on AMD against NVIDIA. |
+| State | Depth clip off when the z test is off | Yes | not checked | Done | `depthClampEnable` when `!zEnable` and the `depthClamp` feature is present. |
+| State | Stencil (ops, func, read/write masks, ref) | Yes | Yes | Done | `_createPipeline` sets back = front, as D3D11 does. The reference is dynamic (`_prepareDraw`). Only applies when the depth format has stencil. |
+| State | Cull modes | Yes | Yes | Done | `_createPipeline` uses a negative-height viewport and clockwise front faces, the D3D convention. |
+| State | Fill mode wireframe / point | Yes (no point) | Yes | Done | Needs the `fillModeNonSolid` feature. Without it the fill is silently solid. |
+| State | Alpha test (`alphaTestEnable`) | No (shader) | No | N/A | Ignored, as on D3D11; shaders do the test. |
+
+## G. Samplers
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Sampler | Min/mag/mip filters incl. None | Yes | Yes | Done | `GFXVulkanDevice::getSampler`. A mip filter of None clamps maxLod to 0.25. |
+| Sampler | Address modes incl. MirrorOnce | Yes | Yes | Done | MirrorOnce needs `samplerMirrorClampToEdge`; without it, it falls back to mirrored repeat (`gfxVulkanDevice.cpp:2345`). |
+| Sampler | Border colour | Yes (arbitrary) | Yes | **Partial** | Only the nearest of transparent black, opaque black or opaque white is used (`gfxVulkanDevice.cpp:2386-2392`). There is no `VK_EXT_custom_border_color`. |
+| Sampler | Comparison samplers | Yes | Yes | Done | `compareEnable` when `samplerFunc != GFXCmpNever`. |
+| Sampler | Anisotropy | Yes | Yes | Done | Needs the `samplerAnisotropy` feature. Also on when `maxAnisotropy > 1` with linear min filter, the GL behaviour. |
+| Sampler | LOD bias | Yes | Yes | Done | `mipLodBias`. minLod 0, maxLod unclamped, as D3D11. |
+
+## H. Geometry and draws
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Buffers | Vertex buffers: static, immutable, dynamic, volatile | Yes | Yes | Done | `gfxVulkanBuffer.cpp: GFXVulkanBufferStorage::init/lock/unlock/getBinding`. Static is device-local with staged copies; dynamic is a shadow copy re-uploaded per frame; volatile is per-lock transient memory. |
+| Buffers | Index buffers (16-bit), all types | Yes | Yes | Done | `GFXVulkanPrimitiveBuffer`; `drawIndexedPrimitive` uses `VK_INDEX_TYPE_UINT16`. |
+| Buffers | Lock modes (sub-range, re-lock after drawing in the same frame) | Yes | Yes | Done | `GFXVulkanBufferStorage::unlock` copies inline with barriers when the buffer was already drawn from this frame. |
+| Input | Vertex declarations by semantic; missing inputs read zero | Yes | Yes | Done | `allocVertexDecl`; `_createPipeline` matches by semantic and points missing inputs at a dummy zero binding. |
+| Input | Multiple vertex streams | Yes | Yes | Done | `_prepareDraw` binds each stream with `vkCmdBindVertexBuffers2` and dynamic strides. |
+| Input | Instancing / setVertexStreamFrequency | Yes | Yes | Done | `setVertexStreamFrequency` (stream 0 = instance count). Stream 1 is per-instance when the format has instancing, as on D3D11. |
+| Draw | Primitive types (point, line list/strip, tri list/strip) | Yes | Yes | Done | `toVkTopology`, with dynamic topology. |
+| Draw | drawPrimitive / drawIndexedPrimitive (base vertex) | Yes | Yes | Done | `GFXVulkanDevice::drawPrimitive`, `drawIndexedPrimitive`. |
+| Raster | Viewport | Yes | Yes | Done | `_prepareDraw` flips Y with a negative-height viewport. |
+| Raster | Clip rect / scissor | Yes | Yes | Done | `setClipRect` sets the viewport and an ortho projection, as on D3D11. The scissor always covers the whole target, matching D3D11's scissor-off. |
+| Draw | getMaxDynamicVerts / Indices | Yes | Yes | Done | `gfxVulkanDevice.h`. |
+| Draw | getFillConventionOffset | Yes | Yes | Done | Returns 0, as D3D11 and GL. |
+
+## I. Queries, synchronisation, profiling, debugging
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Query | Occlusion queries | Yes | Yes | **Partial** | `gfxVulkanQueryFence.cpp: GFXVulkanOcclusionQuery`. A blocking `getStatus(true)` returns the newest result from a frame that has already completed, which is a frame older than D3D11's busy-wait on `GetData`. Ending a rendering scope (e.g. a render target change) ends any open query (`endActiveQueries`), and only one query can be active at a time. |
+| Sync | Fences (createFence) | Yes (`GFXD3D11QueryFence`) | Part (Apple fence, else GFXGeneralFence) | **Partial** | `gfxVulkanDevice.h:226` returns `GFXGeneralFence`. Its `block()` locks and unlocks a render target, which waits for the GPU only when lock reads back. Vulkan's lock is write-only (`GFXVulkanTextureObject::lock`), so `block()` never waits. Used by `GuiCanvas::setupFences` when fences are on. |
+| Profiling | GPU timers | No | Part (`TORQUE_BASIC_GPU_PROFILER`) | Done | `gfxVulkanGpuTimer.cpp`: `beginGpuTimer`, `endGpuTimer`, `getGpuTimerMs`, `getFrameTiming` (timestamp queries, 16-frame mean). |
+| Debug | Debug events / markers (enterDebugEvent, leaveDebugEvent, setDebugMarker) | Yes (D3DPERF) | Yes (KHR_debug / EXT_debug_marker) | **Missing** | Empty inline overrides at `gfxVulkanDevice.h:140-142`. There are no `vkCmdBeginDebugUtilsLabelEXT` calls anywhere, and `VK_EXT_debug_utils` is enabled only together with validation (`_createInstance`). |
+
+## K. Miscellaneous
+
+| Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
+|---|---|---|---|---|---|
+| Misc | Stereo rendering (side-by-side / separate) | (engine-level) | (engine-level) | N/A | Stereo lives in `GFXDevice` and the render code (viewports, `mStereoTargets`); neither reference backend has stereo code. Vulkan provides the viewports and targets it uses. Not run here. |
+| Misc | GFXDrawUtil needs (volatile VBs, generic shaders, clip rect, A8 font textures, line lists) | Yes | Yes | Done | All of these are covered by the rows above. |
+| Misc | Resource tracking (listResources, describeSelf) | Yes | Yes | Done | Each resource registers with the device and overrides `describeSelf` where the base doesn't supply one. |
+| Platform | Windows build and surface | Yes | Yes | **Unverified** | The surface comes from `SDL_Vulkan_CreateSurface` (`_createSurface`), so it needs the SDL window manager. Project notes say only AMD on Linux has been tested so far. Confirm with a Windows build plus NVIDIA and Intel runs. |
+
+---
+
+## Vulkan-only features (beyond D3D11/GL; not counted)
+
+These implement virtuals added to `gfxDevice.h` on this branch. `git diff development...HEAD -- Engine/source/gfx/gfxDevice.h` adds 21 `virtual` lines. D3D11 and GL inherit no-op defaults.
+
+| Feature | Vulkan status | Where |
+|---|---|---|
+| Compute dispatch, storage images (RWTexture2D u0–u7) | Done | `GFXVulkanDevice::dispatch`, `setStorageTexture`, `_getComputePipeline`. Needs `shaderStorageImageWriteWithoutFormat`. |
+| Storage buffers by device address, per-frame storage | Done | `gfxVulkanStorageBuffer.cpp: createStorageBuffer`, `allocFrameStorage`, `storageBufferBarrier`. |
+| Bindless texture table (2D + cube) | Done | `_createBindless`, `registerBindless`, `releaseBindless`, `getBindlessIndex`. |
+| Acceleration structures + ray query | Done | `gfxVulkanAccelStructure.cpp` (build, update, compaction, stats). |
+| Ray tracing pipelines | Not enabled | `gfxVulkanDevice.cpp:775`: `rayTracingPipeline = false; // not enabled until an effect needs it`. |
+
+## Other observations (not parity, worth knowing before review)
+
+- The `VkPipelineCache` is never written to disk (there is no `vkGetPipelineCacheData` or `pInitialData`). Pipelines are built on first draw (`_getPipeline`), so a new level or material can hitch on first sight. D3D11 has no equivalent API-level step.
+- Optional features are enabled only when present, with silent fallbacks: `fillModeNonSolid` (wireframe draws solid), `depthClamp`, `imageCubeArray`, `samplerAnisotropy`, `samplerMirrorClampToEdge`. On a device without them the result differs from D3D11 without any warning.
+- `GFXVulkanImage::create` gives every 2D or cube non-depth image a bindless slot whenever bindless is available (`registerBindless`). The capacity is at most 16384 2D slots, 1024 of them reserved for cubes. Once the table is full, further textures silently get no index.
+
+---
+
+## Measured state (AMD, Linux; T3D-Demos harness)
+
+Not from reading code: these come from runs on the one machine tested so far.
+
+- **Validation.** A full sweep (`scripts/deepval.sh`: every level, synchronization validation and best-practices on) gives 0 validation errors and 0 synchronization hazards over about 6,400 frames.
+- **Best-practices warnings, by design:**
+  - Descriptor pools chain per frame, so the layer flags `vkAllocateDescriptorSets` running out of pool memory: 18 times per sweep.
+  - Clears use `vkCmdClear*Image` and `vkCmdClearAttachments` instead of load-op clears.
+  - Separate samplers rather than combined image samplers.
+  - D32 depth formats.
+
+  Render targets under 1 MiB no longer get dedicated memory, which the layer also flagged.
+- **Pixels against GL** (`scripts/pixdiff.sh`, 11 levels × 3 views, auto exposure settled per frame). Every view is now under 2% except these:
+  - Pacific: 6–9%.
+  - Deathball: 3–9%.
+  - Outpost: up to 5%.
+
+  The rest is a faint, even difference in terrain shading. It is not shadows: the PSSM shadow maps match exactly, and turning shadows off leaves the number unchanged.
+- **Uploading bitmaps' CPU mip chains** instead of building mips on the GPU made Outpost differ more (view b 0.65% → 3.9%), so that was not done. GL's `glGenerateMipmap` also replaces the uploaded levels.
+- **CPU per draw.** `GFXVulkanShaderConstBuffer::set(MatrixF)` and `_internalSet` take about 8% of the main thread on Pacific, called from `ProcessedShaderMaterial::setTransforms` (mostly in shadow passes) and `setSceneInfo`. Removing the transposes that instanced draws threw away made no measurable difference, so the cost is in how many constants are set per draw. A fix belongs in the material code, not the backend.
+
+## Before a development PR (prioritised)
+
+1. **Debug markers.** Implement `enterDebugEvent`, `leaveDebugEvent` and `setDebugMarker` with `vkCmdBegin/End/InsertDebugUtilsLabelEXT`. Enable `VK_EXT_debug_utils` when it is available even with validation off, so RenderDoc and Nsight captures are labelled. Both reference backends have this; Vulkan has empty bodies (`gfxVulkanDevice.h:140-142`).
+2. **Real fence.** Replace `GFXGeneralFence` with a Vulkan fence. A timeline value or a per-frame `VkFence` works, since `mCompletedFrame` already tracks completion. The general fence's `block()` doesn't wait on Vulkan because texture lock is write-only.
+3. **Occlusion-query blocking semantics.** Decide whether the one-frame-stale blocking read in `GFXVulkanOcclusionQuery::getStatus` is acceptable for upstream, or add a mode that waits like D3D11. Either way, document that queries end at render-target changes.
+4. **Depth bias on the D32S8 fallback.** Scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
+5. **Device loss.** Detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
+6. **Hardware and platform coverage.** Run on NVIDIA (RTX 2080 Ti due) and Intel, and build on Windows through SDL. Today only AMD on Linux has been tested.
+7. **Multiple windows.** Run a second canvas or editor window to confirm the multi-swapchain path (`allocWindowTarget`, `submitFrame` acquire waits).
+8. **`getNumRenderTargets()`.** Make it agree with `MaxColorAttachments`: it reports 4 while the targets take 6.
+9. **Border colour.** Use `VK_EXT_custom_border_color` when available, or document the black/white approximation (`getSampler`).
+10. **`interpretDebugResult`.** Route it to `vkResultToString`. This is trivial.
+11. Lower priority, matching gaps in a reference backend: MSAA textures and `resolve()` (D3D11 partly has these, GL does not); 3D-slice render targets via `zOffset` (GL only).
+12. Reviewer-facing: the 21 new `GFXDevice` virtuals (compute, bindless, acceleration structures, GPU timers, storage buffers) change a shared header. Consider landing them as a separate, justified commit or PR, or behind a capability query.
+
+## TODO / FIXME comments in `Engine/source/gfx/Vulkan`
+
+There are none. `grep -rni "todo\|fixme"` over the directory finds 0 matches, and there are no `XXX` or `HACK` markers.
+
+Related markers, for completeness:
+
+- `gfxVulkanDevice.h:138`: `/// @name Debug markers (VK_EXT_debug_utils labels arrive later)`. These are the empty overrides at lines 140–142.
+- `gfxVulkanDevice.cpp:775`: `mRayTracingCaps.rayTracingPipeline = false; // not enabled until an effect needs it`.
+- `gfxVulkanShader.cpp:226`: `AssertFatal(false, "... _setMatrix - unhandled matrix type")`. Unreachable for the matrix types `_internalSet` passes in.
+- `gfxVulkanShader.cpp:1478`: `AssertFatal(false, "... getAlignmentValue - unsupported type")`. Hit by Float3x4 and sampler types, as on D3D11.
+- `gfxVulkanShader.cpp:906`: runtime warning "uses resource '%s' of a kind the Vulkan backend doesn't bind yet" for unsupported descriptor kinds.
