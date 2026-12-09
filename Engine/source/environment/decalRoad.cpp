@@ -378,8 +378,14 @@ bool DecalRoad::onAdd()
    // Set the Render Transform.
    setRenderTransform(mObjToWorld);
 
-   // Add to Scene.
-   addToScene();
+   // Add to Scene, unless the object was loaded hidden (e.g. hidden = "1"
+   // in a .mis).  SceneObject::setHidden() only removes/adds an object that
+   // is already registered, so a road hidden before onAdd would otherwise be
+   // put in the scene, scoped and ghosted.  Staying out of the server scene
+   // keeps it out of scope, so no client ghost is created; setHidden(false)
+   // later adds it and the ghost appears.
+   if ( !isHidden() )
+      addToScene();
 
    if ( isServerObject() )   
       getServerSet()->addObject( this );   
@@ -1442,7 +1448,7 @@ void DecalRoad::_captureVerts()
 
       // We have constructed the clipping planes,
       // now grab/clip the terrain geometry
-      getContainer()->buildPolyList( PLC_Decal, box, TerrainObjectType, &clipper );         
+      _getTerrainContainer()->buildPolyList( PLC_Decal, box, TerrainObjectType, &clipper );         
       clipper.cullUnusedVerts();
       clipper.triangulate();
       clipper.generateNormals();
@@ -1672,6 +1678,15 @@ bool DecalRoad::_getTerrainHeight( const Point2F &pos, F32 &height )
    return _getTerrainHeight( pos.x, pos.y, height );
 }
 
+SceneContainer* DecalRoad::_getTerrainContainer()
+{
+   // A road loaded hidden is not in the scene, so it has no container of its
+   // own; the terrain it follows is still in its side's container.
+   if ( getContainer() )
+      return getContainer();
+   return isServerObject() ? &gServerContainer : &gClientContainer;
+}
+
 bool DecalRoad::_getTerrainHeight( const F32 &x, const F32 &y, F32 &height )
 {
    Point3F startPnt( x, y, 10000.0f );
@@ -1680,7 +1695,7 @@ bool DecalRoad::_getTerrainHeight( const F32 &x, const F32 &y, F32 &height )
    RayInfo ri;
    bool hit;         
 
-   hit = getContainer()->castRay(startPnt, endPnt, TerrainObjectType, &ri);   
+   hit = _getTerrainContainer()->castRay(startPnt, endPnt, TerrainObjectType, &ri);   
 
    if ( hit )
       height = ri.point.z;

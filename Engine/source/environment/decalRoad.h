@@ -227,6 +227,8 @@ protected:
    void _generateEdges();
    void _captureVerts();
 
+   /// The container the terrain is queried in, also while the road is hidden.
+   SceneContainer* _getTerrainContainer();
    bool _getTerrainHeight( Point3F &pos );
    bool _getTerrainHeight( const Point2F &pos, F32 &height );
    bool _getTerrainHeight( const F32 &x, const F32 &y, F32 &height );
