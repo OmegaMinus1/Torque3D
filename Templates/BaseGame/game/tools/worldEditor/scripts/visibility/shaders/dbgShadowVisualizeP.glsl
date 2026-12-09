@@ -23,12 +23,12 @@
 
 in vec2 uv0;
 uniform sampler2D shadowMap;
-uniform sampler1D depthViz;
+uniform sampler2D depthViz; // the ramp is a 1x128 2D image, depth down it; a sampler1D bound to it reads black on GL
 
 out vec4 OUT_col;
 
 void main()
 {
    float depth = saturate( texture( shadowMap, uv0 ).r );
-   OUT_col = vec4( texture( depthViz, depth ).rgb, 1 );
+   OUT_col = vec4( texture( depthViz, vec2( 0.5, depth ) ).rgb, 1 );
 }
