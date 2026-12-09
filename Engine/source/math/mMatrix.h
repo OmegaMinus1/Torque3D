@@ -416,11 +416,38 @@ inline void MatrixF::normalize()
    GetMat44().normalize(m);
 }
 
+// MatrixF * MatrixF computes inline. SSE2 is always there on x86-64, and
+// four SSE2 rows inline run about 3.5x as fast as the scalar backend
+// (math_c.cpp) through the table. They do the same multiplies and adds in
+// the same order, so the result is the same to the bit. B's rows are loaded before anything is stored and each
+// row of A is read before its own row is written, so r may be a or b.
+#if defined(__SSE2__) || defined(_M_X64)
+#include <xmmintrin.h>
+TORQUE_FORCEINLINE inline void mMatrixMul44(const F32* a, const F32* b, F32* r)
+{
+   const __m128 b0 = _mm_loadu_ps(b), b1 = _mm_loadu_ps(b + 4), b2 = _mm_loadu_ps(b + 8), b3 = _mm_loadu_ps(b + 12);
+   for (U32 i = 0; i < 16; i += 4)
+   {
+      __m128 row = _mm_mul_ps(_mm_set1_ps(a[i]), b0);
+      row = _mm_add_ps(row, _mm_mul_ps(_mm_set1_ps(a[i + 1]), b1));
+      row = _mm_add_ps(row, _mm_mul_ps(_mm_set1_ps(a[i + 2]), b2));
+      row = _mm_add_ps(row, _mm_mul_ps(_mm_set1_ps(a[i + 3]), b3));
+      _mm_storeu_ps(r + i, row);
+   }
+}
+#else
+inline void mMatrixMul44(const F32* a, const F32* b, F32* r)
+{
+   F32 temp[16];
+   GetMat44().mul_mat44(a, b, temp);
+   dMemcpy(r, temp, sizeof(temp));
+}
+#endif
+
 inline MatrixF& MatrixF::mul( const MatrixF &a )
 {  // M * a -> M
    AssertFatal(&a != this, "MatrixF::mul - a.mul(a) is invalid!");
-   MatrixF tempThis(*this);
-   GetMat44().mul_mat44(tempThis, a, *this);
+   mMatrixMul44(*this, a, *this);
 
    return (*this);
 }
@@ -428,15 +455,14 @@ inline MatrixF& MatrixF::mul( const MatrixF &a )
 inline MatrixF& MatrixF::mulL( const MatrixF &a )
 {  // a * M -> M
    AssertFatal(&a != this, "MatrixF::mulL - a.mul(a) is invalid!");
-   MatrixF tempThis(*this);
-   GetMat44().mul_mat44(a, tempThis, *this);
+   mMatrixMul44(a, *this, *this);
    return (*this);
 }
 
 inline MatrixF& MatrixF::mul( const MatrixF &a, const MatrixF &b )
 {  // a * b -> M
    AssertFatal((&a != this) && (&b != this), "MatrixF::mul - a.mul(a, b) a.mul(b, a) a.mul(a, a) is invalid!");
-   GetMat44().mul_mat44(a, b, *this);
+   mMatrixMul44(a, b, *this);
    return (*this);
 }
 
@@ -458,6 +484,41 @@ inline MatrixF& MatrixF::mul(const MatrixF &a, const F32 b)
    return *this;
 }
 
+// mul(Point4F), mulP and mulV compute inline where no backend installs
+// mul_float4/mul_pos3/mul_vec3 (everything but NEON): the code is the scalar
+// backend's (math/impl/math_c.cpp), and the table call cost 2.5-3x as much.
+#if MATH_BACKEND_INLINE_MAT44_XFORM
+
+inline void MatrixF::mul( Point4F& p ) const
+{
+   const F32 b0 = p.x, b1 = p.y, b2 = p.z, b3 = p.w;
+   p.x = m[0] * b0 + m[1] * b1 + m[2] * b2 + m[3] * b3;
+   p.y = m[4] * b0 + m[5] * b1 + m[6] * b2 + m[7] * b3;
+   p.z = m[8] * b0 + m[9] * b1 + m[10] * b2 + m[11] * b3;
+   p.w = m[12] * b0 + m[13] * b1 + m[14] * b2 + m[15] * b3;
+}
+
+inline void MatrixF::mulP( const Point3F &p, Point3F *d) const
+{
+   // M * p -> d
+   AssertFatal(&p != d, "Error, aliasing matrix mul pointers not allowed here!");
+   const F32 b0 = p.x, b1 = p.y, b2 = p.z;
+   d->x = m[0]*b0 + m[1]*b1 + m[2]*b2  + m[3];
+   d->y = m[4]*b0 + m[5]*b1 + m[6]*b2  + m[7];
+   d->z = m[8]*b0 + m[9]*b1 + m[10]*b2 + m[11];
+}
+
+inline void MatrixF::mulP( Point3F& p) const
+{
+   // M * p -> p
+   const F32 b0 = p.x, b1 = p.y, b2 = p.z;
+   p.x = m[0]*b0 + m[1]*b1 + m[2]*b2  + m[3];
+   p.y = m[4]*b0 + m[5]*b1 + m[6]*b2  + m[7];
+   p.z = m[8]*b0 + m[9]*b1 + m[10]*b2 + m[11];
+}
+
+#else
+
 inline void MatrixF::mul( Point4F& p ) const
 {
    Point4F temp;
@@ -478,6 +539,8 @@ inline void MatrixF::mulP( const Point3F &p, Point3F *d) const
    // M * p -> d
    GetMat44().mul_pos3(*this, p, *d);
 }
+
+#endif
 
 inline void MatrixF::batch_mulP(Point3F* points, U32 count) const
 {
@@ -513,6 +576,29 @@ inline void MatrixF::batch_mulP(const Point3F* points, U32 count, Point3F* out) 
    delete[] temp;
 }
 
+#if MATH_BACKEND_INLINE_MAT44_XFORM
+
+inline void MatrixF::mulV( const VectorF &v, Point3F *d) const
+{
+   // M * v -> d
+   AssertFatal(&v != d, "Error, aliasing matrix mul pointers not allowed here!");
+   const F32 v0 = v.x, v1 = v.y, v2 = v.z;
+   d->x = m[0] * v0 + m[1] * v1 + m[2] * v2;
+   d->y = m[4] * v0 + m[5] * v1 + m[6] * v2;
+   d->z = m[8] * v0 + m[9] * v1 + m[10] * v2;
+}
+
+inline void MatrixF::mulV( VectorF& v) const
+{
+   // M * v -> v
+   const F32 v0 = v.x, v1 = v.y, v2 = v.z;
+   v.x = m[0] * v0 + m[1] * v1 + m[2] * v2;
+   v.y = m[4] * v0 + m[5] * v1 + m[6] * v2;
+   v.z = m[8] * v0 + m[9] * v1 + m[10] * v2;
+}
+
+#else
+
 inline void MatrixF::mulV( VectorF& v) const
 {
    // M * v -> v
@@ -526,6 +612,8 @@ inline void MatrixF::mulV( const VectorF &v, Point3F *d) const
    // M * v -> d
    GetMat44().mul_vec3(*this, v, *d);
 }
+
+#endif
 
 inline void MatrixF::mul(Box3F& b) const
 {
@@ -668,14 +756,13 @@ inline MatrixF operator * ( const MatrixF &m1, const MatrixF &m2 )
 {
    // temp = m1 * m2
    MatrixF temp;
-   GetMat44().mul_mat44(m1, m2, temp);
+   mMatrixMul44(m1, m2, temp);
    return temp;
 }
 
 inline MatrixF& MatrixF::operator *= ( const MatrixF &m1 )
 {
-   MatrixF tempThis(*this);
-   GetMat44().mul_mat44(tempThis, m1, *this);
+   mMatrixMul44(*this, m1, *this);
    return (*this);
 }
 

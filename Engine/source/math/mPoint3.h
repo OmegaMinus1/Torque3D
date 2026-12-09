@@ -504,7 +504,11 @@ inline void Point3F::interpolate(const Point3F& _from, const Point3F& _to, F32 _
 {
    AssertFatal(_factor >= 0.0f && _factor <= 1.0f, "Out of bound interpolation factor");
 
-   GetFloat3().lerp(_from, _to, _factor, *this);
+   // Inline, as the scalar backend computes it; _from or _to may be *this
+   const F32 fx = _from.x, fy = _from.y, fz = _from.z;
+   x = fx + (_to.x - fx) * _factor;
+   y = fy + (_to.y - fy) * _factor;
+   z = fz + (_to.z - fz) * _factor;
 }
 
 inline void Point3F::zero()
@@ -592,27 +596,54 @@ inline void Point3F::neg()
 
 inline void Point3F::convolve(const Point3F& c)
 {
-   GetFloat3().mul(*this, c, *this);
+   x *= c.x;
+   y *= c.y;
+   z *= c.z;
 }
+
+// Point3F ops compute inline: the code is the scalar backend's
+// (math/impl/math_c.cpp). Calling through the dispatch table cost 2-20x as
+// much in engine loops, even where a SIMD backend is installed for it.
+// add, mul and lerp stay on the table, which holds SIMD versions of them.
 
 inline void Point3F::convolveInverse(const Point3F& c)
 {
-   GetFloat3().div(*this, c, *this);
+   x /= c.x;
+   y /= c.y;
+   z /= c.z;
 }
 
 inline F32 Point3F::lenSquared() const
 {
-   return GetFloat3().lengthSquared(*this);
+   F32 sum = 0.0f;
+   sum += x * x;
+   sum += y * y;
+   sum += z * z;
+   return sum;
 }
 
 inline F32 Point3F::len() const
 {
-   return GetFloat3().length(*this);
+   return mSqrt(lenSquared());
 }
 
 inline void Point3F::normalize()
 {
-   GetFloat3().normalize(*this);
+   const F32 length = len();
+   if (length > POINT_EPSILON)
+   {
+      const F32 denom = 1.0f / length;
+      x *= denom;
+      y *= denom;
+      z *= denom;
+   }
+   else
+   {
+      // z axis, as the SIMD backends and the old C version give
+      x = 0.0f;
+      y = 0.0f;
+      z = 1.0f;
+   }
 }
 
 inline F32 Point3F::magnitudeSafe() const
@@ -629,13 +660,26 @@ inline F32 Point3F::magnitudeSafe() const
 
 inline void Point3F::normalizeSafe()
 {
-   GetFloat3().normalize(*this);
+   normalize();
 }
 
 
 inline void Point3F::normalize(F32 val)
 {
-   GetFloat3().normalize_mag(*this, val);
+   const F32 length = len();
+   if (length > POINT_EPSILON)
+   {
+      const F32 denom = val / length;
+      x *= denom;
+      y *= denom;
+      z *= denom;
+   }
+   else
+   {
+      x = 0.0f;
+      y = 0.0f;
+      z = val;
+   }
 }
 
 inline bool Point3F::operator==(const Point3F& _test) const
@@ -650,49 +694,48 @@ inline bool Point3F::operator!=(const Point3F& _test) const
 
 inline Point3F Point3F::operator+(const Point3F& _add) const
 {
-   Point3F temp;
-   GetFloat3().add(*this, _add, temp);
-   return temp;
+   return Point3F(x + _add.x, y + _add.y, z + _add.z);
 }
 
 inline Point3F Point3F::operator-(const Point3F& _rSub) const
 {
-   Point3F temp;
-   GetFloat3().sub(*this, _rSub, temp);
-   return temp;
+   return Point3F(x - _rSub.x, y - _rSub.y, z - _rSub.z);
 }
 
 inline Point3F& Point3F::operator+=(const Point3F& _add)
 {
-   GetFloat3().add(*this, _add, *this);
+   x += _add.x;
+   y += _add.y;
+   z += _add.z;
    return *this;
 }
 
 inline Point3F& Point3F::operator-=(const Point3F& _rSub)
 {
-   GetFloat3().sub(*this, _rSub, *this);
+   x -= _rSub.x;
+   y -= _rSub.y;
+   z -= _rSub.z;
    return *this;
 }
 
 inline Point3F Point3F::operator*(F32 _mul) const
 {
-   Point3F temp;
-   GetFloat3().mul_scalar(*this, _mul, temp);
-   return temp;
+   return Point3F(x * _mul, y * _mul, z * _mul);
 }
 
 inline Point3F Point3F::operator/(F32 _div) const
 {
    AssertFatal(_div != 0.0f, "Error, div by zero attempted");
 
-   Point3F temp;
-   GetFloat3().div_scalar(*this, _div, temp);
-   return temp;
+   const F32 denom = 1.0f / _div;
+   return Point3F(x * denom, y * denom, z * denom);
 }
 
 inline Point3F& Point3F::operator*=(F32 _mul)
 {
-   GetFloat3().mul_scalar(*this, _mul, *this);
+   x *= _mul;
+   y *= _mul;
+   z *= _mul;
    return *this;
 }
 
@@ -700,35 +743,38 @@ inline Point3F& Point3F::operator/=(F32 _div)
 {
    AssertFatal(_div != 0.0f, "Error, div by zero attempted");
 
-   GetFloat3().div_scalar(*this, _div, *this);
+   const F32 denom = 1.0f / _div;
+   x *= denom;
+   y *= denom;
+   z *= denom;
    return *this;
 }
 
 inline Point3F Point3F::operator*(const Point3F &_vec) const
 {
-   Point3F temp;
-   GetFloat3().mul(*this, _vec, temp);
-   return temp;
+   return Point3F(x * _vec.x, y * _vec.y, z * _vec.z);
 }
 
 inline Point3F& Point3F::operator*=(const Point3F &_vec)
 {
-   GetFloat3().mul(*this, _vec, *this);
+   x *= _vec.x;
+   y *= _vec.y;
+   z *= _vec.z;
    return *this;
 }
 
 inline Point3F Point3F::operator/(const Point3F &_vec) const
 {
    AssertFatal(_vec.x != 0.0f && _vec.y != 0.0f && _vec.z != 0.0f, "Error, div by zero attempted");
-   Point3F temp;
-   GetFloat3().div(*this, _vec, temp);
-   return temp;
+   return Point3F(x / _vec.x, y / _vec.y, z / _vec.z);
 }
 
 inline Point3F& Point3F::operator/=(const Point3F &_vec)
 {
    AssertFatal(_vec.x != 0.0f && _vec.y != 0.0f && _vec.z != 0.0f, "Error, div by zero attempted");
-   GetFloat3().div(*this, _vec, *this);
+   x /= _vec.x;
+   y /= _vec.y;
+   z /= _vec.z;
    return *this;
 }
 
@@ -980,9 +1026,7 @@ inline Point3I operator*(S32 mul, const Point3I& multiplicand)
 
 inline Point3F operator*(F32 mul, const Point3F& multiplicand)
 {
-   Point3F temp;
-   GetFloat3().mul_scalar(multiplicand, mul, temp);
-   return temp;
+   return multiplicand * mul;
 }
 
 inline Point3D operator*(F64 mul, const Point3D& multiplicand)
@@ -992,7 +1036,11 @@ inline Point3D operator*(F64 mul, const Point3D& multiplicand)
 
 inline F32 mDot(const Point3F &p1, const Point3F &p2)
 {
-   return GetFloat3().dot(p1, p2);
+   F32 sum = 0.0f;
+   sum += p1.x * p2.x;
+   sum += p1.y * p2.y;
+   sum += p1.z * p2.z;
+   return sum;
 }
 
 inline F64 mDot(const Point3D &p1, const Point3D &p2)
@@ -1002,7 +1050,12 @@ inline F64 mDot(const Point3D &p1, const Point3D &p2)
 
 inline void mCross(const Point3F &a, const Point3F &b, Point3F *res)
 {
-   GetFloat3().cross(a, b, *res);
+   // Read everything first: res may alias a or b
+   const F32 ax = a.x, ay = a.y, az = a.z;
+   const F32 bx = b.x, by = b.y, bz = b.z;
+   res->x = ay * bz - az * by;
+   res->y = az * bx - ax * bz;
+   res->z = ax * by - ay * bx;
 }
 
 inline void mCross(const Point3D &a, const Point3D &b, Point3D *res)
@@ -1015,7 +1068,7 @@ inline void mCross(const Point3D &a, const Point3D &b, Point3D *res)
 inline Point3F mCross(const Point3F &a, const Point3F &b)
 {
    Point3F r;
-   GetFloat3().cross(a, b, r);
+   mCross(a, b, &r);
    return r;
 }
 

@@ -35,6 +35,17 @@ namespace math_backend
    void install_from_cpu_flags(uint32_t cpu_flags);
 }
 
+// The NEON backend installs mul_float4/mul_pos3/mul_vec3; on every other
+// target those table entries always hold the scalar code, so MatrixF inlines
+// it (mMatrix.h). Mirrors the target test in choose_backend().
+#ifndef MATH_BACKEND_INLINE_MAT44_XFORM
+#  if defined(__aarch64__) || defined(__ARM_NEON) || defined(_M_ARM64)
+#     define MATH_BACKEND_INLINE_MAT44_XFORM 0
+#  else
+#     define MATH_BACKEND_INLINE_MAT44_XFORM 1
+#  endif
+#endif
+
 #include <mutex>
 
 namespace math_backend::float4::dispatch
