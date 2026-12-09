@@ -150,8 +150,15 @@ if(WIN32)
 	addDef(TORQUE_D3D11)
 endif()
 if(NOT APPLE)
-	# Work in progress: see the Vulkan backend design doc. Off until it reaches parity.
-	advanced_option(TORQUE_VULKAN "Allow Vulkan render (experimental)" OFF)
+	# On by default on Linux, where it is tested; Windows builds of it are
+	# not verified yet. GL (and D3D11 on Windows) are still built alongside,
+	# and the engine falls back to GL when no Vulkan device is found.
+	if(UNIX)
+		set(TORQUE_VULKAN_DEFAULT ON)
+	else()
+		set(TORQUE_VULKAN_DEFAULT OFF)
+	endif()
+	advanced_option(TORQUE_VULKAN "Build the Vulkan renderer" ${TORQUE_VULKAN_DEFAULT})
 	if(TORQUE_VULKAN)
 		list(APPEND VCPKG_MANIFEST_FEATURES "vulkan")
 	endif()
