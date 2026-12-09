@@ -325,13 +325,9 @@ void GFXVulkanShaderConstBuffer::set(GFXShaderConstHandle* handle, const MatrixF
    GFXVulkanShaderConstHandle* vkHandle = static_cast<GFXVulkanShaderConstHandle*>(handle);
    AssertFatal(!vkHandle->isSampler(), "GFXVulkanShaderConstBuffer::set - handle is a sampler");
 
-   // The same data D3D11 uploads: transposed, except 4x3 (skinning).
-   MatrixF transposed;
-   if (matrixType == GFXSCT_Float4x3)
-      transposed = mat;
-   else
-      mat.transposeTo(transposed);
-
+   // Instance data takes the matrix as it is; only the constant buffer
+   // wants it transposed, so don't transpose for instanced draws (the
+   // object transform of every instanced mesh, shadow passes included).
    if (vkHandle->mInstancingConstant)
    {
       if (matrixType == GFXSCT_Float4x4 && mInstPtr)
@@ -341,6 +337,15 @@ void GFXVulkanShaderConstBuffer::set(GFXShaderConstHandle* handle, const MatrixF
       }
       return;
    }
+
+   // The same data D3D11 uploads: transposed, except 4x3 (skinning).
+   if (matrixType == GFXSCT_Float4x3)
+   {
+      _internalSet(handle, sizeof(MatrixF), &mat);
+      return;
+   }
+   MatrixF transposed;
+   mat.transposeTo(transposed);
    _internalSet(handle, sizeof(MatrixF), &transposed);
 }
 
