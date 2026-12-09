@@ -466,17 +466,13 @@ struct StringInternTable : public HashTable< String::StringData*, String::String
    DataChunker mChunker;
 };
 
+/// The table and the interned strings' memory live until the process ends.
+/// Static Strings in other files (GFXSemantic::POSITION and the like) hold
+/// interned data and are destroyed at exit in no set order; freeing the
+/// table first left their destructors reading, and once the allocator
+/// reused the memory decrementing and freeing, inside freed blocks
+/// ("free(): invalid next size" on exit).
 static StringInternTable* sInternTable;
-
-struct KillInternTable
-{
-   ~KillInternTable()
-   {
-      if( sInternTable )
-         delete sInternTable;
-   }
-};
-static KillInternTable sKillInternTable;
 
 //-----------------------------------------------------------------------------
 
