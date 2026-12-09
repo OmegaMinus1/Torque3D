@@ -35,14 +35,17 @@ struct GFXStateBlockDesc;
 class GFXVulkanShaderConstHandle : public GFXShaderConstHandle
 {
    friend class GFXVulkanShader;
+   friend class GFXVulkanShaderConstBuffer;
 public:
-   typedef Map<GFXShaderStage, GFXShaderConstDesc> DescMap;
+   /// Stages a constant can live in: VERTEX_SHADER (bit 0) to COMPUTE_SHADER (bit 5).
+   enum { StageSlotCount = 6 };
 
    explicit GFXVulkanShaderConstHandle(GFXVulkanShader* shader);
    GFXVulkanShaderConstHandle(GFXVulkanShader* shader, const GFXShaderConstDesc& desc);
 
-   void addDesc(GFXShaderStage stage, const GFXShaderConstDesc& desc) { mDescMap[stage] = desc; }
-   const GFXShaderConstDesc getDesc(GFXShaderStage stage) { return mDescMap[stage]; }
+   void addDesc(GFXShaderStage stage, const GFXShaderConstDesc& desc);
+   /// The default description for a stage the constant isn't in.
+   const GFXShaderConstDesc& getDesc(GFXShaderStage stage) const;
 
    const String& getName() const override { return mDesc.name; }
    GFXShaderConstType getType() const override { return mDesc.constType; }
@@ -61,9 +64,17 @@ public:
 
    GFXShaderConstDesc mDesc;
    GFXVulkanShader* mShader;
-   DescMap mDescMap;
    U32 mStageFlags;
    bool mInstancingConstant;
+
+private:
+   void _clearDescs();
+
+   /// Per stage (by bit index): the constant's description, and the index of
+   /// its block in a constant buffer of block layout mLayoutId (-1: none).
+   GFXShaderConstDesc mStageDescs[StageSlotCount];
+   S32 mBlockIndex[StageSlotCount];
+   U32 mLayoutId;
 };
 
 /// CPU copies of a shader's constant blocks. A draw copies each block into
@@ -72,17 +83,16 @@ class GFXVulkanShaderConstBuffer : public GFXShaderConstBuffer
 {
    friend class GFXVulkanShader;
 public:
-   typedef CompoundKey<U32, U32> BlockKey; ///< (bind point, stage index)
-
    struct Block
    {
       U8* data = NULL;
       U32 size = 0;
+      U32 bindPoint = 0;   ///< b#
+      U32 stageIndex = 0;  ///< Bit index of the GFXShaderStage.
       bool dirty = true;
       U64 frame = 0;
       GFXVulkanBufferAlloc alloc;
    };
-   typedef Map<BlockKey, Block> BlockMap;
 
    explicit GFXVulkanShaderConstBuffer(GFXVulkanShader* shader);
    ~GFXVulkanShaderConstBuffer();
@@ -115,18 +125,23 @@ public:
    void resurrect() override {}
 
    /// Uniform memory holding the block's current contents this frame.
-   bool getBlockMemory(U32 bindPoint, U32 stageIndex, GFXVulkanBufferAlloc& out);
+   /// @param index The block's index in block layout layoutId; the block is
+   ///              found by bind point and stage if that isn't this buffer's.
+   bool getBlockMemory(U32 layoutId, S32 index, U32 bindPoint, U32 stageIndex, GFXVulkanBufferAlloc& out);
 
    void onShaderReload(GFXVulkanShader* shader);
 
 protected:
-   void _addBlock(const GFXShaderConstDesc& desc);
+   void _buildBlocks(GFXVulkanShader* shader);
    void _clearBlocks();
+   /// Index in mBlocks of the block (bindPoint, stageIndex), or -1.
+   S32 _findBlock(U32 layoutId, S32 index, U32 bindPoint, U32 stageIndex) const;
    void _setMatrix(const GFXShaderConstDesc& desc, const U32 inSize, const void* data, Block& block);
    void _internalSet(GFXShaderConstHandle* handle, const U32 inSize, const void* data);
 
    WeakRefPtr<GFXVulkanShader> mShader;
-   BlockMap mBlocks;
+   Vector<Block> mBlocks;
+   U32 mLayoutId;   ///< The shader's block layout mBlocks follows.
 };
 
 /// HLSL compiled to SPIR-V with DXC, reflected with SPIRV-Reflect.
@@ -145,6 +160,15 @@ public:
       U32 stageIndex;   ///< Bit index of the GFXShaderStage, as D3D11 keys buffers.
       U32 bindPoint;    ///< b#
       U32 binding;      ///< Binding in set 0.
+      U32 size;
+      S32 blockIndex;   ///< In mBlockLayout (-1: none), set by _buildBlockLayout.
+   };
+
+   /// A block every constant buffer of the shader holds, as mBuffers lists them.
+   struct BlockInfo
+   {
+      U32 bindPoint;
+      U32 stageIndex;
       U32 size;
    };
 
@@ -210,6 +234,12 @@ private:
    bool _createVulkanObjects(StageCode* stages);
    void _buildShaderConstantHandles();
    void _buildInstancingShaderConstantHandles();
+   /// Lays out mBuffers' blocks as constant buffers hold them, under a new id.
+   void _buildBlockLayout();
+   /// Index in mBlockLayout of the block (bindPoint, stageIndex), or -1.
+   S32 _findBlockInfo(U32 bindPoint, U32 stageIndex) const;
+   /// Points every handle at its blocks in the current layout.
+   void _resolveHandleBlocks();
 
    VkShaderModule mModules[StageCount];
    VkDescriptorSetLayout mSetLayouts[2];
@@ -226,6 +256,8 @@ private:
 
    HandleMap mHandles;
    BufferMap mBuffers;
+   Vector<BlockInfo> mBlockLayout;
+   U32 mBlockLayoutId;
    Vector<GFXShaderConstDesc> mShaderConsts;
    Vector<GFXShaderConstDesc> mSamplerDescriptions;
 
@@ -240,6 +272,7 @@ private:
    /// @}
 
    static U32 smNextPipelineId;
+   static U32 smNextBlockLayoutId;
 };
 
 #endif // _GFXVULKANSHADER_H_

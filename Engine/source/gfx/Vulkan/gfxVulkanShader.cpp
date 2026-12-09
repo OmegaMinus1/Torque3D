@@ -35,6 +35,7 @@
 #include <spirv-reflect/spirv_reflect.h>
 
 U32 GFXVulkanShader::smNextPipelineId = 1;
+U32 GFXVulkanShader::smNextBlockLayoutId = 1;
 
 static const U32 kUniformBase[GFXVulkanShader::StageCount] = { 0, 16, 32, 48 };
 // Compute uses 6.5 so ray queries (RT1+) need no profile change.
@@ -61,19 +62,49 @@ static U32 stageIndexOf(U32 stageFlag)
 GFXVulkanShaderConstHandle::GFXVulkanShaderConstHandle(GFXVulkanShader* shader)
    : mShader(shader),
      mStageFlags(0),
-     mInstancingConstant(false)
+     mInstancingConstant(false),
+     mLayoutId(0)
 {
    mValid = false;
+   for (U32 i = 0; i < StageSlotCount; i++)
+      mBlockIndex[i] = -1;
 }
 
 GFXVulkanShaderConstHandle::GFXVulkanShaderConstHandle(GFXVulkanShader* shader, const GFXShaderConstDesc& desc)
    : mDesc(desc),
      mShader(shader),
      mStageFlags(desc.shaderStage),
-     mInstancingConstant(false)
+     mInstancingConstant(false),
+     mLayoutId(0)
 {
    mValid = desc.constType != GFXSCT_ConstBuffer;
+   for (U32 i = 0; i < StageSlotCount; i++)
+      mBlockIndex[i] = -1;
    addDesc(desc.shaderStage, desc);
+}
+
+void GFXVulkanShaderConstHandle::addDesc(GFXShaderStage stage, const GFXShaderConstDesc& desc)
+{
+   const U32 slot = stageIndexOf(stage);
+   AssertFatal(slot < StageSlotCount && (U32)stage == (1U << slot), "GFXVulkanShaderConstHandle::addDesc - bad stage");
+   if (slot < StageSlotCount)
+      mStageDescs[slot] = desc;
+}
+
+const GFXShaderConstDesc& GFXVulkanShaderConstHandle::getDesc(GFXShaderStage stage) const
+{
+   const U32 slot = stageIndexOf(stage);
+   AssertFatal(slot < StageSlotCount && (U32)stage == (1U << slot), "GFXVulkanShaderConstHandle::getDesc - bad stage");
+   return mStageDescs[slot < StageSlotCount ? slot : 0];
+}
+
+void GFXVulkanShaderConstHandle::_clearDescs()
+{
+   for (U32 i = 0; i < StageSlotCount; i++)
+   {
+      mStageDescs[i] = GFXShaderConstDesc();
+      mBlockIndex[i] = -1;
+   }
 }
 
 //-----------------------------------------------------------------------------
@@ -81,6 +112,7 @@ GFXVulkanShaderConstHandle::GFXVulkanShaderConstHandle(GFXVulkanShader* shader, 
 //-----------------------------------------------------------------------------
 
 GFXVulkanShaderConstBuffer::GFXVulkanShaderConstBuffer(GFXVulkanShader* shader)
+   : mLayoutId(0)
 {
    mShader = shader;
 }
@@ -99,39 +131,58 @@ GFXShader* GFXVulkanShaderConstBuffer::getShader()
 
 void GFXVulkanShaderConstBuffer::_clearBlocks()
 {
-   for (BlockMap::Iterator i = mBlocks.begin(); i != mBlocks.end(); ++i)
-      delete[] i->value.data;
+   for (U32 i = 0; i < mBlocks.size(); i++)
+      delete[] mBlocks[i].data;
    mBlocks.clear();
+   mLayoutId = 0;
 }
 
-void GFXVulkanShaderConstBuffer::_addBlock(const GFXShaderConstDesc& desc)
+void GFXVulkanShaderConstBuffer::_buildBlocks(GFXVulkanShader* shader)
 {
-   const BlockKey key(desc.bindPoint, stageIndexOf(desc.shaderStage));
-   Block& block = mBlocks[key];
-   delete[] block.data;
-   block.data = new U8[desc.size];
-   dMemset(block.data, 0, desc.size);
-   block.size = desc.size;
-   block.dirty = true;
-   block.frame = 0;
+   _clearBlocks();
+   const Vector<GFXVulkanShader::BlockInfo>& layout = shader->mBlockLayout;
+   mBlocks.setSize(layout.size());
+   for (U32 i = 0; i < layout.size(); i++)
+   {
+      Block& block = mBlocks[i];
+      block.data = new U8[layout[i].size];
+      dMemset(block.data, 0, layout[i].size);
+      block.size = layout[i].size;
+      block.bindPoint = layout[i].bindPoint;
+      block.stageIndex = layout[i].stageIndex;
+      block.dirty = true;
+      block.frame = 0;
+   }
+   mLayoutId = shader->mBlockLayoutId;
+}
+
+S32 GFXVulkanShaderConstBuffer::_findBlock(U32 layoutId, S32 index, U32 bindPoint, U32 stageIndex) const
+{
+   // The index is good for a buffer laid out as the caller's layout says;
+   // otherwise (a buffer from before a failed reload) look the block up.
+   if (layoutId == mLayoutId)
+      return index;
+   for (U32 i = 0; i < mBlocks.size(); i++)
+      if (mBlocks[i].bindPoint == bindPoint && mBlocks[i].stageIndex == stageIndex)
+         return i;
+   return -1;
 }
 
 void GFXVulkanShaderConstBuffer::onShaderReload(GFXVulkanShader* shader)
 {
    AssertFatal(shader == mShader, "GFXVulkanShaderConstBuffer::onShaderReload - wrong shader");
-   _clearBlocks();
-   for (GFXVulkanShader::BufferMap::Iterator i = shader->mBuffers.begin(); i != shader->mBuffers.end(); ++i)
-      _addBlock(i->value);
+   _buildBlocks(shader);
    mWasLost = true;
 }
 
-bool GFXVulkanShaderConstBuffer::getBlockMemory(U32 bindPoint, U32 stageIndex, GFXVulkanBufferAlloc& out)
+bool GFXVulkanShaderConstBuffer::getBlockMemory(U32 layoutId, S32 index, U32 bindPoint, U32 stageIndex,
+                                                GFXVulkanBufferAlloc& out)
 {
-   BlockMap::Iterator it = mBlocks.find(BlockKey(bindPoint, stageIndex));
-   if (it == mBlocks.end() || !it->value.data)
+   const S32 i = _findBlock(layoutId, index, bindPoint, stageIndex);
+   if (i < 0 || !mBlocks[i].data)
       return false;
 
-   Block& block = it->value;
+   Block& block = mBlocks[i];
    GFXVulkanDevice* device = VKDEVICE;
    const U64 frame = device->getFrameNumber();
    if (block.dirty || block.frame != frame || !block.alloc.buffer)
@@ -194,12 +245,12 @@ void GFXVulkanShaderConstBuffer::_internalSet(GFXShaderConstHandle* handle, cons
    GFXVulkanShaderConstHandle* vkHandle = static_cast<GFXVulkanShaderConstHandle*>(handle);
    AssertFatal(mShader == vkHandle->mShader, "GFXVulkanShaderConstBuffer::_internalSet - handle from another shader");
 
-   for (U32 stage = VERTEX_SHADER; stage <= COMPUTE_SHADER; stage <<= 1)
+   for (U32 slot = 0; slot < GFXVulkanShaderConstHandle::StageSlotCount; slot++)
    {
-      if (!(vkHandle->mStageFlags & stage))
+      if (!(vkHandle->mStageFlags & (1U << slot)))
          continue;
 
-      const GFXShaderConstDesc desc = vkHandle->getDesc((GFXShaderStage)stage);
+      const GFXShaderConstDesc& desc = vkHandle->mStageDescs[slot];
 
       if (vkHandle->mInstancingConstant)
       {
@@ -208,10 +259,10 @@ void GFXVulkanShaderConstBuffer::_internalSet(GFXShaderConstHandle* handle, cons
          return;
       }
 
-      BlockMap::Iterator it = mBlocks.find(BlockKey(desc.bindPoint, stageIndexOf(stage)));
-      if (it == mBlocks.end() || !it->value.data)
+      const S32 index = _findBlock(vkHandle->mLayoutId, vkHandle->mBlockIndex[slot], (U32)desc.bindPoint, slot);
+      if (index < 0 || !mBlocks[index].data)
          continue;
-      Block& block = it->value;
+      Block& block = mBlocks[index];
 
       switch (desc.constType)
       {
@@ -284,7 +335,7 @@ void GFXVulkanShaderConstBuffer::set(GFXShaderConstHandle* handle, const MatrixF
    {
       if (matrixType == GFXSCT_Float4x4 && mInstPtr)
       {
-         const GFXShaderConstDesc desc = vkHandle->getDesc(PIXEL_SHADER);
+         const GFXShaderConstDesc& desc = vkHandle->getDesc(PIXEL_SHADER);
          dMemcpy(mInstPtr + desc.offset, mat, sizeof(mat));
       }
       return;
@@ -324,7 +375,8 @@ GFXVulkanShader::GFXVulkanShader()
      mTextureSetFrame(0),
      mTextureSetHash(0),
      mTextureSet(VK_NULL_HANDLE),
-     mUsesBindless(false)
+     mUsesBindless(false),
+     mBlockLayoutId(0)
 {
    for (U32 i = 0; i < StageCount; i++)
       mModules[i] = VK_NULL_HANDLE;
@@ -488,6 +540,9 @@ bool GFXVulkanShader::_init()
          delete module;
       }
    }
+
+   // Constant buffers allocated from here on hold mBuffers' blocks.
+   _buildBlockLayout();
 
    if (!ok)
    {
@@ -1053,7 +1108,7 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
       {
          const UniformBlock& ub = mUniformBlocks[i];
          GFXVulkanBufferAlloc alloc;
-         if (!constants || !constants->getBlockMemory(ub.bindPoint, ub.stageIndex, alloc))
+         if (!constants || !constants->getBlockMemory(mBlockLayoutId, ub.blockIndex, ub.bindPoint, ub.stageIndex, alloc))
          {
             alloc = device->allocUniform(ub.size);
             dMemset(alloc.ptr, 0, ub.size);
@@ -1070,7 +1125,9 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
       {
          mUniformSet = device->allocFrameDescriptorSet(mSetLayouts[0]);
          mUniformSetFrame = frame;
-         mUniformSetBuffers = buffers;
+         // Copied into place: assignment reallocates every time.
+         mUniformSetBuffers.setSize(buffers.size());
+         dMemcpy(mUniformSetBuffers.address(), buffers.address(), buffers.size() * sizeof(VkBuffer));
 
          static Vector<VkDescriptorBufferInfo> infos;
          static Vector<VkWriteDescriptorSet> writes;
@@ -1233,7 +1290,7 @@ void GFXVulkanShader::_buildShaderConstantHandles()
             // Reset by _init (or never found before): take this desc.
             handle->mDesc = desc;
             handle->mStageFlags = 0;
-            handle->mDescMap.clear();
+            handle->_clearDescs();
          }
          handle->mShader = this;
          handle->mStageFlags |= (U32)desc.shaderStage;
@@ -1264,6 +1321,55 @@ void GFXVulkanShader::_buildShaderConstantHandles()
    }
 
    _buildInstancingShaderConstantHandles();
+   _resolveHandleBlocks();
+}
+
+void GFXVulkanShader::_buildBlockLayout()
+{
+   // One block per (bind point, stage); a later buffer with the same key
+   // replaces an earlier one's size, as it did its storage.
+   mBlockLayout.clear();
+   for (BufferMap::Iterator i = mBuffers.begin(); i != mBuffers.end(); ++i)
+   {
+      const GFXShaderConstDesc& desc = i->value;
+      const U32 bindPoint = (U32)desc.bindPoint;
+      const U32 stageIndex = stageIndexOf(desc.shaderStage);
+      S32 index = _findBlockInfo(bindPoint, stageIndex);
+      if (index < 0)
+      {
+         index = mBlockLayout.size();
+         mBlockLayout.increment();
+         mBlockLayout.last().bindPoint = bindPoint;
+         mBlockLayout.last().stageIndex = stageIndex;
+      }
+      mBlockLayout[index].size = desc.size;
+   }
+
+   for (U32 i = 0; i < mUniformBlocks.size(); i++)
+      mUniformBlocks[i].blockIndex = _findBlockInfo(mUniformBlocks[i].bindPoint, mUniformBlocks[i].stageIndex);
+
+   mBlockLayoutId = smNextBlockLayoutId++;
+}
+
+S32 GFXVulkanShader::_findBlockInfo(U32 bindPoint, U32 stageIndex) const
+{
+   for (U32 i = 0; i < mBlockLayout.size(); i++)
+      if (mBlockLayout[i].bindPoint == bindPoint && mBlockLayout[i].stageIndex == stageIndex)
+         return i;
+   return -1;
+}
+
+void GFXVulkanShader::_resolveHandleBlocks()
+{
+   // Every handle, also those this build didn't find (still settable, with
+   // what they had before), so each resolves to the block it looked up by key.
+   for (HandleMap::Iterator i = mHandles.begin(); i != mHandles.end(); ++i)
+   {
+      GFXVulkanShaderConstHandle* handle = i->value;
+      for (U32 slot = 0; slot < GFXVulkanShaderConstHandle::StageSlotCount; slot++)
+         handle->mBlockIndex[slot] = _findBlockInfo((U32)handle->mStageDescs[slot].bindPoint, slot);
+      handle->mLayoutId = mBlockLayoutId;
+   }
 }
 
 void GFXVulkanShader::_buildInstancingShaderConstantHandles()
@@ -1316,8 +1422,7 @@ void GFXVulkanShader::_buildInstancingShaderConstantHandles()
 GFXShaderConstBufferRef GFXVulkanShader::allocConstBuffer()
 {
    GFXVulkanShaderConstBuffer* buffer = new GFXVulkanShaderConstBuffer(this);
-   for (BufferMap::Iterator i = mBuffers.begin(); i != mBuffers.end(); ++i)
-      buffer->_addBlock(i->value);
+   buffer->_buildBlocks(this);
    mActiveBuffers.push_back(buffer);
    buffer->registerResourceWithDevice(getOwningDevice());
    return buffer;
