@@ -189,7 +189,12 @@ void GuiAudioCtrl::_update()
 
          }
          else
-            mSoundAssetRef.assetPtr->getSfxDescription()->mSourceGroup->addObject(mSoundPlaying);
+         {
+            // The description, and its source group, may be gone (deleteDataBlocks).
+            SFXDescription* desc = mSoundAssetRef.assetPtr->getSfxDescription();
+            if (desc && desc->mSourceGroup)
+               desc->mSourceGroup->addObject(mSoundPlaying);
+         }
 
          mSoundPlaying->play();
       }
