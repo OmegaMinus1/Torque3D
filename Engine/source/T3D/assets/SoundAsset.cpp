@@ -474,8 +474,20 @@ void SoundAsset::onAssetRefresh(void)
 
 U32 SoundAsset::load()
 {
-   if (mLoadedState == AssetErrCode::Ok)
+   // The resolved track and description are datablocks, so deleteDataBlocks()
+   // deletes them while this asset lives on; rebuild them if they are gone.
+   if (mLoadedState == AssetErrCode::Ok && mResolvedTrack && mResolvedDescription)
       return mLoadedState;
+
+   if (!mResolvedDescription)
+   {
+      // The track points at the old description; rebuild it as well.
+      if (mResolvedTrack && mResolvedTrack->isProperlyAdded() && !mResolvedTrack->isDeleted())
+         mResolvedTrack->deleteObject();
+      mResolvedTrack = NULL;
+
+      buildDescription();
+   }
 
    if (!mResolvedTrack)
    {

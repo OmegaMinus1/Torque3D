@@ -42,7 +42,7 @@ class afxEA_AudioBank : public afxEffectWrapper
 {
   typedef afxEffectWrapper Parent;
 
-  SFXSource*    sound_handle;
+  SimObjectPtr<SFXSource> sound_handle;
   afxAudioBank* sound_bank; 
 
   S32           play_index;

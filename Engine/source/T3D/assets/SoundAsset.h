@@ -142,8 +142,8 @@ private:
    StringTableEntry        mSubtitleString;
    bool                    mPreload;
    bool                    mIsPlaylist;
-   SFXTrack* mResolvedTrack;
-   SFXDescription* mResolvedDescription;
+   SimObjectPtr<SFXTrack> mResolvedTrack;
+   SimObjectPtr<SFXDescription> mResolvedDescription;
 
 public:
    SoundAsset();
@@ -169,7 +169,7 @@ public:
    inline StringTableEntry getRelativeSoundFile(U32 slot = 0) { return collapseAssetFilePath(mSoundFile[slot]); }
 
    SFXTrack* getSFXTrack() { load(); return mResolvedTrack; }
-   SFXDescription* getSfxDescription() { return mResolvedDescription ? mResolvedDescription : &mProfileDesc; }
+   SFXDescription* getSfxDescription() { return mResolvedDescription ? mResolvedDescription.getPointer() : &mProfileDesc; }
    bool isPlaylist() { return mIsPlaylist; }
 
    bool isLoop() { return mProfileDesc.mIsLooping; }
