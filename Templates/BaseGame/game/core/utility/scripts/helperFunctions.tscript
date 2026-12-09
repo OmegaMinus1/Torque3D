@@ -692,6 +692,12 @@ function playSoundAsset(%soundAssetId,%pos)
 //------------------------------------------------------------------------------
 function getModulesAndGameModesList(%usePriority, %group)
 {
+   // The module database is unregistered before the sim objects are torn
+   // down at shutdown, so a gui going to sleep then (PlayGui::onSleep) has
+   // no modules left to ask.
+   if(!isObject(ModuleDatabase))
+      return "";
+
    %modulesList = ModuleDatabase.findModules(true, %usePriority, %group);
    %modulesIDList = "";
     
