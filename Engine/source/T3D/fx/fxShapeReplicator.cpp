@@ -31,6 +31,7 @@
 #include "math/mathIO.h"
 #include "T3D/gameBase/gameConnection.h"
 #include "scene/sceneManager.h"
+#include "T3D/assets/ShapeAsset.h"
 #include "scene/sceneRenderState.h"
 #include "renderInstance/renderPassManager.h"
 #include "console/engineAPI.h"
@@ -236,6 +237,10 @@ void fxShapeReplicator::CreateShapes(void)
    // Set shape vector.
    mReplicatedShapes.clear();
 
+   StringTableEntry shapeAssetId = mFieldData.mShapeFile;
+   if (!AssetDatabase.isDeclaredAsset(shapeAssetId))
+      shapeAssetId = ShapeAsset::getAssetIdByFilename(shapeAssetId);
+
    // Add shapes.
    for (U32 idx = 0; idx < mFieldData.mShapeCount; idx++)
    {
@@ -244,8 +249,8 @@ void fxShapeReplicator::CreateShapes(void)
       // Create our static shape.
       fxStatic = new fxShapeReplicatedStatic();
 
-      // Set the 'shapeName' field.
-      fxStatic->setField("shapeName", mFieldData.mShapeFile);
+      // TSStatic takes a shape asset; ShapeFile may be an asset id or, from 3.x content, a file.
+      fxStatic->setField("shapeAsset", shapeAssetId);
 
       // Is this Replicator on the Server?
       if (isServerObject())
