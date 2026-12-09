@@ -907,12 +907,16 @@ GBitmap *GFXTextureManager::loadUncompressedTexture(const Torque::Path &path, GF
       return NULL;
    }
 
-   GBitmap* outBmp = new GBitmap(width, height, true, GFXFormatR8G8B8A8);
+   // Only the top level is written here. Allocating a mip chain left its
+   // lower levels at GBitmap's 0xFF fill, and createTexture() takes a
+   // bitmap that already has levels as complete, so a backend uploading
+   // them (Vulkan) drew white. Allocate levels only when they are built.
+   GBitmap* outBmp = new GBitmap(width, height, genMips, GFXFormatR8G8B8A8);
 
    U8* oBits = (U8*)outBmp->getWritableBits();
-   for (S32 y = 0; y < width; y++)
+   for (S32 y = 0; y < height; y++)
    {
-      for (S32 x = 0; x < height; x++)
+      for (S32 x = 0; x < width; x++)
       {
          ColorI texelColor = inBitmap->sampleTexel(x / F32(width), y / F32(height), true).toColorI(true);
 
