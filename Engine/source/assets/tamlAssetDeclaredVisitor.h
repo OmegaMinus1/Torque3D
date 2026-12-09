@@ -179,6 +179,11 @@ public:
             // Yes, so get loose-file reference.
             const char* pAssetLooseFile = StringUnit::getUnit( pPropertyValue, 1, ASSET_ASSIGNMENT_TOKEN );
 
+            // A leading '@' means "in the asset's own folder" (see AssetBase::expandAssetFilePath),
+            // which is where the base path below already puts it.
+            if ( pAssetLooseFile[0] == '@' )
+                pAssetLooseFile += ( pAssetLooseFile[1] == '/' ) ? 2 : 1;
+
             // Fetch asset path only.
             char assetBasePathBuffer[1024];
             dSprintf( assetBasePathBuffer, sizeof(assetBasePathBuffer), "%s", mAssetDefinition.mAssetBaseFilePath );

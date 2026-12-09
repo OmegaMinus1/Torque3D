@@ -394,7 +394,8 @@ StringTableEntry Scene::getLevelAsset()
    AssetQuery* query = new AssetQuery();
    query->registerObject();
 
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(query, levelFile);
+   AssetDatabase.findAssetType(query, "LevelAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(query, levelFile, true);
    StringTableEntry assetId = StringTable->EmptyString();
    if (foundAssetcount != 0)
       assetId = query->mAssetList[0];

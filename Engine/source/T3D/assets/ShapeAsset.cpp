@@ -412,7 +412,9 @@ Resource<TSShape> ShapeAsset::getShapeResource()
 U32 ShapeAsset::getAssetByFilename(StringTableEntry fileName, AssetPtr<ShapeAsset>* shapeAsset)
 {
    AssetQuery query;
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName);
+   //Only assets of this type: a file can be another type's loose file too (a shape lists its imposter images)
+   AssetDatabase.findAssetType(&query, "ShapeAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName, true);
    if (foundAssetcount == 0)
    {
       //Didn't work, so have us fall back to a placeholder asset
@@ -453,7 +455,9 @@ StringTableEntry ShapeAsset::getAssetIdByFilename(StringTableEntry fileName)
    StringTableEntry shapeAssetId = ShapeAsset::smNoShapeAssetFallback;
 
    AssetQuery query;
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName);
+   //Only assets of this type: a file can be another type's loose file too (a shape lists its imposter images)
+   AssetDatabase.findAssetType(&query, "ShapeAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName, true);
    if (foundAssetcount != 0)
    {
       //acquire and bind the asset, and return it out

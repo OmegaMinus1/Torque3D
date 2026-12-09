@@ -252,7 +252,9 @@ U32 TerrainAsset::load()
 bool TerrainAsset::getAssetByFilename(StringTableEntry fileName, AssetPtr<TerrainAsset>* shapeAsset)
 {
    AssetQuery query;
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName);
+   //Only assets of this type: a file can be another type's loose file too (a shape lists its imposter images)
+   AssetDatabase.findAssetType(&query, "TerrainAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName, true);
    if (foundAssetcount == 0)
    {
       //Didn't find any assets
@@ -343,7 +345,9 @@ StringTableEntry TerrainAsset::getAssetIdByFilename(StringTableEntry fileName)
    StringTableEntry shapeAssetId = StringTable->EmptyString();
 
    AssetQuery query;
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName);
+   //Only assets of this type: a file can be another type's loose file too (a shape lists its imposter images)
+   AssetDatabase.findAssetType(&query, "TerrainAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName, true);
    if (foundAssetcount == 0)
    {
       //Didn't find any assets

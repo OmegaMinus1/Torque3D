@@ -300,7 +300,9 @@ void ImageAsset::onRemove()
 U32 ImageAsset::getAssetByFilename(StringTableEntry fileName, AssetPtr<ImageAsset>* imageAsset)
 {
    AssetQuery query;
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName);
+   //Only assets of this type: a file can be another type's loose file too (a shape lists its imposter images)
+   AssetDatabase.findAssetType(&query, "ImageAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName, true);
    if (foundAssetcount == 0)
    {
       //Didn't work, so have us fall back to a placeholder asset
@@ -341,7 +343,9 @@ StringTableEntry ImageAsset::getAssetIdByFilename(StringTableEntry fileName)
    StringTableEntry imageAssetId = ImageAsset::smNoImageAssetFallback;
 
    AssetQuery query;
-   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName);
+   //Only assets of this type: a file can be another type's loose file too (a shape lists its imposter images)
+   AssetDatabase.findAssetType(&query, "ImageAsset");
+   S32 foundAssetcount = AssetDatabase.findAssetLooseFile(&query, fileName, true);
    if (foundAssetcount != 0)
    {
       //acquire and bind the asset, and return it out
@@ -474,8 +478,7 @@ namespace
       return dStrlen(candidate) == stemLength && dStrnicmp(imageFile, candidate, stemLength) == 0;
    }
 
-   /// The asset database keeps loose files relative to the game folder, and an
-   /// imported asset's "@assetFile=@name" keeps the '@' on the file name. Gives
+   /// The asset database keeps loose files relative to the game folder. Gives
    /// the absolute path the candidates are compared against.
    String normalizeLooseFile(const char* looseFile)
    {
@@ -483,11 +486,6 @@ namespace
          return String();
 
       String file(looseFile);
-      const S32 slash = file.find('/', 0, String::Right);
-      const U32 nameStart = (slash == String::NPos) ? 0 : (U32)slash + 1;
-      if (nameStart < file.length() && file[nameStart] == '@')
-         file.erase(nameStart, 1);
-
       if (Platform::isFullPath(file.c_str()))
          return file;
 
