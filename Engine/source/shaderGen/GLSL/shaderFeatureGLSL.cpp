@@ -1247,7 +1247,12 @@ void DiffuseVertColorFeatureGLSL::processVert(  Vector< ShaderComponent* >& comp
       outColor->setStructName( "OUT" );
       outColor->setType( "vec4" );
 
-      output = new GenOp( "   @ = @.bgra;\r\n", outColor, inColor );
+      // GFXVertexColor packs R,G,B,A in memory with the GL device's rgba
+      // swizzle, and the colour attribute reads it as RGBA, so it arrives in
+      // order: no swap here (HLSL has none either). With .bgra, every
+      // vertex-coloured material drew red and blue swapped on GL, e.g. the
+      // SkyBox fog band blue instead of the level's fog colour.
+      output = new GenOp( "   @ = @;\r\n", outColor, inColor );
    }
    else
       output = NULL; // Nothing we need to do.
