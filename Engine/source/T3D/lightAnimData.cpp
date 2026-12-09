@@ -287,7 +287,7 @@ void LightAnimData::animate( LightInfo *lightInfo, LightAnimState *state )
 
    // Calculate the input time for animation.
    F32 time =  state->animationPhase + 
-               ( (F32)Sim::getCurrentTime() * 0.001f ) / 
+               ( (F32)Sim::getRenderTime() * 0.001f ) / 
                state->animationPeriod;
 
    MatrixF transform( state->transform );

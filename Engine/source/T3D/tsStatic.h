@@ -179,6 +179,9 @@ protected:
    /// Start or stop processing ticks depending on our state.
    void _updateShouldTick();
 
+   /// Sets the ambient thread to its pose at Sim::getRenderTime() (render time frozen).
+   void _pinAmbientToRenderTime();
+
    String cubeDescName;
    U32 cubeDescId;
    ReflectorDesc* reflectorDesc;

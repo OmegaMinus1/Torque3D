@@ -636,10 +636,15 @@ void TSStatic::reSkin()
 
 void TSStatic::processTick(const Move* move)
 {
-   if ( isServerObject() && mPlayAmbient && mAmbientThread && !Sim::isRenderTimeFrozen() )
+   if ( isServerObject() && mPlayAmbient && mAmbientThread )
    {
-      mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
-      mShapeInstance->advanceTime( TickSec, mAmbientThread );
+      if ( Sim::isRenderTimeFrozen() )
+         _pinAmbientToRenderTime();
+      else
+      {
+         mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
+         mShapeInstance->advanceTime( TickSec, mAmbientThread );
+      }
    }
    if (isMounted())
    {
@@ -655,10 +660,15 @@ void TSStatic::interpolateTick(F32 delta)
 
 void TSStatic::advanceTime(F32 dt)
 {
-   if ( mPlayAmbient && mAmbientThread && !Sim::isRenderTimeFrozen() )
+   if ( mPlayAmbient && mAmbientThread )
    {
-      mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
-      mShapeInstance->advanceTime( dt, mAmbientThread );
+      if ( Sim::isRenderTimeFrozen() )
+         _pinAmbientToRenderTime();
+      else
+      {
+         mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
+         mShapeInstance->advanceTime( dt, mAmbientThread );
+      }
    }
 
    if (isMounted())
@@ -667,6 +677,27 @@ void TSStatic::advanceTime(F32 dt)
       mMount.object->getRenderMountTransform(dt, mMount.node, mMount.xfm, &mat);
       setRenderTransform(mat);
    }
+}
+
+void TSStatic::_pinAmbientToRenderTime()
+{
+   // While render time is frozen the pose must not depend on how long the
+   // run took to get here: put the ambient thread where it would be at the
+   // frozen time, from its start offset.
+   const F32 duration = mShapeInstance->getDuration( mAmbientThread );
+   if ( duration <= 0.0f )
+      return;
+
+   F32 pos = mAnimOffset + ( Sim::getRenderTime() * 0.001f * mAnimSpeed ) / duration;
+   if ( mAmbientThread->getSequence()->isCyclic() )
+      pos -= mFloor( pos );
+   else
+      pos = mClampF( pos, 0.0f, 1.0f );
+
+   // setSequence() puts the position in exactly; setPos() would add a delta
+   // to the current one and keep its rounding.
+   if ( mShapeInstance->getPos( mAmbientThread ) != pos )
+      mShapeInstance->setSequence( mAmbientThread, mAmbientThread->getSeqIndex(), pos );
 }
 
 void TSStatic::_updateShouldTick()

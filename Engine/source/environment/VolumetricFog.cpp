@@ -1153,7 +1153,7 @@ void VolumetricFog::render(ObjectRenderInst *ri, SceneRenderState *state, BaseMa
    mShaderConsts->setSafe(mFogColorSC, mFogColor);
    mShaderConsts->setSafe(mFogDensitySC, mFogDensity);
    mShaderConsts->setSafe(mPreBias, viewDist);
-   mShaderConsts->setSafe(mAccumTime, (F32)Sim::getCurrentTime() / 1000.0f);
+   mShaderConsts->setSafe(mAccumTime, (F32)Sim::getRenderTime() / 1000.0f);
    mShaderConsts->setSafe(mModStrengthSC, mStrength);
    mShaderConsts->setSafe(mModSpeedSC, mSpeed);
    mShaderConsts->setSafe(mViewPointSC, mViewPoint);

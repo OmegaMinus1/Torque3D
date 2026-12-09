@@ -32,6 +32,7 @@
 #include "gfx/gfxTextureManager.h"
 #include "core/module.h"
 #include "console/consoleTypes.h"
+#include "math/mRandom.h"
 
 
 GFX_ImplementTextureProfile(ShadowMapTexProfile,
@@ -175,6 +176,10 @@ GFXTextureObject* ShadowMapManager::getTapRotationTex()
    mTapRotationTex.set( 64, 64, GFXFormatR8G8B8A8, &ShadowMapTexProfile, 
                         "ShadowMapManager::getTapRotationTex" );
 
+   // A fixed seed, not gRandGen: that one is seeded from the clock at
+   // startup, which gave soft shadow edges a different noise every run.
+   MRandomLCG rand( 1376312589 );
+
    GFXLockedRect *rect = mTapRotationTex.lock();
    U8 *f = rect->bits;
    F32 angle;
@@ -182,7 +187,7 @@ GFXTextureObject* ShadowMapManager::getTapRotationTex()
    {         
       // We only pack the rotations into the red
       // and green channels... the rest are empty.
-      angle = M_2PI_F * gRandGen.randF();
+      angle = M_2PI_F * rand.randF();
       f[0] = U8_MAX * ( ( 1.0f + mSin( angle ) ) * 0.5f );
       f[1] = U8_MAX * ( ( 1.0f + mCos( angle ) ) * 0.5f );
       f[2] = 0;
