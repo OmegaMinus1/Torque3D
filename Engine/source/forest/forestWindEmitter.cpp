@@ -102,7 +102,7 @@ void ForestWind::processTick()
    PROFILE_SCOPE( ForestWind_ProcessTick );
 
    const F32 deltaTime = 0.032f;
-   const U32 simTime = Sim::getCurrentTime();
+   const U32 simTime = Sim::getRenderTime();
    
    Point2F finalVec( 0, 0 );
    Point2F windDir( mParent->mWindDirection.x, mParent->mWindDirection.y );

@@ -636,7 +636,7 @@ void TSStatic::reSkin()
 
 void TSStatic::processTick(const Move* move)
 {
-   if ( isServerObject() && mPlayAmbient && mAmbientThread )
+   if ( isServerObject() && mPlayAmbient && mAmbientThread && !Sim::isRenderTimeFrozen() )
    {
       mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
       mShapeInstance->advanceTime( TickSec, mAmbientThread );
@@ -655,7 +655,7 @@ void TSStatic::interpolateTick(F32 delta)
 
 void TSStatic::advanceTime(F32 dt)
 {
-   if ( mPlayAmbient && mAmbientThread )
+   if ( mPlayAmbient && mAmbientThread && !Sim::isRenderTimeFrozen() )
    {
       mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
       mShapeInstance->advanceTime( dt, mAmbientThread );

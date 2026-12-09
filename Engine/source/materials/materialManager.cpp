@@ -384,6 +384,15 @@ void MaterialManager::reInitInstance( BaseMaterialDefinition *target )
 
 void MaterialManager::updateTime()
 {
+   if(Sim::isRenderTimeFrozen())
+   {
+      // accumTime is a running sum: pin it to the frozen time, and keep
+      // mLastTime on the sim clock so unfreezing doesn't add a jump.
+      mDt = 0.0f;
+      mAccumTime = Sim::getRenderTime() / 1000.0f;
+      mLastTime = Sim::getCurrentTime();
+      return;
+   }
    U32 curTime = Sim::getCurrentTime();
    if(curTime > mLastTime)
    {

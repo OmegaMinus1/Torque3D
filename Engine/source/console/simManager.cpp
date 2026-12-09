@@ -27,6 +27,7 @@
 #include "console/simPersistID.h"
 #include "core/stringTable.h"
 #include "console/console.h"
+#include "console/consoleTypes.h"
 #include "core/stream/fileStream.h"
 #include "core/fileObject.h"
 #include "console/consoleInternal.h"
@@ -273,6 +274,18 @@ U32 getCurrentTime()
 U32 getTargetTime()
 {
    return dAtomicRead( gTargetTime );
+}
+
+static S32 gFrozenRenderTime = -1;
+
+U32 getRenderTime()
+{
+   return gFrozenRenderTime >= 0 ? (U32)gFrozenRenderTime : getCurrentTime();
+}
+
+bool isRenderTimeFrozen()
+{
+   return gFrozenRenderTime >= 0;
 }
 
 //---------------------------------------------------------------------------
@@ -578,6 +591,12 @@ void init()
 
    gDataBlockGroup = new SimDataBlockGroup();
    gDataBlockGroup->registerObject("DataBlockGroup");
+
+   Con::addVariable("$Sim::frozenRenderTime", TypeS32, &gFrozenRenderTime,
+      "When 0 or more, the time in ms that render-side animation reads instead of the sim time "
+      "(material accumTime, water, clouds, ground cover and forest wind), and ambient shape "
+      "animations don't advance. For test captures that must render the same every run; -1 (the default) is off.\n"
+      "@ingroup Console");
    gRootGroup->addObject(gDataBlockGroup);
    
    SimPersistID::init();

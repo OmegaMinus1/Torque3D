@@ -308,8 +308,16 @@ void CloudLayer::prepRenderImage( SceneRenderState *state )
       F32 delta = (F32)( time - mLastTime ) / 1000.0f;
       mLastTime = time;
 
+      // The scroll is a running sum: with render time frozen, place it where
+      // the frozen time puts it instead, so every run draws the same clouds.
+      const bool frozen = Sim::isRenderTimeFrozen();
+      if ( frozen )
+         delta = Sim::getRenderTime() / 1000.0f;
+
       for ( U32 i = 0; i < 3; i++ )
       {
+         if ( frozen )
+            mTexOffset[i].set( 0.0f, 0.0f );
          mTexOffset[i] += mTexDirection[i] * mTexSpeed[i] * delta * mWindSpeed;
       }
    }

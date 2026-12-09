@@ -165,6 +165,14 @@ namespace Sim
    SimTime getCurrentTime();
    SimTime getTargetTime();
 
+   /// The time render-side animation reads (material accumTime, water, clouds,
+   /// ground cover and forest wind): the sim time, or $Sim::frozenRenderTime
+   /// (ms) while that is 0 or more, so test captures render the same every run.
+   SimTime getRenderTime();
+   /// True while $Sim::frozenRenderTime holds render time still; ambient shape
+   /// animations then stay on their first frame.
+   bool isRenderTimeFrozen();
+
    /// a target time of 0 on an event means current event
    U32 postEvent(SimObject*, SimEvent*, SimTime targetTime);
 

@@ -265,7 +265,7 @@ void ForestWindMgr::updateWind(  const Point3F &camPos,
    // Go thru the emitters to accumulate the total wind force.
    VectorF windForce( 0, 0, 0 );
 
-   F32 time = Sim::getCurrentTime() / 1000.0f;
+   F32 time = Sim::getRenderTime() / 1000.0f;
 
    ForestWindEmitterList::iterator iter = mEmitters.begin();
    for ( ; iter != mEmitters.end(); iter++ )

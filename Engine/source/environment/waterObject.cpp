@@ -941,7 +941,7 @@ void WaterObject::setShaderParams( SceneRenderState *state, BaseMatInstance *mat
 {
    MaterialParameters* matParams = mat->getMaterialParameters();
 
-   matParams->setSafe( paramHandles.mElapsedTimeSC, (F32)Sim::getCurrentTime() / 1000.0f );
+   matParams->setSafe( paramHandles.mElapsedTimeSC, (F32)Sim::getRenderTime() / 1000.0f );
    
    // set vertex shader constants
    //-----------------------------------   

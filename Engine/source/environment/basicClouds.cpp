@@ -307,7 +307,7 @@ void BasicClouds::renderObject( ObjectRenderInst *ri, SceneRenderState *state, B
    xform *= GFX->getWorldMatrix();
 
    mShaderConsts->setSafe( mModelViewProjSC, xform );
-   mShaderConsts->setSafe( mTimeSC, (F32)Sim::getCurrentTime() / 1000.0f );
+   mShaderConsts->setSafe( mTimeSC, (F32)Sim::getRenderTime() / 1000.0f );
    GFX->setPrimitiveBuffer( mPB );
 
    for ( U32 i = 0; i < TEX_COUNT; i++ )

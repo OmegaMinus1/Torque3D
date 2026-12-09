@@ -1634,7 +1634,7 @@ void GroundCover::prepRenderImage( SceneRenderState *state )
 
       mShaderConstData.fadeInfo.set( mFadeRadius * smFadeScale * cullScale * screenScale, radius * cullScale * screenScale );
 
-      const F32 simTime = Sim::getCurrentTime() * 0.001f;
+      const F32 simTime = Sim::getRenderTime() * 0.001f;
 
       mShaderConstData.gustInfo.set( mWindGustLength, mWindGustFrequency * simTime, mWindGustStrength );
       mShaderConstData.turbInfo.set( mWindTurbulenceFrequency * simTime, mWindTurbulenceStrength );      
