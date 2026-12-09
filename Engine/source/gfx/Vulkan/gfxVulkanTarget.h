@@ -113,6 +113,9 @@ private:
 
    bool mNeedsRecreate;
    bool mVSync;
+   bool mImmediateFirst;   ///< Swapchain made with $Video::vulkanImmediatePresent on.
+
+   static bool _wantImmediatePresent() { return Con::getBoolVariable("$Video::vulkanImmediatePresent", false); }
 };
 
 //-----------------------------------------------------------------------------

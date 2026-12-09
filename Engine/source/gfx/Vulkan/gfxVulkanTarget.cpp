@@ -51,7 +51,8 @@ GFXVulkanWindowTarget::GFXVulkanWindowTarget(GFXVulkanDevice* device, PlatformWi
      mCaptureFormat(VK_FORMAT_UNDEFINED),
      mCaptureReady(false),
      mNeedsRecreate(true),
-     mVSync(true)
+     mVSync(true),
+     mImmediateFirst(false)
 {
    mExtent.width = 0;
    mExtent.height = 0;
@@ -137,8 +138,11 @@ bool GFXVulkanWindowTarget::_createSwapchain()
    }
 
    // Present mode: FIFO is vsync and always available. Without vsync prefer
-   // MAILBOX (no tearing), then IMMEDIATE.
+   // MAILBOX (no tearing), then IMMEDIATE. Some compositors pace MAILBOX at
+   // the display refresh, so $Video::vulkanImmediatePresent puts IMMEDIATE
+   // first, for measuring frame times above the refresh rate.
    const bool vsync = GFXDevice::smEnableVSync;
+   const bool immediateFirst = _wantImmediatePresent();
    VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
    if (!vsync)
    {
@@ -147,15 +151,17 @@ bool GFXVulkanWindowTarget::_createSwapchain()
       Vector<VkPresentModeKHR> modes;
       modes.setSize(modeCount);
       vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, mSurface, &modeCount, modes.address());
+      const VkPresentModeKHR first = immediateFirst ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_MAILBOX_KHR;
+      const VkPresentModeKHR second = immediateFirst ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;
       for (U32 i = 0; i < modeCount; i++)
       {
-         if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR)
+         if (modes[i] == first)
          {
-            presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+            presentMode = first;
             break;
          }
-         if (modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR)
-            presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+         if (modes[i] == second)
+            presentMode = second;
       }
    }
 
@@ -204,6 +210,7 @@ bool GFXVulkanWindowTarget::_createSwapchain()
    mFormat = surfaceFormat.format;
    mExtent = extent;
    mVSync = vsync;
+   mImmediateFirst = immediateFirst;
    mNeedsRecreate = false;
 
    U32 count = 0;
@@ -316,7 +323,7 @@ bool GFXVulkanWindowTarget::acquireImage()
    if (size.x <= 0 || size.y <= 0 || mWindow->isMinimized())
       return false;
 
-   if (mVSync != GFXDevice::smEnableVSync)
+   if (mVSync != GFXDevice::smEnableVSync || mImmediateFirst != _wantImmediatePresent())
       mNeedsRecreate = true;
    if (!mSwapchain || mNeedsRecreate || U32(size.x) != mExtent.width || U32(size.y) != mExtent.height)
    {
