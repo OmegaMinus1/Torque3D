@@ -284,6 +284,17 @@ float4 main(PFXVertToPix IN) : SV_TARGET
       irradiance = lerp(irradiance,TORQUE_TEXCUBEARRAYLOD(irradianceCubemapAR, surface.N, skylightCubemapIdx, 0).xyz,alpha);
       specular = lerp(specular,TORQUE_TEXCUBEARRAYLOD(specularCubemapAR, surface.R, skylightCubemapIdx, lod).xyz,alpha);
    }
+   else if (skylightCubemapIdx == -1 && alpha >= 0.001)
+   {
+      //No skylight: what the probes don't cover falls back to the scene's ambient color (the sun's) so it isn't
+      //black. Outside a capture the result is scaled by ambientScale below, so that's divided back out here
+      float3 fallbackScale = float3(1.0, 1.0, 1.0);
+      if (isCapturing != 1)
+         fallbackScale = max(lerp(ambientColor, float3(1.0, 1.0, 1.0), interiorAmt), float3(0.0001, 0.0001, 0.0001));
+      float3 fallbackLight = ambientColor / fallbackScale;
+      irradiance = lerp(irradiance, fallbackLight, alpha);
+      specular = lerp(specular, fallbackLight, alpha);
+   }
 
 #ifdef USE_RT_GI
    float4 rtGIValue = TORQUE_TEX2DLOD(rtGI, float4(viewportCoordToRenderTarget(IN.uv0.xy, rtParams10), 0, 0));

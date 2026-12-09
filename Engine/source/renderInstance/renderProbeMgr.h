@@ -453,6 +453,11 @@ private:
    StringTableEntry mLevelAssetId = NULL;
 
    /// <summary>
+   /// Set once we've warned that the level has no Skylight, so it's only printed once per level
+   /// </summary>
+   bool mWarnedNoSkylight = false;
+
+   /// <summary>
    /// Each loaded SubScene's roster, keyed to that SubScene instance
    /// </summary>
    Map<SubScene*, Vector<ProbeAtlasRecord> > mSubSceneAtlasRosters;
@@ -709,7 +714,7 @@ public:
    /// Loads the root scene's probe atlas into the roster.
    /// </summary>
    bool loadLevelAtlas(const char* levelAssetId = "");
-   void clearLevelAtlas() { mRootAtlasRoster.clear(); mLevelAssetId = NULL; markLowLodAtlasDirty(); }
+   void clearLevelAtlas() { mRootAtlasRoster.clear(); mLevelAssetId = NULL; mWarnedNoSkylight = false; markLowLodAtlasDirty(); }
 
    /// <summary>
    /// The root level atlas file path

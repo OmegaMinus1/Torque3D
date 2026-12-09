@@ -1126,11 +1126,35 @@ void RenderProbeMgr::render( SceneRenderState *state )
    _setupPerFrameParameters(state);
 
    // Early out if nothing to draw.
-   if (!RenderProbeMgr::smRenderReflectionProbes || (!mHasSkylight && mProbeData.effectiveProbeCount + mProbeData.lowLodProbeCount == 0))
+   if (!RenderProbeMgr::smRenderReflectionProbes)
    {
       getProbeArrayEffect()->setSkip(true);
       mActiveProbes.clear();
       return;
+   }
+
+   //Without a Skylight, whatever the probes don't cover falls back to the scene's ambient color in the shader.
+   //Even with no probes at all we still draw, otherwise there's no indirect light and dynamic objects go black
+   if (!mHasSkylight && !mWarnedNoSkylight && state->isDiffusePass())
+   {
+      bool hasSkylight = false;
+      for (U32 i = 0; i < mRegisteredProbes.size(); i++)
+      {
+         if (mRegisteredProbes[i].mProbeInfo->mProbeShapeType == ReflectionProbe::ProbeInfo::Skylight)
+         {
+            hasSkylight = true;
+            break;
+         }
+      }
+
+      if (!hasSkylight)
+      {
+         if (mRegisteredProbes.empty())
+            Con::warnf("RenderProbeMgr: level has no Skylight or reflection probes; using the sun's ambient color for indirect light. Add a Skylight and bake probes.");
+         else
+            Con::warnf("RenderProbeMgr: level has no Skylight; using the sun's ambient color for indirect light outside its reflection probes. Add a Skylight and bake probes.");
+      }
+      mWarnedNoSkylight = true;
    }
 
    GFXTransformSaver saver;
@@ -1151,7 +1175,8 @@ void RenderProbeMgr::render( SceneRenderState *state )
    String useDebugLod = Con::getVariable("$Probes::showLOD", "0");
    mProbeArrayEffect->setShaderMacro("DEBUGVIZ_LOD", useDebugLod);
 
-   if(mHasSkylight && mProbeData.effectiveProbeCount + mProbeData.lowLodProbeCount == 0)
+   //No probes to loop over: just the skylight, or with no skylight either, the ambient fallback
+   if(mProbeData.effectiveProbeCount + mProbeData.lowLodProbeCount == 0)
       mProbeArrayEffect->setShaderMacro("SKYLIGHT_ONLY", "1");
    else
       mProbeArrayEffect->setShaderMacro("SKYLIGHT_ONLY", "0");

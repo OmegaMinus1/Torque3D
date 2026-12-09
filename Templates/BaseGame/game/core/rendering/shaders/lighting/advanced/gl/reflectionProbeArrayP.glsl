@@ -284,6 +284,17 @@ void main()
       irradiance = lerp(irradiance,textureLod(irradianceCubemapAR, vec4(surface.R, skylightCubemapIdx), 0).xyz,alpha);
       specular = lerp(specular,textureLod(specularCubemapAR, vec4(surface.R, skylightCubemapIdx), lod).xyz,alpha);
    }
+   else if (skylightCubemapIdx == -1 && alpha >= 0.001)
+   {
+      //No skylight: what the probes don't cover falls back to the scene's ambient color (the sun's) so it isn't
+      //black. Outside a capture the result is scaled by ambientScale below, so that's divided back out here
+      vec3 fallbackScale = vec3(1.0, 1.0, 1.0);
+      if (isCapturing != 1)
+         fallbackScale = max(mix(ambientColor, vec3(1.0, 1.0, 1.0), interiorAmt), vec3(0.0001, 0.0001, 0.0001));
+      vec3 fallbackLight = ambientColor / fallbackScale;
+      irradiance = mix(irradiance, fallbackLight, alpha);
+      specular = mix(specular, fallbackLight, alpha);
+   }
    
 #if DEBUGVIZ_SPECCUBEMAP == 1 && DEBUGVIZ_DIFFCUBEMAP == 0
    OUT_col = vec4(specular, 1);
