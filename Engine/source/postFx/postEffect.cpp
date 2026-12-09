@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "postFx/postEffect.h"
+#include "console/sim.h"
 
 #include "console/engineAPI.h"
 #include "core/stream/fileStream.h"
@@ -1008,7 +1009,12 @@ void PostEffect::_setupConstants( const SceneRenderState *state )
       mShaderConsts->set(mMatScreenToCameraSC, tempMat, mMatScreenToCameraSC->getType());
    }
    mShaderConsts->setSafe( mAccumTimeSC, MATMGR->getTotalTime() );
-   mShaderConsts->setSafe( mDeltaTimeSC, MATMGR->getDeltaTime() );
+   // With render time frozen ($Sim::frozenRenderTime, for repeatable
+   // captures) no time passes, and effects that ease toward a target, like
+   // HDR eye adaptation, would never move (adapted luminance stuck near 0
+   // blew the bloom to white). Give them a long step instead, so they
+   // settle each frame on what that frame shows.
+   mShaderConsts->setSafe( mDeltaTimeSC, Sim::isRenderTimeFrozen() ? 1000.0f : MATMGR->getDeltaTime() );
    mShaderConsts->setSafe(mDampnessSC, MATMGR->getDampnessClamped());
    
    // Now set all the constants that are dependent on the scene state.
