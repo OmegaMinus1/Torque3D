@@ -266,7 +266,7 @@ protected:
 
   ParticleEmitter*  mParticleEmitter;
   ParticleEmitter*  mParticleWaterEmitter;
-  SFXSource* mSound;
+  SimObjectPtr<SFXSource> mSound;
 
   Point3F  mCurrPosition;
   Point3F  mCurrVelocity;

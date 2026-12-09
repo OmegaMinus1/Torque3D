@@ -130,7 +130,7 @@ class SFXEmitter : public SceneObject, protected AssetPtrCallback
       StringTableEntry getTypeHint() const override { return mSoundAssetRef.notNull() ? mSoundAssetRef.assetPtr->getAssetName() : StringTable->EmptyString(); }
 
       /// The sound source for the emitter.
-      SFXSource *mSource;
+      SimObjectPtr<SFXSource> mSource;
       /// Whether to leave sound setup exclusively to the assigned mTrack and not
       /// override part of the track's description with emitter properties.
       bool mUseTrackDescriptionOnly;

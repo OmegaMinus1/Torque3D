@@ -66,7 +66,7 @@ protected:
    U32 mLastThink;
    U32 mCurrTick;
    String mPlayIf;
-   SFXSource* mSoundPlaying;
+   SimObjectPtr<SFXSource> mSoundPlaying;
    /// Whether to leave sound setup exclusively to the assigned mTrack and not
    /// override part of the track's description with emitter properties.
    bool mUseTrackDescriptionOnly;
