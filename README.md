@@ -19,6 +19,16 @@ MIT Licensed Open Source version of [Torque3D](https://torque3d.org) from [Garag
 
 
 
+## This fork: Vulkan renderer for Linux
+
+This is [OmegaMinus1/Torque3D](https://github.com/OmegaMinus1/Torque3D), a fork of [TorqueGameEngines/Torque3D](https://github.com/TorqueGameEngines/Torque3D). The branch [`vulkan/m0-shader-prep`](https://github.com/OmegaMinus1/Torque3D/tree/vulkan/m0-shader-prep) adds a Vulkan renderer, which on Linux is built and used by default. OpenGL is still built alongside it, and the engine falls back to OpenGL on machines without a Vulkan driver.
+
+* **What works, and what doesn't yet:** [`Engine/source/gfx/Vulkan/STATUS.md`](Engine/source/gfx/Vulkan/STATUS.md) compares the backend with D3D11 and GL, call by call, and records what has been measured.
+* **Tested on:** AMD on Linux (RADV). NVIDIA and Intel runs come next; Windows builds of the Vulkan renderer are not verified yet, so it stays off there.
+* **Demo levels and test harness:** a separate repository, private, by invitation only. Ask the fork's owner for access.
+
+This fork follows upstream Torque3D's roadmap and doesn't open pull requests against it unless the maintainers ask.
+
 ## More Information
 
 * [Homepage](https://torque3d.org)
@@ -79,12 +89,11 @@ The first configure fetches [vcpkg](https://vcpkg.io) into `build/vcpkg` and bui
 
 | Preset | Build |
 |---|---|
-| `linux` | Optimised with debug info, OpenGL |
-| `linux-debug` | Debug, OpenGL |
-| `linux-vulkan` | Optimised with debug info, OpenGL and the experimental Vulkan renderer |
-| `linux-vulkan-debug` | Debug, OpenGL and Vulkan |
+| `linux` | Optimised with debug info, Vulkan and OpenGL |
+| `linux-debug` | Debug, Vulkan and OpenGL |
+| `linux-vulkan`, `linux-vulkan-debug` | The same builds (Vulkan is on by default on Linux); kept for existing scripts |
 
-Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>` (and `-DTORQUE_VULKAN=ON` for Vulkan) to `cmake`.
+Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>` to `cmake`; `-DTORQUE_VULKAN=OFF` leaves the Vulkan renderer out.
 
 **3. Run.** The game, with the libraries it needs next to it, is in `My Projects/Torque3D/game` (`My Projects/<TORQUE_APP_NAME>/game` without presets); the folder can be moved and run from anywhere:
 
@@ -92,7 +101,7 @@ Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>
 "My Projects/Torque3D/game/Torque3D"
 ```
 
-A Vulkan build also needs a Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu, or your GPU vendor's); run it with `-vulkan` to use it.
+It starts on Vulkan, which needs a Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu, or your GPU vendor's); without one it falls back to OpenGL. Pick the renderer in Options → Video, or on the command line with `-vulkan` or `-opengl`.
 
 ### Legacy Links
 * [Legacy Repository](https://github.com/GarageGames/Torque3D)
