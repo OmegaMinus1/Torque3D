@@ -5,6 +5,11 @@
 
 function InitializeVPathEditor()
 {
+    // The VPathEditor class comes with Verve; without it in the engine
+    // the gui below can't be built.
+    if ( !isClass( "VPathEditor" ) )
+        return;
+
     // Gui.
     exec( "./GUI/Profiles." @ $TorqueScriptFileExtension );
     exec( "./GUI/VPathEditor.gui" );
