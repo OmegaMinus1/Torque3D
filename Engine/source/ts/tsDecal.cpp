@@ -38,7 +38,7 @@ void TSDecalMesh::assemble(bool)
    if (TSShape::smReadVersion<20)
    {
       // read empty mesh...decals used to be derived from meshes
-      tsalloc.checkGuard();
+      if (!tsalloc.checkGuard()) return;
       tsalloc.getPointer32(15);
    }
 
@@ -61,7 +61,7 @@ void TSDecalMesh::assemble(bool)
    {
       // read more empty mesh stuff...decals used to be derived from meshes
       tsalloc.getPointer32(3);
-      tsalloc.checkGuard();
+      if (!tsalloc.checkGuard()) return;
    }
 
    sz = tsalloc.get32();
@@ -83,7 +83,7 @@ void TSDecalMesh::assemble(bool)
 
    materialIndex = tsalloc.get32();
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 }
 
 void TSDecalMesh::disassemble()

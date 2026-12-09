@@ -115,6 +115,8 @@ void TSSortedMesh::assemble(bool skip)
    TSMesh::smUseTriangles = save1;
    TSMesh::smUseOneStrip = save2;
 
+   if (tsalloc.guardFailed()) return;
+
    S32 numClusters = tsalloc.get32();
    S32 * ptr32 = tsalloc.copyToShape32(numClusters*8);
    clusters.set(ptr32,numClusters);
@@ -137,7 +139,7 @@ void TSSortedMesh::assemble(bool skip)
 
    alwaysWriteDepth = tsalloc.get32()!=0;
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 }
 
 void TSSortedMesh::disassemble()

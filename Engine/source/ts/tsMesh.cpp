@@ -2421,7 +2421,7 @@ void TSMesh::dumpPrimitives(U32 startVertex, U32 startIndex, GFXPrimitive *piArr
 
 void TSMesh::assemble( bool skip )
 {
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    numFrames = tsalloc.get32();
    numMatFrames = tsalloc.get32();
@@ -2592,7 +2592,7 @@ void TSMesh::assemble( bool skip )
       mNumVerts = mVerts.size();
    }
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    if ( tsalloc.allocShape32( 0 ) && TSShape::smReadVersion < 19 )
       computeBounds(); // only do this if we copied the data...
@@ -2753,6 +2753,7 @@ void TSSkinMesh::assemble( bool skip )
    batchData.initialVerts.set( NULL, 0 );
 
    TSMesh::assemble( skip );
+   if (tsalloc.guardFailed()) return;
 
    if (TSShape::smReadVersion >= 27)
    {
@@ -2842,7 +2843,7 @@ void TSSkinMesh::assemble( bool skip )
    ptr32 = getSharedData32(mParentMesh, sz, (S32**)smNodeIndexList.address(), skip );
    batchData.nodeIndex.set( ptr32, sz );
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    if (smDebugSkinVerts && ptr32 != NULL)
    {

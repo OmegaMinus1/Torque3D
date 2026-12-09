@@ -1608,6 +1608,7 @@ void TSShape::assembleShape()
          // decal mesh deprecated
          skip = true;
       TSMesh * mesh = TSMesh::assembleMesh(meshType,skip);
+      if (tsalloc.guardFailed()) return; // the rest of the buffer can't be trusted
       if (ptrmesh)
       {
          ptrmesh[i] = skip ?  0 : mesh;
@@ -1700,6 +1701,7 @@ void TSShape::assembleShape()
       {
          bool skip = i<detFirstSkin[skipDL];
          TSSkinMesh * skin = (TSSkinMesh*)TSMesh::assembleMesh(TSMesh::SkinMeshType,skip);
+         if (tsalloc.guardFailed()) return; // the rest of the buffer can't be trusted
          if (meshes.address())
          {
             // add pointer to skin in shapes list of meshes
