@@ -173,9 +173,9 @@ class WheeledVehicle: public Vehicle
 
    bool mBraking;
    TSThread* mTailLightThread;
-   SFXSource* mJetSound;
-   SFXSource* mEngineSound;
-   SFXSource* mSquealSound;
+   SimObjectPtr<SFXSource> mJetSound;
+   SimObjectPtr<SFXSource> mEngineSound;
+   SimObjectPtr<SFXSource> mSquealSound;
 
    struct Wheel 
    {

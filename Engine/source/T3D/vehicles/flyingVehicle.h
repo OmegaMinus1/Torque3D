@@ -120,8 +120,8 @@ class FlyingVehicle: public Vehicle
 
    FlyingVehicleData* mDataBlock;
 
-   SFXSource* mJetSound;
-   SFXSource* mEngineSound;
+   SimObjectPtr<SFXSource> mJetSound;
+   SimObjectPtr<SFXSource> mEngineSound;
 
    enum NetMaskBits {
       InitMask = BIT(0),

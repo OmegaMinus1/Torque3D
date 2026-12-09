@@ -153,9 +153,9 @@ class HoverVehicle : public Vehicle
    F32  mLeftThrust;
    F32  mRightThrust;
 
-   SFXSource* mJetSound;
-   SFXSource* mEngineSound;
-   SFXSource* mFloatSound;
+   SimObjectPtr<SFXSource> mJetSound;
+   SimObjectPtr<SFXSource> mEngineSound;
+   SimObjectPtr<SFXSource> mFloatSound;
 
    enum ThrustDirection {
       // Enums index into sJetActivationTable

@@ -530,8 +530,8 @@ protected:
    U32 mJumpSurfaceLastContact;     ///< How long it's been since the player landed (ticks)
    F32  mWeaponBackFraction;        ///< Amount to slide the weapon back (if it's up against something)
 
-   SFXSource* mMoveBubbleSound;   ///< Sound for moving bubbles
-   SFXSource* mWaterBreathSound;  ///< Sound for underwater breath
+   SimObjectPtr<SFXSource> mMoveBubbleSound;   ///< Sound for moving bubbles
+   SimObjectPtr<SFXSource> mWaterBreathSound;  ///< Sound for underwater breath
 
    SimObjectPtr<ShapeBase> mControlObject; ///< Controlling object
 

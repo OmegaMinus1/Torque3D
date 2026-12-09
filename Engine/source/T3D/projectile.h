@@ -250,7 +250,7 @@ protected:
    SimObjectPtr< ParticleEmitter > mParticleEmitter;
    SimObjectPtr< ParticleEmitter > mParticleWaterEmitter;
 
-   SFXSource* mSound;
+   SimObjectPtr<SFXSource> mSound;
 
    // These two are server-side only
    Point3F  mInitialPosition;

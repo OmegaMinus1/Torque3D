@@ -95,7 +95,7 @@ class Vehicle : public RigidShape
   protected:
 
    VehicleData* mDataBlock;
-   SFXSource* mWakeSound;
+   SimObjectPtr<SFXSource> mWakeSound;
 
    // Control
    Point2F mSteering;
