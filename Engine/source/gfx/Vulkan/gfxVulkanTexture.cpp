@@ -975,6 +975,33 @@ bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, GBitmap* 
    return true;
 }
 
+// Uncompressed 32-bit DDS data in these formats is stored B,G,R,A in memory
+// (A8R8G8B8 loads as GFXFormatR8G8B8A8, which is BGRA on D3D), while the
+// Vulkan image is R8G8B8A8: swap red and blue as GL does (Swizzles::bgra in
+// gfxGLTextureManager). Bitmaps are already RGBA and don't come through here.
+static bool ddsNeedsRedBlueSwap(GFXFormat fmt)
+{
+   return fmt == GFXFormatR8G8B8A8 || fmt == GFXFormatR8G8B8X8 || fmt == GFXFormatR8G8B8A8_SRGB ||
+          fmt == GFXFormatR8G8B8A8_LINEAR_FORCE || fmt == GFXFormatB8G8R8A8;
+}
+
+static const U8* ddsLevelData(DDSFile* dds, U32 face, U32 mip, Vector<U8>& swapped)
+{
+   const U8* data = dds->mSurfaces[face]->mMips[mip];
+   if (!ddsNeedsRedBlueSwap(dds->getFormat()) || dds->mBytesPerPixel != 4)
+      return data;
+   const U32 bytes = dds->getSurfaceSize(mip);
+   swapped.setSize(bytes);
+   for (U32 i = 0; i + 3 < bytes; i += 4)
+   {
+      swapped[i] = data[i + 2];
+      swapped[i + 1] = data[i + 1];
+      swapped[i + 2] = data[i];
+      swapped[i + 3] = data[i + 3];
+   }
+   return swapped.address();
+}
+
 bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, DDSFile* dds)
 {
    PROFILE_SCOPE(GFXVulkanTextureManager_loadTextureDDS);
@@ -988,12 +1015,13 @@ bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, DDSFile* 
    const U32 numFaces = isCube ? 6 : 1;
    const U32 levels = getMin(dds->getMipLevels() ? dds->getMipLevels() : 1, image.mipLevels);
 
+   Vector<U8> swapped;
    VkCommandBuffer cmd = image.beginTransfer();
    for (U32 face = 0; face < numFaces && face < (U32)dds->mSurfaces.size(); face++)
    {
       for (U32 mip = 0; mip < levels && mip < (U32)dds->mSurfaces[face]->mMips.size(); mip++)
       {
-         image.uploadLevel(cmd, mip, face, dds->mSurfaces[face]->mMips[mip], 0, 0, 0,
+         image.uploadLevel(cmd, mip, face, ddsLevelData(dds, face, mip, swapped), 0, 0, 0,
                            image.getLevelWidth(mip), image.getLevelHeight(mip));
       }
    }
@@ -1105,12 +1133,13 @@ void GFXVulkanCubemap::initStatic(DDSFile* dds)
    if (!mImage.isValid())
       return;
 
+   Vector<U8> swapped;
    VkCommandBuffer cmd = mImage.beginTransfer();
    for (U32 i = 0; i < 6 && i < (U32)dds->mSurfaces.size(); i++)
    {
       const U32 face = zUpFaceIndex(i);
       for (U32 mip = 0; mip < mMipMapLevels && mip < (U32)dds->mSurfaces[i]->mMips.size(); mip++)
-         mImage.uploadLevel(cmd, mip, face, dds->mSurfaces[i]->mMips[mip], 0);
+         mImage.uploadLevel(cmd, mip, face, ddsLevelData(dds, i, mip, swapped), 0);
    }
    mImage.endTransfer(cmd);
 }
