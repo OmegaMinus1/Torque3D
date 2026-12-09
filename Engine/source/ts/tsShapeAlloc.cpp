@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "ts/tsShapeAlloc.h"
+#include "console/console.h"
 
 #define readOnly()  AssertFatal(mMode==TSShapeAlloc::ReadMode, "TSShapeAlloc: write-only function called when reading")
 #define writeOnly() AssertFatal(mMode==TSShapeAlloc::WriteMode,"TSShapeAlloc: read-only function called when writing")
@@ -38,6 +39,8 @@ void TSShapeAlloc::setRead(S32 * memBuffer32, S16 * memBuffer16, S8 * memBuffer8
    mSaveGuard32  = 0;
    mSaveGuard16  = 0;
    mSaveGuard8   = 0;
+
+   mGuardFailed  = false;
 
    if (clear)
    {
@@ -208,14 +211,20 @@ IMPLEMENT_ALLOC(32,S32)
 IMPLEMENT_ALLOC(16,S16)
 IMPLEMENT_ALLOC(8,S8)
 
-void TSShapeAlloc::checkGuard()
+bool TSShapeAlloc::checkGuard()
 {
    bool check32 = checkGuard32();
    bool check16 = checkGuard16();
    bool check8  = checkGuard8();
-   AssertFatal(check32,avar("TSShapeAlloc::checkGuard32: found %i, wanted %i",getSaveGuard32(),getPrevGuard32()));
-   AssertFatal(check16,avar("TSShapeAlloc::checkGuard16: found %i, wanted %i",getSaveGuard16(),getPrevGuard16()));
-   AssertFatal(check8 ,avar("TSShapeAlloc::checkGuard8:  found %i, wanted %i",getSaveGuard8() ,getPrevGuard8()));
+   if (check32 && check16 && check8)
+      return true;
+
+   if (!mGuardFailed)
+      Con::warnf("TSShapeAlloc::checkGuard: guards found %i/%i/%i, wanted %i/%i/%i",
+         getSaveGuard32(), getSaveGuard16(), getSaveGuard8(),
+         getPrevGuard32(), getPrevGuard16(), getPrevGuard8());
+   mGuardFailed = true;
+   return false;
 }
 
 void TSShapeAlloc::setGuard()

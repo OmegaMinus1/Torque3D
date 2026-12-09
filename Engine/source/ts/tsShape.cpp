@@ -1287,7 +1287,7 @@ void TSShape::assembleShape()
    mSmallestVisibleSize = (F32)tsalloc.get32();
    mSmallestVisibleDL   = tsalloc.get32();
    
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // get bounds...
    tsalloc.get32((S32*)&mRadius,1);
@@ -1295,13 +1295,13 @@ void TSShape::assembleShape()
    tsalloc.get32((S32*)&center,3);
    tsalloc.get32((S32*)&mBounds,6);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // copy various vectors...
    S32 * ptr32 = tsalloc.copyToShape32(numNodes*5);
    nodes.set(ptr32,numNodes);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    ptr32 = tsalloc.copyToShape32(numObjects*6,true);
    if (!ptr32)
@@ -1310,17 +1310,17 @@ void TSShape::assembleShape()
       tsalloc.allocShape32(numSkins*6);
    objects.set(ptr32,numObjects);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // DEPRECATED decals
    ptr32 = tsalloc.getPointer32(numDecals*5);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // DEPRECATED ifl materials
    ptr32 = tsalloc.copyToShape32(numIflMaterials*5);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    ptr32 = tsalloc.copyToShape32(numSubShapes,true);
    subShapeFirstNode.set(ptr32,numSubShapes);
@@ -1329,7 +1329,7 @@ void TSShape::assembleShape()
    // DEPRECATED subShapeFirstDecal
    ptr32 = tsalloc.getPointer32(numSubShapes);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    ptr32 = tsalloc.copyToShape32(numSubShapes);
    subShapeNumNodes.set(ptr32,numSubShapes);
@@ -1338,7 +1338,7 @@ void TSShape::assembleShape()
    // DEPRECATED subShapeNumDecals
    ptr32 = tsalloc.getPointer32(numSubShapes);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    ptr32 = tsalloc.allocShape32(numSubShapes);
    subShapeFirstTranslucentObject.set(ptr32,numSubShapes);
@@ -1366,7 +1366,7 @@ void TSShape::assembleShape()
       tsalloc.get16((S16*)&nodeRotations[i],4);
    tsalloc.align32();
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    if (smReadVersion>21)
    {
@@ -1385,7 +1385,7 @@ void TSShape::assembleShape()
          tsalloc.get16((S16*)&nodeArbitraryScaleRots[i],4);
       tsalloc.align32();
 
-      tsalloc.checkGuard();
+      if (!tsalloc.checkGuard()) return;
    }
 
    // old shapes need ground transforms moved to ground arrays...but only do it once
@@ -1422,7 +1422,7 @@ void TSShape::assembleShape()
          tsalloc.get16((S16*)&groundRotations[i],4);
       tsalloc.align32();
 
-      tsalloc.checkGuard();
+      if (!tsalloc.checkGuard()) return;
    }
 
    // object states
@@ -1430,19 +1430,19 @@ void TSShape::assembleShape()
    objectStates.set(ptr32,numObjectStates);
    tsalloc.allocShape32(numSkins*3); // provide buffer after objectStates for older shapes
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // DEPRECATED decal states
    ptr32 = tsalloc.getPointer32(numDecalStates);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // frame triggers
    ptr32 = tsalloc.getPointer32(numTriggers*2);
    triggers.setSize(numTriggers);
    dMemcpy(triggers.address(),ptr32,sizeof(S32)*numTriggers*2);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // details
    if ( smReadVersion >= 26 )
@@ -1522,7 +1522,7 @@ void TSShape::assembleShape()
       skipDL = 0;
 
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    if (TSShape::smReadVersion >= 27)
    {
@@ -1641,7 +1641,7 @@ void TSShape::assembleShape()
    }
    meshes.set(ptrmesh, numMeshes);
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    // names
    char * nameBufferStart = (char*)tsalloc.getPointer8(0);
@@ -1661,7 +1661,7 @@ void TSShape::assembleShape()
    tsalloc.getPointer8(nameBufferSize);
    tsalloc.align32();
 
-   tsalloc.checkGuard();
+   if (!tsalloc.checkGuard()) return;
 
    if (smReadVersion<23)
    {
@@ -1669,7 +1669,7 @@ void TSShape::assembleShape()
       S32 * detFirstSkin = tsalloc.getPointer32(numDetails);
       S32 * detailNumSkins = tsalloc.getPointer32(numDetails);
 
-      tsalloc.checkGuard();
+      if (!tsalloc.checkGuard()) return;
 
       // about to read in skins...clear out scratch space...
       if (numSkins)
@@ -1724,7 +1724,7 @@ void TSShape::assembleShape()
          }
       }
 
-      tsalloc.checkGuard();
+      if (!tsalloc.checkGuard()) return;
 
       // we now have skins in mesh list...add skin objects to object list and patch things up
       fixupOldSkins(numMeshes,numSkins,numDetails,detFirstSkin,detailNumSkins);
@@ -2083,6 +2083,16 @@ bool TSShape::read(Stream * s)
 
    tsalloc.setRead(memBuffer32,memBuffer16,memBuffer8,true);
    assembleShape(); // determine size of buffer needed
+   if (tsalloc.guardFailed())
+   {
+      // The data doesn't match the format (a damaged file, or a cached shape
+      // written by a build with another key). Assembling stopped at the first
+      // bad guard; drop what it made and report the shape unreadable.
+      Con::errorf("TSShape::read: shape data failed its guard check; not loading it");
+      meshes.clear();
+      delete [] memBuffer32;
+      return false;
+   }
    mShapeDataSize = tsalloc.getSize();
    tsalloc.doAlloc();
    mShapeData = tsalloc.getBuffer();
@@ -2288,6 +2298,23 @@ template<> void *Resource<TSShape>::create(const Torque::Path &path)
 
       ret = new TSShape;
       readSuccess = ret->read(&stream);
+
+      // A cached shape that won't read (damaged, or written by a build with
+      // another key) is rebuilt from its source file, which rewrites the cache.
+      if (!readSuccess && canLoadCached && !extension.equal("dts", String::NoCase) &&
+          Torque::FS::IsFile(path))
+      {
+         const TSShape::ShapeRegistration* regInfo = TSShape::sFindShapeRegInfo(extension);
+         if (regInfo)
+         {
+            Con::warnf("Resource<TSShape>::create - '%s' is unreadable; importing '%s' again",
+               cachedPath.getFullPath().c_str(), path.getFullPath().c_str());
+            stream.close();
+            delete ret;
+            ret = NULL;
+            readSuccess = regInfo->readFunc(path, ret);
+         }
+      }
    }
    else if (extension.equal("dsq", String::NoCase))
    {

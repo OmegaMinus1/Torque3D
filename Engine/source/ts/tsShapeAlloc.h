@@ -84,6 +84,8 @@ class TSShapeAlloc
    S16 mSaveGuard16;
    S8 mSaveGuard8;
 
+   bool mGuardFailed = false;
+
    /// reading only...this is the output
    S8 * mDest;
    S32 mSize;
@@ -149,7 +151,11 @@ class TSShapeAlloc
    DECLARE_ALLOC(8,S8)
    /// @}
 
-   void checkGuard();
+   /// Checks the next guard of each size. A mismatch means the data is not
+   /// what the reader expects (a damaged file, or a cached shape written with
+   /// another key); it is remembered in guardFailed() for the caller to act on.
+   bool checkGuard();
+   bool guardFailed() const { return mGuardFailed; }
    void setGuard();
 };
 
