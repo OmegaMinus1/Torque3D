@@ -5,6 +5,10 @@
 // Safely loads a float3 -> simd 4 lane backend
 namespace math_backend::float3
 {
+   // Internal linkage: each ISA library compiles this file with its own
+   // instruction set, and the linker must not fold them into one copy
+   namespace {
+
    //----------------------------------------------------------
    // Add two float4 vectors: r = a + b
    inline void float3_add_impl(const float* a, const float* b, float* r)
@@ -119,4 +123,5 @@ namespace math_backend::float3
       v_store3(r, vcross);
    }
 
+} // anonymous namespace
 }

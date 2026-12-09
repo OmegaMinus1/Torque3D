@@ -4,6 +4,10 @@
 
 namespace math_backend::mat44
 {
+   // Internal linkage: each ISA library compiles this file with its own
+   // instruction set, and the linker must not fold them into one copy
+   namespace {
+
    //------------------------------------------------------------------
    // Matrix Transpose
    inline void mat44_transpose_impl(float* m)
@@ -478,4 +482,5 @@ namespace math_backend::mat44
       }
    }
 
+} // anonymous namespace
 } // namespace math_backend::mat44

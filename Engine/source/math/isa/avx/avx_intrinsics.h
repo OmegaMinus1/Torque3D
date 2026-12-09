@@ -417,11 +417,11 @@ namespace
    {
       vec4_batch8 r;
 
-      r.x = _mm256_set_ps(ptr[0], ptr[3], ptr[6], ptr[9],
+      r.x = _mm256_setr_ps(ptr[0], ptr[3], ptr[6], ptr[9],
          ptr[12], ptr[15], ptr[18], ptr[21]);
-      r.y = _mm256_set_ps(ptr[1], ptr[4], ptr[7], ptr[10],
+      r.y = _mm256_setr_ps(ptr[1], ptr[4], ptr[7], ptr[10],
          ptr[13], ptr[16], ptr[19], ptr[22]);
-      r.z = _mm256_set_ps(ptr[2], ptr[5], ptr[8], ptr[11],
+      r.z = _mm256_setr_ps(ptr[2], ptr[5], ptr[8], ptr[11],
          ptr[14], ptr[17], ptr[20], ptr[23]);
 
       if (fillW)
@@ -436,9 +436,9 @@ namespace
    {
       vec4_batch4 r;
 
-      r.x = _mm_set_ps(ptr[0], ptr[3], ptr[6], ptr[9]);
-      r.y = _mm_set_ps(ptr[1], ptr[4], ptr[7], ptr[10]);
-      r.z = _mm_set_ps(ptr[2], ptr[5], ptr[8], ptr[11]);
+      r.x = _mm_setr_ps(ptr[0], ptr[3], ptr[6], ptr[9]);
+      r.y = _mm_setr_ps(ptr[1], ptr[4], ptr[7], ptr[10]);
+      r.z = _mm_setr_ps(ptr[2], ptr[5], ptr[8], ptr[11]);
 
       if (fillW)
       {

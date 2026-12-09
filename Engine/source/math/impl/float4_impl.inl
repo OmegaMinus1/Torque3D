@@ -4,6 +4,10 @@
 
 namespace math_backend::float4
 {
+   // Internal linkage: each ISA library compiles this file with its own
+   // instruction set, and the linker must not fold them into one copy
+   namespace {
+
 
    //----------------------------------------------------------
    // Add two float4 vectors: r = a + b
@@ -120,4 +124,5 @@ namespace math_backend::float4
       v_store(r, vcross);
    }
 
+} // anonymous namespace
 } // namespace math_backend::float4
