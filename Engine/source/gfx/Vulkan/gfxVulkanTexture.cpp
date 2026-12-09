@@ -943,8 +943,17 @@ bool GFXVulkanTextureManager::_loadTexture(GFXTextureObject* aTexture, GBitmap* 
 
    const bool isCube = texture->isCubeMap() && bmp->getNumFaces() > 1;
    const U32 numFaces = isCube ? 6 : 1;
-   const U32 levels = getMin(bmp->getNumMipLevels(), image.mipLevels);
    const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(image.gfxFormat);
+
+   // An uncompressed bitmap's levels below the top aren't read: the top is
+   // uploaded and the rest built on the GPU, as GL (glGenerateMipmap) and
+   // D3D11 (GenerateMips) do. A bitmap may carry a mip chain it never filled
+   // (GBitmap allocates levels as 0xFF; loadUncompressedTexture leaves them
+   // so), and uploading those drew the detail layers that GFXTextureArray
+   // converts white past the first mip.
+   U32 levels = getMin(bmp->getNumMipLevels(), image.mipLevels);
+   if (levels > 1 && !info.blockBytes && GFXVulkanImage::canBlit(image.format))
+      levels = 1;
 
    VkCommandBuffer cmd = image.beginTransfer();
    for (U32 face = 0; face < numFaces; face++)
@@ -1216,6 +1225,23 @@ GFXVulkanTextureArray::~GFXVulkanTextureArray()
 void GFXVulkanTextureArray::init()
 {
    mImage.create(mFormat, VK_IMAGE_VIEW_TYPE_2D_ARRAY, mWidth, mHeight, 1, mMipLevels, mArraySize);
+   if (!mImage.isValid())
+      return;
+
+   // A slot no texture is set into holds undefined memory on Vulkan, where
+   // GL and D3D11 drivers give zeros. Terrains leave slots empty (a layer
+   // without a normal map): start every layer at zero, as the others do.
+   const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(mImage.gfxFormat);
+   const U32 bytes = info.blockBytes ? ((mWidth + 3) / 4) * ((mHeight + 3) / 4) * info.blockBytes
+                                     : mWidth * mHeight * getMax(info.texelBytes, 4U);
+   Vector<U8> zeros;
+   zeros.setSize(bytes);
+   dMemset(zeros.address(), 0, bytes);
+   VkCommandBuffer cmd = mImage.beginTransfer();
+   for (U32 layer = 0; layer < mImage.layers; layer++)
+      for (U32 mip = 0; mip < mImage.mipLevels; mip++)
+         mImage.uploadLevel(cmd, mip, layer, zeros.address(), 0, 0, 0, mImage.getLevelWidth(mip), mImage.getLevelHeight(mip));
+   mImage.endTransfer(cmd);
 }
 
 void GFXVulkanTextureArray::Release()

@@ -874,6 +874,17 @@ void GFXVulkanDevice::_createDummyResources()
       const bool cube = type == VK_IMAGE_VIEW_TYPE_CUBE || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
       GFXVulkanImage* image = new GFXVulkanImage();
       image->create(GFXFormatR8G8B8A8, type, 1, 1, 1, 1, cube ? 6 : 1);
+      // An empty slot reads zeros on D3D11 (and from GL's texture 0); a new
+      // image's memory is undefined, and terrain samples its ORM and macro
+      // arrays even when no layer has one. Fill the stand-in with zeros.
+      if (image->isValid())
+      {
+         static const U8 zeros[4] = { 0, 0, 0, 0 };
+         VkCommandBuffer cmd = image->beginTransfer();
+         for (U32 layer = 0; layer < image->layers; layer++)
+            image->uploadLevel(cmd, 0, layer, zeros, 0);
+         image->endTransfer(cmd);
+      }
       mDummyImages[type] = image;
    }
    if (mComputeSupported)
