@@ -132,8 +132,10 @@ bool SFXProfile::onAdd()
       return false;
          
    // If we're a streaming profile we don't preload
-   // or need device events.
-   if( SFX && !mDescription->mIsStreaming )
+   // or need device events.  Without a device yet (profiles
+   // created before sfxStartup), the preload happens on
+   // SFXSystemEvent_CreateDevice instead.
+   if( SFX && SFX->hasDevice() && !mDescription->mIsStreaming )
    {
       // If preload is enabled we load the resource
       // and device buffer now to avoid a delay on
@@ -482,7 +484,7 @@ void SFXProfile::onPerformSubstitutions()
       // If preload is enabled we load the resource
       // and device buffer now to avoid a delay on
       // first playback.
-      if ( mPreload && !_preloadBuffer() )
+      if ( mPreload && SFX->hasDevice() && !mDescription->mIsStreaming && !_preloadBuffer() )
          Con::errorf( "SFXProfile(%s)::onPerformSubstitutions: The preload failed!", getName() );
 
       // We need to get device change notifications.
