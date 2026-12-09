@@ -61,6 +61,15 @@ inline U32 getMaxMipmaps(U32 width, U32 height, U32 depth)
 
 inline GLenum minificationFilter(U32 minFilter, U32 mipFilter, U32 /*mipLevels*/)
 {
+   // Anisotropic filtering is linear filtering with GL_TEXTURE_MAX_ANISOTROPY
+   // on top (as D3D11's anisotropic filter is). Falling through to the
+   // nearest cases sampled anisotropic textures, the terrain's among them,
+   // with point filtering.
+   if (minFilter == GFXTextureFilterAnisotropic)
+      minFilter = GFXTextureFilterLinear;
+   if (mipFilter == GFXTextureFilterAnisotropic)
+      mipFilter = GFXTextureFilterLinear;
+
    // the compiler should interpret this as array lookups
    switch( minFilter ) 
    {
