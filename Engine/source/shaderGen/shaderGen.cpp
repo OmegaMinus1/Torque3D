@@ -25,6 +25,7 @@
 
 #include "shaderGen/conditionerFeature.h"
 #include "core/stream/fileStream.h"
+#include "core/stream/memStream.h"
 #include "shaderGen/featureMgr.h"
 #include "shaderGen/shaderOp.h"
 #include "gfx/gfxDevice.h"
@@ -179,12 +180,70 @@ void ShaderGen::initShaderGen()
    Vector<String> fileList;
    String pattern = "*.";
    pattern += isGl ? "glsl" : "hlsl";
+
+   // Remove temp files left by a run that died while writing a shader.
+   S32 numTempFiles = Torque::FS::FindByPattern("shadergen:/", pattern + ".tmp", false, fileList);
+   for (U32 i = 0; i < numTempFiles; i++)
+      Torque::FS::Remove(fileList[i]);
+   fileList.clear();
+
    S32 numShaderFiles = Torque::FS::FindByPattern("shadergen:/", pattern, false, fileList);
    for (U32 i = 0; i < numShaderFiles; i++)
    {
       Torque::Path filePath = fileList[i];
+
+      // An empty file is a shader that was never written out, so it is not
+      // cached: remove it and let generateShader make it again.
+      Torque::FS::FileNodeRef fileNode = Torque::FS::GetFileNode(filePath);
+      if (fileNode.isNull() || fileNode->getSize() == 0)
+      {
+         Con::warnf("ShaderGen: regenerating empty cached shader %s", fileList[i].c_str());
+         Torque::FS::Remove(filePath);
+         continue;
+      }
+
       mFileCache[filePath.getFileName()] = true;
    }
+}
+
+/// Writes a generated shader to the cache. On disk it goes to a temp file
+/// first and is renamed into place, so the cache never holds a partly
+/// written shader. A memory file system can't rename, so it is written
+/// directly, as it is if the rename fails.
+static bool _writeCachedShader(const char* fileName, MemStream& source, bool viaTempFile)
+{
+   const U32 size = source.getStreamSize();
+
+   if (viaTempFile)
+   {
+      String tempName = String(fileName) + ".tmp";
+      FileStream temp;
+      if (temp.open(tempName, Torque::FS::File::Write))
+      {
+         const bool written = temp.write(size, source.getBuffer());
+         temp.close();
+
+         if (written)
+         {
+            // Not every platform's rename replaces an existing file.
+            if (Torque::FS::IsFile(fileName))
+               Torque::FS::Remove(fileName);
+
+            if (Torque::FS::Rename(tempName, fileName))
+               return true;
+         }
+
+         Torque::FS::Remove(tempName);
+      }
+   }
+
+   FileStream stream;
+   if (!stream.open(fileName, Torque::FS::File::Write))
+      return false;
+
+   const bool written = stream.write(size, source.getBuffer());
+   stream.close();
+   return written;
 }
 
 void ShaderGen::generateShader(const MaterialFeatureData& featureData,
@@ -260,22 +319,15 @@ void ShaderGen::generateShader(const MaterialFeatureData& featureData,
          skipPrint = true;
       }
 
-      mFileCache[stageName] = true;
-
       dSprintf(fileName, sizeof(fileName), "shadergen:/%s.%s", stageName.c_str(), mFileEnding.c_str());
 
       shaderData->setShaderStageFile(curStage, fileName);
 
-
-      FileStream* stream = new FileStream(FileStream::AsyncMode::Background);
-      if (!skipPrint)
-      {
-         if (!stream->open(fileName, Torque::FS::File::Write))
-         {
-            AssertFatal(false, "Failed to open Shader Stream");
-            return;
-         }
-      }
+      // Generate into memory and only write the cache file once the stage
+      // has printed completely, so a crash or assert while generating can't
+      // leave an empty or truncated shader that later runs would reuse.
+      MemStream stream(4096);
+      bool printed = false;
 
       switch (curStage)
       {
@@ -283,16 +335,16 @@ void ShaderGen::generateShader(const MaterialFeatureData& featureData,
          mOutput = new MultiLine;
          mInstancingFormat.clear();
          _processVertFeatures(macros, macrosOnly);
-         if (!skipPrint || macrosOnly) _printVertShader(*stream);
-         delete stream;
+         if (!skipPrint || macrosOnly) _printVertShader(stream);
+         printed = true;
          ((ShaderConnector*)mComponents[C_CONNECTOR])->reset();
          LangElement::deleteElements();
          break;
       case PIXEL_SHADER:
          mOutput = new MultiLine;
          _processPixFeatures(macros, macrosOnly);
-         if (!skipPrint || macrosOnly)_printPixShader(*stream);
-         delete stream;
+         if (!skipPrint || macrosOnly)_printPixShader(stream);
+         printed = true;
          LangElement::deleteElements();
          break;
       case GEOMETRY_SHADER:
@@ -309,6 +361,16 @@ void ShaderGen::generateShader(const MaterialFeatureData& featureData,
          break;
       }
 
+      if (printed && !skipPrint)
+      {
+         if (!_writeCachedShader(fileName, stream, mMemFS.isNull()))
+         {
+            AssertFatal(false, "Failed to write Shader Stream");
+            return;
+         }
+      }
+
+      mFileCache[stageName] = true;
    }
 }
 
