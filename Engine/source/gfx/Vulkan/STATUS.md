@@ -13,8 +13,8 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 85 |
-| Partial | 5 |
+| Done | 86 |
+| Partial | 4 |
 | Missing | 3 |
 | N/A | 4 |
 | Unverified | 2 |
@@ -161,7 +161,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 
 | Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
 |---|---|---|---|---|---|
-| Query | Occlusion queries | Yes | Yes | **Partial** | `gfxVulkanQueryFence.cpp: GFXVulkanOcclusionQuery`. A blocking `getStatus(true)` returns the newest result from a frame that has already completed, which is a frame older than D3D11's busy-wait on `GetData`. Ending a rendering scope (e.g. a render target change) ends any open query (`endActiveQueries`), and only one query can be active at a time. |
+| Query | Occlusion queries | Yes | Yes | Done | `gfxVulkanQueryFence.cpp: GFXVulkanOcclusionQuery`. By default a blocking `getStatus(true)` returns the newest result from a frame that has already completed, a frame older than D3D11's busy-wait on `GetData`, which keeps the CPU and GPU overlapped. `$pref::Video::vulkanOcclusionWait` makes it wait for the newest query as D3D11 does (submitting its frame when no target is rendering). Ending a rendering scope (a render target change) ends any open query (`endActiveQueries`), and only one query can be active at a time. |
 | Sync | Fences (createFence) | Yes (`GFXD3D11QueryFence`) | Part (Apple fence, else GFXGeneralFence) | Done | `GFXVulkanFence` (`gfxVulkanQueryFence.cpp`) records the frame it was issued in; `getStatus` checks that frame's submit fence, `block()` waits on it (`waitForFrame`), submitting the frame first if it is still being recorded and no target is rendering. Used by `GuiCanvas` when `$pref::Video::defaultFenceCount` > 0. |
 | Profiling | GPU timers | No | Part (`TORQUE_BASIC_GPU_PROFILER`) | Done | `gfxVulkanGpuTimer.cpp`: `beginGpuTimer`, `endGpuTimer`, `getGpuTimerMs`, `getFrameTiming` (timestamp queries, 16-frame mean). |
 | Debug | Debug events / markers (enterDebugEvent, leaveDebugEvent, setDebugMarker) | Yes (D3DPERF) | Yes (KHR_debug / EXT_debug_marker) | Done | `vkCmdBegin/End/InsertDebugUtilsLabelEXT` in the frame's command buffer (`gfxVulkanDevice.cpp`). `VK_EXT_debug_utils` is on whenever the loader has it, so captures are labelled with validation off. Labels still open at submit are closed there; events outside a frame are skipped. |
@@ -222,7 +222,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 
 1. **Debug markers.** Done: labels via `VK_EXT_debug_utils`, enabled without validation. Was: implement `enterDebugEvent`, `leaveDebugEvent` and `setDebugMarker` with `vkCmdBegin/End/InsertDebugUtilsLabelEXT`. Enable `VK_EXT_debug_utils` when it is available even with validation off, so RenderDoc and Nsight captures are labelled. Both reference backends have this; Vulkan has empty bodies (`gfxVulkanDevice.h:140-142`).
 2. **Real fence.** Done: `GFXVulkanFence` waits on the frame's `VkFence`. Was: replace `GFXGeneralFence` with a Vulkan fence. A timeline value or a per-frame `VkFence` works, since `mCompletedFrame` already tracks completion. The general fence's `block()` doesn't wait on Vulkan because texture lock is write-only.
-3. **Occlusion-query blocking semantics.** Decide whether the one-frame-stale blocking read in `GFXVulkanOcclusionQuery::getStatus` is acceptable for upstream, or add a mode that waits like D3D11. Either way, document that queries end at render-target changes.
+3. **Occlusion-query blocking semantics.** Done: frame-old result by default, `$pref::Video::vulkanOcclusionWait` waits like D3D11; documented in the table. Was: decide whether the one-frame-stale blocking read in `GFXVulkanOcclusionQuery::getStatus` is acceptable for upstream, or add a mode that waits like D3D11. Either way, document that queries end at render-target changes.
 4. **Depth bias on the D32S8 fallback.** Scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
 5. **Device loss.** Detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
 6. **Hardware and platform coverage.** Run on NVIDIA (RTX 2080 Ti due) and Intel, and build on Windows through SDL. Today only AMD on Linux has been tested.

@@ -138,6 +138,26 @@ GFXVulkanOcclusionQuery::OcclusionQueryStatus GFXVulkanOcclusionQuery::getStatus
    GFXVulkanDevice* device = VKDEVICE;
    S32 slot = mLatest;
 
+   // $pref::Video::vulkanOcclusionWait: a blocking read waits for the newest
+   // query, as D3D11's does, submitting the frame that holds it if no target
+   // is rendering. It costs the CPU/GPU overlap the default keeps.
+   if (block && mActive < 0 && Con::getBoolVariable("$pref::Video::vulkanOcclusionWait", false))
+   {
+      if (mSlotFrame[slot] >= device->getFrameNumber() && !device->isRendering())
+         device->flushAndWait();
+      if (mSlotFrame[slot] < device->getFrameNumber())
+      {
+         U64 samples = 0;
+         if (!VK_CHECK(vkGetQueryPoolResults(device->getDevice(), mPool, slot, 1, sizeof(samples), &samples,
+                                             sizeof(samples), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT)))
+            return Error;
+         if (data)
+            *data = (U32)samples;
+         return samples > 0 ? NotOccluded : Occluded;
+      }
+      // Still in the frame being recorded inside a target: fall back below.
+   }
+
    if (block)
    {
       // A blocking read takes the newest result from a frame the device has
