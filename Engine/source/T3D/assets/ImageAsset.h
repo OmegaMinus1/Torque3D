@@ -207,6 +207,18 @@ public:
    /// pointer, binding/creating a private ImageAsset if needed.
    static AssetPtr<ImageAsset> getNamedTargetAssetPtr(StringTableEntry filePath);
 
+   /// Maps an image reference from script or a .gui file to something an
+   /// AssetRef<ImageAsset> can bind. Asset ids, named targets and empty strings
+   /// come back unchanged. A raw image path (the 3.x style, with or without its
+   /// extension, relative to the game directory or to the calling script's module
+   /// or directory) comes back as the id of the declared ImageAsset for that file,
+   /// or, when no asset declares it but the file exists, of a private asset
+   /// wrapping it. Either case warns once. Anything else comes back unchanged.
+   static StringTableEntry resolveImageReference(StringTableEntry reference);
+
+   /// Binds ref to an asset id or a named target ($backBuffer, #color).
+   static void bindAssetRef(AssetRef<ImageAsset>& ref, StringTableEntry assetId);
+
    static U32 getAssetById(StringTableEntry assetId, AssetPtr<ImageAsset>* imageAsset);
    static U32 getAssetById(String assetId, AssetPtr<ImageAsset>* imageAsset) { return getAssetById(assetId.c_str(), imageAsset); };
 

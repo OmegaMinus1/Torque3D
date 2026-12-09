@@ -89,6 +89,9 @@ void GuiBitmapCtrl::initPersistFields()
 
    ADD_FIELD("bitmapAsset", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiBitmapCtrl))
       .doc("The bitmap asset to render in this BitmapCtrl.");
+   addField("bitmap", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiBitmapCtrl), &defaultProtectedNotWriteFn,
+      "Deprecated 3.x name for bitmapAsset, kept so old .gui files load. Takes an asset id or an image path; never saved.",
+      AbstractClassRep::FIELD_HideInInspectors);
 
    addField("color", TypeColorI, Offset(mColor, GuiBitmapCtrl), "color mul");
    addField("wrap", TypeBool, Offset(mWrap, GuiBitmapCtrl), "If true, the bitmap is tiled inside the control rather than stretched to fit.");
@@ -130,35 +133,28 @@ void GuiBitmapCtrl::inspectPostApply()
 
 void GuiBitmapCtrl::_setBitmap(StringTableEntry _in)
 {
+   // Old scripts pass image paths; map them to their asset.
+   _in = ImageAsset::resolveImageReference(_in);
+
    if (mBitmapAssetRef.assetId == _in)
       return;
 
-   if (ImageAsset::isNamedTarget(_in))
-   {
-      mBitmapAssetRef.assetId = _in;
-      mBitmapAssetRef.assetPtr = ImageAsset::getNamedTargetAssetPtr(_in);
-      return;
-   }
-
-   mBitmapAssetRef = _in;
+   ImageAsset::bindAssetRef(mBitmapAssetRef, _in);
 }
 
 void GuiBitmapCtrl::setBitmap(const char* name, bool resize)
 {
-   // coming in here we are probably getting a filename.
-   if (AssetDatabase.isDeclaredAsset(name))
-   {
-      _setBitmap(StringTable->insert(name));
-   }
-   else
-   {
-      StringTableEntry assetId = ImageAsset::getAssetIdByFilename(StringTable->insert(name));
+   // An asset id, a named target, or (from older scripts) an image path.
+   StringTableEntry assetId = ImageAsset::resolveImageReference(StringTable->insert(name));
 
-      if (assetId != StringTable->EmptyString())
-         _setBitmap(assetId);
-      else
-         _setBitmap(StringTable->EmptyString());
+   // Nothing by that name: show the placeholder so the miss is visible.
+   if (assetId != StringTable->EmptyString() && !ImageAsset::isNamedTarget(assetId) && !AssetDatabase.isDeclaredAsset(assetId))
+   {
+      Con::warnf("GuiBitmapCtrl::setBitmap - no ImageAsset or image file found for '%s', using the fallback image.", name);
+      assetId = ImageAsset::smNoImageAssetFallback;
    }
+
+   _setBitmap(assetId);
 
    if (mBitmapAssetRef.notNull())
    {

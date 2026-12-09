@@ -50,6 +50,8 @@
 #include "T3D/assets/assetImporter.h"
 #include "gfx/gfxDrawUtil.h"
 #include "gfx/bitmap/ddsFile.h"
+#include "console/consoleInternal.h"
+#include "module/moduleManager.h"
 #ifdef __clang__
 #define STBIWDEF static inline
 #endif
@@ -179,17 +181,11 @@ ConsoleSetType(TypeImageAssetRef)
          return;
       }
 
-      StringTableEntry _in = StringTable->insert(pFieldValue);
-
-      if (ImageAsset::isNamedTarget(_in))
-      {
-         pAssetRef->assetId = _in;
-         pAssetRef->assetPtr = ImageAsset::getNamedTargetAssetPtr(_in);
-         return;
-      }
+      // Old content may still hand us a raw image path rather than an asset id.
+      StringTableEntry _in = ImageAsset::resolveImageReference(StringTable->insert(pFieldValue));
 
       // Set asset.
-      *pAssetRef = _in;
+      ImageAsset::bindAssetRef(*pAssetRef, _in);
 
       return;
    }
@@ -408,6 +404,214 @@ StringTableEntry ImageAsset::getAssetIdFromFilePath(StringTableEntry filePath)
    }
 
    return assetId;
+}
+
+//-----------------------------------------------------------------------------
+// Raw (3.x style) image paths given where an asset id is expected
+//-----------------------------------------------------------------------------
+
+namespace
+{
+   /// Raw references already mapped, keyed by reference and calling script, so a
+   /// script that sets the same path every frame neither rescans the asset
+   /// database nor repeats the warning.
+   Map<StringTableEntry, StringTableEntry> sLegacyImageReferences;
+
+   /// The absolute files a raw image path may refer to, most likely first.
+   void getLegacyImageCandidates(StringTableEntry reference, const char* scriptPath, Vector<StringTableEntry>& candidates)
+   {
+      char buffer[1024];
+
+      // Expandos (^Module/...), script relative (./ and ../) and absolute paths
+      // have exactly one meaning.
+      if (reference[0] == '^' || reference[0] == '.' || Platform::isFullPath(reference))
+      {
+         Con::expandPath(buffer, sizeof(buffer), reference);
+         candidates.push_back_unique(StringTable->insert(buffer));
+         return;
+      }
+
+      // Relative to the game directory, the usual 3.x form ("data/FPSGameplay/art/...").
+      Con::expandPath(buffer, sizeof(buffer), reference, Platform::getMainDotCsDir());
+      candidates.push_back_unique(StringTable->insert(buffer));
+
+      if (scriptPath == NULL || scriptPath[0] == '\0')
+         return;
+
+      // Relative to the root of the module the calling script belongs to.
+      ModuleDefinition* moduleDef = ModuleDatabase.findModuleByFilePath(StringTable->insert(scriptPath));
+      if (moduleDef != NULL && Platform::isFullPath(moduleDef->getModulePath()))
+      {
+         Con::expandPath(buffer, sizeof(buffer), reference, moduleDef->getModulePath());
+         candidates.push_back_unique(StringTable->insert(buffer));
+      }
+
+      // Relative to the calling script's own directory.
+      char scriptDir[1024];
+      dStrcpy(scriptDir, scriptPath, sizeof(scriptDir));
+      char* slash = dStrrchr(scriptDir, '/');
+      if (slash != NULL)
+      {
+         *slash = '\0';
+         Con::expandPath(buffer, sizeof(buffer), reference, scriptDir);
+         candidates.push_back_unique(StringTable->insert(buffer));
+      }
+   }
+
+   /// True if imageFile is candidate, or candidate is imageFile without its
+   /// extension (3.x scripts usually left it off).
+   bool imageFileMatches(const char* imageFile, const char* candidate)
+   {
+      if (dStricmp(imageFile, candidate) == 0)
+         return true;
+
+      const char* dot = dStrrchr(imageFile, '.');
+      const char* slash = dStrrchr(imageFile, '/');
+      if (dot == NULL || (slash != NULL && dot < slash))
+         return false;
+
+      const U32 stemLength = (U32)(dot - imageFile);
+      return dStrlen(candidate) == stemLength && dStrnicmp(imageFile, candidate, stemLength) == 0;
+   }
+
+   /// The asset database keeps loose files relative to the game folder, and an
+   /// imported asset's "@assetFile=@name" keeps the '@' on the file name. Gives
+   /// the absolute path the candidates are compared against.
+   String normalizeLooseFile(const char* looseFile)
+   {
+      if (looseFile == NULL || looseFile[0] == '\0')
+         return String();
+
+      String file(looseFile);
+      const S32 slash = file.find('/', 0, String::Right);
+      const U32 nameStart = (slash == String::NPos) ? 0 : (U32)slash + 1;
+      if (nameStart < file.length() && file[nameStart] == '@')
+         file.erase(nameStart, 1);
+
+      if (Platform::isFullPath(file.c_str()))
+         return file;
+
+      char buffer[1024];
+      Con::expandPath(buffer, sizeof(buffer), file.c_str(), Platform::getMainDotCsDir());
+      return String(buffer);
+   }
+
+   /// The declared ImageAsset whose image file is one of the candidates. Reads the
+   /// asset definitions' loose files, so no asset is loaded to find out.
+   StringTableEntry findDeclaredImageAsset(const Vector<StringTableEntry>& candidates)
+   {
+      AssetQuery query;
+      if (AssetDatabase.findAssetType(&query, "ImageAsset") == 0)
+         return StringTable->EmptyString();
+
+      for (U32 c = 0; c < candidates.size(); c++)
+      {
+         for (U32 i = 0; i < query.mAssetList.size(); i++)
+         {
+            StringTableEntry assetId = query.mAssetList[i];
+            const S32 looseFileCount = AssetDatabase.getAssetLooseFileCount(assetId);
+
+            for (S32 f = 0; f < looseFileCount; f++)
+            {
+               if (imageFileMatches(normalizeLooseFile(AssetDatabase.getAssetLooseFile(assetId, f)).c_str(), candidates[c]))
+                  return assetId;
+            }
+         }
+      }
+
+      return StringTable->EmptyString();
+   }
+
+   /// The first candidate that exists on disk, trying the known image extensions
+   /// when it has none.
+   StringTableEntry findImageFile(const Vector<StringTableEntry>& candidates)
+   {
+      for (U32 c = 0; c < candidates.size(); c++)
+      {
+         if (Torque::FS::IsFile(candidates[c]))
+            return candidates[c];
+
+         Torque::Path candidatePath(candidates[c]);
+         Torque::Path foundPath;
+         if (candidatePath.getExtension().isEmpty() && GBitmap::sFindFile(candidatePath, &foundPath))
+            return StringTable->insert(foundPath.getFullPath().c_str());
+      }
+
+      return StringTable->EmptyString();
+   }
+}
+
+StringTableEntry ImageAsset::resolveImageReference(StringTableEntry reference)
+{
+   if (reference == NULL || reference[0] == '\0')
+      return StringTable->EmptyString();
+
+   // Asset ids and named targets are used exactly as given.
+   if (isNamedTarget(reference) || reference[0] == '@' || AssetDatabase.isDeclaredAsset(reference))
+      return reference;
+
+   // A module qualified name that is not an absolute path is an asset id (perhaps
+   // of a module that is not loaded yet), never a file.
+   if (dStrchr(reference, ':') != NULL && !Platform::isFullPath(reference))
+      return reference;
+
+   const char* scriptPath = Con::getCurrentScriptModulePath();
+   StringTableEntry cacheKey = StringTable->insert(String::ToString("%s|%s", reference, scriptPath != NULL ? scriptPath : "").c_str());
+
+   // Mapped before? The asset can have gone away since (a private one is released
+   // with its last reference); then look again, but don't warn twice.
+   StringTableEntry cachedId = StringTable->EmptyString();
+   const bool warned = sLegacyImageReferences.tryGetValue(cacheKey, cachedId);
+   if (warned && AssetDatabase.isDeclaredAsset(cachedId))
+      return cachedId;
+
+   Vector<StringTableEntry> candidates;
+   getLegacyImageCandidates(reference, scriptPath, candidates);
+
+   String caller;
+   if (scriptPath != NULL)
+      caller = String::ToString(" (from %s)", Platform::makeRelativePathName(scriptPath, NULL));
+
+   StringTableEntry assetId = findDeclaredImageAsset(candidates);
+   if (assetId != StringTable->EmptyString())
+   {
+      if (!warned)
+         Con::warnf("ImageAsset: '%s'%s is a raw image path, not an asset id; mapped it to ImageAsset '%s'. Update the script to use the asset id.",
+            reference, caller.c_str(), assetId);
+   }
+   else
+   {
+      StringTableEntry imageFile = findImageFile(candidates);
+      if (imageFile == StringTable->EmptyString())
+         return reference;
+
+      // No asset declares the file. Do what the image asset macros did before
+      // AssetRef: wrap it in a private (never saved) asset so it still draws.
+      ImageAsset* privateImage = new ImageAsset();
+      privateImage->setImageFile(imageFile);
+      assetId = AssetDatabase.addPrivateAsset(privateImage);
+      if (assetId == StringTable->EmptyString())
+         return reference;
+
+      if (!warned)
+         Con::warnf("ImageAsset: '%s'%s is a raw image path and no ImageAsset declares '%s'; using it through private asset '%s'. Import it as an ImageAsset and update the script to use the asset id.",
+            reference, caller.c_str(), imageFile, assetId);
+   }
+
+   sLegacyImageReferences[cacheKey] = assetId;
+   return assetId;
+}
+
+void ImageAsset::bindAssetRef(AssetRef<ImageAsset>& ref, StringTableEntry assetId)
+{
+   if (isNamedTarget(assetId))
+   {
+      ref.assetId = assetId;
+      ref.assetPtr = getNamedTargetAssetPtr(assetId);
+      return;
+   }
+
+   ref = assetId;
 }
 
 U32 ImageAsset::getAssetById(StringTableEntry assetId, AssetPtr<ImageAsset>* imageAsset)

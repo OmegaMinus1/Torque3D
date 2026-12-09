@@ -69,6 +69,9 @@ void GuiChunkedBitmapCtrl::initPersistFields()
    addGroup("GuiChunkedBitmapCtrl");
       ADD_FIELD("bitmapAsset", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiChunkedBitmapCtrl))
          .doc("This is the bitmap asset to render to the control.");
+      addField("bitmap", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiChunkedBitmapCtrl), &defaultProtectedNotWriteFn,
+         "Deprecated 3.x name for bitmapAsset, kept so old .gui files load. Takes an asset id or an image path; never saved.",
+         AbstractClassRep::FIELD_HideInInspectors);
 
       addField( "useVariable",   TypeBool,      Offset( mUseVariable, GuiChunkedBitmapCtrl ), "This decides whether to use the \"bitmap\" file "
                                                                                             "or a bitmap stored in \"variable\"");
@@ -95,17 +98,13 @@ GuiChunkedBitmapCtrl::GuiChunkedBitmapCtrl()
 
 void GuiChunkedBitmapCtrl::_setBitmap(StringTableEntry _in)
 {
+   // Old scripts pass image paths; map them to their asset.
+   _in = ImageAsset::resolveImageReference(_in);
+
    if (mBitmapAssetRef.assetId == _in)
       return;
 
-   if (ImageAsset::isNamedTarget(_in))
-   {
-      mBitmapAssetRef.assetId = _in;
-      mBitmapAssetRef.assetPtr = ImageAsset::getNamedTargetAssetPtr(_in);
-      return;
-   }
-
-   mBitmapAssetRef = _in;
+   ImageAsset::bindAssetRef(mBitmapAssetRef, _in);
 }
 
 void GuiChunkedBitmapCtrl::setBitmap(const char *name)

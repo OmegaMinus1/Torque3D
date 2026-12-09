@@ -122,18 +122,23 @@ IMPLEMENT_CALLBACK( GuiBitmapButtonCtrl, onShiftClick, void, (), (),
 
 void GuiBitmapButtonCtrl::_setBitmap(StringTableEntry _in)
 {
-   if (mBitmapAssetRef.assetId == _in)
+   // Old scripts pass image paths; map them to their asset.
+   StringTableEntry resolved = ImageAsset::resolveImageReference(_in);
+
+   // A 3.x button names the base of its state images ("button" for button_n,
+   // button_h, ...). Bind the normal one; setBitmap finds the others from its id.
+   if (resolved == _in && resolved != StringTable->EmptyString() &&
+      !ImageAsset::isNamedTarget(resolved) && !AssetDatabase.isDeclaredAsset(resolved))
+   {
+      StringTableEntry normalImage = ImageAsset::resolveImageReference(StringTable->insert(String::ToString("%s_n", _in).c_str()));
+      if (AssetDatabase.isDeclaredAsset(normalImage))
+         resolved = normalImage;
+   }
+
+   if (mBitmapAssetRef.assetId == resolved)
       return;
 
-   if (ImageAsset::isNamedTarget(_in))
-   {
-      mBitmapAssetRef.assetId = _in;
-      mBitmapAssetRef.assetPtr = ImageAsset::getNamedTargetAssetPtr(_in);
-   }
-   else
-   {
-      mBitmapAssetRef = _in;
-   }
+   ImageAsset::bindAssetRef(mBitmapAssetRef, resolved);
 }
 
 GuiBitmapButtonCtrl::GuiBitmapButtonCtrl()
@@ -160,6 +165,9 @@ void GuiBitmapButtonCtrl::initPersistFields()
          "If useStates is false, this will be the file that renders on the control.  Otherwise, this will "
          "specify the default texture name to which the various state and modifier suffixes are appended "
          "to find the per-state and per-modifier (if enabled) textures.");
+      addField("bitmap", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiBitmapButtonCtrl), &defaultProtectedNotWriteFn,
+         "Deprecated 3.x name for bitmapAsset, kept so old .gui files load. Takes an asset id or an image path; never saved.",
+         AbstractClassRep::FIELD_HideInInspectors);
 
       addField("color", TypeColorI, Offset(mColor, GuiBitmapButtonCtrl), "color mul");
 

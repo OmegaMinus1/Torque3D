@@ -202,7 +202,8 @@ bool GuiControlProfile::_setBitmap( void *object, const char *index, const char 
 
 void GuiControlProfile::setBitmap(StringTableEntry _in) 
 { 
-   mBitmapAssetRef = _in; 
+   // Old profiles name an image path; map it to its asset.
+   ImageAsset::bindAssetRef(mBitmapAssetRef, ImageAsset::resolveImageReference(_in));
    
    if( mLoadCount > 0 )
    {
@@ -438,6 +439,11 @@ void GuiControlProfile::initPersistFields()
       ADD_FIELD("bitmapAsset", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiControlProfile))
          .onSet(_setBitmap)
          .doc("Texture to use for rendering control.");
+      ADD_FIELD("bitmap", TypeImageAssetRef, Offset(mBitmapAssetRef, GuiControlProfile))
+         .onSet(_setBitmap)
+         .onWrite(&defaultProtectedNotWriteFn)
+         .withFlags(AbstractClassRep::FIELD_HideInInspectors)
+         .doc("Deprecated 3.x name for bitmapAsset, kept so old profiles load. Takes an asset id or an image path; never saved.");
 
       addField("hasBitmapArray", TypeBool,      Offset(mUseBitmapArray, GuiControlProfile),
          "If true, 'bitmap' is an array of images." );

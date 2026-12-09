@@ -203,22 +203,18 @@ bool GuiIconButtonCtrl::resize(const Point2I &newPosition, const Point2I &newExt
 
 void GuiIconButtonCtrl::_setBitmap(StringTableEntry _in)
 {
+   // Old scripts pass image paths; map them to their asset.
+   _in = ImageAsset::resolveImageReference(_in);
+
    if (mBitmapAssetRef.assetId == _in)
       return;
 
-   if (ImageAsset::isNamedTarget(_in))
-   {
-      mBitmapAssetRef.assetId = _in;
-      mBitmapAssetRef.assetPtr = ImageAsset::getNamedTargetAssetPtr(_in);
-      return;
-   }
-
-   mBitmapAssetRef = _in;
+   ImageAsset::bindAssetRef(mBitmapAssetRef, _in);
 }
 
 void GuiIconButtonCtrl::setBitmap(const char *name)
 {
-   _setBitmap(name);
+   _setBitmap(StringTable->insert(name));
    if(!isAwake())
       return;
 
