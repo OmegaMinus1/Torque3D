@@ -673,7 +673,7 @@ float4 computeForwardProbes(Surface surface,
    horizon *= horizon;
    
    // Final color output after environment lighting
-   float3 finalColor = diffuse + specularCol;
+   float3 finalColor = diffuse + specularCol * horizon;
    finalColor *= surface.ao;
    
    if(isCapturing == 1)
@@ -808,7 +808,7 @@ float4 debugVizForwardProbes(Surface surface,
 
    if(skylightCubemapIdx != -1 && alpha >= 0.001)
    {
-      irradiance = lerp(irradiance,TORQUE_TEXCUBEARRAYLOD(irradianceCubemapAR, surface.R, skylightCubemapIdx, 0).xyz,alpha);
+      irradiance = lerp(irradiance,TORQUE_TEXCUBEARRAYLOD(irradianceCubemapAR, surface.N, skylightCubemapIdx, 0).xyz,alpha);
       specular = lerp(specular,TORQUE_TEXCUBEARRAYLOD(specularCubemapAR, surface.R, skylightCubemapIdx, lod).xyz,alpha);
    }
 
@@ -831,7 +831,7 @@ float4 debugVizForwardProbes(Surface surface,
    horizon *= horizon;
    
    // Final color output after environment lighting
-   float3 finalColor = diffuse + specularCol;
+   float3 finalColor = diffuse + specularCol * horizon;
    finalColor *= surface.ao;
    
    if(isCapturing == 1)
