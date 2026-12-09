@@ -36,11 +36,14 @@ void GFXGLTextureArray::_setTexture(const GFXTexHandle& texture, U32 slot)
       const U32 mipHeight = getMax(U32(1), mHeight >> mip);
       if (mIsCompressed)
       {
+         // Compressed data takes the compressed format and its byte size;
+         // GL_RGBA with a type in their place was rejected, which left every
+         // compressed layer (BC3 terrain normal maps) empty.
          glCompressedTexSubImage3D(
             GL_TEXTURE_2D_ARRAY,
             mip, 0, 0,
             slot, mipWidth, mipHeight, 1,
-            GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buf
+            GFXGLTextureInternalFormat[mFormat], getCompressedSurfaceSize(mFormat, mWidth, mHeight, mip), buf
          );
       }
       else
