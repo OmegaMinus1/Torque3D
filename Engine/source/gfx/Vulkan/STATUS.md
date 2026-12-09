@@ -13,8 +13,8 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 87 |
-| Partial | 3 |
+| Done | 88 |
+| Partial | 2 |
 | Missing | 3 |
 | N/A | 4 |
 | Unverified | 2 |
@@ -36,7 +36,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | Lifecycle | enumerateVideoModes | Yes | Yes | Done | `GFXVulkanDevice::enumerateVideoModes` uses SDL modes, display 0 only (`enumerateSDLVideoModes`). |
 | Lifecycle | getAdapterType / getShaderLanguage | Yes | Yes | Done | `gfxVulkanDevice.h`: `Vulkan`, `GFXShaderLanguage_HLSL`. |
 | Lifecycle | Card profiler (strings, VRAM, maxTexture*, autoMipMapLevel, _queryFormat) | Yes | Yes | Done | `gfxVulkanResources.cpp: GFXVulkanCardProfiler::setupCardCapabilities`, `_queryFormat`. `_queryCardCap` returns false, as on D3D11 and GL. |
-| Lifecycle | Device-loss handling | Part (AssertFatal on DXGI_ERROR_DEVICE_REMOVED/RESET in present) | No | **Partial** | `VK_CHECK` (`gfxVulkanUtils.h`) only logs `VK_ERROR_DEVICE_LOST`, and keeps logging every frame. Nothing asserts and nothing recovers. |
+| Lifecycle | Device-loss handling | Part (AssertFatal on DXGI_ERROR_DEVICE_REMOVED/RESET in present) | No | Done | The first `VK_ERROR_DEVICE_LOST` from any `VK_CHECK` is logged once, with the failing call, and the engine is asked to quit (`_vkReportFailure`, `gfxVulkanDevice.cpp`); later failures are not logged. No assert dialog, so unattended runs end too. Nothing recovers, as on D3D11. |
 | Lifecycle | zombify / resurrect for device reset | Yes | Yes | N/A | Vulkan resources survive mode changes. `zombify()` frees objects only at device teardown, and every Vulkan `resurrect()` is empty (e.g. `gfxVulkanTexture.h`, `gfxVulkanBuffer.h`). `_freeTexture(zombify=true)` does nothing on purpose (`gfxVulkanTexture.cpp: GFXVulkanTextureManager::_freeTexture`). |
 | Lifecycle | Validation layer, object names | not checked | not checked | Done | `validationRequested`, `_debugCallback`, `setObjectName` (whenever `VK_EXT_debug_utils` is available; the messenger only with validation). Validation errors are counted (`getValidationErrorCount`). With the best-practices setting on (or `$pref::Video::vulkanPerformanceWarnings`), performance messages print as warnings, not counted. |
 | Lifecycle | interpretDebugResult | Yes | No (stub) | **Missing** | Not overridden, so the base returns "Not Implemented". `vkResultToString` exists but is not wired to it. Trivial. |
@@ -224,7 +224,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 2. **Real fence.** Done: `GFXVulkanFence` waits on the frame's `VkFence`. Was: replace `GFXGeneralFence` with a Vulkan fence. A timeline value or a per-frame `VkFence` works, since `mCompletedFrame` already tracks completion. The general fence's `block()` doesn't wait on Vulkan because texture lock is write-only.
 3. **Occlusion-query blocking semantics.** Done: frame-old result by default, `$pref::Video::vulkanOcclusionWait` waits like D3D11; documented in the table. Was: decide whether the one-frame-stale blocking read in `GFXVulkanOcclusionQuery::getStatus` is acceptable for upstream, or add a mode that waits like D3D11. Either way, document that queries end at render-target changes.
 4. **Depth bias on the D32S8 fallback.** Done: `VK_EXT_depth_bias_control` float representation. Was: scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
-5. **Device loss.** Detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
+5. **Device loss.** Done: reported once, then quit. Was: detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
 6. **Hardware and platform coverage.** Run on NVIDIA (RTX 2080 Ti due) and Intel, and build on Windows through SDL. Today only AMD on Linux has been tested.
 7. **Multiple windows.** Run a second canvas or editor window to confirm the multi-swapchain path (`allocWindowTarget`, `submitFrame` acquire waits).
 8. **`getNumRenderTargets()`.** Make it agree with `MaxColorAttachments`: it reports 4 while the targets take 6.

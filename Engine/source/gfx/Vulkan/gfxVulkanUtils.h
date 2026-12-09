@@ -42,11 +42,15 @@ const char* vkResultToString(VkResult result);
 /// Logs a failed Vulkan call. Evaluates to true when the call succeeded.
 #define VK_CHECK(call) _vkCheck((call), #call, __FILE__, __LINE__)
 
+/// Logs a failure. VK_ERROR_DEVICE_LOST is reported once and asks the engine
+/// to quit (no assert dialog, so unattended runs end too); the calls that fail after it are not logged.
+void _vkReportFailure(VkResult result, const char* expr, const char* file, int line);
+
 inline bool _vkCheck(VkResult result, const char* expr, const char* file, int line)
 {
    if (result >= VK_SUCCESS)
       return true;
-   Con::errorf("Vulkan: %s failed with %s (%s:%d)", expr, vkResultToString(result), file, line);
+   _vkReportFailure(result, expr, file, line);
    return false;
 }
 

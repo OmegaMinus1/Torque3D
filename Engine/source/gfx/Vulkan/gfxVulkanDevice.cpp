@@ -134,6 +134,26 @@ const char* vkResultToString(VkResult result)
    }
 }
 
+static bool sDeviceLost = false;
+
+void _vkReportFailure(VkResult result, const char* expr, const char* file, int line)
+{
+   if (result == VK_ERROR_DEVICE_LOST)
+   {
+      // Every call after a loss fails the same way: say it once.
+      if (sDeviceLost)
+         return;
+      sDeviceLost = true;
+      Con::errorf("Vulkan: %s returned VK_ERROR_DEVICE_LOST (%s:%d): the GPU device was lost, nothing more can be drawn; quitting.",
+                  expr, file, line);
+      Platform::postQuitMessage(1);
+      return;
+   }
+   if (sDeviceLost)
+      return;
+   Con::errorf("Vulkan: %s failed with %s (%s:%d)", expr, vkResultToString(result), file, line);
+}
+
 /// Loads the Vulkan loader once. False when the machine has none.
 static bool loadVulkanLoader()
 {
