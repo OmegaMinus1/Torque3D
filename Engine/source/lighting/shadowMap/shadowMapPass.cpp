@@ -85,6 +85,11 @@ ShadowMapPass::ShadowMapPass(LightManager* lightManager, ShadowMapManager* shado
    mPrevCamRot = Point3F::Zero;
    mTimer = PlatformTimer::create();
 
+   Con::addVariable( "$Shadows::renderBudgetMs", TypeS32, &smRenderBudgetMs,
+      "Milliseconds of real time a frame may spend updating shadow maps; past it the rest wait "
+      "for a later frame. Raise it where every frame must have all its shadows, as in test captures.\n"
+      "@ingroup AdvancedLighting\n" );
+
    Con::addVariable( "$ShadowStats::activeMaps", TypeS32, &smActiveShadowMaps,
       "The shadow stats showing the active number of shadow maps.\n"
       "@ingroup AdvancedLighting\n" );
