@@ -316,7 +316,12 @@ class String::StringData : protected StringDataImpl
          {
             -- mRefCount;
             if( !mRefCount )
-               delete this;
+            {
+               // Create() allocates with dMalloc and placement new, so free
+               // the same way ('delete' would pair operator delete with malloc).
+               this->~StringData();
+               dFree( this );
+            }
          }
       }
 
