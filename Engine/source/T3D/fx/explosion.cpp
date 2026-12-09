@@ -1431,16 +1431,22 @@ bool Explosion::explode()
       resetWorldBox();
    }
 
-   SFXProfile* sound_prof = NULL;
+   SFXTrack* sound_track = NULL;
    if(mDataBlock->mSoundAssetRef.notNull())
-      sound_prof = static_cast<SFXProfile*>(mDataBlock->mSoundAssetRef.assetPtr->getSFXTrack());
-      
+      sound_track = mDataBlock->mSoundAssetRef.assetPtr->getSFXTrack();
+
+   //A multi-slot SoundAsset gives a play list, which has no substitutions to perform
+   SFXProfile* sound_prof = dynamic_cast<SFXProfile*>(sound_track);
    if (sound_prof)
    {
       soundProfile_clone = sound_prof->cloneAndPerformSubstitutions(ss_object, ss_index);
       SFX->playOnce( soundProfile_clone, &getTransform() );
       if (!soundProfile_clone->isTempClone())
          soundProfile_clone = 0;
+   }
+   else if (sound_track)
+   {
+      SFX->playOnce( sound_track, &getTransform() );
    }
 
    if (mDataBlock->particleEmitter) {
