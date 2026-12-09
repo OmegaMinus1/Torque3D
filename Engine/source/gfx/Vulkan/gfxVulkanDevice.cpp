@@ -591,6 +591,15 @@ bool GFXVulkanDevice::_createInstance(PlatformWindow* window)
                                    VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
    messengerInfo.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
                                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+   // Performance messages (best-practices checks, unused shader outputs)
+   // are wanted only in a best-practices run: when the layer's setting is on
+   // (VK_KHRONOS_VALIDATION_VALIDATE_BEST_PRACTICES) or
+   // $pref::Video::vulkanPerformanceWarnings is set. They print as warnings
+   // and don't count as validation errors.
+   const char* bestPractices = getenv("VK_KHRONOS_VALIDATION_VALIDATE_BEST_PRACTICES");
+   if ((bestPractices && dStricmp(bestPractices, "true") == 0) ||
+       Con::getBoolVariable("$pref::Video::vulkanPerformanceWarnings", false))
+      messengerInfo.messageType |= VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
    messengerInfo.pfnUserCallback = &GFXVulkanDevice::_debugCallback;
 
    VkApplicationInfo appInfo = { VK_STRUCTURE_TYPE_APPLICATION_INFO };

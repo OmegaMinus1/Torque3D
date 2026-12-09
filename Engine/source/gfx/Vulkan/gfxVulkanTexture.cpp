@@ -93,7 +93,12 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
 
    VmaAllocationCreateInfo allocInfo = {};
    allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-   if (extraUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+   // Large render targets get memory of their own; small ones (luminance
+   // chains, small light maps) share blocks, as the best-practices layer
+   // asks for under 1 MiB. VMA still goes dedicated where the driver says so.
+   const U64 approxBytes = U64(width) * height * depth * layers * getMax(info.texelBytes, 1U);
+   if ((extraUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) &&
+       approxBytes >= (1 << 20))
       allocInfo.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 
    if (!VK_CHECK(vmaCreateImage(device->getAllocator(), &createInfo, &allocInfo, &image, &allocation, NULL)))
