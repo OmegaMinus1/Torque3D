@@ -1036,6 +1036,135 @@ void SimObject::assignFieldsFrom(SimObject *parent)
 }
 
 //-----------------------------------------------------------------------------
+// 3.x -> 4.0 legacy field detection.
+//
+// In 4.0 many classes take an asset reference ('materialAsset', 'shapeAsset',
+// 'bitmapAsset', ...) where 3.x took a raw name or path ('material',
+// 'shapeName', 'bitmap', ...). Old content that still sets the 3.x name is
+// not a persistent field any more, so it lands in the dynamic field
+// dictionary and is silently ignored. When a NEW dynamic field is created on
+// an object whose class has an asset field that replaces it, say so once per
+// (class, field) per run.
+//-----------------------------------------------------------------------------
+
+namespace
+{
+   struct LegacyAssetFieldAlias
+   {
+      const char* legacyName;
+      const char* assetName;
+   };
+
+   // 3.x names that don't follow the generic '<name>' -> '<name>Asset' rule.
+   // An alias only fires if the object's class really has the asset field.
+   const LegacyAssetFieldAlias sgLegacyAssetFieldAliases[] =
+   {
+      { "shapeName",           "shapeAsset" },           // TSStatic, ...
+      { "shapeFile",           "shapeAsset" },           // ShapeBaseData, ShapeBaseImageData, DebrisData, ...
+      { "shapeFile",           "modelAsset" },           // GuiObjectView
+      { "shapeFileFP",         "shapeFPAsset" },         // ShapeBaseImageData
+      { "shapeFilename",       "shapeAsset" },           // GroundCover
+      { "mountedShapeFile",    "mountedShapeAsset" },    // GuiObjectView
+      { "debrisShapeName",     "debrisShapeAsset" },     // ShapeBaseData
+      { "projectileShapeName", "projectileShapeAsset" }, // ProjectileData
+      { "cubeFace",            "cubeMapFaceAsset" },     // CubemapData
+      { "textureName",         "textureAsset" },         // ParticleData
+      { "terrainFile",         "terrainAsset" },         // TerrainBlock
+      { "dropTexture",         "DropAsset" },            // PrecipitationData
+      { "splashTexture",       "SplashAsset" },          // PrecipitationData
+      { "soundProfile",        "SoundAsset" },           // PrecipitationData
+   };
+
+   struct LegacyAssetFieldWarned
+   {
+      AbstractClassRep* classRep;
+      StringTableEntry fieldName;
+   };
+
+   Vector<LegacyAssetFieldWarned> sgLegacyAssetFieldWarned;
+
+   /// Returns the field named @p name on @p rep if it is a real asset field
+   /// (its console type is one of the asset types), else NULL.
+   const AbstractClassRep::Field* findAssetField(AbstractClassRep* rep, const char* name)
+   {
+      // lookup, not insert: a name that isn't in the string table can't be
+      // the name of any registered field.
+      StringTableEntry steName = StringTable->lookup(name);
+      if (!steName)
+         return NULL;
+
+      const AbstractClassRep::Field* fld = rep->findField(steName);
+      if (!fld || fld->type >= AbstractClassRep::ARCFirstCustomField)
+         return NULL;
+
+      ConsoleBaseType* cbt = ConsoleBaseType::getType(fld->type);
+      if (!cbt || !cbt->getTypeName() || !dStrstr(cbt->getTypeName(), "Asset"))
+         return NULL;
+
+      return fld;
+   }
+
+   /// Called only when @p slotName is about to become a NEW dynamic field on
+   /// @p object, and only after the static field lookup has failed.
+   void warnIfLegacyAssetField(SimObject* object, StringTableEntry slotName, const char* array, const char* value)
+   {
+      AbstractClassRep* rep = object->getClassRep();
+      if (!rep)
+         return;
+
+      const AbstractClassRep::Field* assetField = NULL;
+
+      // Generic rule: 'material' -> 'materialAsset', 'bitmap' -> 'bitmapAsset', ...
+      char buf[256];
+      dSprintf(buf, sizeof(buf), "%sAsset", slotName);
+      assetField = findAssetField(rep, buf);
+
+      // Explicit 3.x -> 4.0 renames.
+      for (U32 i = 0; !assetField && i < sizeof(sgLegacyAssetFieldAliases) / sizeof(sgLegacyAssetFieldAliases[0]); i++)
+      {
+         if (dStricmp(slotName, sgLegacyAssetFieldAliases[i].legacyName) == 0)
+            assetField = findAssetField(rep, sgLegacyAssetFieldAliases[i].assetName);
+      }
+
+      if (!assetField)
+         return;
+
+      // Once per (class, field) per run.
+      for (U32 i = 0; i < sgLegacyAssetFieldWarned.size(); i++)
+      {
+         if (sgLegacyAssetFieldWarned[i].classRep == rep && sgLegacyAssetFieldWarned[i].fieldName == slotName)
+            return;
+      }
+      LegacyAssetFieldWarned warned;
+      warned.classRep = rep;
+      warned.fieldName = slotName;
+      sgLegacyAssetFieldWarned.push_back(warned);
+
+      const char* objName = object->getName();
+      if (!objName || !objName[0])
+         objName = object->getInternalName();
+      if (!objName || !objName[0])
+         objName = object->getIdString();
+      if (!objName[0])
+         objName = "unnamed";
+
+      char fieldBuf[256];
+      if (array && array[0])
+         dSprintf(fieldBuf, sizeof(fieldBuf), "%s[%s]", slotName, array);
+      else
+         dSprintf(fieldBuf, sizeof(fieldBuf), "%s", slotName);
+
+      const bool shortValue = dStrlen(value) <= 64;
+
+      Con::warnf("%s(%s): field '%s'%s%s%s is not used in 4.0 and was ignored; use '%s' with an asset id (Module:AssetName)."
+         " (Reported once per class and field.)",
+         object->getClassName(), objName, fieldBuf,
+         shortValue ? " = \"" : "", shortValue ? value : "", shortValue ? "\"" : "",
+         assetField->pFieldname);
+   }
+}
+
+//-----------------------------------------------------------------------------
 
 void SimObject::setDataField(StringTableEntry slotName, const char *array, const char *value)
 {
@@ -1122,8 +1251,15 @@ void SimObject::setDataField(StringTableEntry slotName, const char *array, const
       if(!mFieldDictionary)
          mFieldDictionary = new SimFieldDictionary;
 
+      // Only when a static lookup was done and failed, and only for a field
+      // that doesn't exist yet: is this a 3.x field that 4.0 ignores?
+      const bool checkLegacy = mFlags.test(ModStaticFields) && value && value[0];
+
       if(!array)
       {
+         if (checkLegacy && !mFieldDictionary->findDynamicField(slotName))
+            warnIfLegacyAssetField(this, slotName, array, value);
+
          mFieldDictionary->setFieldValue(slotName, value);
          onDynamicModified( slotName, value );
       }
@@ -1133,6 +1269,10 @@ void SimObject::setDataField(StringTableEntry slotName, const char *array, const
          dStrcpy(buf, slotName, 256);
          dStrcat(buf, array, 256);
          StringTableEntry permanentSlotName = StringTable->insert(buf);
+
+         if (checkLegacy && !mFieldDictionary->findDynamicField(permanentSlotName))
+            warnIfLegacyAssetField(this, slotName, array, value);
+
          mFieldDictionary->setFieldValue(permanentSlotName, value);
          onDynamicModified( permanentSlotName, value );
       }
