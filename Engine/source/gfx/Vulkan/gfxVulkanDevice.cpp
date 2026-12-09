@@ -751,9 +751,29 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    if (accel)
       f13.pNext = &fAccel;
 
+   // Constant depth bias in depth units. Without it the bias scales with
+   // the depth format: on D32F (AMD's stand-in for D24S8) it shrinks with
+   // the primitive's exponent, eight times smaller at depth 0.1 than D24's.
+   VkPhysicalDeviceDepthBiasControlFeaturesEXT supportedBias = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT };
+   if (hasDeviceExtension(mPhysicalDevice, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME))
+   {
+      VkPhysicalDeviceFeatures2 query = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+      query.pNext = &supportedBias;
+      vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &query);
+   }
+   const bool depthBiasFloat = supportedBias.depthBiasControl && supportedBias.floatRepresentation;
+   VkPhysicalDeviceDepthBiasControlFeaturesEXT fBias = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT };
+   fBias.depthBiasControl = VK_TRUE;
+   fBias.floatRepresentation = VK_TRUE;
+
    f12.pNext = &f13;
    VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
    features.pNext = &f12;
+   if (depthBiasFloat)
+   {
+      fBias.pNext = features.pNext;
+      features.pNext = &fBias;
+   }
    features.features.fillModeNonSolid = supported.features.fillModeNonSolid;
    features.features.depthClamp = supported.features.depthClamp;
    features.features.imageCubeArray = supported.features.imageCubeArray;
@@ -774,6 +794,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mFeatures.samplerAnisotropy = supported.features.samplerAnisotropy;
    mFeatures.geometryShader = supported.features.geometryShader;
    mFeatures.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
+   mFeatures.depthBiasFloat = depthBiasFloat;
    mSamplerMirrorClamp = supported12.samplerMirrorClampToEdge;
 
    // Compute runs on the graphics queue, so that family must offer it.
@@ -807,6 +828,8 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    }
    if (rayQuery)
       extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+   if (depthBiasFloat)
+      extensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
    Con::printf("Vulkan: compute %s, bindless %s, device addresses %s, acceleration structures %s, ray query %s%s",
                mComputeSupported ? "yes" : "no", bindless ? "yes" : "no", supported12.bufferDeviceAddress ? "yes" : "no",
                accel ? "yes" : "no", rayQuery ? "yes" : "no", hasRtPipelineExt ? " (RT pipelines available, not enabled)" : "");
@@ -2106,10 +2129,23 @@ VkPipeline GFXVulkanDevice::_createPipeline(GFXPrimitiveType primType, bool& out
    raster.frontFace = VK_FRONT_FACE_CLOCKWISE;
    // D3D11 turns depth clipping off when the depth test is off.
    raster.depthClampEnable = (!desc.zEnable && mFeatures.depthClamp) ? VK_TRUE : VK_FALSE;
+   // D3D11 and GL take zBias as a fraction of the depth range, counted in
+   // D24 steps (depthMul).
+   VkDepthBiasRepresentationInfoEXT biasRep = { VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT };
+   biasRep.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_FLOAT_EXT;
    if (desc.zBias != 0.0f || desc.zSlopeBias != 0.0f)
    {
       raster.depthBiasEnable = VK_TRUE;
-      raster.depthBiasConstantFactor = F32(S32(desc.zBias * F32((1 << 24) - 1)));
+      const F32 d24Steps = F32(S32(desc.zBias * F32((1 << 24) - 1)));
+      if (mFeatures.depthBiasFloat)
+      {
+         // Float representation: the factor is in depth units, whatever
+         // the depth format.
+         raster.depthBiasConstantFactor = d24Steps / F32((1 << 24) - 1);
+         raster.pNext = &biasRep;
+      }
+      else
+         raster.depthBiasConstantFactor = d24Steps;
       raster.depthBiasSlopeFactor = desc.zSlopeBias;
    }
    raster.lineWidth = 1.0f;

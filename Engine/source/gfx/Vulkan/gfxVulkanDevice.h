@@ -347,6 +347,7 @@ public:
       bool samplerAnisotropy = false;
       bool geometryShader = false;
       bool occlusionQueryPrecise = false;
+      bool depthBiasFloat = false;   ///< VK_EXT_depth_bias_control, float representation
    };
    const Features& getFeatures() const { return mFeatures; }
 

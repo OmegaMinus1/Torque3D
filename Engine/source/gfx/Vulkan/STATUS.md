@@ -13,8 +13,8 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 86 |
-| Partial | 4 |
+| Done | 87 |
+| Partial | 3 |
 | Missing | 3 |
 | N/A | 4 |
 | Unverified | 2 |
@@ -122,7 +122,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | State | Colour write mask | Yes | Yes | Done | `_createPipeline`. |
 | State | Blend across MRT | Yes (same blend for all) | Yes | Done | The same blend applies to every target. Formats without `COLOR_ATTACHMENT_BLEND` draw unblended (`_createPipeline`). |
 | State | Depth test, write, func | Yes | Yes | Done | `_createPipeline`. Disabled when the scope has no depth attachment. |
-| State | Depth bias (constant + slope) | Yes | Yes | **Partial** | `gfxVulkanDevice.cpp:2013` scales `zBias` by 2^24−1, as D3D11 does for 24-bit UNORM. Where D24S8 falls back to D32_SFLOAT_S8 (AMD), Vulkan applies the constant factor relative to the float exponent, so the bias differs from D3D11. Confirm by comparing shadow acne and decals on AMD against NVIDIA. |
+| State | Depth bias (constant + slope) | Yes | Yes | Done | `zBias` is a fraction of the depth range in D24 steps, as on D3D11 and GL. With `VK_EXT_depth_bias_control` (float representation) the constant factor is passed in depth units, so it means the same on D24S8 and on AMD's D32_SFLOAT_S8 stand-in. Without the extension it is scaled by 2^24−1, exact for D24 only. |
 | State | Depth clip off when the z test is off | Yes | not checked | Done | `depthClampEnable` when `!zEnable` and the `depthClamp` feature is present. |
 | State | Stencil (ops, func, read/write masks, ref) | Yes | Yes | Done | `_createPipeline` sets back = front, as D3D11 does. The reference is dynamic (`_prepareDraw`). Only applies when the depth format has stencil. |
 | State | Cull modes | Yes | Yes | Done | `_createPipeline` uses a negative-height viewport and clockwise front faces, the D3D convention. |
@@ -223,7 +223,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 1. **Debug markers.** Done: labels via `VK_EXT_debug_utils`, enabled without validation. Was: implement `enterDebugEvent`, `leaveDebugEvent` and `setDebugMarker` with `vkCmdBegin/End/InsertDebugUtilsLabelEXT`. Enable `VK_EXT_debug_utils` when it is available even with validation off, so RenderDoc and Nsight captures are labelled. Both reference backends have this; Vulkan has empty bodies (`gfxVulkanDevice.h:140-142`).
 2. **Real fence.** Done: `GFXVulkanFence` waits on the frame's `VkFence`. Was: replace `GFXGeneralFence` with a Vulkan fence. A timeline value or a per-frame `VkFence` works, since `mCompletedFrame` already tracks completion. The general fence's `block()` doesn't wait on Vulkan because texture lock is write-only.
 3. **Occlusion-query blocking semantics.** Done: frame-old result by default, `$pref::Video::vulkanOcclusionWait` waits like D3D11; documented in the table. Was: decide whether the one-frame-stale blocking read in `GFXVulkanOcclusionQuery::getStatus` is acceptable for upstream, or add a mode that waits like D3D11. Either way, document that queries end at render-target changes.
-4. **Depth bias on the D32S8 fallback.** Scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
+4. **Depth bias on the D32S8 fallback.** Done: `VK_EXT_depth_bias_control` float representation. Was: scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
 5. **Device loss.** Detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
 6. **Hardware and platform coverage.** Run on NVIDIA (RTX 2080 Ti due) and Intel, and build on Windows through SDL. Today only AMD on Linux has been tested.
 7. **Multiple windows.** Run a second canvas or editor window to confirm the multi-swapchain path (`allocWindowTarget`, `submitFrame` acquire waits).
