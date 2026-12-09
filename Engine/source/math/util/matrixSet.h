@@ -61,6 +61,10 @@ class MatrixSet
    const MatrixF *mViewSource;
    const MatrixF *mProjectionSource;
 
+   /// Changes whenever the view or projection does; unique across sets.
+   U32 mViewGeneration;
+   static U32 smNextViewGeneration;
+
    MATRIX_SET_GET_VALUE(ObjectToWorld);
    MATRIX_SET_GET_VALUE(WorldToCamera);
    MATRIX_SET_GET_VALUE(CameraToScreen);
@@ -103,6 +107,11 @@ public:
    inline const MatrixF &getObjectToCamera() const { return mEvalDelegate[ObjectToCamera](); }
    inline const MatrixF &getCameraToObject() const { return mEvalDelegate[CameraToObject](); }
 
+   /// Identifies the current view and projection: equal generations mean
+   /// equal WorldToCamera, CameraToWorld and WorldToScreen, so a shader
+   /// constant buffer that already holds them can skip setting them again.
+   inline U32 getViewGeneration() const { return mViewGeneration; }
+
    // Assignment for the world/view/projection matrices
    inline void setWorld(const MatrixF &world)
    {
@@ -119,6 +128,7 @@ public:
          return;
 
       mViewSource = &view;
+      mViewGeneration = ++smNextViewGeneration;
       mTransform[WorldToCamera] = view;
       mEvalDelegate[CameraToWorld].bind(this, &MatrixSet::MATRIX_SET_IS_INVERSE_OF_FN(CameraToWorld, WorldToCamera)); 
       mEvalDelegate[ObjectToScreen].bind(this, &MatrixSet::MATRIX_SET_MULT_ASSIGN_FN(WorldToScreen, ObjectToWorld, ObjectToScreen));
@@ -133,6 +143,7 @@ public:
          return;
 
       mProjectionSource = &projection;
+      mViewGeneration = ++smNextViewGeneration;
       mTransform[CameraToScreen] = projection;
       mEvalDelegate[ObjectToScreen].bind(this, &MatrixSet::MATRIX_SET_MULT_ASSIGN_FN(WorldToScreen, ObjectToWorld, ObjectToScreen));
       mEvalDelegate[WorldToScreen].bind(this, &MatrixSet::MATRIX_SET_MULT_ASSIGN_FN(CameraToScreen, WorldToCamera, WorldToScreen));

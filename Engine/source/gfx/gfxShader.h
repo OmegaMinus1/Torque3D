@@ -152,11 +152,16 @@ protected:
 
    GFXShaderConstBuffer()
       :  mWasLost( true ),
-         mInstPtr( NULL )
+         mInstPtr( NULL ),
+         mViewGeneration( 0 )
    {
    }
 
 public:
+
+   /// MatrixSet::getViewGeneration() of the view constants last set in this
+   /// buffer; 0 for none. Meaningful only while !wasLost().
+   U32 mViewGeneration;
 
    /// Return the shader that created this buffer
    virtual GFXShader* getShader() = 0;

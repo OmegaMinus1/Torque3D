@@ -1254,16 +1254,22 @@ void ProcessedShaderMaterial::setTransforms(const MatrixSet &matrixSet, SceneRen
       shaderConsts->set( handles->mObjTransSC, matrixSet.getObjectToWorld() );      
    if ( handles->mWorldToObjSC->isValid() )
       shaderConsts->set( handles->mWorldToObjSC, matrixSet.getWorldToObject() );
-   if ( handles->mWorldToCameraSC->isValid() )
-      shaderConsts->set( handles->mWorldToCameraSC, matrixSet.getWorldToCamera() );
-   if (handles->mCameraToWorldSC->isValid())
-      shaderConsts->set(handles->mCameraToWorldSC, matrixSet.getCameraToWorld());
+   // The view constants change per view, not per draw: skip them while the
+   // buffer still holds this view's.
+   if ( shaderConsts->wasLost() || shaderConsts->mViewGeneration != matrixSet.getViewGeneration() )
+   {
+      if ( handles->mWorldToCameraSC->isValid() )
+         shaderConsts->set( handles->mWorldToCameraSC, matrixSet.getWorldToCamera() );
+      if ( handles->mCameraToWorldSC->isValid() )
+         shaderConsts->set( handles->mCameraToWorldSC, matrixSet.getCameraToWorld() );
+      if ( handles->mViewProjSC->isValid() )
+         shaderConsts->set( handles->mViewProjSC, matrixSet.getWorldToScreen() );
+      shaderConsts->mViewGeneration = matrixSet.getViewGeneration();
+   }
    if ( handles->mWorldViewOnlySC->isValid() )
       shaderConsts->set( handles->mWorldViewOnlySC, matrixSet.getObjectToCamera() );
    if ( handles->mViewToObjSC->isValid() )
       shaderConsts->set( handles->mViewToObjSC, matrixSet.getCameraToObject() );
-   if ( handles->mViewProjSC->isValid() )
-      shaderConsts->set( handles->mViewProjSC, matrixSet.getWorldToScreen() );
 
    if (  handles->mCubeTransSC->isValid() &&
          ( _hasCubemap(pass) || mMaterial->mDynamicCubemap ) )

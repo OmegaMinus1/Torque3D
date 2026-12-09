@@ -216,7 +216,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 
   The rest is a faint, even difference in terrain shading. It is not shadows: the PSSM shadow maps match exactly, and turning shadows off leaves the number unchanged.
 - **Uploading bitmaps' CPU mip chains** instead of building mips on the GPU made Outpost differ more (view b 0.65% → 3.9%), so that was not done. GL's `glGenerateMipmap` also replaces the uploaded levels.
-- **CPU per draw.** `GFXVulkanShaderConstBuffer::set(MatrixF)` and `_internalSet` take about 8% of the main thread on Pacific, called from `ProcessedShaderMaterial::setTransforms` (mostly in shadow passes) and `setSceneInfo`. Removing the transposes that instanced draws threw away made no measurable difference, so the cost is in how many constants are set per draw. A fix belongs in the material code, not the backend.
+- **CPU per draw.** `GFXVulkanShaderConstBuffer::set(MatrixF)` and `_internalSet` take about 8% of the main thread on Pacific, called from `ProcessedShaderMaterial::setTransforms` (mostly in shadow passes) and `setSceneInfo`. Removing the transposes that instanced draws threw away made no measurable difference, so the cost is in how many constants are set per draw. A fix belongs in the material code, not the backend. `setTransforms` now skips the per-view matrices (world-to-camera, camera-to-world, view-projection) while a buffer already holds the current view (`MatrixSet::getViewGeneration`); mean frame time moved 5.78 → 5.71 ms, within noise, as these frames are GPU-bound.
 
 ## Before a development PR (prioritised)
 

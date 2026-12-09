@@ -24,8 +24,12 @@
 #include "math/util/matrixSet.h"
 
 
+U32 MatrixSet::smNextViewGeneration = 0;
+
 MatrixSet::MatrixSet()
 {
+   mViewGeneration = ++smNextViewGeneration;
+
    // [9/4/2009 Pat] Until we get better control over heap allocations in Torque
    // this class will provide a place where aligned/specalized matrix math can take place.
    // We should be able to plug in any kind of platform-specific optimization 
