@@ -104,13 +104,13 @@ void Processor::init()
        Platform::SystemInfo.processor.properties |= CPU_PROP_SSE4_2;
        Con::printf("      SSE4.2 detected" );
    }
-   if (SDL_HasSSE42()) {
-       Platform::SystemInfo.processor.properties |= CPU_PROP_SSE4_2;
-       Con::printf("      SSE4.2 detected" );
-   }
-   if (SDL_HasAVX() || SDL_HasAVX2()) {
+   if (SDL_HasAVX()) {
        Platform::SystemInfo.processor.properties |= CPU_PROP_AVX;
        Con::printf("      AVX detected" );
+   }
+   if (SDL_HasAVX2()) {
+       Platform::SystemInfo.processor.properties |= CPU_PROP_AVX2;
+       Con::printf("      AVX2 detected" );
    }
    if (SDL_HasNEON()) {
        Platform::SystemInfo.processor.properties |= CPU_PROP_NEON;

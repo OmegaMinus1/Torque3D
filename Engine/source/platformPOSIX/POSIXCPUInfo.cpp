@@ -123,6 +123,11 @@ static void getCPUInformation()
                     Platform::SystemInfo.processor.properties |= CPU_PROP_AVX;
                 }
 
+                if (std::find(flags.begin(), flags.end(), "avx2") != flags.end())
+                {
+                    Platform::SystemInfo.processor.properties |= CPU_PROP_AVX2;
+                }
+
                 if (std::find(flags.begin(), flags.end(), "ssse3") != flags.end())
                 {
                     Platform::SystemInfo.processor.properties |= CPU_PROP_SSE3ex;
@@ -225,6 +230,8 @@ void Processor::init()
         Con::printf("      SSE4.2 detected" );
     if (Platform::SystemInfo.processor.properties & CPU_PROP_AVX)
         Con::printf("      AVX detected" );
+    if (Platform::SystemInfo.processor.properties & CPU_PROP_AVX2)
+        Con::printf("      AVX2 detected" );
     if (Platform::SystemInfo.processor.properties & CPU_PROP_SSE3ex)
         Con::printf("      SSE3ex detected" );
     if (Platform::SystemInfo.processor.properties & CPU_PROP_MP)
