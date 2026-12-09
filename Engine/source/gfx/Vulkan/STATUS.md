@@ -13,16 +13,16 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 83 |
+| Done | 84 |
 | Partial | 6 |
-| Missing | 4 |
+| Missing | 3 |
 | N/A | 4 |
 | Unverified | 2 |
 | **Total parity rows** | **99** |
 
 The Vulkan backend also implements features that neither D3D11 nor GL has. They are listed separately at the end and are not counted above.
 
-Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `HACK` comments. No function body is a "not implemented" stub. The only empty overrides that matter for parity are the debug-event trio (see the debug-events row in section I). See the list at the end.
+Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `HACK` comments. No function body is a "not implemented" stub. No empty override matters for parity.
 
 ---
 
@@ -38,7 +38,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | Lifecycle | Card profiler (strings, VRAM, maxTexture*, autoMipMapLevel, _queryFormat) | Yes | Yes | Done | `gfxVulkanResources.cpp: GFXVulkanCardProfiler::setupCardCapabilities`, `_queryFormat`. `_queryCardCap` returns false, as on D3D11 and GL. |
 | Lifecycle | Device-loss handling | Part (AssertFatal on DXGI_ERROR_DEVICE_REMOVED/RESET in present) | No | **Partial** | `VK_CHECK` (`gfxVulkanUtils.h`) only logs `VK_ERROR_DEVICE_LOST`, and keeps logging every frame. Nothing asserts and nothing recovers. |
 | Lifecycle | zombify / resurrect for device reset | Yes | Yes | N/A | Vulkan resources survive mode changes. `zombify()` frees objects only at device teardown, and every Vulkan `resurrect()` is empty (e.g. `gfxVulkanTexture.h`, `gfxVulkanBuffer.h`). `_freeTexture(zombify=true)` does nothing on purpose (`gfxVulkanTexture.cpp: GFXVulkanTextureManager::_freeTexture`). |
-| Lifecycle | Validation layer, object names | not checked | not checked | Done | `validationRequested`, `_debugCallback`, `setObjectName` (only with validation on). Validation errors are counted (`getValidationErrorCount`). With the best-practices setting on (or `$pref::Video::vulkanPerformanceWarnings`), performance messages print as warnings, not counted. |
+| Lifecycle | Validation layer, object names | not checked | not checked | Done | `validationRequested`, `_debugCallback`, `setObjectName` (whenever `VK_EXT_debug_utils` is available; the messenger only with validation). Validation errors are counted (`getValidationErrorCount`). With the best-practices setting on (or `$pref::Video::vulkanPerformanceWarnings`), performance messages print as warnings, not counted. |
 | Lifecycle | interpretDebugResult | Yes | No (stub) | **Missing** | Not overridden, so the base returns "Not Implemented". `vkResultToString` exists but is not wired to it. Trivial. |
 
 ## B. Frames and presentation
@@ -164,7 +164,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | Query | Occlusion queries | Yes | Yes | **Partial** | `gfxVulkanQueryFence.cpp: GFXVulkanOcclusionQuery`. A blocking `getStatus(true)` returns the newest result from a frame that has already completed, which is a frame older than D3D11's busy-wait on `GetData`. Ending a rendering scope (e.g. a render target change) ends any open query (`endActiveQueries`), and only one query can be active at a time. |
 | Sync | Fences (createFence) | Yes (`GFXD3D11QueryFence`) | Part (Apple fence, else GFXGeneralFence) | **Partial** | `gfxVulkanDevice.h:226` returns `GFXGeneralFence`. Its `block()` locks and unlocks a render target, which waits for the GPU only when lock reads back. Vulkan's lock is write-only (`GFXVulkanTextureObject::lock`), so `block()` never waits. Used by `GuiCanvas::setupFences` when fences are on. |
 | Profiling | GPU timers | No | Part (`TORQUE_BASIC_GPU_PROFILER`) | Done | `gfxVulkanGpuTimer.cpp`: `beginGpuTimer`, `endGpuTimer`, `getGpuTimerMs`, `getFrameTiming` (timestamp queries, 16-frame mean). |
-| Debug | Debug events / markers (enterDebugEvent, leaveDebugEvent, setDebugMarker) | Yes (D3DPERF) | Yes (KHR_debug / EXT_debug_marker) | **Missing** | Empty inline overrides at `gfxVulkanDevice.h:140-142`. There are no `vkCmdBeginDebugUtilsLabelEXT` calls anywhere, and `VK_EXT_debug_utils` is enabled only together with validation (`_createInstance`). |
+| Debug | Debug events / markers (enterDebugEvent, leaveDebugEvent, setDebugMarker) | Yes (D3DPERF) | Yes (KHR_debug / EXT_debug_marker) | Done | `vkCmdBegin/End/InsertDebugUtilsLabelEXT` in the frame's command buffer (`gfxVulkanDevice.cpp`). `VK_EXT_debug_utils` is on whenever the loader has it, so captures are labelled with validation off. Labels still open at submit are closed there; events outside a frame are skipped. |
 
 ## K. Miscellaneous
 
@@ -220,7 +220,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 
 ## Before a development PR (prioritised)
 
-1. **Debug markers.** Implement `enterDebugEvent`, `leaveDebugEvent` and `setDebugMarker` with `vkCmdBegin/End/InsertDebugUtilsLabelEXT`. Enable `VK_EXT_debug_utils` when it is available even with validation off, so RenderDoc and Nsight captures are labelled. Both reference backends have this; Vulkan has empty bodies (`gfxVulkanDevice.h:140-142`).
+1. **Debug markers.** Done: labels via `VK_EXT_debug_utils`, enabled without validation. Was: implement `enterDebugEvent`, `leaveDebugEvent` and `setDebugMarker` with `vkCmdBegin/End/InsertDebugUtilsLabelEXT`. Enable `VK_EXT_debug_utils` when it is available even with validation off, so RenderDoc and Nsight captures are labelled. Both reference backends have this; Vulkan has empty bodies (`gfxVulkanDevice.h:140-142`).
 2. **Real fence.** Replace `GFXGeneralFence` with a Vulkan fence. A timeline value or a per-frame `VkFence` works, since `mCompletedFrame` already tracks completion. The general fence's `block()` doesn't wait on Vulkan because texture lock is write-only.
 3. **Occlusion-query blocking semantics.** Decide whether the one-frame-stale blocking read in `GFXVulkanOcclusionQuery::getStatus` is acceptable for upstream, or add a mode that waits like D3D11. Either way, document that queries end at render-target changes.
 4. **Depth bias on the D32S8 fallback.** Scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
@@ -239,7 +239,6 @@ There are none. `grep -rni "todo\|fixme"` over the directory finds 0 matches, an
 
 Related markers, for completeness:
 
-- `gfxVulkanDevice.h:138`: `/// @name Debug markers (VK_EXT_debug_utils labels arrive later)`. These are the empty overrides at lines 140–142.
 - `gfxVulkanDevice.cpp:775`: `mRayTracingCaps.rayTracingPipeline = false; // not enabled until an effect needs it`.
 - `gfxVulkanShader.cpp:226`: `AssertFatal(false, "... _setMatrix - unhandled matrix type")`. Unreachable for the matrix types `_internalSet` passes in.
 - `gfxVulkanShader.cpp:1478`: `AssertFatal(false, "... getAlignmentValue - unsupported type")`. Hit by Float3x4 and sampler types, as on D3D11.

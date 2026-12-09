@@ -135,11 +135,12 @@ public:
    GFXAdapterType getAdapterType() override { return Vulkan; }
    GFXShaderLanguage getShaderLanguage() override { return GFXShaderLanguage_HLSL; }
 
-   /// @name Debug markers (VK_EXT_debug_utils labels arrive later)
+   /// @name Debug markers: VK_EXT_debug_utils command buffer labels, which
+   /// RenderDoc and Nsight show as the frame's event tree.
    /// @{
-   void enterDebugEvent(ColorI color, const char* name) override {}
-   void leaveDebugEvent() override {}
-   void setDebugMarker(ColorI color, const char* name) override {}
+   void enterDebugEvent(ColorI color, const char* name) override;
+   void leaveDebugEvent() override;
+   void setDebugMarker(ColorI color, const char* name) override;
    /// @}
 
    void enumerateVideoModes() override;
@@ -472,7 +473,8 @@ private:
 
    VkInstance mInstance;
    VkDebugUtilsMessengerEXT mDebugMessenger;
-   bool mDebugUtils;   // VK_EXT_debug_utils is on (with validation)
+   bool mDebugUtils;   // VK_EXT_debug_utils is on (labels, names; the messenger only with validation)
+   U32 mDebugLabelDepth; // labels open in the frame's command buffer
    VkPhysicalDevice mPhysicalDevice;
    VkPhysicalDeviceProperties mDeviceProperties;
    VkDevice mDevice;

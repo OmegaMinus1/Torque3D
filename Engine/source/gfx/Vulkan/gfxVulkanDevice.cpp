@@ -447,6 +447,7 @@ GFXVulkanDevice::GFXVulkanDevice(U32 adapterIndex)
      mInstance(VK_NULL_HANDLE),
      mDebugMessenger(VK_NULL_HANDLE),
      mDebugUtils(false),
+     mDebugLabelDepth(0),
      mPhysicalDevice(VK_NULL_HANDLE),
      mDevice(VK_NULL_HANDLE),
      mQueueFamily(0),
@@ -579,11 +580,14 @@ bool GFXVulkanDevice::_createInstance(PlatformWindow* window)
       else
          Con::warnf("Vulkan: validation requested but %s is not installed", kValidationLayer);
 
-      if (hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
-      {
-         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-         debugUtils = true;
-      }
+   }
+   // Labels and object names help any capture tool, so debug utils is on
+   // whenever the loader has it; the messenger below comes only with
+   // validation.
+   if (hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
+   {
+      extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+      debugUtils = true;
    }
 
    VkDebugUtilsMessengerCreateInfoEXT messengerInfo = { VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT };
@@ -614,14 +618,14 @@ bool GFXVulkanDevice::_createInstance(PlatformWindow* window)
    createInfo.enabledLayerCount = layers.size();
    createInfo.ppEnabledLayerNames = layers.address();
    // Also report problems in vkCreateInstance / vkDestroyInstance themselves.
-   if (debugUtils)
+   if (debugUtils && validation)
       createInfo.pNext = &messengerInfo;
 
    if (!VK_CHECK(vkCreateInstance(&createInfo, NULL, &mInstance)))
       return false;
    volkLoadInstanceOnly(mInstance);
 
-   if (debugUtils)
+   if (debugUtils && validation)
       VK_CHECK(vkCreateDebugUtilsMessengerEXT(mInstance, &messengerInfo, NULL, &mDebugMessenger));
    mDebugUtils = debugUtils;
 
@@ -1093,6 +1097,44 @@ void GFXVulkanDevice::setObjectName(VkObjectType type, U64 handle, const char* n
    vkSetDebugUtilsObjectNameEXT(mDevice, &info);
 }
 
+static void fillDebugLabel(VkDebugUtilsLabelEXT& label, ColorI color, const char* name)
+{
+   label.pLabelName = name ? name : "";
+   label.color[0] = color.red / 255.0f;
+   label.color[1] = color.green / 255.0f;
+   label.color[2] = color.blue / 255.0f;
+   label.color[3] = color.alpha / 255.0f;
+}
+
+void GFXVulkanDevice::enterDebugEvent(ColorI color, const char* name)
+{
+   // Outside a frame there is no command buffer to label; the matching
+   // leave then finds depth 0 and does nothing.
+   if (!mDebugUtils || !mRecording || !vkCmdBeginDebugUtilsLabelEXT)
+      return;
+   VkDebugUtilsLabelEXT label = { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
+   fillDebugLabel(label, color, name);
+   vkCmdBeginDebugUtilsLabelEXT(mFrames[mFrameSlot].commandBuffer, &label);
+   mDebugLabelDepth++;
+}
+
+void GFXVulkanDevice::leaveDebugEvent()
+{
+   if (mDebugLabelDepth == 0 || !mRecording)
+      return;
+   vkCmdEndDebugUtilsLabelEXT(mFrames[mFrameSlot].commandBuffer);
+   mDebugLabelDepth--;
+}
+
+void GFXVulkanDevice::setDebugMarker(ColorI color, const char* name)
+{
+   if (!mDebugUtils || !mRecording || !vkCmdInsertDebugUtilsLabelEXT)
+      return;
+   VkDebugUtilsLabelEXT label = { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
+   fillDebugLabel(label, color, name);
+   vkCmdInsertDebugUtilsLabelEXT(mFrames[mFrameSlot].commandBuffer, &label);
+}
+
 void GFXVulkanDevice::enumerateVideoModes()
 {
    mVideoModes.clear();
@@ -1203,6 +1245,9 @@ void GFXVulkanDevice::submitFrame(VkSemaphore signalSemaphore)
    vkCmdPipelineBarrier2(frame.uploadBuffer, &dep);
 
    _endGpuTimerFrame(frame);
+   // A label must end in the command buffer it began in.
+   for (; mDebugLabelDepth > 0; mDebugLabelDepth--)
+      vkCmdEndDebugUtilsLabelEXT(frame.commandBuffer);
    VK_CHECK(vkEndCommandBuffer(frame.uploadBuffer));
    VK_CHECK(vkEndCommandBuffer(frame.commandBuffer));
 
