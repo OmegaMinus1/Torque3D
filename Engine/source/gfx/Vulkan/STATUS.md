@@ -209,12 +209,7 @@ Not from reading code: these come from runs on the one machine tested so far.
   - D32 depth formats.
 
   Render targets under 1 MiB no longer get dedicated memory, which the layer also flagged.
-- **Pixels against GL** (`scripts/pixdiff.sh`, 11 levels × 3 views, auto exposure settled per frame). Every view is now under 2% except these:
-  - Pacific: 6–9%.
-  - Deathball: 3–9%.
-  - Outpost: up to 5%.
-
-  The rest is a faint, even difference in terrain shading. It is not shadows: the PSSM shadow maps match exactly, and turning shadows off leaves the number unchanged.
+- **Pixels against GL** (`scripts/pixdiff.sh`, 11 levels × 3 views, auto exposure settled per frame, sun reset to the level's start time). Every view is under 1% except Outpost c (1.3%) and Pacific c (2.4%). Both are the edges of alpha-tested foliage: removing the forest takes them to 0.15–0.35%, and both generators emit the same `clip()`. The large differences these replaced came from GL (anisotropic minification fell back to nearest) and from the harness (the sun moved until the freeze, by however long the level took to load).
 - **Uploading bitmaps' CPU mip chains** instead of building mips on the GPU made Outpost differ more (view b 0.65% → 3.9%), so that was not done. GL's `glGenerateMipmap` also replaces the uploaded levels.
 - **CPU per draw.** `GFXVulkanShaderConstBuffer::set(MatrixF)` and `_internalSet` take about 8% of the main thread on Pacific, called from `ProcessedShaderMaterial::setTransforms` (mostly in shadow passes) and `setSceneInfo`. Removing the transposes that instanced draws threw away made no measurable difference, so the cost is in how many constants are set per draw. A fix belongs in the material code, not the backend. `setTransforms` now skips the per-view matrices (world-to-camera, camera-to-world, view-projection) while a buffer already holds the current view (`MatrixSet::getViewGeneration`); mean frame time moved 5.78 → 5.71 ms, within noise, as these frames are GPU-bound.
 
@@ -232,6 +227,15 @@ Not from reading code: these come from runs on the one machine tested so far.
 10. **`interpretDebugResult`.** Route it to `vkResultToString`. This is trivial.
 11. Lower priority, matching gaps in a reference backend: MSAA textures and `resolve()` (D3D11 partly has these, GL does not); 3D-slice render targets via `zOffset` (GL only).
 12. Reviewer-facing: the 21 new `GFXDevice` virtuals (compute, bindless, acceleration structures, GPU timers, storage buffers) change a shared header. Consider landing them as a separate, justified commit or PR, or behind a capability query.
+
+## First run on new hardware (NVIDIA, Intel)
+
+The harness records the GPU and driver with every pixdiff run (`gpu.txt`) and warns when a baseline came from another; fullcheck prints them in its summary. On a new GPU:
+
+1. `scripts/deepval.sh <tag>`: validation, synchronization and best-practices on, every level. Expect 0 errors and 0 sync hazards; read the vendor-tagged best-practices warnings (`[NVIDIA]`, `[AMD]`) against the by-design list above.
+2. `scripts/fullcheck.sh <tag>` with no baseline. Pixels against GL show driver differences; the run becomes that GPU's baseline.
+3. Things AMD couldn't exercise: D24S8 is native there (no D32 fallback; depth bias takes the same path either way), BC formats, `VK_EXT_depth_bias_control` may be missing (the D24 scaling then applies), different memory heaps (dedicated allocations, sub-allocation of small targets).
+4. `scripts/frametime.sh` on Vulkan and GL, for a first performance line.
 
 ## TODO / FIXME comments in `Engine/source/gfx/Vulkan`
 
