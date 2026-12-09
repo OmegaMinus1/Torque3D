@@ -39,7 +39,7 @@
 #define MATRIX_SET_MULT_ASSIGN_FN(matA, matB, matC) _##matC##_is_##matA##_x_##matB
 #define MATRIX_SET_MULT_ASSIGN(matA, matB, matC) inline const MatrixF &MATRIX_SET_MULT_ASSIGN_FN(matA, matB, matC)() \
    { \
-      m_matF_x_matF_aligned(mEvalDelegate[matA](), mEvalDelegate[matB](), mTransform[matC]); \
+      mMatrixMul44(mEvalDelegate[matA](), mEvalDelegate[matB](), mTransform[matC]); \
       MATRIX_SET_BIND_VALUE(matC); \
       return mTransform[matC]; \
    }
