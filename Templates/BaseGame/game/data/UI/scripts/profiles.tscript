@@ -170,8 +170,8 @@ singleton GuiControlProfile( GuiMenuButtonProfile )
    justify = "center";
    canKeyFocus = false;
    hasBitmapArray = false;
-   soundButtonDown = "UI:buttonClick";
-   soundButtonOver = "UI:buttonHover";
+   soundButtonDownAsset = "UI:buttonClick";
+   soundButtonOverAsset = "UI:buttonHover";
    category = "BaseUI";
    fontColors[0] = "200 200 200 255";
    fontColors[2] = "108 108 108 255";
@@ -236,7 +236,7 @@ singleton GuiControlProfile (HudScrollProfile)
    opaque = false;
    border = true;
    borderColor = "0 255 0";
-   bitmap = "data/UI/art/scrollBar";
+   bitmapAsset = "UI:scrollBar_image";
    hasBitmapArray = true;
 };
 
@@ -252,7 +252,7 @@ singleton GuiControlProfile (HudTextProfile)
 
 singleton GuiControlProfile (ChatHudBorderProfile)
 {
-   bitmap = "data/UI/art/chatHudBorderArray";
+   bitmapAsset = "UI:chatHudBorderArray_image";
    hasBitmapArray = true;
    opaque = false;
    modal = false;
