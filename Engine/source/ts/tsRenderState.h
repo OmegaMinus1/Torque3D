@@ -173,7 +173,7 @@ public:
    {
 	   mCustomShaderData.push_back(data);
    }
-   Vector<CustomShaderBindingData> getCustomShaderBinding() const 
+   const Vector<CustomShaderBindingData>& getCustomShaderBinding() const 
    { 
 	   return mCustomShaderData; 
    }

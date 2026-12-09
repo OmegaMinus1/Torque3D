@@ -217,7 +217,8 @@ public:
 template<class T> inline Vector<T>::~Vector()
 {
    clear();
-   dFree(mArray);
+   if (mArray)
+      dFree(mArray);
 }
 
 template<class T> inline Vector<T>::Vector(const U32 initialSize)
@@ -750,6 +751,30 @@ template<class T> inline void Vector<T>::set(void * addr, U32 sz)
 
 template<class T> inline bool Vector<T>::resize(U32 ecount)
 {
+   // Leave out the call when VectorResize would change nothing: an empty
+   // vector staying empty (copies and assignments of empty vectors), or a
+   // count that needs exactly the capacity the array already has.
+   if (ecount == 0)
+   {
+      if (!mArray)
+      {
+         mArraySize = 0;
+         mElementCount = 0;
+         return true;
+      }
+   }
+   else if (mArray)
+   {
+      U32 blocks = ecount / VectorBlockSize;
+      if (ecount % VectorBlockSize)
+         blocks++;
+      if (mArraySize == blocks * VectorBlockSize)
+      {
+         mElementCount = ecount;
+         return true;
+      }
+   }
+
 #ifdef TORQUE_DEBUG_GUARD
    return VectorResize(&mArraySize, &mElementCount, (void**) &mArray, ecount, sizeof(T),
                        mFileAssociation, mLineAssociation);
