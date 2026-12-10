@@ -50,6 +50,8 @@
 #include "core/util/safeDelete.h"
 #include "core/crc.h"
 
+#include "core/stream/fileStream.h"
+#include "core/volume.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
 #include <stdlib.h>
@@ -542,8 +544,7 @@ void GFXVulkanDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 
    GFXVulkanInitFormats(mPhysicalDevice);
 
-   VkPipelineCacheCreateInfo cacheInfo = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
-   VK_CHECK(vkCreatePipelineCache(mDevice, &cacheInfo, NULL, &mPipelineCache));
+   _createPipelineCache();
    GFXVulkanImage::openPool();
 
    // Device-local heap size, for the card profiler.
@@ -786,6 +787,20 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    fBias.depthBiasControl = VK_TRUE;
    fBias.floatRepresentation = VK_TRUE;
 
+   // Exact sampler border colours. Without it a border colour is rounded to
+   // transparent black, opaque black or opaque white.
+   VkPhysicalDeviceCustomBorderColorFeaturesEXT supportedBorder = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT };
+   if (hasDeviceExtension(mPhysicalDevice, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME))
+   {
+      VkPhysicalDeviceFeatures2 query = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+      query.pNext = &supportedBorder;
+      vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &query);
+   }
+   const bool customBorder = supportedBorder.customBorderColors;
+   VkPhysicalDeviceCustomBorderColorFeaturesEXT fBorder = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT };
+   fBorder.customBorderColors = VK_TRUE;
+   fBorder.customBorderColorWithoutFormat = supportedBorder.customBorderColorWithoutFormat;
+
    f12.pNext = &f13;
    VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
    features.pNext = &f12;
@@ -793,6 +808,11 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    {
       fBias.pNext = features.pNext;
       features.pNext = &fBias;
+   }
+   if (customBorder)
+   {
+      fBorder.pNext = features.pNext;
+      features.pNext = &fBorder;
    }
    features.features.fillModeNonSolid = supported.features.fillModeNonSolid;
    features.features.depthClamp = supported.features.depthClamp;
@@ -815,11 +835,27 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mFeatures.geometryShader = supported.features.geometryShader;
    mFeatures.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
    mFeatures.depthBiasFloat = depthBiasFloat;
+   mFeatures.customBorderColor = customBorder;
+   mCustomBorderWithoutFormat = customBorder && supportedBorder.customBorderColorWithoutFormat;
+   mCustomBorderSamplers = 0;
+   mMaxCustomBorderSamplers = 0;
+   if (customBorder)
+   {
+      VkPhysicalDeviceCustomBorderColorPropertiesEXT borderProps = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_PROPERTIES_EXT };
+      VkPhysicalDeviceProperties2 props2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+      props2.pNext = &borderProps;
+      vkGetPhysicalDeviceProperties2(mPhysicalDevice, &props2);
+      mMaxCustomBorderSamplers = borderProps.maxCustomBorderColorSamplers;
+   }
    mSamplerMirrorClamp = supported12.samplerMirrorClampToEdge;
 
    // Compute runs on the graphics queue, so that family must offer it.
+   // Storage images are declared without a format, and the shader compiler
+   // adds both the read and write capabilities for them, so both features
+   // must be present (some Intel drivers lack the read one).
    mComputeSupported = mQueueFamily < familyCount && (families[mQueueFamily].queueFlags & VK_QUEUE_COMPUTE_BIT) &&
-                       supported.features.shaderStorageImageWriteWithoutFormat;
+                       supported.features.shaderStorageImageWriteWithoutFormat &&
+                       supported.features.shaderStorageImageReadWithoutFormat;
 
    mRayTracingCaps = RayTracingCaps();
    mRayTracingCaps.bufferDeviceAddress = supported12.bufferDeviceAddress;
@@ -850,6 +886,8 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
       extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
    if (depthBiasFloat)
       extensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
+   if (customBorder)
+      extensions.push_back(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
    Con::printf("Vulkan: compute %s, bindless %s, device addresses %s, acceleration structures %s, ray query %s%s",
                mComputeSupported ? "yes" : "no", bindless ? "yes" : "no", supported12.bufferDeviceAddress ? "yes" : "no",
                accel ? "yes" : "no", rayQuery ? "yes" : "no", hasRtPipelineExt ? " (RT pipelines available, not enabled)" : "");
@@ -1057,6 +1095,7 @@ void GFXVulkanDevice::_destroy()
       for (Map<U32, VkSampler>::Iterator i = mSamplers.begin(); i != mSamplers.end(); ++i)
          vkDestroySampler(mDevice, i->value, NULL);
       mSamplers.clear();
+      mCustomBorderSamplers = 0;
 
       for (U32 i = 0; i < FramesInFlight; i++)
       {
@@ -1077,7 +1116,10 @@ void GFXVulkanDevice::_destroy()
       _destroyBindless();
 
       if (mPipelineCache)
+      {
+         _savePipelineCache();
          vkDestroyPipelineCache(mDevice, mPipelineCache, NULL);
+      }
       mPipelineCache = VK_NULL_HANDLE;
 
       if (mAllocator)
@@ -2480,6 +2522,82 @@ void GFXVulkanDevice::drawIndexedPrimitive(GFXPrimitiveType primType, U32 startV
 // Samplers
 //-----------------------------------------------------------------------------
 
+//-----------------------------------------------------------------------------
+// Pipeline cache on disk
+//-----------------------------------------------------------------------------
+
+const char* GFXVulkanDevice::smPipelineCacheFile = "data/cache/vulkanPipelines.bin";
+
+void GFXVulkanDevice::_createPipelineCache()
+{
+   // The data starts with VkPipelineCacheHeaderVersionOne. Drivers are meant
+   // to reject a mismatched cache themselves; check it here as well, since
+   // not every driver has been careful about that.
+   Vector<U8> initial;
+   FileStream fs;
+   if (Torque::FS::IsFile(smPipelineCacheFile) && fs.open(smPipelineCacheFile, Torque::FS::File::Read))
+   {
+      const U32 size = fs.getStreamSize();
+      if (size >= sizeof(VkPipelineCacheHeaderVersionOne))
+      {
+         initial.setSize(size);
+         fs.read(size, initial.address());
+         VkPipelineCacheHeaderVersionOne header;
+         dMemcpy(&header, initial.address(), sizeof(header));
+         const bool matches = header.headerSize >= sizeof(header) && header.headerSize <= size &&
+                              header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                              header.vendorID == mDeviceProperties.vendorID &&
+                              header.deviceID == mDeviceProperties.deviceID &&
+                              dMemcmp(header.pipelineCacheUUID, mDeviceProperties.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+         if (!matches)
+         {
+            Con::printf("Vulkan: %s is from another GPU or driver; starting an empty pipeline cache", smPipelineCacheFile);
+            initial.clear();
+         }
+      }
+      fs.close();
+   }
+
+   VkPipelineCacheCreateInfo cacheInfo = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+   cacheInfo.initialDataSize = initial.size();
+   cacheInfo.pInitialData = initial.empty() ? NULL : initial.address();
+   if (vkCreatePipelineCache(mDevice, &cacheInfo, NULL, &mPipelineCache) != VK_SUCCESS && !initial.empty())
+   {
+      // A damaged file: start empty rather than fail.
+      Con::warnf("Vulkan: couldn't use %s; starting an empty pipeline cache", smPipelineCacheFile);
+      cacheInfo.initialDataSize = 0;
+      cacheInfo.pInitialData = NULL;
+      VK_CHECK(vkCreatePipelineCache(mDevice, &cacheInfo, NULL, &mPipelineCache));
+   }
+   else if (!initial.empty())
+      Con::printf("Vulkan: loaded %u bytes of cached pipelines", initial.size());
+}
+
+void GFXVulkanDevice::_savePipelineCache()
+{
+   size_t size = 0;
+   if (vkGetPipelineCacheData(mDevice, mPipelineCache, &size, NULL) != VK_SUCCESS || size == 0)
+      return;
+   Vector<U8> data;
+   data.setSize(size);
+   if (vkGetPipelineCacheData(mDevice, mPipelineCache, &size, data.address()) != VK_SUCCESS)
+      return;
+
+   FileStream fs;
+   if (!fs.open(smPipelineCacheFile, Torque::FS::File::Write))
+   {
+      Con::warnf("Vulkan: couldn't write %s", smPipelineCacheFile);
+      return;
+   }
+   fs.write(U32(size), data.address());
+   fs.close();
+}
+
+const char* GFXVulkanDevice::interpretDebugResult(long result)
+{
+   return vkResultToString(VkResult(result));
+}
+
 VkSampler GFXVulkanDevice::getSampler(const GFXSamplerStateDesc& desc)
 {
    const U32 key = CRC::calculateCRC(&desc, sizeof(desc));
@@ -2537,14 +2655,57 @@ VkSampler GFXVulkanDevice::getSampler(const GFXSamplerStateDesc& desc)
    // A mip filter of None samples only the top level, as in D3D11.
    info.maxLod = desc.mipFilter == GFXTextureFilterNone ? 0.25f : VK_LOD_CLAMP_NONE;
 
-   // Vulkan has only fixed border colours; pick the closest.
+   // Core Vulkan has three fixed border colours. Others need
+   // VK_EXT_custom_border_color; without it, pick the closest fixed one.
    const ColorI& c = desc.borderColor;
-   if (c.alpha < 128)
+   const bool transparentBlack = c.red == 0 && c.green == 0 && c.blue == 0 && c.alpha == 0;
+   const bool opaqueBlack = c.red == 0 && c.green == 0 && c.blue == 0 && c.alpha == 255;
+   const bool opaqueWhite = c.red == 255 && c.green == 255 && c.blue == 255 && c.alpha == 255;
+   VkSamplerCustomBorderColorCreateInfoEXT customBorder = { VK_STRUCTURE_TYPE_SAMPLER_CUSTOM_BORDER_COLOR_CREATE_INFO_EXT };
+   if (transparentBlack)
       info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-   else if (U32(c.red) + c.green + c.blue >= 384)
-      info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-   else
+   else if (opaqueBlack)
       info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+   else if (opaqueWhite)
+      info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+   else if (mFeatures.customBorderColor && mCustomBorderWithoutFormat &&
+            mCustomBorderSamplers < mMaxCustomBorderSamplers)
+   {
+      // Only samplers that can reach the border need the custom colour.
+      const bool usesBorder = desc.addressModeU == GFXAddressBorder || desc.addressModeV == GFXAddressBorder ||
+                              desc.addressModeW == GFXAddressBorder;
+      if (usesBorder)
+      {
+         const LinearColorF lc(c);
+         customBorder.customBorderColor.float32[0] = lc.red;
+         customBorder.customBorderColor.float32[1] = lc.green;
+         customBorder.customBorderColor.float32[2] = lc.blue;
+         customBorder.customBorderColor.float32[3] = lc.alpha;
+         customBorder.format = VK_FORMAT_UNDEFINED;
+         info.borderColor = VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
+         info.pNext = &customBorder;
+         mCustomBorderSamplers++;
+      }
+      else
+         info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+   }
+   else
+   {
+      if (c.alpha < 128)
+         info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+      else if (U32(c.red) + c.green + c.blue >= 384)
+         info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+      else
+         info.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
+      const bool usesBorder = desc.addressModeU == GFXAddressBorder || desc.addressModeV == GFXAddressBorder ||
+                              desc.addressModeW == GFXAddressBorder;
+      if (usesBorder && !mWarnedBorderColor)
+      {
+         mWarnedBorderColor = true;
+         Con::warnf("Vulkan: border colour (%d %d %d %d) isn't supported by this device; using the closest of black, white or transparent",
+                    c.red, c.green, c.blue, c.alpha);
+      }
+   }
 
    VkSampler sampler = VK_NULL_HANDLE;
    VK_CHECK(vkCreateSampler(mDevice, &info, NULL, &sampler));

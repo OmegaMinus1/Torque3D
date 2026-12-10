@@ -13,9 +13,9 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 88 |
-| Partial | 2 |
-| Missing | 3 |
+| Done | 91 |
+| Partial | 0 |
+| Missing | 2 |
 | N/A | 4 |
 | Unverified | 2 |
 | **Total parity rows** | **99** |
@@ -39,7 +39,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | Lifecycle | Device-loss handling | Part (AssertFatal on DXGI_ERROR_DEVICE_REMOVED/RESET in present) | No | Done | The first `VK_ERROR_DEVICE_LOST` from any `VK_CHECK` is logged once, with the failing call, and the engine is asked to quit (`_vkReportFailure`, `gfxVulkanDevice.cpp`); later failures are not logged. No assert dialog, so unattended runs end too. Nothing recovers, as on D3D11. |
 | Lifecycle | zombify / resurrect for device reset | Yes | Yes | N/A | Vulkan resources survive mode changes. `zombify()` frees objects only at device teardown, and every Vulkan `resurrect()` is empty (e.g. `gfxVulkanTexture.h`, `gfxVulkanBuffer.h`). `_freeTexture(zombify=true)` does nothing on purpose (`gfxVulkanTexture.cpp: GFXVulkanTextureManager::_freeTexture`). |
 | Lifecycle | Validation layer, object names | not checked | not checked | Done | `validationRequested`, `_debugCallback`, `setObjectName` (whenever `VK_EXT_debug_utils` is available; the messenger only with validation). Validation errors are counted (`getValidationErrorCount`). With the best-practices setting on (or `$pref::Video::vulkanPerformanceWarnings`), performance messages print as warnings, not counted. |
-| Lifecycle | interpretDebugResult | Yes | No (stub) | **Missing** | Not overridden, so the base returns "Not Implemented". `vkResultToString` exists but is not wired to it. Trivial. |
+| Lifecycle | interpretDebugResult | Yes | No (stub) | **Done** | Returns `vkResultToString` for the VkResult. |
 
 ## B. Frames and presentation
 
@@ -62,7 +62,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 
 | Area | Feature | D3D11 | GL | Vulkan status | Notes / where |
 |---|---|---|---|---|---|
-| RT | Multiple render targets (MRT) | Yes (reports 8) | Yes (reports GL max) | **Partial** | `GFXVulkanTextureTarget::getAttachments` fills Color0..Color5 (`MaxColorAttachments = 6`), but `getNumRenderTargets()` returns 4 (`gfxVulkanDevice.h:163`). The two should agree. |
+| RT | Multiple render targets (MRT) | Yes (reports 8) | Yes (reports GL max) | **Done** | `GFXVulkanTextureTarget::getAttachments` fills Color0..Color5 (`MaxColorAttachments = 6`); `getNumRenderTargets()` reports 6, or fewer if the device's `maxColorAttachments` is lower. |
 | RT | Depth attachment, `sDefaultDepthStencil` | Yes | Yes | Done | `attachTexture` marks `defaultDepth`. `getAttachments` drops the default depth when a colour target is larger than the window's depth buffer, so the target renders without depth rather than being clipped. |
 | RT | Cubemap face targets | Yes | Yes | Done | `GFXVulkanTextureTarget::attachTexture(RenderSlot, GFXCubemap*, face, mip)`. |
 | RT | Texture-array / cube-texture slice (faceIndex) | Yes | Yes | Done | `attachTexture(..., faceIndex)` → `s.layer`. |
@@ -135,7 +135,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 |---|---|---|---|---|---|
 | Sampler | Min/mag/mip filters incl. None | Yes | Yes | Done | `GFXVulkanDevice::getSampler`. A mip filter of None clamps maxLod to 0.25. |
 | Sampler | Address modes incl. MirrorOnce | Yes | Yes | Done | MirrorOnce needs `samplerMirrorClampToEdge`; without it, it falls back to mirrored repeat (`gfxVulkanDevice.cpp:2345`). |
-| Sampler | Border colour | Yes (arbitrary) | Yes | **Partial** | Only the nearest of transparent black, opaque black or opaque white is used (`gfxVulkanDevice.cpp:2386-2392`). There is no `VK_EXT_custom_border_color`. |
+| Sampler | Border colour | Yes (arbitrary) | Yes | **Done** | Transparent black, opaque black and opaque white use the core colours. Any other colour uses `VK_EXT_custom_border_color` when the device has it (with `customBorderColorWithoutFormat`, up to `maxCustomBorderColorSamplers`), converted as D3D11 does. Without it the nearest core colour is used and a warning is logged once. |
 | Sampler | Comparison samplers | Yes | Yes | Done | `compareEnable` when `samplerFunc != GFXCmpNever`. |
 | Sampler | Anisotropy | Yes | Yes | Done | Needs the `samplerAnisotropy` feature. Also on when `maxAnisotropy > 1` with linear min filter, the GL behaviour. |
 | Sampler | LOD bias | Yes | Yes | Done | `mipLodBias`. minLod 0, maxLod unclamped, as D3D11. |
@@ -183,7 +183,7 @@ These implement virtuals added to `gfxDevice.h` on this branch. `git diff develo
 
 | Feature | Vulkan status | Where |
 |---|---|---|
-| Compute dispatch, storage images (RWTexture2D u0–u7) | Done | `GFXVulkanDevice::dispatch`, `setStorageTexture`, `_getComputePipeline`. Needs `shaderStorageImageWriteWithoutFormat`. |
+| Compute dispatch, storage images (RWTexture2D u0–u7) | Done | `GFXVulkanDevice::dispatch`, `setStorageTexture`, `_getComputePipeline`. Needs `shaderStorageImageWriteWithoutFormat` and `shaderStorageImageReadWithoutFormat` (the compiler declares both); a storage format without the read/write-without-format format bits logs a warning. |
 | Storage buffers by device address, per-frame storage | Done | `gfxVulkanStorageBuffer.cpp: createStorageBuffer`, `allocFrameStorage`, `storageBufferBarrier`. |
 | Bindless texture table (2D + cube) | Done | `_createBindless`, `registerBindless`, `releaseBindless`, `getBindlessIndex`. |
 | Acceleration structures + ray query | Done | `gfxVulkanAccelStructure.cpp` (build, update, compaction, stats). |
@@ -191,7 +191,7 @@ These implement virtuals added to `gfxDevice.h` on this branch. `git diff develo
 
 ## Other observations (not parity, worth knowing before review)
 
-- The `VkPipelineCache` is never written to disk (there is no `vkGetPipelineCacheData` or `pInitialData`). Pipelines are built on first draw (`_getPipeline`), so a new level or material can hitch on first sight. D3D11 has no equivalent API-level step.
+- The `VkPipelineCache` is saved to `data/cache/vulkanPipelines.bin` at shutdown and loaded at start-up. A file whose header names another GPU, device or driver (`pipelineCacheUUID`) is ignored. Pipelines are still built on first draw (`_getPipeline`), so the first run of a level or material can hitch; later runs take them from the cache.
 - Optional features are enabled only when present, with silent fallbacks: `fillModeNonSolid` (wireframe draws solid), `depthClamp`, `imageCubeArray`, `samplerAnisotropy`, `samplerMirrorClampToEdge`. On a device without them the result differs from D3D11 without any warning.
 - `GFXVulkanImage::create` gives every 2D or cube non-depth image a bindless slot whenever bindless is available (`registerBindless`). The capacity is at most 16384 2D slots, 1024 of them reserved for cubes. Once the table is full, further textures silently get no index.
 
@@ -210,6 +210,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 
   Render targets under 1 MiB no longer get dedicated memory, which the layer also flagged.
 - **Pixels against GL** (`scripts/pixdiff.sh`, 11 levels × 3 views, auto exposure settled per frame, sun reset to the level's start time). Every view is under 1% except Outpost c (1.3%) and Pacific c (2.4%). Both are the edges of alpha-tested foliage: removing the forest takes them to 0.15–0.35%, and both generators emit the same `clip()`. The large differences these replaced came from GL (anisotropic minification fell back to nearest) and from the harness (the sun moved until the freeze, by however long the level took to load).
+- **RT local shadows vary from run to run.** With `$pref::Video::RT::enable` and `localShadows` on, two runs of the same build differ by 0.03–0.85% of pixels on Mars and Burg (mean difference under 1.4 levels). A pixdiff baseline with RT on can't use the default 0.5% threshold.
 - **Uploading bitmaps' CPU mip chains** instead of building mips on the GPU made Outpost differ more (view b 0.65% → 3.9%), so that was not done. GL's `glGenerateMipmap` also replaces the uploaded levels.
 - **CPU per draw.** `GFXVulkanShaderConstBuffer::set(MatrixF)` and `_internalSet` take about 8% of the main thread on Pacific, called from `ProcessedShaderMaterial::setTransforms` (mostly in shadow passes) and `setSceneInfo`. Removing the transposes that instanced draws threw away made no measurable difference, so the cost is in how many constants are set per draw. A fix belongs in the material code, not the backend. `setTransforms` now skips the per-view matrices (world-to-camera, camera-to-world, view-projection) while a buffer already holds the current view (`MatrixSet::getViewGeneration`); mean frame time moved 5.78 → 5.71 ms, within noise, as these frames are GPU-bound.
 
@@ -222,9 +223,9 @@ Not from reading code: these come from runs on the one machine tested so far.
 5. **Device loss.** Done: reported once, then quit. Was: detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
 6. **Hardware and platform coverage.** Run on NVIDIA (RTX 2080 Ti due) and Intel, and build on Windows through SDL. Today only AMD on Linux has been tested.
 7. **Multiple windows.** Run a second canvas or editor window to confirm the multi-swapchain path (`allocWindowTarget`, `submitFrame` acquire waits).
-8. **`getNumRenderTargets()`.** Make it agree with `MaxColorAttachments`: it reports 4 while the targets take 6.
-9. **Border colour.** Use `VK_EXT_custom_border_color` when available, or document the black/white approximation (`getSampler`).
-10. **`interpretDebugResult`.** Route it to `vkResultToString`. This is trivial.
+8. **`getNumRenderTargets()`.** Done: reports `MaxColorAttachments` (6), capped by the device limit.
+9. **Border colour.** Done: `VK_EXT_custom_border_color` for colours other than the three core ones, with a one-time warning where it is missing.
+10. **`interpretDebugResult`.** Done: routed to `vkResultToString`.
 11. Lower priority, matching gaps in a reference backend: MSAA textures and `resolve()` (D3D11 partly has these, GL does not); 3D-slice render targets via `zOffset` (GL only).
 12. Reviewer-facing: the 21 new `GFXDevice` virtuals (compute, bindless, acceleration structures, GPU timers, storage buffers) change a shared header. Consider landing them as a separate, justified commit or PR, or behind a capability query.
 
@@ -236,6 +237,8 @@ The harness records the GPU and driver with every pixdiff run (`gpu.txt`) and wa
 2. `scripts/fullcheck.sh <tag>` with no baseline. Pixels against GL show driver differences; the run becomes that GPU's baseline.
 3. Things AMD couldn't exercise: D24S8 is native there (no D32 fallback; depth bias takes the same path either way), BC formats, `VK_EXT_depth_bias_control` may be missing (the D24 scaling then applies), different memory heaps (dedicated allocations, sub-allocation of small targets).
 4. `scripts/frametime.sh` on Vulkan and GL, for a first performance line.
+5. Wave size: no shader uses subgroup operations or assumes a lane count (audited 2026-12-10), so NVIDIA's 32-wide warps and Intel's SIMD8/16 need no changes for correctness. `rtGITraceC` uses 32-thread groups, which suits NVIDIA. Compute needs `shaderStorageImageReadWithoutFormat` as well as the write feature; a storage format lacking the read/write-without-format bits logs a warning, so check the log on Intel.
+6. The first run builds `data/cache/vulkanPipelines.bin` for that GPU; time a level's first frames on the second run.
 
 ## TODO / FIXME comments in `Engine/source/gfx/Vulkan`
 

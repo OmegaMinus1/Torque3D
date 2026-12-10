@@ -875,10 +875,21 @@ void GFXVulkanTextureManager::_createImage(GFXVulkanTextureObject* tex, U32 heig
    if (profile->isUnorderedAccess())
    {
       const GFXVulkanFormatInfo& info = GFXVulkanGetFormat(format);
-      VkFormatProperties props;
-      vkGetPhysicalDeviceFormatProperties(VKDEVICE->getPhysicalDevice(), info.format, &props);
-      if (props.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)
+      VkFormatProperties3 props3 = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 };
+      VkFormatProperties2 props = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2 };
+      props.pNext = &props3;
+      vkGetPhysicalDeviceFormatProperties2(VKDEVICE->getPhysicalDevice(), info.format, &props);
+      if (props.formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)
+      {
          extraUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+         // Shaders access storage images without a declared format, which
+         // each format must also support.
+         const VkFormatFeatureFlags2 withoutFormat = VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT |
+                                                     VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
+         if ((props3.optimalTilingFeatures & withoutFormat) != withoutFormat)
+            Con::warnf("GFXVulkanTextureManager - format %d can't be read or written as a storage image without a format ('%s'); compute effects using it may not work",
+                       (S32)format, profile->getName().c_str());
+      }
       else
          Con::warnf("GFXVulkanTextureManager - format %d can't be a storage image ('%s')", (S32)format,
                     profile->getName().c_str());

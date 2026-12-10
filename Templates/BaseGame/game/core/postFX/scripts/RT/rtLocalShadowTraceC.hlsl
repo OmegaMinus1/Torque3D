@@ -88,9 +88,9 @@ void main(uint3 id : SV_DispatchThreadID)
    if (!inViewport(pixel))
       return;
 
-   float vis[RT_LOCAL_SLOTS];
-   for (int j = 0; j < RT_LOCAL_SLOTS; j++)
-      vis[j] = 1.0;
+   // One bit per light, set when the light is blocked. A bit mask stays in
+   // registers on every GPU; an array indexed by the loop counter may not.
+   uint blocked = 0u;
    const float4 gbuffer = deferredTex.Load(int3(texel(pixel), 0));
    const float depth = gbufferDepth(gbuffer);
    if (!isSky(depth))
@@ -101,16 +101,21 @@ void main(uint3 id : SV_DispatchThreadID)
       for (int i = 0; i < lightCount; i++)
       {
          float3 toLight;
-         if (reaches(i, position, normal, toLight))
-            vis[i] = visibility(position, normal, distance, lightPos[i].xyz);
+         if (reaches(i, position, normal, toLight) && visibility(position, normal, distance, lightPos[i].xyz) == 0.0)
+            blocked |= 1u << uint(i);
       }
    }
+   const uint4 shift = uint4(0u, 1u, 2u, 3u);
+   const float4 vis0 = float4(((blocked >> shift) & 1u) == 0u);
+   const float4 vis1 = float4(((blocked >> (shift + 4u)) & 1u) == 0u);
+   const float4 vis2 = float4(((blocked >> (shift + 8u)) & 1u) == 0u);
+   const float4 vis3 = float4(((blocked >> (shift + 12u)) & 1u) == 0u);
    const int2 h = int2(id.xy);
-   outMask0[h] = float4(vis[0], vis[1], vis[2], vis[3]);
-   outMask1[h] = float4(vis[4], vis[5], vis[6], vis[7]);
+   outMask0[h] = vis0;
+   outMask1[h] = vis1;
    // Masks past the lights in use are left as they were: nothing reads them.
    if (lightCount > 8)
-      outMask2[h] = float4(vis[8], vis[9], vis[10], vis[11]);
+      outMask2[h] = vis2;
    if (lightCount > 12)
-      outMask3[h] = float4(vis[12], vis[13], vis[14], vis[15]);
+      outMask3[h] = vis3;
 }

@@ -161,7 +161,10 @@ public:
    F32 getPixelShaderVersion() const override { return mPixVersion; }
    void setPixelShaderVersion(F32 version) override { mPixVersion = version; }
    U32 getNumSamplers() const override { return MaxTextureUnits; }
-   U32 getNumRenderTargets() const override { return 4; }
+   /// Colour targets a GFXTextureTarget can bind at once (Color0..Color5),
+   /// limited by the device.
+   U32 getNumRenderTargets() const override { return getMin(U32(MaxColorAttachments), mDeviceProperties.limits.maxColorAttachments); }
+   const char* interpretDebugResult(long result) override;
 
    GFXShader* createShader() override;
    void setShader(GFXShader* shader, bool force = false) override;
@@ -316,6 +319,9 @@ public:
 
    VkSampler getSampler(const GFXSamplerStateDesc& desc);
    VkPipelineCache getPipelineCache() const { return mPipelineCache; }
+   /// Where built pipelines are kept between runs. Read at start-up and
+   /// written at shutdown; a file from another GPU or driver is ignored.
+   static const char* smPipelineCacheFile;
 
    /// Binds an image to a texture unit (cubemaps and arrays call this from
    /// setToTexUnit).
@@ -348,6 +354,7 @@ public:
       bool geometryShader = false;
       bool occlusionQueryPrecise = false;
       bool depthBiasFloat = false;   ///< VK_EXT_depth_bias_control, float representation
+      bool customBorderColor = false; ///< VK_EXT_custom_border_color: exact sampler border colours
    };
    const Features& getFeatures() const { return mFeatures; }
 
@@ -491,6 +498,8 @@ private:
    VkQueue mQueue;
    VmaAllocator mAllocator;
    VkPipelineCache mPipelineCache;
+   void _createPipelineCache();
+   void _savePipelineCache();
 
    /// The first window's surface, made by init() to pick a queue that can
    /// present to it; allocWindowTarget() hands it to the window target.
@@ -508,6 +517,10 @@ private:
 
    Features mFeatures;
    bool mSamplerMirrorClamp = false;
+   bool mCustomBorderWithoutFormat = false; ///< Custom border colours need no image format.
+   U32 mCustomBorderSamplers = 0;           ///< Samplers created with a custom border colour.
+   U32 mMaxCustomBorderSamplers = 0;        ///< Device limit on those samplers.
+   bool mWarnedBorderColor = false;
    bool mComputeSupported = false;
    RayTracingCaps mRayTracingCaps;
 
