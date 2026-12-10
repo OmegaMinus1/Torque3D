@@ -514,6 +514,9 @@ void PlatformWindowManagerSDL::linkWindow( PlatformWindowSDL *w )
 
 void PlatformWindowManagerSDL::unlinkWindow( PlatformWindowSDL *w )
 {
+   // Events still queued for this window must not reach it once it's gone.
+   mWindowMap.erase( w->mWindowId );
+
    PlatformWindowSDL **walk = &mWindowListHead;
    while(*walk)
    {

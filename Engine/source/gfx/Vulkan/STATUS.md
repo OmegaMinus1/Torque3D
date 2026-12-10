@@ -13,11 +13,11 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 91 |
+| Done | 92 |
 | Partial | 0 |
 | Missing | 2 |
 | N/A | 4 |
-| Unverified | 2 |
+| Unverified | 1 |
 | **Total parity rows** | **99** |
 
 The Vulkan backend also implements features that neither D3D11 nor GL has. They are listed separately at the end and are not counted above.
@@ -53,7 +53,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | Present | Minimized window | Yes | Yes | Done | `acquireImage` returns false when the extent is 0 or the window is minimized. |
 | Present | VSync / present modes | Yes | Yes | Done | FIFO when vsync is on. Without it, MAILBOX then IMMEDIATE (`$Video::vulkanImmediatePresent` reverses that order). Toggling recreates the swapchain (`acquireImage`). |
 | Present | sRGB back buffer | Yes | Yes | Done | `_createSwapchain` picks B8G8R8A8/R8G8B8A8_SRGB with SRGB_NONLINEAR. |
-| Present | Multiple windows / canvases | Yes | Yes | **Unverified** | Code is there: one surface and swapchain per window (`allocWindowTarget`), and `submitFrame` waits on every pending acquire (up to 8). The default depth buffer is the first window's (`getDefaultDepthImage`). Confirm by opening a second GuiCanvas, e.g. an editor popout. |
+| Present | Multiple windows / canvases | Yes | Yes | **Done** | One surface and swapchain per window (`allocWindowTarget`); `submitFrame` waits on every pending acquire (up to 8). The default depth buffer is the first window's (`getDefaultDepthImage`). Verified on AMD (2026-12-10, `T3D-Demos/scripts/multiwin.tscript`): a second GuiCanvas with its own GameTSCtrl over Pacific, opened, resized, closed and reopened twice with validation on, 0 errors over 4048 frames. On Wayland the second window stays 1024x720 whatever `setVideoMode` asks for, on GL too, so that is the window layer, not Vulkan. |
 | Present | Window target resolveTo (copy back buffer) | Yes | Yes | Done | `GFXVulkanWindowTarget::resolveTo` via `GFXVulkanCopyToTexture`, which blits when the formats differ. |
 | Readback | Screenshot (`_captureBackBuffer`) | Yes | Yes | Done | `GFXVulkanScreenShot` → `captureBackBuffer`. `present()` records the copy when `gScreenShot->isPending()` (`_recordCapture`). Output is RGB8, as on D3D11 and GL. |
 | Readback | Tiled screenshots (view matrix in setClipRect) | Yes | Yes | Done | `GFXVulkanDevice::setClipRect` transforms by the view matrix, as D3D11 does. |
@@ -67,10 +67,10 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | RT | Cubemap face targets | Yes | Yes | Done | `GFXVulkanTextureTarget::attachTexture(RenderSlot, GFXCubemap*, face, mip)`. |
 | RT | Texture-array / cube-texture slice (faceIndex) | Yes | Yes | Done | `attachTexture(..., faceIndex)` → `s.layer`. |
 | RT | Render to a mip level | Yes | Yes | Done | `_fillAttachment` → `getAttachmentView(mip, layer)`. |
-| RT | 3D texture slice targets (zOffset) | No | Yes | **Missing** | `zOffset` is ignored. `GFXVulkanImage::getAttachmentView` always makes 2D views, and 3D images are created without `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT`. Only GL has this. |
+| RT | 3D texture slice targets (zOffset) | No | Yes | **Missing** | `zOffset` is ignored. `GFXVulkanImage::getAttachmentView` always makes 2D views, and 3D images are created without `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT`. Only GL has this. Nothing outside the GL backend attaches a 3D slice, so no shipped feature needs it. |
 | RT | Mip generation after rendering (genMips) | Yes | Yes | Done | `GFXVulkanTextureTarget::deactivate` → `generateMipMaps`. |
 | RT | Texture target resolveTo | Yes | Yes | Done | `GFXVulkanTextureTarget::resolveTo`. |
-| RT | MSAA textures / targets and `resolve()` | Part (MSAA textures via antialiasLevel; back buffer 1x) | No | **Missing** | Images are always created with `VK_SAMPLE_COUNT_1_BIT` (`gfxVulkanTexture.cpp:85`, pipelines at `gfxVulkanDevice.cpp:2019`). `mAntialiasLevel` is stored but never used (`gfxVulkanTexture.cpp:930`), and `resolve()` is empty (`gfxVulkanTarget.h:140`). The engine forces AA to 0 with Advanced Lighting (`guiCanvas.cpp`, `gameFunctions.cpp`). |
+| RT | MSAA textures / targets and `resolve()` | Part (MSAA textures via antialiasLevel; back buffer 1x) | No | **Missing** | Images are always created with `VK_SAMPLE_COUNT_1_BIT` (`gfxVulkanTexture.cpp:85`, pipelines at `gfxVulkanDevice.cpp:2019`). `mAntialiasLevel` is stored but never used (`gfxVulkanTexture.cpp:930`), and `resolve()` is empty (`gfxVulkanTarget.h:140`). The engine forces AA to 0 with Advanced Lighting (`guiCanvas.cpp`, `gameFunctions.cpp`). Nothing shipped needs it: `gameFunctions.cpp:476` sets AA to 0 under Advanced Lighting, the shipped light manager; anti-aliasing comes from the FXAA/SMAA post effects. |
 | RT | clear (colour/depth/stencil, whole target) | Yes | Yes | Done | `GFXVulkanDevice::clear` (vkCmdClearAttachments over the scope extent). Stencil is cleared only when the format has stencil. |
 | RT | clearColorAttachment | Yes | Yes | Done | `GFXVulkanDevice::clearColorAttachment`. |
 | RT | copyResource (cube face → 2D) | Yes | Yes | Done | `GFXVulkanDevice::copyResource`. |
@@ -222,7 +222,7 @@ Not from reading code: these come from runs on the one machine tested so far.
 4. **Depth bias on the D32S8 fallback.** Done: `VK_EXT_depth_bias_control` float representation. Was: scale `depthBiasConstantFactor` for float depth when `GFXFormatD24S8` resolves to `VK_FORMAT_D32_SFLOAT_S8_UINT`, and check shadows and decals on AMD (`gfxVulkanDevice.cpp:2013`).
 5. **Device loss.** Done: reported once, then quit. Was: detect `VK_ERROR_DEVICE_LOST` once and fail clearly (assert or fatal message, as D3D11 does) instead of logging every frame (`gfxVulkanUtils.h: _vkCheck`).
 6. **Hardware and platform coverage.** Run on NVIDIA (RTX 2080 Ti due) and Intel, and build on Windows through SDL. Today only AMD on Linux has been tested.
-7. **Multiple windows.** Run a second canvas or editor window to confirm the multi-swapchain path (`allocWindowTarget`, `submitFrame` acquire waits).
+7. **Multiple windows.** Done: verified with a second canvas (see the table). The test found an SDL crash, now fixed: a destroyed window stayed in `PlatformWindowManagerSDL::mWindowMap`, so events still queued for it reached freed memory.
 8. **`getNumRenderTargets()`.** Done: reports `MaxColorAttachments` (6), capped by the device limit.
 9. **Border colour.** Done: `VK_EXT_custom_border_color` for colours other than the three core ones, with a one-time warning where it is missing.
 10. **`interpretDebugResult`.** Done: routed to `vkResultToString`.
