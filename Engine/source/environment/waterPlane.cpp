@@ -746,6 +746,11 @@ void WaterPlane::innerRender( SceneRenderState *state )
    MatrixF renderMat( true );
 
    camMat.getColumn( 1, &fvec );
+   // Looking straight up or down there is no horizontal heading to build the plane's frame
+   // from (the cross product below would be zero and the matrix singular); the camera's up
+   // vector gives one then.
+   if ( mFabs( fvec.z ) > 0.999f )
+      camMat.getColumn( 2, &fvec );
    uvec.set( 0, 0, 1 );
    rvec = mCross( fvec, uvec );
    rvec.normalize();   
