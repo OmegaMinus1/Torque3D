@@ -137,7 +137,8 @@ public:
    F32 score;
    U32 lastUpdateMs;
 
-   /// Set by calcScore(): enabled, not occluded and inside the view (whatever the score).
+   /// Set by calcScore(): enabled and inside the view's frustum (whatever the score and the
+   /// occlusion query say).
    bool inView;
 
    /// True for reflections that depend on the camera's direction (planar ones), which a

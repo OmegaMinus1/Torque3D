@@ -235,15 +235,14 @@ F32 ReflectorBase::calcScore( const ReflectParams &params )
 
    // If we're disabled for any reason then there
    // is nothing more left to do.
-   inView = false;
-   if (  !mEnabled || 
-         mOccluded || 
-         params.culler.isCulled( mObject->getWorldBox() ) )
+   // inView leaves out the occlusion query: its result comes from whichever render issued it,
+   // which in a frame rendered from several directions may be another direction's.
+   inView = mEnabled && !params.culler.isCulled( mObject->getWorldBox() );
+   if ( !inView || mOccluded )
    {
       score = 0;
       return score;
    }
-   inView = true;
 
    // This mess is calculating a score based on LOD.
 
