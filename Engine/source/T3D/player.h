@@ -840,6 +840,7 @@ public:
    void unpackUpdate(NetConnection *conn,           BitStream *stream) override;
 
    void prepRenderImage( SceneRenderState* state ) override;
+   bool hasViewModel() const override;
    virtual void renderConvex( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );   
    void renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state ) override;
 protected:

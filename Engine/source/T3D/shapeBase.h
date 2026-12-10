@@ -1161,6 +1161,9 @@ protected:
                            bool renderSelf, 
                            bool renderMountedImages );
 
+   /// Applies smViewModelRender to what _prepRenderImage() is about to draw.
+   void _applyViewModelRender( const SceneRenderState* state, bool &renderSelf, bool &renderMountedImages ) const;
+
    /// Renders the shape bounds as well as the 
    /// bounds of all mounted shape images.
    void _renderBoundingBox( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* );
@@ -1776,6 +1779,21 @@ public:
 
    /// Returns true if this object is being used as a camera in first person
    bool isFirstPerson() const;
+
+   /// How the first-person control object's mounted images (the view model: weapon, arms) are
+   /// drawn in diffuse passes. GuiTSCtrl's wide view renders the scene without them, since its
+   /// projection would warp them with the scene, and draws them at the camera's own field of view.
+   enum ViewModelRender
+   {
+      ViewModelWithScene,  ///< as part of the scene (the default)
+      ViewModelHidden,     ///< left out
+      ViewModelOnly,       ///< drawn without the shape they're mounted on
+   };
+   static ViewModelRender smViewModelRender;
+
+   /// Whether this object draws a view model now: it's the first-person control object and has a
+   /// mounted image to draw.
+   virtual bool hasViewModel() const;
 
    /// Returns true if the camera uses this objects eye point (defined by modeler)
    bool useObjsEyePoint() const override;

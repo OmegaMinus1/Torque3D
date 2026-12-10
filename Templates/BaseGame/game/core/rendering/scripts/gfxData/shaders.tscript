@@ -247,6 +247,8 @@ singleton ShaderData( WideViewShader )
    samplerNames[3] = "$faceLeft";
    samplerNames[4] = "$faceUp";
    samplerNames[5] = "$faceDown";
+   samplerNames[6] = "$viewModel";
+   samplerNames[7] = "$viewModelMask";
 
    pixVersion = 3.0;
 };

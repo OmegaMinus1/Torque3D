@@ -2693,9 +2693,38 @@ TSShape const* ShapeBase::getShape()
    return mShapeInstance? mShapeInstance->getShape(): 0;
 }
 
+ShapeBase::ViewModelRender ShapeBase::smViewModelRender = ShapeBase::ViewModelWithScene;
+
+bool ShapeBase::hasViewModel() const
+{
+   if ( !isGhost() || !isFirstPerson() )
+      return false;
+   for ( U32 i = 0; i < MaxMountedImages; i++ )
+   {
+      const MountedImage& image = mMountedImageList[i];
+      if ( image.dataBlock && image.shapeInstance[getImageShapeIndex( image )] )
+         return true;
+   }
+   return false;
+}
+
+void ShapeBase::_applyViewModelRender( const SceneRenderState* state, bool &renderSelf, bool &renderMountedImages ) const
+{
+   // Only the diffuse pass: shadows and reflections keep what they show with the view model in
+   // the scene.
+   if ( smViewModelRender == ViewModelWithScene || !state->isDiffusePass() || !isFirstPerson() )
+      return;
+   if ( smViewModelRender == ViewModelHidden )
+      renderMountedImages = false;
+   else
+      renderSelf = false;
+}
+
 void ShapeBase::prepRenderImage( SceneRenderState *state )
 {
-   _prepRenderImage( state, true, true );
+   bool renderSelf = true, renderMountedImages = true;
+   _applyViewModelRender( state, renderSelf, renderMountedImages );
+   _prepRenderImage( state, renderSelf, renderMountedImages );
 }
 
 void ShapeBase::_prepRenderImage(   SceneRenderState *state, 

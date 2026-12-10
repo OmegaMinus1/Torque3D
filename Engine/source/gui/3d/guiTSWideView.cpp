@@ -44,6 +44,14 @@
 #include "scene/reflectionManager.h"
 #include "console/consoleTypes.h"
 #include "core/strings/stringUnit.h"
+#include "scene/sceneManager.h"
+#include "scene/sceneRenderState.h"
+#include "renderInstance/renderPassManager.h"
+#include "renderInstance/renderMeshMgr.h"
+#include "renderInstance/renderTranslucentMgr.h"
+#include "lighting/shadowMap/shadowMatHook.h"
+#include "T3D/gameBase/gameConnection.h"
+#include "T3D/shapeBase.h"
 
 namespace
 {
@@ -61,6 +69,9 @@ namespace
 
    // Face pixels of margin on each side, so bilinear sampling never reaches a face's border.
    const F32 kFaceMarginPixels = 2.0f;
+
+   // The render pass the view model's silhouette is drawn with: just mesh bins.
+   SimObjectPtr<RenderPassManager> gWideViewModelPass;
 }
 
 //-----------------------------------------------------------------------------
@@ -210,6 +221,9 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
       desc.samplersDefined = true;
       for (U32 i = 0; i < WideFaceCount; i++)
          desc.samplers[i] = GFXSamplerStateDesc::getClampLinear();
+      // The view model's colour and silhouette, read pixel for pixel.
+      desc.samplers[WideFaceCount] = GFXSamplerStateDesc::getClampPoint();
+      desc.samplers[WideFaceCount + 1] = GFXSamplerStateDesc::getClampPoint();
       mWideSB = GFX->createStateBlock(desc);
    }
 
@@ -264,6 +278,21 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
       mWideFaceTarget[i]->attachTexture(GFXTextureTarget::Color0, mWideFaceTex[i]);
    }
 
+   // The camera, with cameraZRot applied once here: _internalRender applies it to the camera
+   // matrix on every call.
+   MatrixF base = mLastCameraQuery.cameraMatrix;
+   if (mCameraZRot)
+      base.mul(MatrixF(EulerF(0, 0, mDegToRad(mCameraZRot))));
+   const F32 savedZRot = mCameraZRot;
+   mCameraZRot = 0;
+
+   // The first-person view model (weapon, arms) is drawn at the camera's own field of view, as
+   // with the wide view off, so the views leave it out.
+   GameConnection *con = GameConnection::getConnectionToServer();
+   ShapeBase *viewModelObj = con ? dynamic_cast<ShapeBase*>(con->getControlObject()) : NULL;
+   if (viewModelObj && !viewModelObj->hasViewModel())
+      viewModelObj = NULL;
+
    // Lens effects would darken or smear each face's edges, which would show as seams.
    Vector<PostEffect*> skipped;
    for (U32 i = 0, n = StringUnit::getUnitCount(mWideSkipEffects, " \t\n"); i < n; i++)
@@ -276,14 +305,6 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
       }
    }
 
-   // The camera, with cameraZRot applied once here: _internalRender applies it to the camera
-   // matrix on every call.
-   MatrixF base = mLastCameraQuery.cameraMatrix;
-   if (mCameraZRot)
-      base.mul(MatrixF(EulerF(0, 0, mDegToRad(mCameraZRot))));
-   const F32 savedZRot = mCameraZRot;
-   mCameraZRot = 0;
-
    GFXTarget *origTarget = GFX->getActiveRenderTarget();
    const F32 n = mLastCameraQuery.nearPlane, f = mLastCameraQuery.farPlane;
 
@@ -293,6 +314,8 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
    const F32 savedFov = mLastCameraQuery.fov;
    mLastCameraQuery.fov = 2.0f * mAtan(tanHalf);
    REFLECTMGR->setForceViewUpdates(true);
+   if (viewModelObj)
+      ShapeBase::smViewModelRender = ShapeBase::ViewModelHidden;
    const RectI faceRect(0, 0, faceSize, faceSize);
 
    // The front face goes last, so what callers read from getLastProjectionMatrix() and the like
@@ -321,12 +344,18 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
       GFX->endField();
    }
 
+   ShapeBase::smViewModelRender = ShapeBase::ViewModelWithScene;
    mLastCameraQuery.cameraMatrix = base;
    mLastCameraQuery.fov = savedFov;
    REFLECTMGR->setForceViewUpdates(false);
-   mCameraZRot = savedZRot;
    for (U32 i = 0; i < skipped.size(); i++)
       skipped[i]->setSkip(false);
+
+   // After the faces: post effects that compare with the previous frame (camera motion blur)
+   // then see this view's camera from one frame to the next, as with the wide view off. What
+   // callers read from getLastProjectionMatrix() and the like stays the front face's.
+   const bool viewModel = viewModelObj && _renderWideViewModel(viewModelObj, controlRect.extent, base);
+   mCameraZRot = savedZRot;
 
    // Fuse into the control.
    GFX->setActiveRenderTarget(origTarget);
@@ -355,6 +384,7 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
       mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideParams"),
          Point4F(edge.x, edge.y, d, 1.0f / tanHalf));
       mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideProjection"), F32(proj));
+      mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideViewModel"), viewModel ? 1.0f : 0.0f);
 
       // Every slot gets a texture: a face the picture doesn't reach is never sampled.
       U32 any = 0;
@@ -362,9 +392,11 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
          any++;
       for (U32 i = 0; i < WideFaceCount; i++)
          GFX->setTexture(i, (faceMask & (1 << i)) ? mWideFaceTex[i] : mWideFaceTex[any]);
+      GFX->setTexture(WideFaceCount, viewModel ? mWideViewModelTex : mWideFaceTex[any]);
+      GFX->setTexture(WideFaceCount + 1, viewModel ? mWideViewModelMask : mWideFaceTex[any]);
 
       GFX->drawPrimitive(GFXTriangleStrip, 0, 2);
-      for (U32 i = 0; i < WideFaceCount; i++)
+      for (U32 i = 0; i < WideFaceCount + 2; i++)
          GFX->setTexture(i, NULL);
    }
 
@@ -373,5 +405,101 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
    mWideRect = controlRect;
    mWideEdge = edge;
    mSaveViewport = controlRect;
+   return true;
+}
+
+//-----------------------------------------------------------------------------
+// The view model.
+//-----------------------------------------------------------------------------
+
+BaseMatInstance* GuiTSCtrl::_wideViewModelMaterial(BaseMatInstance *mat)
+{
+   // Only coverage is wanted. The shadow material gives it for any mesh the view model has
+   // (skinned, alpha tested, instanced), and writes alpha 1.
+   ShadowMaterialHook *hook = static_cast<ShadowMaterialHook*>(mat->getHook(ShadowMaterialHook::Type));
+   if (!hook)
+   {
+      hook = new ShadowMaterialHook;
+      hook->init(mat);
+      mat->addHook(hook);
+   }
+   return hook->getShadowMat(ShadowType_Spot);
+}
+
+bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const MatrixF &camToWorld)
+{
+   GFXDEBUGEVENT_SCOPE(GuiTSCtrl_RenderWideViewModel, ColorI::WHITE);
+
+   if (mWideViewModelTex.isNull() || mWideViewModelTex.getWidth() != size.x || mWideViewModelTex.getHeight() != size.y)
+   {
+      mWideViewModelTex.set(size.x, size.y, GFXFormatR8G8B8A8, &GFXRenderTargetSRGBProfile, avar("%s() - wide view model", __FUNCTION__), 1, 0);
+      mWideViewModelMask.set(size.x, size.y, GFXFormatR8G8B8A8, &GFXRenderTargetProfile, avar("%s() - wide view model mask", __FUNCTION__), 1, 0);
+      mWideViewModelDepth.set(size.x, size.y, GFXFormatD24S8, &GFXRenderTargetProfile, avar("%s() - wide view model depth", __FUNCTION__), 1, 0);
+      mWideViewModelTarget = GFX->allocRenderToTextureTarget();
+      mWideViewModelTarget->attachTexture(GFXTextureTarget::DepthStencil, mWideViewModelDepth);
+      mWideViewModelTarget->attachTexture(GFXTextureTarget::Color0, mWideViewModelTex);
+      mWideViewModelMaskTarget = GFX->allocRenderToTextureTarget();
+      mWideViewModelMaskTarget->attachTexture(GFXTextureTarget::DepthStencil, mWideViewModelDepth);
+      mWideViewModelMaskTarget->attachTexture(GFXTextureTarget::Color0, mWideViewModelMask);
+   }
+   if (gWideViewModelPass.isNull())
+   {
+      RenderPassManager *pass = new RenderPassManager();
+      pass->registerObject();
+      Sim::getRootGroup()->addObject(pass);
+      pass->addManager(new RenderMeshMgr(RenderPassManager::RIT_Mesh, 0.5f, 0.5f));
+      pass->addManager(new RenderTranslucentMgr());
+      gWideViewModelPass = pass;
+   }
+
+   // The ordinary view, as with the wide view off; the fuse uses only its view model pixels. Its
+   // water is never shown, so it doesn't update reflections.
+   const F32 n = mLastCameraQuery.nearPlane, f = mLastCameraQuery.farPlane;
+   const F32 top = n * mTan(mLastCameraQuery.fov * 0.5f);
+   const F32 right = top * F32(size.x) / F32(size.y);
+   Frustum frustum;
+   frustum.set(false, -right, right, top, -top, n, f);
+   const RectI rect(Point2I::Zero, size);
+
+   const MatrixF savedModelview = mSaveModelview;
+   const MatrixF savedProjection = mSaveProjection;
+   const Point2F savedScale = mSaveWorldToScreenScale;
+   const Frustum savedFrustum = mSaveFrustum;
+   const F32 savedPriority = mReflectPriority;
+   mReflectPriority = 0;
+   mLastCameraQuery.cameraMatrix = camToWorld;
+
+   GFXTarget *origTarget = GFX->getActiveRenderTarget();
+   GFX->setActiveRenderTarget(mWideViewModelTarget);
+   GFX->beginField();
+   _internalRender(rect, rect, frustum);
+   GFX->endField();
+
+   mReflectPriority = savedPriority;
+   mSaveModelview = savedModelview;
+   mSaveProjection = savedProjection;
+   mSaveWorldToScreenScale = savedScale;
+   mSaveFrustum = savedFrustum;
+
+   // The silhouette: the view model alone, with the same camera.
+   {
+      GFXTransformSaver saver;
+      GFX->setActiveRenderTarget(mWideViewModelMaskTarget);
+      GFX->setViewport(rect);
+      GFX->clear(GFXClearTarget | GFXClearZBuffer | GFXClearStencil, ColorI(0, 0, 0, 0), 0.0f, 0);
+      GFX->setFrustum(frustum);
+      MatrixF worldToCamera = camToWorld;
+      worldToCamera.inverse();
+      GFX->setWorldMatrix(worldToCamera);
+
+      SceneRenderState state(gClientSceneGraph, SPT_Diffuse, SceneCameraState::fromGFX(), gWideViewModelPass, false);
+      state.getMaterialDelegate().bind(this, &GuiTSCtrl::_wideViewModelMaterial);
+      ShapeBase::smViewModelRender = ShapeBase::ViewModelOnly;
+      obj->prepRenderImage(&state);
+      ShapeBase::smViewModelRender = ShapeBase::ViewModelWithScene;
+      gWideViewModelPass->renderPass(&state);
+   }
+
+   GFX->setActiveRenderTarget(origTarget);
    return true;
 }

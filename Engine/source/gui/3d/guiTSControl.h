@@ -40,6 +40,8 @@
 #endif
 
 class IDisplayDevice;
+class BaseMatInstance;
+class ShapeBase;
 class GuiOffscreenCanvas;
 
 struct CameraQuery
@@ -151,9 +153,22 @@ protected:
    RectI mWideRect;
    Point2F mWideEdge;      ///< projection coordinates at the right and top edges of the control
 
+   /// The first-person view model (weapon, arms) would be warped with the scene, so the views
+   /// leave it out and the fuse takes its pixels from an ordinary view at the camera's own field
+   /// of view, where a silhouette of it is drawn into the mask.
+   GFXTexHandle mWideViewModelTex;
+   GFXTexHandle mWideViewModelMask;
+   GFXTexHandle mWideViewModelDepth;
+   GFXTextureTargetRef mWideViewModelTarget;
+   GFXTextureTargetRef mWideViewModelMaskTarget;
+
    /// Renders the wide view for the control's rect; false if it can't (no shader), in which case
    /// the caller renders normally.
    bool _renderWide(const RectI &controlRect, const RectI &updateRect);
+   /// Renders the ordinary view and the view model's silhouette for _renderWide(); false if it
+   /// didn't.
+   bool _renderWideViewModel(ShapeBase *obj, const Point2I &size, const MatrixF &camToWorld);
+   BaseMatInstance* _wideViewModelMaterial(BaseMatInstance *mat);
    /// @}
    
 public:

@@ -7602,6 +7602,11 @@ void Player::createSplash( Point3F &pos, F32 speed )
 }
 
 
+bool Player::hasViewModel() const
+{
+   return sRenderMyItems && Parent::hasViewModel();
+}
+
 bool Player::isControlObject()
 {
    GameConnection* connection = GameConnection::getConnectionToServer();
@@ -7651,6 +7656,8 @@ void Player::prepRenderImage( SceneRenderState* state )
          renderPlayer = false;
       if( !sRenderMyItems )
          renderItems = false;
+
+      _applyViewModelRender( state, renderPlayer, renderItems );
    }
 
    // Call the protected base class to do the work 

@@ -32,9 +32,12 @@ uniform sampler2D faceRight;
 uniform sampler2D faceLeft;
 uniform sampler2D faceUp;
 uniform sampler2D faceDown;
+uniform sampler2D viewModel;
+uniform sampler2D viewModelMask;
 
 uniform vec4 wideParams;
 uniform float wideProjection;
+uniform float wideViewModel;
 
 out vec4 OUT_col;
 
@@ -69,6 +72,16 @@ vec2 faceUV(float u, float v)
 
 void main()
 {
+   if (wideViewModel > 0.5)
+   {
+      vec2 uv = vec2(0.5 + 0.5 * screen.x, 0.5 - 0.5 * screen.y);
+      if (textureLod(viewModelMask, uv, 0.0).a > 0.5)
+      {
+         OUT_col = textureLod(viewModel, uv, 0.0);
+         return;
+      }
+   }
+
    vec3 d = wideDirection(screen * wideParams.xy);
    vec3 a = abs(d);
    if (a.y >= a.x && a.y >= a.z)

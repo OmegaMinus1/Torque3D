@@ -22,6 +22,8 @@
 
 // Wide view (GuiTSCtrl wideProjection): for each pixel, the direction its projection gives, then
 // the colour from whichever of the six rendered views (cube faces) that direction falls in.
+// Where the first-person view model (weapon, arms) covers the pixel, the colour comes instead
+// from an ordinary view at the camera's own field of view, so the view model isn't warped.
 // Directions are in Torque camera space: x right, y forward, z up. Keep the projections in step
 // with GuiTSCtrl::wideDirection() and the face choice with GuiTSCtrl::wideFaceOf()
 // (Engine/source/gui/3d/guiTSWideView.cpp).
@@ -40,9 +42,12 @@ TORQUE_UNIFORM_SAMPLER2D(faceRight, 2);
 TORQUE_UNIFORM_SAMPLER2D(faceLeft, 3);
 TORQUE_UNIFORM_SAMPLER2D(faceUp, 4);
 TORQUE_UNIFORM_SAMPLER2D(faceDown, 5);
+TORQUE_UNIFORM_SAMPLER2D(viewModel, 6);     // the ordinary view, for the first-person view model
+TORQUE_UNIFORM_SAMPLER2D(viewModelMask, 7); // alpha 1 where the view model covers it
 
 uniform float4 wideParams;    // projection x and y at the edges, panini distance, 1 / tan(face half-angle)
 uniform float wideProjection; // 1 rectilinear, 2 panini, 3 cylindrical, 4 stereographic
+uniform float wideViewModel;  // 1 if viewModel and viewModelMask are set
 
 float3 wideDirection(float2 p)
 {
@@ -76,6 +81,14 @@ float4 faceUV(float u, float v)
 
 float4 main( Conn IN ) : TORQUE_TARGET0
 {
+   // The view model isn't warped: it's drawn as in the ordinary view, over the scene.
+   if (wideViewModel > 0.5)
+   {
+      float4 uv = float4(0.5 + 0.5 * IN.screen.x, 0.5 - 0.5 * IN.screen.y, 0.0, 0.0);
+      if (TORQUE_TEX2DLOD(viewModelMask, uv).a > 0.5)
+         return TORQUE_TEX2DLOD(viewModel, uv);
+   }
+
    float3 d = wideDirection(IN.screen * wideParams.xy);
    float3 a = abs(d);
    if (a.y >= a.x && a.y >= a.z)
