@@ -373,8 +373,8 @@ DefineEngineFunction(RotationLookAt, RotationF, (Point3F origin, Point3F target,
 
 DefineEngineFunction(setRotationRightVector, RotationF, (RotationF rot, VectorF rightVec), ,
    "Sets the right vector of the rotation.\n"
-   "@param Starting rotation."
-   "@param New up vector."
+   "@param rot Starting rotation.\n"
+   "@param rightVec New right vector.\n"
    "@returns New rotation with the set right vector."
    "@ingroup Math")
 {
@@ -385,8 +385,8 @@ DefineEngineFunction(setRotationRightVector, RotationF, (RotationF rot, VectorF 
 
 DefineEngineFunction(setRotationUpVector, RotationF, (RotationF rot, VectorF upVec), ,
    "Sets the up vector of the rotation.\n"
-   "@param Starting rotation."
-   "@param New up vector."
+   "@param rot Starting rotation.\n"
+   "@param upVec New up vector.\n"
    "@returns New rotation with the set up vector."
    "@ingroup Math")
 {

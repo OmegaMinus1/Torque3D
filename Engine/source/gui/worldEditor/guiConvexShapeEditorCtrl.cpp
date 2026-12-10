@@ -2903,60 +2903,40 @@ DefineEngineMethod( GuiConvexEditorCtrl, splitSelectedFace, void, (), , "" )
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getSelectedFaceUVOffset, Point2F, (), ,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get the UV offset of the selected face.\n\n"
+   "@return The face's UV offset, or \"0 0\" if no face is selected.")
 {
    //return Point2F(0, 0);
    return object->getSelectedFaceUVOffset();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getSelectedFaceUVScale, Point2F, (), ,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get the UV scale of the selected face.\n\n"
+   "@return The face's UV scale, or \"0 0\" if no face is selected.")
 {
    //return Point2F(0, 0);
    return object->getSelectedFaceUVScale();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceUVOffset, void, ( Point2F offset ), ( Point2F(0,0) ),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set the UV offset of the selected face. Does nothing if no face is selected.\n\n"
+   "@param offset New UV offset.")
 {
    //return Point2F(0, 0);
    return object->setSelectedFaceUVOffset(offset);
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceUVScale, void, (Point2F scale), (Point2F(0, 0)),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set the UV scale of the selected face. Does nothing if no face is selected.\n\n"
+   "@param scale New UV scale.")
 {
    //return Point2F(0, 0);
    return object->setSelectedFaceUVScale(scale);
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceMaterial, void, (const char* materialName), (""),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set the material of the selected face. Does nothing if no face is selected or the name is empty.\n\n"
+   "@param materialName Name of the material to apply to the face.")
 {
    //return Point2F(0, 0);
    if (!String::compare(materialName, ""))
@@ -2966,78 +2946,50 @@ DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceMaterial, void, (const ch
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getSelectedFaceMaterial, const char*, (), ,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get the material of the selected face.\n\n"
+   "@return The face's material name (the shape's material if the face has no override), or \"\" if no face is selected.")
 {
    return object->getSelectedFaceMaterial();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceHorzFlip, void, (bool flipped), (false),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set whether the selected face's texture is flipped horizontally. Does nothing if no face is selected.\n\n"
+   "@param flipped True to flip the texture horizontally.")
 {
    object->setSelectedFaceHorzFlip(flipped);
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceVertFlip, void, (bool flipped), (false),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set whether the selected face's texture is flipped vertically. Does nothing if no face is selected.\n\n"
+   "@param flipped True to flip the texture vertically.")
 {
    object->setSelectedFaceVertFlip(flipped);
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getSelectedFaceHorzFlip, bool, (), ,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get whether the selected face's texture is flipped horizontally.\n\n"
+   "@return True if flipped; false if not flipped or no face is selected.")
 {
    return object->getSelectedFaceHorzFlip();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getSelectedFaceVertFlip, bool, (), ,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get whether the selected face's texture is flipped vertically.\n\n"
+   "@return True if flipped; false if not flipped or no face is selected.")
 {
    return object->getSelectedFaceVertFlip();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setSelectedFaceZRot, void, (float degrees), (0.0),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set the texture rotation of the selected face. Does nothing if no face is selected.\n\n"
+   "@param degrees Rotation around the face normal, in degrees.")
 {
    object->setSelectedFaceZRot(degrees);
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getSelectedFaceZRot, float, (), ,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get the texture rotation of the selected face.\n\n"
+   "@return Rotation around the face normal in degrees, or 0 if no face is selected.")
 {
    return object->getSelectedFaceZRot();
 }
@@ -3055,40 +3007,28 @@ DefineEngineMethod(GuiConvexEditorCtrl, setGridSnap, void, (bool snap), ,
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getGridSnap, bool, (), ,
-   "@brief set grid snapping state.\n\n")
+   "@brief Get the grid snapping state.\n\n"
+   "@return True if grid snapping is on.")
 {
    return object->getGridSnap();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, setGridSnapSize, void, (float gridSize), (1.0),
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Set the grid size used for grid snapping.\n\n"
+   "@param gridSize Grid spacing in world units.")
 {
    object->setGridSnapSize(gridSize);
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, getGridSnapSize, float, (),,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Get the grid size used for grid snapping.\n\n"
+   "@return Grid spacing in world units.")
 {
    return object->getGridSnapSize();
 }
 
 DefineEngineMethod(GuiConvexEditorCtrl, updateShape, void, (),,
-   "@brief Mount objB to this object at the desired slot with optional transform.\n\n"
-
-   "@param objB  Object to mount onto us\n"
-   "@param slot  Mount slot ID\n"
-   "@param txfm (optional) mount offset transform\n"
-   "@return true if successful, false if failed (objB is not valid)")
+   "@brief Apply pending changes to the selected ConvexShape (calls its inspectPostApply). Does nothing if no shape is selected.\n\n")
 {
    //return Point2F(0, 0);
    return object->updateShape();

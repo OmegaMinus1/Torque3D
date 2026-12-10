@@ -2327,7 +2327,7 @@ DefineEngineMethod( GuiCanvas, popDialog, void, (GuiControl * gui), (nullAsType<
 }
 
 ConsoleDocFragment _popLayer1(
-   "@brief Removes the top most layer of dialogs\n\n"
+   "@brief Removes the top-most dialog on layer 0.\n\n"
    "@tsexample\n"
    "Canvas.popLayer();\n"
    "@endtsexample\n\n",
@@ -2336,8 +2336,9 @@ ConsoleDocFragment _popLayer1(
 );
 
 ConsoleDocFragment _popLayer2(
-   "@brief Removes a specified layer of dialogs\n\n"
-   "@param layer Number of the layer to pop\n\n"
+   "@brief Removes the top-most dialog on the given layer.\n\n"
+   "Other dialogs on that layer stay on the canvas.\n\n"
+   "@param layer Layer to remove the dialog from\n\n"
    "@tsexample\n"
    "Canvas.popLayer(1);\n"
    "@endtsexample\n\n",
@@ -2362,7 +2363,8 @@ DefineEngineMethod( GuiCanvas, cursorOn, void, (),,
 }
 
 DefineEngineMethod( GuiCanvas, cursorOff, void, (),,
-                "@brief Turns on the mouse off.\n\n"
+                "@brief Stops the canvas from passing mouse input to GUI controls.\n\n"
+               "This does not hide the cursor; use hideCursor() for that.\n\n"
                "@tsexample\n"
                "Canvas.cursorOff();\n"
                "@endtsexample\n\n")
@@ -2576,7 +2578,7 @@ DefineEngineMethod( GuiCanvas, findFirstMatchingMonitor, S32, (const char* name)
                "@brief Find the first monitor index that matches the given name.\n\n"
                "The actual match algorithm depends on the implementation.\n"
                "@param name The name to search for.\n\n"
-               "@return The number of monitors attached to the system, including the default monoitor.")
+               "@return The index of the first matching monitor. If none matches, SDL builds return 0 and Windows builds return -1.")
 {
    return PlatformWindowManager::get()->findFirstMatchingMonitor(name);
 }
@@ -2584,7 +2586,7 @@ DefineEngineMethod( GuiCanvas, findFirstMatchingMonitor, S32, (const char* name)
 DefineEngineMethod( GuiCanvas, getMonitorCount, S32, (),,
                "@brief Gets the number of monitors attached to the system.\n\n"
 
-               "@return The number of monitors attached to the system, including the default monoitor.")
+               "@return The number of monitors attached to the system, including the default monitor.")
 {
    return PlatformWindowManager::get()->getMonitorCount();
 }

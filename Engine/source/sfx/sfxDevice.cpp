@@ -41,11 +41,13 @@ void SFXDevice::initConsole()
 {
    // Add global preferences for sfx devices.
    Con::addVariable("$pref::SFX::bitrate", TypeS8, &smDeviceBitrate,
-      "The devices bitrate.\n"
+      "Bit depth the sound device reports: 32 when the OpenAL device supports float32 playback, otherwise 16. "
+      "The engine writes this when the device is created; setting it has no effect.\n"
       "@ingroup SFX\n");
 
    Con::addVariable("$pref::SFX::frequency", TypeS32, &smDeviceFrequency,
-      "The devices frequency.\n"
+      "Output sample rate of the sound device, in Hz. The engine overwrites this with the rate the OpenAL "
+      "device actually uses when the device is created, so setting it does not choose the mixing rate.\n"
       "@ingroup SFX\n");
 
    Con::addVariable("$pref::SFX::useHRTF", TypeBool, &smDeviceHRTF,

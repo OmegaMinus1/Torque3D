@@ -54,7 +54,7 @@ SceneManager* ShadowManager::getSceneManager()
 //------------------------------------------------------------------------------
 
 // Runtime switching of shadow systems.  Requires correct world to be pushed at console.
-DefineEngineFunction( setShadowManager, bool, (const char* sShadowSystemName), (""), "string sShadowSystemName")
+DefineEngineFunction( setShadowManager, bool, (const char* sShadowSystemName), (""), "(string sShadowSystemName) Intended to switch the active shadow system at runtime. Currently does nothing and always returns true; the body is disabled.")
 {
    /*
    // Make sure this new one exists

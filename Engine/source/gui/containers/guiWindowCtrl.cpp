@@ -69,7 +69,7 @@ IMPLEMENT_CALLBACK( GuiWindowCtrl, onRestore, void, (), (),
 IMPLEMENT_CALLBACK(GuiWindowCtrl, onResize, void, (S32 posX, S32 posY, S32 width, S32 height), (posX, posY, width, height),
    "Called when the window is resized in a regular manner by mouse manipulation.");
 IMPLEMENT_CALLBACK(GuiWindowCtrl, onMouseDragged, void, (), (),
-   "Called when the height has changed.");
+   "Called after each mouse-drag step that moves or resizes the window.");
 
 
 //-----------------------------------------------------------------------------

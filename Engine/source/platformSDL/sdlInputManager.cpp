@@ -1366,7 +1366,7 @@ DefineEngineStaticMethod(SDLInputManager, GameControllerNumMappings, S32, (), ,
 DefineEngineStaticMethod(SDLInputManager, GameControllerMappingForIndex, String, (S32 mappingIndex), ,
    "Get the mapping at a particular index.\n\n"
    "@param mappingIndex The index for which a mapping is desired.\n"
-   "@return Returns a mapping string or NULL if the index is out of range.\n"
+   "@return Returns a mapping string or an empty string if the index is out of range.\n"
    "@ingroup Input")
 {
    String mapping;

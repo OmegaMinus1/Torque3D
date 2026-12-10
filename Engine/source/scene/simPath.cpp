@@ -117,7 +117,7 @@ S32 FN_CDECL cmpPathObject(const void* p1, const void* p2)
 
 ConsoleDocClass(SimPath::Path,
    "@brief A spline along which various objects can move along. The spline object acts like a container for Marker objects, which make\n"
-   "up the joints, or knots, along the path. Paths can be assigned a speed, can be looping or non-looping. Each of a path's markers can be\n"
+   "up the joints, or knots, along the path. Paths can be looping or non-looping. Each of a path's markers can be\n"
    "one of three primary movement types: \"normal\", \"Position Only\", or \"Kink\". \n"
 
    "@tsexample\n"
@@ -141,7 +141,6 @@ ConsoleDocClass(SimPath::Path,
    "@see Marker\n"
    "@see NetConnection::transmitPaths()\n"
    "@see NetConnection::clearPaths()\n"
-   "@see Path\n"
 
    "@ingroup enviroMisc\n"
 );
@@ -176,13 +175,13 @@ void Path::initPersistFields()
 {
    docsURL;
    addField("isLooping",   TypeBool, Offset(mIsLooping, Path), "If this is true, the loop is closed, otherwise it is open.\n");
-   addFieldV("Speed",   TypeRangedF32, Offset(mPathSpeed, Path), &CommonValidators::PositiveFloat, "Speed.\n");
+   addFieldV("Speed",   TypeRangedF32, Offset(mPathSpeed, Path), &CommonValidators::PositiveFloat, "Speed. Stored but not currently used by the engine.\n");
    addProtectedField("mPathShape", TYPEID< PathShapeData >(), Offset(mDataBlock, Path),
 	   &setDataBlockProperty, &defaultProtectedGetFn,
-	   "@brief Spawned PathShape.\n\n");
-   addFieldV("spawnCount", TypeRangedS32, Offset(mSpawnCount, Path), &CommonValidators::PositiveInt, "Spawn Count.\n");
-   addFieldV("minDelay", TypeRangedS32, Offset(mMinDelay, Path), &CommonValidators::PositiveInt, "Spawn Delay (min).\n");
-   addFieldV("maxDelay", TypeRangedS32, Offset(mMaxDelay, Path), &CommonValidators::PositiveInt, "Spawn Delay (max).\n");
+	   "@brief Spawned PathShape. Stored but not currently used by the engine.\n\n");
+   addFieldV("spawnCount", TypeRangedS32, Offset(mSpawnCount, Path), &CommonValidators::PositiveInt, "Spawn Count. Stored but not currently used by the engine.\n");
+   addFieldV("minDelay", TypeRangedS32, Offset(mMinDelay, Path), &CommonValidators::PositiveInt, "Spawn Delay (min). Stored but not currently used by the engine.\n");
+   addFieldV("maxDelay", TypeRangedS32, Offset(mMaxDelay, Path), &CommonValidators::PositiveInt, "Spawn Delay (max). Stored but not currently used by the engine.\n");
 
    Parent::initPersistFields();
    //
@@ -207,7 +206,7 @@ void Path::onPostAdd()
       updatePath();
 }
 IMPLEMENT_CALLBACK(Path, onAdd, void, (SimObjectId ID), (ID),
-	"Called when this ScriptGroup is added to the system.\n"
+	"Called when this Path is added to the system.\n"
 	"@param ID Unique object ID assigned when created (%this in script).\n"
 );
 

@@ -60,7 +60,7 @@ PostEffectManager::PostEffectManager() :
    SceneManager::getPostRenderSignal().notify( this, &PostEffectManager::_onPostRenderPass );
 
    Con::addVariable("pref::enablePostEffects", TypeBool, &smRenderEffects, 
-      "@brief If true, post effects will be eanbled.\n\n"
+      "@brief If true, post effects will be enabled.\n\n"
 	   "@ingroup Game");
 }
 

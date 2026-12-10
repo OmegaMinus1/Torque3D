@@ -1438,7 +1438,7 @@ DefineEngineFunction(sfxGetProviderCount, S32, (), ,
 }
 
 DefineEngineFunction(sfxGetProviderType, SFXProviderType, (S32 index), ,
-   "Returns the type (OpenAL, XAudio, DirectSound, Null) of a sound provider.\n"
+   "Returns the type (OpenAL, XAudio, DirectSound, NullProvider) of a sound provider.\n"
    "@param index The index of the adapter.")
 {
    Vector<SFXProvider*> providers(__FILE__, __LINE__);

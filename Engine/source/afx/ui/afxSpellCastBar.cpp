@@ -154,7 +154,8 @@ void afxSpellCastBar::onRender(Point2I offset, const RectI &updateRect)
 //~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~~//
 
 DefineEngineMethod(afxSpellCastBar, setProgress, void, (float percentDone),,
-                   "Set the progress percentage on the progress-bar.\n\n"
+                   "Set the progress shown on the progress-bar.\n\n"
+                   "@param percentDone The progress as a fraction from 0 to 1, not a percentage. Values outside 0-1 are clamped.\n\n"
                    "@ingroup AFX")
 {
   object->setFraction(percentDone);

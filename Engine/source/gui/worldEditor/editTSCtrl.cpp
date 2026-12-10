@@ -269,10 +269,10 @@ void EditTSCtrl::initPersistFields()
 void EditTSCtrl::consoleInit()
 {
    Con::addVariable("pref::WorldEditor::visibleDistanceScale", TypeF32, &EditTSCtrl::smVisibleDistanceScale, "Scale factor for the visible render distance.\n"
-	   "@ingroup ");
+	   "@ingroup Editors");
    
    Con::addVariable("pref::WorldEditor::cameraFOV", TypeF32, &EditTSCtrl::smCamFOV, "Field of view for editor's perspective camera, in degrees.\n"
-	   "@ingroup ");
+	   "@ingroup Editors");
    
    Con::setIntVariable( "$EditTsCtrl::DisplayTypeTop", DisplayTypeTop);
    Con::setIntVariable( "$EditTsCtrl::DisplayTypeBottom", DisplayTypeBottom);
@@ -1206,13 +1206,16 @@ DefineEngineMethod( EditTSCtrl, setDisplayType, void, ( S32 displayType ),, "" )
 }
 
 DefineEngineMethod( EditTSCtrl, getOrthoFOV, F32, (),,
-   "Return the FOV for orthographic views." )
+   "Return the zoom value for orthographic views.  Despite the name, this is not an angle: it is half "
+   "the visible height of the view in world units.  Defaults to 50." )
 {
    return object->getOrthoFOV();
 }
 
 DefineEngineMethod( EditTSCtrl, setOrthoFOV, void, ( F32 fov ),,
-   "Set the FOV for to use for orthographic views." )
+   "Set the zoom value for orthographic views.  This is half the visible height of the view in world "
+   "units, not an angle; smaller values zoom in.\n\n"
+   "@param fov Half the visible height in world units." )
 {
    object->setOrthoFOV( fov );
 }

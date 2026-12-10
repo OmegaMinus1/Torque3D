@@ -81,11 +81,13 @@ MODULE_BEGIN( Scene )
          "@ingroup Rendering" );
 
       Con::addVariable( "$Scene::occluderMinWidthPercentage", TypeF32, &SceneCullingState::smOccluderMinWidthPercentage,
-         "TODO\n\n"
+         "Minimum estimated on-screen width of an occluder, as a fraction (0-1) of the culling frustum's width. "
+         "Smaller occluders are not used for occlusion culling. Default is 0.1.\n\n"
          "@ingroup Rendering" );
 
       Con::addVariable( "$Scene::occluderMinHeightPercentage", TypeF32, &SceneCullingState::smOccluderMinHeightPercentage,
-         "TODO\n\n"
+         "Minimum estimated on-screen height of an occluder, as a fraction (0-1) of the culling frustum's height. "
+         "Smaller occluders are not used for occlusion culling. Default is 0.1.\n\n"
          "@ingroup Rendering" );
    }
    

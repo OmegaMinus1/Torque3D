@@ -232,10 +232,11 @@ DefineEngineMethod(CustomShaderFeatureData, addVertTexCoord, void, (String name)
    object->addVertTexCoord(name);
 }
 
-DefineEngineStringlyVariadicMethod(CustomShaderFeatureData, writeLine, void, 3, 0, "( string format, string args... ) Dynamically call a method on an object.\n"
-   "@param method Name of method to call.\n"
-   "@param args Zero or more arguments for the method.\n"
-   "@return The result of the method call.")
+DefineEngineStringlyVariadicMethod(CustomShaderFeatureData, writeLine, void, 3, 0, "( string format, string args... ) Append a line of shader code to the shader being generated.\n"
+   "Only valid inside the feature's processVert/processPixel callbacks.\n"
+   "@param format The line of shader code. Each @ is replaced by the next variable in args.\n"
+   "@param args Zero to five names of variables declared earlier with addVariable(), addUniform(), addSampler(), "
+   "addTexture(), addConnector() or addVertTexCoord(). If a name is not found, or more than five are given, the line is dropped.")
 {
    object->writeLine(argv[2].getString(), argc - 3, argv + 3);
 }

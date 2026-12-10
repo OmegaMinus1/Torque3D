@@ -172,7 +172,7 @@ void GuiTextEditCtrl::initPersistFields()
 {
    docsURL;
    addProtectedField("placeholderText", TypeCaseString, Offset(mPlaceholderText, GuiTextEditCtrl), setPlaceholderText, getPlaceholderText,
-      "The text to show on the control.");
+      "Hint text shown in the control while it is empty and does not have keyboard focus.");
 
    addGroup( "Text Input" );
    
@@ -1728,22 +1728,22 @@ DefineEngineMethod( GuiTextEditCtrl, forceValidateText, void, (),,
 }
 
 DefineEngineMethod(GuiTextEditCtrl, invalidText, void, (bool playSound), (true),
-   "@brief Trigger the invalid sound and make the box red.nn"
-   "@param playSound Play the invalid text sound or not.n")
+   "@brief Trigger the invalid sound and make the box red.\n\n"
+   "@param playSound Play the invalid text sound or not.\n")
 {
    object->invalidText(playSound);
 }
 
 
 DefineEngineMethod(GuiTextEditCtrl, validText, void, (), ,
-   "@brief Restores the box to normal color.nn")
+   "@brief Restores the box to normal color.\n\n")
 {
    object->validText();
 }
 
 DefineEngineMethod(GuiTextEditCtrl, isValidText, bool, (), ,
-   "@brief Returns if the text is set to valid or not.n"
-   "@Return true if text is set to valid, false if not.nn")
+   "@brief Returns if the text is set to valid or not.\n\n"
+   "@return true if text is set to valid, false if not.\n\n")
 {
    return object->isValidText();
 }

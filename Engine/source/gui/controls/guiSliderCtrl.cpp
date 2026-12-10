@@ -117,16 +117,17 @@ void GuiSliderCtrl::initPersistFields()
       addField( "range", TypePoint2F, Offset( mRange, GuiSliderCtrl ),
          "Min and max values corresponding to left and right slider position." );
       addField( "ticks", TypeS32, Offset( mTicks, GuiSliderCtrl ),
-         "Spacing between tick marks in pixels. 0=off." );
+         "Number of tick marks between the two ends of the slider; the range is split into ticks + 1 equal steps. 0=off." );
       addField( "snap",  TypeBool, Offset( mSnap,  GuiSliderCtrl ),
          "Whether to snap the slider to tick marks." );
       addProtectedField( "value", TypeF32, Offset( mValue, GuiSliderCtrl ),
          _setValue, defaultProtectedGetFn,
          "The value corresponding to the current slider position." );
       addField("useFillBar", TypeBool, Offset(mUseFillBar, GuiSliderCtrl),
-         "Whether to render the tick marks.");
+         "Whether to draw the slider as a filled bar instead of a track and thumb. "
+         "The bar's width is the control's width multiplied by value, so it is only correct for a range of 0 to 1.");
       addField("fillBarColor", TypeColorI, Offset(mFillBarColor, GuiSliderCtrl),
-         "Whether to render the tick marks.");
+         "Color of the filled bar drawn when useFillBar is true.");
       addField("renderTicks", TypeBool, Offset(mRenderTicks, GuiSliderCtrl),
          "Whether to render the tick marks.");
       

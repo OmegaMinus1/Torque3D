@@ -116,11 +116,11 @@ void GuiSpeedometerHud::initPersistFields()
       "speedo (Vehicle speeds greater than this are clamped to maxSpeed)." );
 
    addFieldV("minAngle", TypeRangedF32, Offset( mMinAngle, GuiSpeedometerHud ), &CommonValidators::DegreeRange,
-      "Angle (in radians) of the needle when the Vehicle speed is 0. An angle "
+      "Angle (in degrees) of the needle when the Vehicle speed is 0. An angle "
       "of 0 points right, 90 points up etc)." );
 
    addFieldV("maxAngle", TypeRangedF32, Offset( mMaxAngle, GuiSpeedometerHud ), &CommonValidators::DegreeRange,
-      "Angle (in radians) of the needle when the Vehicle speed is >= maxSpeed. "
+      "Angle (in degrees) of the needle when the Vehicle speed is >= maxSpeed. "
       "An angle of 0 points right, 90 points up etc)." );
 
    addField("color", TypeColorF, Offset( mNeedleColor, GuiSpeedometerHud ),

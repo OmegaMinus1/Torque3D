@@ -2138,7 +2138,7 @@ DefineEngineMethod( PostEffect, setShaderConst, void, ( const char* name, const 
 }
 
 DefineEngineMethod( PostEffect, getAspectRatio, F32, (),,
-   "@return Width over height of the backbuffer." )
+   "@return Width over height of the currently active render target." )
 {
    return object->getAspectRatio();
 }

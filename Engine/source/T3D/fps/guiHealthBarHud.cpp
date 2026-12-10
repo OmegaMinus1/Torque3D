@@ -71,11 +71,12 @@ public:
 IMPLEMENT_CONOBJECT( GuiHealthBarHud );
 
 ConsoleDocClass( GuiHealthBarHud,
-   "@brief A basic health bar. Shows the damage value of the current PlayerObjectType control object.\n\n"
-   "This gui displays the damage value of the current PlayerObjectType control object. "
+   "@brief A basic health bar. Shows the damage value of the current Player or Vehicle control object.\n\n"
+   "This gui displays the damage value of the current control object. If the control object is itself "
+   "controlling another object, that object is used instead. "
    "The gui can be set to pulse if the health value drops below a set value. "
-   "This control only works if a server connection exists and it's control object "
-   "is a PlayerObjectType. If either of these requirements is false, the control is not rendered.\n\n"
+   "This control only works if a server connection exists and the object it uses "
+   "is a PlayerObjectType or VehicleObjectType. If either of these requirements is false, the control is not rendered.\n\n"
    
    "@tsexample\n"
 		"\n new GuiHealthBarHud()"

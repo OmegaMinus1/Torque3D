@@ -114,7 +114,7 @@ void GameObjectAsset::initPersistFields()
    // Call parent.
    Parent::initPersistFields();
 
-   addField("gameObjectName", TypeString, Offset(mGameObjectName, GameObjectAsset), "Name of the game object. Defines the created object's class.");
+   addField("gameObjectName", TypeString, Offset(mGameObjectName, GameObjectAsset), "Name of the game object, normally its class name. The engine does not read it; editor scripts use it to find the asset for a given class name.");
 
    addProtectedField("scriptFile", TypeAssetLooseFilePath, Offset(mScriptFile, GameObjectAsset),
       &setScriptFile, &getScriptFile, "Path to the script file for the GameObject's script code.");

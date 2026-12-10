@@ -574,7 +574,7 @@ DefineEngineFunction(isStockColor, bool, (const char* stockColorName),,
 DefineEngineFunction(getStockColorF, LinearColorF, (const char* stockColorName),,
    "@brief Gets a floating-point-based stock color by name.\n"
    "@param stockColorName - The stock color name to retrieve.\n"
-   "@return The stock color that matches the specified color name.  Returns nothing if the color name is not found.\n")
+   "@return The stock color that matches the specified color name. If the name is not a stock color, prints a warning and returns White.\n")
 {
    // Return nothing if stock color name is invalid.
    if (!StockColor::isColor(stockColorName))
@@ -591,7 +591,7 @@ DefineEngineFunction(getStockColorF, LinearColorF, (const char* stockColorName),
 DefineEngineFunction(getStockColorI, ColorI, (const char* stockColorName),,
    "@brief Gets a byte-based stock color by name.\n"
    "@param stockColorName - The stock color name to retrieve.\n"
-   "@return The stock color that matches the specified color name.  Returns nothing if the color name is not found.\n")
+   "@return The stock color that matches the specified color name. If the name is not a stock color, prints a warning and returns White.\n")
 {
    // Return nothing if stock color name is invalid.
    if (!StockColor::isColor(stockColorName))

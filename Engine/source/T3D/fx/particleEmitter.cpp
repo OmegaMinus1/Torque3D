@@ -301,7 +301,7 @@ void ParticleEmitterData::initPersistFields()
          "sortParticles is true." );
 
       addField( "textureName", TYPEID< StringTableEntry >(), Offset(textureName, ParticleEmitterData),
-         "Optional texture to override ParticleData::textureName." );
+         "Optional texture file path to use instead of the ParticleData textureAsset of this emitter's particles." );
 
       addField( "alignParticles", TYPEID< bool >(), Offset(alignParticles, ParticleEmitterData),
          "If true, particles always face along the axis defined by alignDirection." );

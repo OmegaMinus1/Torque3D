@@ -822,7 +822,7 @@ DefineEngineFunction( strIsMatchMultipleExpr, bool, ( const char* patterns, cons
       "this string.  If false, differences in casing are ignored.\n"
    "@return True if @a str matches any of the given @a patterns.\n\n"
    "@tsexample\n"
-   "strIsMatchMultipleExpr( \"*." TORQUE_SCRIPT_EXTENSION " *.gui *.mis\", \"mymission.mis\" ); // Returns true.\n"
+   "strIsMatchMultipleExpr( \"*." TORQUE_SCRIPT_EXTENSION "\\t*.gui\\t*.mis\", \"mymission.mis\" ); // Returns true.\n"
    "@endtsexample\n"
    "@see strIsMatchExpr\n"
    "@ingroup Strings" )
@@ -1197,7 +1197,7 @@ DefineEngineFunction( isInt, bool, ( const char* str),,
 DefineEngineFunction( isFloat, bool, ( const char* str, bool sciOk), (false),
    "Returns true if the string is a float.\n"
    "@param str The string to test.\n"
-   "@param sciOk Test for correct scientific notation and accept it (ex. 1.2e+14)"
+   "@param sciOk Test for correct scientific notation and accept it (ex. 1.2e+14).\n"
    "@return true if @a str is a float and false if not\n\n"
    "@tsexample\n"
    "isFloat( \"13.5\" ); // Returns true.\n"
@@ -2195,8 +2195,8 @@ DefineEngineFunction( gotoWebPage, void, ( const char* address ),,
 
 DefineEngineFunction( displaySplashWindow, bool, (const char* path), (""),
    "Display a startup splash window suitable for showing while the engine still starts up.\n\n"
-   "@note This is currently only implemented on Windows.\n\n"
-   "@param path   relative path to splash screen image to display.\n"
+   "@note Implemented for Windows and for SDL builds.\n\n"
+   "@param path   relative path to splash screen image to display. If empty, $Core::splashWindowImage is used.\n"
    "@return True if the splash window could be successfully initialized.\n\n"
    "@ingroup Platform" )
 {
@@ -2210,7 +2210,7 @@ DefineEngineFunction( displaySplashWindow, bool, (const char* path), (""),
 
 DefineEngineFunction( closeSplashWindow, void, (),,
    "Close our startup splash window.\n\n"
-   "@note This is currently only implemented on Windows.\n\n"
+   "@note Implemented for Windows and for SDL builds.\n\n"
    "@ingroup Platform" )
 {
    Platform::closeSplashWindow();
@@ -2817,8 +2817,9 @@ DefineEngineFunction( getStringHash, S32, (const char* _inString, bool _sensitiv
 //-----------------------------------------------------------------------------
 
 DefineEngineFunction(getTimestamp, const char*, (), ,
-   "Gets datetime string.\n\n"
-   "@return YYYY-mm-DD_hh-MM-ss formatted date time string.")
+   "Gets the current local date and time as a string.\n\n"
+   "@return The date and time as year-month-day_hour-minute-second, with no zero padding "
+   "(for example \"2026-3-7_9-5-2\"). The hour is 0-23.")
 {
    Torque::Time::DateTime curTime;
    Torque::Time::getCurrentDateTime(curTime);

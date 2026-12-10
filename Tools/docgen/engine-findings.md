@@ -3,7 +3,7 @@
 Bugs and doc mistakes noticed while reading the C++ for `descriptions/*.json`.
 Each batch adds its own section (28 batches, about 350 bugs and 230 doc mistakes). ✔ = checked against the source by a second reader.
 
-Bugs marked **Fixed.** have been fixed (first the crash-class bugs, then the clear-cut logic bugs); everything unmarked is still open. Items marked **Partly fixed:** describe more than one problem; the note says which part is fixed and which is still open.
+Items marked **Fixed.** have been fixed (the crash-class bugs, the clear-cut logic bugs, and the doc mistakes); everything unmarked is still open. **Needs a code change:** marks a doc mistake whose fix is a code change, and **Not a bug:** a finding that turned out to be wrong. Items marked **Partly fixed:** describe more than one problem; the note says which part is fixed and which is still open.
 
 ## Batch 1: gameObjects
 
@@ -42,16 +42,16 @@ Bugs marked **Fixed.** have been fixed (first the crash-class bugs, then the cle
     the map is probably never sent.
 
 ### Doc mistakes in the engine
-- `T3D/proximityMine.cpp:95`: TriggerSoundAsset is documented as "Arming sound" (copy-paste).
-- `console/simObject.cpp:48`: GameTypeMasksType says "The type of animation effect to apply to this
+- **Fixed.** `T3D/proximityMine.cpp:95`: TriggerSoundAsset is documented as "Arming sound" (copy-paste).
+- **Fixed.** `console/simObject.cpp:48`: GameTypeMasksType says "The type of animation effect to apply to this
   material" and is in `@ingroup GFX`.
-- `T3D/lighting/reflectionProbe.cpp:74, 81`: ReflectProbeType and ReflectionModeEnum are both documented
+- **Fixed.** `T3D/lighting/reflectionProbe.cpp:74, 81`: ReflectProbeType and ReflectionModeEnum are both documented
   as "Type of mesh data available in a shape"; `:187` ReflectionProbe.radius says "The name of the
   material used to render the mesh"; `:207, :216` the probe variables describe light frustums.
-- `materials/materialDefinition.cpp:484-500`: footstepSoundId and impactSoundId list IDs 0-17; the code
+- **Fixed.** `materials/materialDefinition.cpp:484-500`: footstepSoundId and impactSoundId list IDs 0-17; the code
   accepts 0-3 (`player.cpp:7388, 7426`).
-- `T3D/projectile.h:176`: says "= 231 ms"; 7 ticks × 32 ms is 224 ms.
-- `T3D/vehicles/vehicle.cpp:333, 338`: the `controlMap` field is added twice.
+- **Fixed.** `T3D/projectile.h:176`: says "= 231 ms"; 7 ticks × 32 ms is 224 ms.
+- **Needs a code change:** `T3D/vehicles/vehicle.cpp:333, 338`: the `controlMap` field is added twice.
 
 ## Batch 2: GuiCore
 
@@ -74,18 +74,18 @@ Bugs marked **Fixed.** have been fixed (first the crash-class bugs, then the cle
 
 ### Doc mistakes in the engine
 
-- Engine/source/gui/core/guiTypes.cpp:419 — `fontColorERR` doc says "Font color for links in text"; it is the error-state font color (fontColors[10] is right).
-- Engine/source/gui/core/guiTypes.cpp:454 — `SoundButtonOverAsset` doc says "The sound button down."; it is the sound played when the mouse moves onto the button.
-- Engine/source/gui/core/guiTypes.h:394 — `mModal` comment says true means a modeless dialog that passes input through; the code does the opposite (modal = takes mouse input, false = passes through; guiControl.cpp:1973, guiCanvas.cpp:1204).
-- Engine/source/gui/buttons/guiIconButtonCtrl.cpp:137 — `textMargin` doc "Margin between the icon and the text"; the code uses it as the distance from the button's left or bottom edge (and in autoSize), not the icon-text gap.
-- Engine/source/gui/editor/guiMenuBar.cpp:118 — `onMenuSelect` doc says menuId is the "Index id of the clicked menu"; the engine passes the PopupMenu object's ID.
-- Engine/source/gui/editor/guiMenuBar.cpp:659 — `remove` usage string "(object, pos)"; the method takes no position.
-- Engine/source/gui/editor/guiMenuBar.cpp:620 — `attachToCanvas(canvas, pos)`: pos is accepted but never used.
-- Engine/source/gui/core/guiCanvas.cpp:2327 — popLayer doc fragment "Removes the top most layer of dialogs"; it removes only the top-most control on the given layer (default 0), and with no argument that is layer 0, not the top layer.
-- Engine/source/gui/core/guiCanvas.cpp:2362 — cursorOff brief "Turns on the mouse off."; it also only stops GUI mouse input and does not hide the cursor.
-- Engine/source/gui/core/guiCanvas.cpp:2576 — findFirstMatchingMonitor's @return was copied from getMonitorCount ("The number of monitors attached..."); it returns a monitor index ("monoitor" typo in both).
-- Engine/source/gui/controls/guiMLTextCtrl.cpp:316 — `typeoutSoundRate` doc says -1 plays the sound once at the start; because of the bug at line 495 it plays on every character.
-- Engine/source/gui/game/guiFadeinBitmapCtrl.cpp:34 — class doc describes "a black square ... will fade out, then fade back in"; the overlay color is `fadeColor` (black only by default).
+- **Fixed.** Engine/source/gui/core/guiTypes.cpp:419 — `fontColorERR` doc says "Font color for links in text"; it is the error-state font color (fontColors[10] is right).
+- **Fixed.** Engine/source/gui/core/guiTypes.cpp:454 — `SoundButtonOverAsset` doc says "The sound button down."; it is the sound played when the mouse moves onto the button.
+- **Fixed.** Engine/source/gui/core/guiTypes.h:394 — `mModal` comment says true means a modeless dialog that passes input through; the code does the opposite (modal = takes mouse input, false = passes through; guiControl.cpp:1973, guiCanvas.cpp:1204).
+- **Fixed.** Engine/source/gui/buttons/guiIconButtonCtrl.cpp:137 — `textMargin` doc "Margin between the icon and the text"; the code uses it as the distance from the button's left or bottom edge (and in autoSize), not the icon-text gap.
+- **Fixed.** Engine/source/gui/editor/guiMenuBar.cpp:118 — `onMenuSelect` doc says menuId is the "Index id of the clicked menu"; the engine passes the PopupMenu object's ID.
+- **Fixed.** Engine/source/gui/editor/guiMenuBar.cpp:659 — `remove` usage string "(object, pos)"; the method takes no position.
+- **Fixed.** Engine/source/gui/editor/guiMenuBar.cpp:620 — `attachToCanvas(canvas, pos)`: pos is accepted but never used.
+- **Fixed.** Engine/source/gui/core/guiCanvas.cpp:2327 — popLayer doc fragment "Removes the top most layer of dialogs"; it removes only the top-most control on the given layer (default 0), and with no argument that is layer 0, not the top layer.
+- **Fixed.** Engine/source/gui/core/guiCanvas.cpp:2362 — cursorOff brief "Turns on the mouse off."; it also only stops GUI mouse input and does not hide the cursor.
+- **Fixed.** Engine/source/gui/core/guiCanvas.cpp:2576 — findFirstMatchingMonitor's @return was copied from getMonitorCount ("The number of monitors attached..."); it returns a monitor index ("monoitor" typo in both).
+- **Partly fixed:** -1 now plays once at the start, as documented; a positive rate N still plays on every character except multiples of N, and 1 never plays. Engine/source/gui/controls/guiMLTextCtrl.cpp:316 — `typeoutSoundRate` doc says -1 plays the sound once at the start; because of the bug at line 495 it plays on every character.
+- **Fixed.** Engine/source/gui/game/guiFadeinBitmapCtrl.cpp:34 — class doc describes "a black square ... will fade out, then fade back in"; the overlay color is `fadeColor` (black only by default).
 
 ## Batch 3: afxXMods
 
@@ -107,8 +107,8 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- xm/afxXM_PathConform.cpp:184, :190, :209, :221, :232, :253 — warnings/errors from afxXM_PathConformData::onAdd/preload are prefixed "afxEffectWrapperData(%s)", naming the wrong class.
-- xm/afxXM_WaveBase.cpp:90, :100, :137 — the three wave enums use `@ingroup afxXM_WaveBase`, a group that doesn't exist (the classes use afxXMods).
+- **Needs a code change:** xm/afxXM_PathConform.cpp:184, :190, :209, :221, :232, :253 — warnings/errors from afxXM_PathConformData::onAdd/preload are prefixed "afxEffectWrapperData(%s)", naming the wrong class.
+- **Fixed.** xm/afxXM_WaveBase.cpp:90, :100, :137 — the three wave enums use `@ingroup afxXM_WaveBase`, a group that doesn't exist (the classes use afxXMods).
 
 ## Batch 4: GuiControls
 
@@ -137,16 +137,16 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/gui/controls/guiPopUpCtrl.cpp:365 — `getSelected` says "Gets the selected index"; it returns the selected entry's ID, and 0 (not -1) when nothing is selected.
-- Engine/source/gui/controls/guiPopUpCtrlEx.cpp:353 — `maxPopupHeight` is documented as "Length of menu when it extends", but the field is never read in either popup class.
-- Engine/source/gui/controls/guiPopUpCtrlEx.cpp:660 and :668 — `replaceText` and `setSearchText` share the doc "Flag that causes each new text addition to replace the current entry"; replaceText controls whether selecting changes the shown text, and setSearchText's copy is plainly wrong.
-- Engine/source/gui/controls/guiPopUpCtrlEx.cpp:532, :546, :549 — the setFirstSelected fragment gives the signature as `setSelected(bool scriptCallback=true)`, and the setSelected/setFirstSelected fragments start with "brief" missing its '@'.
-- Engine/source/gui/controls/guiTextListCtrl.cpp:589 — `setSelectedRow` doc starts "@briefSelects" (missing space), so the brief tag is not parsed.
-- Engine/source/gui/controls/guiTextListCtrl.cpp:853 — `setRowActive` documents `rowNum` as a row number, but the code treats it as a row ID.
-- Engine/source/gui/controls/guiTextEditCtrl.cpp:175 — `placeholderText` reuses `GuiTextCtrl.text`'s doc "The text to show on the control."; it is hint text shown only while the control is empty and unfocused.
-- Engine/source/gui/controls/guiTextEditCtrl.cpp:1728, :1736, :1742 — `invalidText`, `validText` and `isValidText` docs contain literal "nn"/"n" where "\n\n"/"\n" were meant, and isValidText uses "@Return".
-- Engine/source/gui/editor/guiShapeEdPreview.cpp:154 and :156 — the docs of `sunDiffuse` ("Ambient color for the sun") and `sunAmbient` ("Diffuse color for the sun") are swapped.
-- Engine/source/gui/controls/guiBitmapCtrl.cpp:45 — the class doc says the image is stored in the `GuiBitmapCtrl::bitmap` field; that field is a deprecated, hidden, never-saved alias of `bitmapAsset`.
+- **Fixed.** Engine/source/gui/controls/guiPopUpCtrl.cpp:365 — `getSelected` says "Gets the selected index"; it returns the selected entry's ID, and 0 (not -1) when nothing is selected.
+- **Fixed.** Engine/source/gui/controls/guiPopUpCtrlEx.cpp:353 — `maxPopupHeight` is documented as "Length of menu when it extends", but the field is never read in either popup class.
+- **Fixed.** Engine/source/gui/controls/guiPopUpCtrlEx.cpp:660 and :668 — `replaceText` and `setSearchText` share the doc "Flag that causes each new text addition to replace the current entry"; replaceText controls whether selecting changes the shown text, and setSearchText's copy is plainly wrong.
+- **Fixed.** Engine/source/gui/controls/guiPopUpCtrlEx.cpp:532, :546, :549 — the setFirstSelected fragment gives the signature as `setSelected(bool scriptCallback=true)`, and the setSelected/setFirstSelected fragments start with "brief" missing its '@'.
+- **Fixed.** Engine/source/gui/controls/guiTextListCtrl.cpp:589 — `setSelectedRow` doc starts "@briefSelects" (missing space), so the brief tag is not parsed.
+- **Fixed.** Engine/source/gui/controls/guiTextListCtrl.cpp:853 — `setRowActive` documents `rowNum` as a row number, but the code treats it as a row ID.
+- **Fixed.** Engine/source/gui/controls/guiTextEditCtrl.cpp:175 — `placeholderText` reuses `GuiTextCtrl.text`'s doc "The text to show on the control."; it is hint text shown only while the control is empty and unfocused.
+- **Fixed.** Engine/source/gui/controls/guiTextEditCtrl.cpp:1728, :1736, :1742 — `invalidText`, `validText` and `isValidText` docs contain literal "nn"/"n" where "\n\n"/"\n" were meant, and isValidText uses "@Return".
+- **Fixed.** Engine/source/gui/editor/guiShapeEdPreview.cpp:154 and :156 — the docs of `sunDiffuse` ("Ambient color for the sun") and `sunAmbient` ("Diffuse color for the sun") are swapped.
+- **Fixed.** Engine/source/gui/controls/guiBitmapCtrl.cpp:45 — the class doc says the image is stored in the `GuiBitmapCtrl::bitmap` field; that field is a deprecated, hidden, never-saved alias of `bitmapAsset`.
 
 ## Batch 5: Other-3
 
@@ -180,17 +180,17 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/T3D/AI/AIController.cpp:393-394 — `AIController::isInAir` doc says "is the player moving?"; it returns the in-air flag.
-- Engine/source/T3D/AI/AIController.cpp:359-365 — `AIController::setMoveSpeed` doc says the speed is "between 0.0 and 1.0" and scales the PlayerData movement rates, but nothing clamps it (it multiplies the move vector), and its "@see getMoveDestination()" is unrelated.
-- Engine/source/T3D/AI/AIController.cpp:671-676 and 687-692 — the `followTolerance` and `HeightTolerance` docs are copies of the `moveTolerance` doc ("Distance from destination before stopping ... By default it is set to 0.25"). Their defaults are 1.0 and 0.1, and HeightTolerance is a vertical ground-check distance.
-- Engine/source/navigation/navPath.cpp:742-743 — `NavPath::getFlags` doc says "Get a specified node along the path."; it returns the node's polygon flags.
-- Engine/source/gui/worldEditor/guiConvexShapeEditorCtrl.cpp:3057-3058 — `GuiConvexEditorCtrl::getGridSnap` doc says "set grid snapping state."; it returns the state.
-- Engine/source/gui/worldEditor/guiConvexShapeEditorCtrl.cpp:2905 onward, 3063, 3074 — `getSelectedFaceUVOffset`, `getSelectedFaceUVScale`, `setSelectedFaceUVOffset`, `setGridSnapSize`, `getGridSnapSize` and others carry a pasted "Mount objB to this object at the desired slot..." doc with objB/slot/txfm parameters they don't have.
-- Engine/source/assets/assetManager_ScriptBinding.h:293-294 and 304-305 — `renameDeclaredAsset` and `renameReferencedAsset` document `@param assetIdFrom` twice; the second should be `assetIdTo`.
-- Engine/source/assets/assetManager_ScriptBinding.h:797-799, 806-808 — the docs say these return the number of declared/referenced assets, but the methods return bool (see bugs).
-- Engine/source/gui/editor/popupMenu.cpp:484 — the `insertItem` usage string "(pos[, title]...)" implies pos is a position; it is only stored as the item's ID, and the item is always appended.
-- Engine/source/gui/editor/popupMenu.cpp:505 — the `setItem` usage string "(pos, title[, accelerator][, cmd])" shows accelerator as optional, but it has no default; only cmd does. The method also finds the item by title, not by pos.
-- Engine/source/navigation/navMesh.cpp:647-648 — the `deleteLinks` doc says "Deletes all off-mesh links on this NavMesh." but the body is commented out (see bugs).
+- **Fixed.** Engine/source/T3D/AI/AIController.cpp:393-394 — `AIController::isInAir` doc says "is the player moving?"; it returns the in-air flag.
+- **Fixed.** Engine/source/T3D/AI/AIController.cpp:359-365 — `AIController::setMoveSpeed` doc says the speed is "between 0.0 and 1.0" and scales the PlayerData movement rates, but nothing clamps it (it multiplies the move vector), and its "@see getMoveDestination()" is unrelated.
+- **Fixed.** Engine/source/T3D/AI/AIController.cpp:671-676 and 687-692 — the `followTolerance` and `HeightTolerance` docs are copies of the `moveTolerance` doc ("Distance from destination before stopping ... By default it is set to 0.25"). Their defaults are 1.0 and 0.1, and HeightTolerance is a vertical ground-check distance.
+- **Fixed.** Engine/source/navigation/navPath.cpp:742-743 — `NavPath::getFlags` doc says "Get a specified node along the path."; it returns the node's polygon flags.
+- **Fixed.** Engine/source/gui/worldEditor/guiConvexShapeEditorCtrl.cpp:3057-3058 — `GuiConvexEditorCtrl::getGridSnap` doc says "set grid snapping state."; it returns the state.
+- **Fixed.** Engine/source/gui/worldEditor/guiConvexShapeEditorCtrl.cpp:2905 onward, 3063, 3074 — `getSelectedFaceUVOffset`, `getSelectedFaceUVScale`, `setSelectedFaceUVOffset`, `setGridSnapSize`, `getGridSnapSize` and others carry a pasted "Mount objB to this object at the desired slot..." doc with objB/slot/txfm parameters they don't have.
+- **Fixed.** Engine/source/assets/assetManager_ScriptBinding.h:293-294 and 304-305 — `renameDeclaredAsset` and `renameReferencedAsset` document `@param assetIdFrom` twice; the second should be `assetIdTo`.
+- **Fixed.** Engine/source/assets/assetManager_ScriptBinding.h:797-799, 806-808 — the docs say these return the number of declared/referenced assets, but the methods return bool (see bugs).
+- **Fixed.** Engine/source/gui/editor/popupMenu.cpp:484 — the `insertItem` usage string "(pos[, title]...)" implies pos is a position; it is only stored as the item's ID, and the item is always appended.
+- **Fixed.** Engine/source/gui/editor/popupMenu.cpp:505 — the `setItem` usage string "(pos, title[, accelerator][, cmd])" shows accelerator as optional, but it has no default; only cmd does. The method also finds the item by title, not by pos.
+- **Fixed.** Engine/source/navigation/navMesh.cpp:647-648 — the `deleteLinks` doc says "Deletes all off-mesh links on this NavMesh." but the body is commented out (see bugs).
 
 ## Batch 6: GuiContainers
 
@@ -216,16 +216,16 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/gui/containers/guiWindowCtrl.cpp:72 — `onMouseDragged` is documented as "Called when the height has changed"; it is called after every drag step that moves or resizes the window (:1037).
-- Engine/source/gui/containers/guiRolloutCtrl.cpp:110 — `hideHeader` note says "If this is false, the user cannot toggle..."; it is when it is true (header height becomes 0).
-- Engine/source/T3D/vehicles/guiSpeedometer.cpp:119 and :123 — `minAngle`/`maxAngle` say radians, but the value is converted with `mDegToRad` (:190) and validated with `DegreeRange`; they are degrees.
-- Engine/source/gui/containers/guiTabBookCtrl.cpp:63 — `onTabUnSelected` says it is called when a tab page is unselected; `selectPage` (:878-881) calls it for every page other than the newly selected one, each time a page is selected.
-- Engine/source/gui/containers/guiFrameCtrl.cpp:122 — `frameBorder` claims to override `borderEnable` for a frame, but the stored per-frame value is never read (see bugs).
-- Engine/source/gui/containers/guiContainer.cpp:34, guiCtrlArrayCtrl.cpp:30 — class brief is the placeholder "Brief Desc."; guiTabBookCtrl.cpp:36-39 has brief "A container" and an example that is only the comment "// Create".
-- Engine/source/gui/controls/guiTreeViewCtrl.cpp:5768 (`getTabLevel`) — doc is copied from `getItemAtPosition` ("Get the tree item at the passed in position", `@param position`).
-- Engine/source/gui/controls/guiTreeViewCtrl.cpp:5737 (`reparentItem`) — doc is copied from `isItemSelected` ("Check whether the given item is currently selected").
-- Engine/source/gui/controls/guiTreeViewCtrl.cpp:5680, :5690, :5700, :5710 (`setFilterChildren`, `setItemFilterException`, `setItemHidden`, `clearHiddenItems`) — all carry the `setFilterText` doc ("Set the pattern by which to filter items in the tree").
-- Engine/source/gui/containers/guiFrameCtrl.cpp:77-82 — `GuiFrameState` values are undocumented, and `alwaysOn` and `dynamic` behave identically (code only tests for `FRAME_STATE_OFF`).
+- **Fixed.** Engine/source/gui/containers/guiWindowCtrl.cpp:72 — `onMouseDragged` is documented as "Called when the height has changed"; it is called after every drag step that moves or resizes the window (:1037).
+- **Fixed.** Engine/source/gui/containers/guiRolloutCtrl.cpp:110 — `hideHeader` note says "If this is false, the user cannot toggle..."; it is when it is true (header height becomes 0).
+- **Fixed.** Engine/source/T3D/vehicles/guiSpeedometer.cpp:119 and :123 — `minAngle`/`maxAngle` say radians, but the value is converted with `mDegToRad` (:190) and validated with `DegreeRange`; they are degrees.
+- **Fixed.** Engine/source/gui/containers/guiTabBookCtrl.cpp:63 — `onTabUnSelected` says it is called when a tab page is unselected; `selectPage` (:878-881) calls it for every page other than the newly selected one, each time a page is selected.
+- **Fixed.** Engine/source/gui/containers/guiFrameCtrl.cpp:122 — `frameBorder` claims to override `borderEnable` for a frame, but the stored per-frame value is never read (see bugs).
+- **Fixed.** Engine/source/gui/containers/guiContainer.cpp:34, guiCtrlArrayCtrl.cpp:30 — class brief is the placeholder "Brief Desc."; guiTabBookCtrl.cpp:36-39 has brief "A container" and an example that is only the comment "// Create".
+- **Fixed.** Engine/source/gui/controls/guiTreeViewCtrl.cpp:5768 (`getTabLevel`) — doc is copied from `getItemAtPosition` ("Get the tree item at the passed in position", `@param position`).
+- **Fixed.** Engine/source/gui/controls/guiTreeViewCtrl.cpp:5737 (`reparentItem`) — doc is copied from `isItemSelected` ("Check whether the given item is currently selected").
+- **Fixed.** Engine/source/gui/controls/guiTreeViewCtrl.cpp:5680, :5690, :5700, :5710 (`setFilterChildren`, `setItemFilterException`, `setItemHidden`, `clearHiddenItems`) — all carry the `setFilterText` doc ("Set the pattern by which to filter items in the tree").
+- **Fixed.** Engine/source/gui/containers/guiFrameCtrl.cpp:77-82 — `GuiFrameState` values are undocumented, and `alwaysOn` and `dynamic` behave identically (code only tests for `FRAME_STATE_OFF`).
 
 ## Batch 7: AFX
 
@@ -241,9 +241,9 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/afx/afxMagicMissile.cpp:84: the `afxMagicMissileData` class example sets `velInheritFactor`, which is not a field of this class (it is commented out in afxMagicMissile.h:90).
-- Engine/source/afx/afxMagicMissile.cpp:93: the same example sets `launchOnServerSignal`, which is a field of `afxMagicSpellData` (afxMagicSpell.cpp:268), not of `afxMagicMissileData`.
-- Engine/source/afx/arcaneFX.cpp:532-551: `afxEndMissionNotify`, `afxGetVersion` and `afxGetEngine` have "..." as their whole doc string.
+- **Fixed.** Engine/source/afx/afxMagicMissile.cpp:84: the `afxMagicMissileData` class example sets `velInheritFactor`, which is not a field of this class (it is commented out in afxMagicMissile.h:90).
+- **Fixed.** Engine/source/afx/afxMagicMissile.cpp:93: the same example sets `launchOnServerSignal`, which is a field of `afxMagicSpellData` (afxMagicSpell.cpp:268), not of `afxMagicMissileData`.
+- **Fixed.** Engine/source/afx/arcaneFX.cpp:532-551: `afxEndMissionNotify`, `afxGetVersion` and `afxGetEngine` have "..." as their whole doc string.
 
 ## Batch 8: misc-1
 
@@ -263,14 +263,14 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/console/simSet.cpp:1035 and :961 — `SimSet::getObject` and `SimSet::getRandom` say they return -1 when out of range / empty; a NULL SimObject* is returned to script as "" (engineAPI.h:455-458).
-- Engine/source/console/simObject.cpp:3165 — `SimObject::save` doc uses `@param True on success, false on failure.`; it should be `@return`.
-- Engine/source/console/simSerialize.cpp:226 — `loadObject` says the file is a "text file"; `saveObject`/`loadObject` use a binary stream format. The `@param` also has no parameter name.
-- Engine/source/T3D/aiPlayer.cpp:1181 — `AIPlayer::setMoveSpeed` doc says `@see getMoveDestination()`; should be `getMoveSpeed()`.
-- Engine/source/postFx/postEffect.cpp:2141 — `PostEffect::getAspectRatio` says "of the backbuffer"; the code uses `GFX->getActiveRenderTarget()`, whatever target is active at the time.
-- Engine/source/afx/afxCamera.cpp:523 — `afxCamera::setThirdPersonAngle` names its parameter `distance`; it is an angle in degrees.
-- Engine/source/console/scriptObjects.cpp:130 — `callOnAdvanceTime` doc misspells the callback as "onAdvaceTime()".
-- Engine/source/scene/sceneManager.cpp:82-88 — `$Scene::occluderMinWidthPercentage` / `occluderMinHeightPercentage` are documented as "TODO"; they are fractions (default 0.1), not percentages.
+- **Fixed.** Engine/source/console/simSet.cpp:1035 and :961 — `SimSet::getObject` and `SimSet::getRandom` say they return -1 when out of range / empty; a NULL SimObject* is returned to script as "" (engineAPI.h:455-458).
+- **Fixed.** Engine/source/console/simObject.cpp:3165 — `SimObject::save` doc uses `@param True on success, false on failure.`; it should be `@return`.
+- **Fixed.** Engine/source/console/simSerialize.cpp:226 — `loadObject` says the file is a "text file"; `saveObject`/`loadObject` use a binary stream format. The `@param` also has no parameter name.
+- **Fixed.** Engine/source/T3D/aiPlayer.cpp:1181 — `AIPlayer::setMoveSpeed` doc says `@see getMoveDestination()`; should be `getMoveSpeed()`.
+- **Fixed.** Engine/source/postFx/postEffect.cpp:2141 — `PostEffect::getAspectRatio` says "of the backbuffer"; the code uses `GFX->getActiveRenderTarget()`, whatever target is active at the time.
+- **Fixed.** Engine/source/afx/afxCamera.cpp:523 — `afxCamera::setThirdPersonAngle` names its parameter `distance`; it is an angle in degrees.
+- **Fixed.** Engine/source/console/scriptObjects.cpp:130 — `callOnAdvanceTime` doc misspells the callback as "onAdvaceTime()".
+- **Fixed.** Engine/source/scene/sceneManager.cpp:82-88 — `$Scene::occluderMinWidthPercentage` / `occluderMinHeightPercentage` are documented as "TODO"; they are fractions (default 0.1), not percentages.
 
 ## Batch 9: Other-4
 
@@ -300,15 +300,15 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/T3D/gameMode.cpp:138 — `isALwaysActive` doc says "Returns if the GameMode is currently active" (copied from `isActive`).
-- Engine/source/T3D/gameMode.cpp:145 — `setAlwaysActive` doc says "Sets the active state of the GameMode" and documents a parameter named `active`; it sets the always-active flag and the parameter is `alwaysActive`.
+- **Fixed.** Engine/source/T3D/gameMode.cpp:138 — `isALwaysActive` doc says "Returns if the GameMode is currently active" (copied from `isActive`).
+- **Fixed.** Engine/source/T3D/gameMode.cpp:145 — `setAlwaysActive` doc says "Sets the active state of the GameMode" and documents a parameter named `active`; it sets the always-active flag and the parameter is `alwaysActive`.
 - **Fixed.** Engine/source/T3D/SubScene.cpp:112 — `$SubScene::UnloadTimeoutMS` doc says it sets the unload delay; the variable is never read (see bugs).
-- Engine/source/T3D/SubScene.cpp:100 — `onLoadCommand` doc says the command runs when the subscene loads; it never runs.
-- Engine/source/T3D/SubScene.cpp:24-27 — `onLoaded`/`onUnloaded` docs say "has game mode implications"; they are called on every load/unload regardless of game modes.
-- Engine/source/T3D/assets/LevelAsset.cpp:410 — `getPreviewImageAsset` doc says it returns the full path of the preview image file; it returns the preview image asset ID.
-- Engine/source/module/moduleManager_ScriptBinding.h:51-52 — `registerModule` doc lists `@param moduleId` and `@param versionId`; the arguments are the module folder path and module file name.
-- Engine/source/gui/editor/guiParticleGraphCtrl.cpp:1158 — `getGraphColor` doc says the color is returned as "R G B"; it returns a LinearColorF, "r g b a".
-- Engine/source/gui/worldEditor/guiDecalEditorCtrl.cpp:796 — `deleteDecalDatablock` doc names the method `deleteSelectedDecalDatablock`.
+- **Fixed.** Engine/source/T3D/SubScene.cpp:100 — `onLoadCommand` doc says the command runs when the subscene loads; it never runs.
+- **Fixed.** Engine/source/T3D/SubScene.cpp:24-27 — `onLoaded`/`onUnloaded` docs say "has game mode implications"; they are called on every load/unload regardless of game modes.
+- **Fixed.** Engine/source/T3D/assets/LevelAsset.cpp:410 — `getPreviewImageAsset` doc says it returns the full path of the preview image file; it returns the preview image asset ID.
+- **Fixed.** Engine/source/module/moduleManager_ScriptBinding.h:51-52 — `registerModule` doc lists `@param moduleId` and `@param versionId`; the arguments are the module folder path and module file name.
+- **Fixed.** Engine/source/gui/editor/guiParticleGraphCtrl.cpp:1158 — `getGraphColor` doc says the color is returned as "R G B"; it returns a LinearColorF, "r g b a".
+- **Fixed.** Engine/source/gui/worldEditor/guiDecalEditorCtrl.cpp:796 — `deleteDecalDatablock` doc names the method `deleteSelectedDecalDatablock`.
 
 ## Batch 10: misc-4
 
@@ -334,23 +334,23 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/terrain/terrData.cpp:1308 — `baseTexSize` doc says "Size of base texture size per meter"; it is the total width/height in pixels of the base texture.
-- Engine/source/terrain/terrData.cpp:180-185 / :1310-1312 — `baseTexFormat` enum doc is the placeholder "Description" with "@ingroup ?", and the field doc is empty.
-- Engine/source/terrain/terrData.cpp:1504-1508 — `TerrainBlock::saveAsset` doc says it saves "to the specified file name" and documents a `fileName` parameter; the method takes no arguments and saves to the asset's own terrain file.
-- Engine/source/T3D/guiObjectView.cpp:185-188 — `minOrbitDiststance` and `maxOrbitDiststance` docs are swapped (min says "Maximum distance ... zoomed out", max says "Minimum distance ...").
-- Engine/source/T3D/guiObjectView.cpp:884-891 — `getMountedShape` example calls `getMounteShape()` (no such method) and the brief says it returns an id; it returns the asset ID. `getShape` example (:858) calls `getModel()` instead of `getShape()`.
-- Engine/source/gui/utility/guiRenderTargetVizCtrl.cpp:37-51 — class doc is copied from a button class ("The most widely used button class", example uses `buttonType` and `command`); the control shows a render target and has no button behaviour.
-- Engine/source/gui/game/guiChunkedBitmapCtrl.cpp:41-44,76-77 — class doc and `useVariable` doc describe showing the image named by a variable; `mUseVariable` is stored but never read.
-- Engine/source/gui/controls/guiSliderCtrl.cpp:126-129 — `useFillBar` and `fillBarColor` docs both say "Whether to render the tick marks." (copied from `renderTicks`).
-- Engine/source/gui/controls/guiSliderCtrl.cpp:120 — `ticks` doc says "Spacing between tick marks in pixels"; the code uses it as the number of tick marks (step = range / (ticks + 1)).
-- Engine/source/T3D/camera.cpp:1945 — `setTrackObject` doc says the offset is "added to the camera's position"; TrackObject mode never uses `mOffset` (only the orbit modes do). Enum doc at :56 says TrackObject keeps "a distance to remain from the object"; the camera does not move in that mode.
-- Engine/source/app/game.cpp:188-190 — `saveJournal` doc says "Save the journal to the specified file"; it calls `Journal::Record`, which starts recording to that file (and fails after canvas/connection creation).
-- Engine/source/app/mainLoop.cpp:258 — `$timeScale` doc says "Animation time scale"; it scales all simulation time (server, client and Sim events), not just animation.
-- Engine/source/platformSDL/sdlInputManager.cpp:1369 — `GameControllerMappingForIndex` doc says it returns NULL when out of range; it returns an empty string.
-- Engine/source/math/mathTypes.cpp:903 — `VectorDiv` example comment writes the division formula as "a * b = ( ax / bx, ... )".
-- Engine/source/console/consoleFunctions.cpp:2196,2211 — `displaySplashWindow`/`closeSplashWindow` say "only implemented on Windows"; there is an SDL implementation in windowManager/sdl/sdlSplashScreen.cpp.
-- Engine/source/T3D/decal/decalData.cpp:58 — `DecalData` class example sets `material = "DECAL_BulletHole";`, a field that no longer exists (it is `materialAsset`).
-- Engine/source/renderInstance/renderPassStateToken.cpp:40,46 (also renderFormatChanger.cpp:44) — refer to "game/core/scripts/client/renderManager"; the script is core/rendering/scripts/renderManager.tscript.
+- **Fixed.** Engine/source/terrain/terrData.cpp:1308 — `baseTexSize` doc says "Size of base texture size per meter"; it is the total width/height in pixels of the base texture.
+- **Fixed.** Engine/source/terrain/terrData.cpp:180-185 / :1310-1312 — `baseTexFormat` enum doc is the placeholder "Description" with "@ingroup ?", and the field doc is empty.
+- **Fixed.** Engine/source/terrain/terrData.cpp:1504-1508 — `TerrainBlock::saveAsset` doc says it saves "to the specified file name" and documents a `fileName` parameter; the method takes no arguments and saves to the asset's own terrain file.
+- **Fixed.** Engine/source/T3D/guiObjectView.cpp:185-188 — `minOrbitDiststance` and `maxOrbitDiststance` docs are swapped (min says "Maximum distance ... zoomed out", max says "Minimum distance ...").
+- **Fixed.** Engine/source/T3D/guiObjectView.cpp:884-891 — `getMountedShape` example calls `getMounteShape()` (no such method) and the brief says it returns an id; it returns the asset ID. `getShape` example (:858) calls `getModel()` instead of `getShape()`.
+- **Fixed.** Engine/source/gui/utility/guiRenderTargetVizCtrl.cpp:37-51 — class doc is copied from a button class ("The most widely used button class", example uses `buttonType` and `command`); the control shows a render target and has no button behaviour.
+- **Fixed.** Engine/source/gui/game/guiChunkedBitmapCtrl.cpp:41-44,76-77 — class doc and `useVariable` doc describe showing the image named by a variable; `mUseVariable` is stored but never read.
+- **Fixed.** Engine/source/gui/controls/guiSliderCtrl.cpp:126-129 — `useFillBar` and `fillBarColor` docs both say "Whether to render the tick marks." (copied from `renderTicks`).
+- **Fixed.** Engine/source/gui/controls/guiSliderCtrl.cpp:120 — `ticks` doc says "Spacing between tick marks in pixels"; the code uses it as the number of tick marks (step = range / (ticks + 1)).
+- **Fixed.** Engine/source/T3D/camera.cpp:1945 — `setTrackObject` doc says the offset is "added to the camera's position"; TrackObject mode never uses `mOffset` (only the orbit modes do). Enum doc at :56 says TrackObject keeps "a distance to remain from the object"; the camera does not move in that mode.
+- **Fixed.** Engine/source/app/game.cpp:188-190 — `saveJournal` doc says "Save the journal to the specified file"; it calls `Journal::Record`, which starts recording to that file (and fails after canvas/connection creation).
+- **Fixed.** Engine/source/app/mainLoop.cpp:258 — `$timeScale` doc says "Animation time scale"; it scales all simulation time (server, client and Sim events), not just animation.
+- **Fixed.** Engine/source/platformSDL/sdlInputManager.cpp:1369 — `GameControllerMappingForIndex` doc says it returns NULL when out of range; it returns an empty string.
+- **Fixed.** Engine/source/math/mathTypes.cpp:903 — `VectorDiv` example comment writes the division formula as "a * b = ( ax / bx, ... )".
+- **Fixed.** Engine/source/console/consoleFunctions.cpp:2196,2211 — `displaySplashWindow`/`closeSplashWindow` say "only implemented on Windows"; there is an SDL implementation in windowManager/sdl/sdlSplashScreen.cpp.
+- **Fixed.** Engine/source/T3D/decal/decalData.cpp:58 — `DecalData` class example sets `material = "DECAL_BulletHole";`, a field that no longer exists (it is `materialAsset`).
+- **Fixed.** Engine/source/renderInstance/renderPassStateToken.cpp:40,46 (also renderFormatChanger.cpp:44) — refer to "game/core/scripts/client/renderManager"; the script is core/rendering/scripts/renderManager.tscript.
 
 ## Batch 11: Other-7
 
@@ -368,14 +368,14 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/persistence/taml/taml_ScriptBinding.h:234 — `TamlWrite` says `compressed` "Defaults to 'true'", but the default argument at line 229 is `false`. It also says format "Can be set to 'binary'" and omits "json", which `_TamlFormatMode` supports.
-- Engine/source/core/color.cpp:577 and 594 — `getStockColorF`/`getStockColorI` say they return nothing for an unknown name; the `StringTable->EmptyString()` return converts through the `const char*` color constructors to `StockColor::colorF/colorI("")`, which warns and returns White.
-- Engine/source/console/consoleFunctions.cpp:2819 — `getTimestamp` documents "YYYY-mm-DD_hh-MM-ss", but the code builds the string with `String::ToString` and no zero padding (e.g. "2026-3-7_9-5-2").
-- Engine/source/math/mathTypes.cpp:1122 — `toEuler` says "get the rotation of a matrix", but it returns `_in.getForwardVector()`, not Euler angles.
-- Engine/source/math/mConsoleFunctions.cpp:477 and 482 — `mEulDegToAng` is documented "convert euler to degrees" and `mAngToEul` "convert degrees to euler"; they convert Euler degrees to axis-angle and axis-angle to Euler degrees.
-- Engine/source/T3D/physics/physicsPlugin.cpp:175 — `physicsSimulationEnabled`'s usage string is "physicsStopSimulation( String worldName )" (copy-paste); it takes no arguments.
-- Engine/source/gui/worldEditor/worldEditor.cpp:79-87 — `WorldEditorAlignmentType` values say "Snap towards the higher/lower position on the X plane", but the only use (worldEditor.cpp:1015-1043) picks a fixed rotation applied when orienting the selection to the snapped surface normal; it does not move the snap position.
-- Engine/source/lighting/shadowManager.cpp:57 — `setShadowManager` is documented only by its parameter name, but its body is entirely commented out and it always returns true.
+- **Fixed.** Engine/source/persistence/taml/taml_ScriptBinding.h:234 — `TamlWrite` says `compressed` "Defaults to 'true'", but the default argument at line 229 is `false`. It also says format "Can be set to 'binary'" and omits "json", which `_TamlFormatMode` supports.
+- **Fixed.** Engine/source/core/color.cpp:577 and 594 — `getStockColorF`/`getStockColorI` say they return nothing for an unknown name; the `StringTable->EmptyString()` return converts through the `const char*` color constructors to `StockColor::colorF/colorI("")`, which warns and returns White.
+- **Fixed.** Engine/source/console/consoleFunctions.cpp:2819 — `getTimestamp` documents "YYYY-mm-DD_hh-MM-ss", but the code builds the string with `String::ToString` and no zero padding (e.g. "2026-3-7_9-5-2").
+- **Fixed.** Engine/source/math/mathTypes.cpp:1122 — `toEuler` says "get the rotation of a matrix", but it returns `_in.getForwardVector()`, not Euler angles.
+- **Fixed.** Engine/source/math/mConsoleFunctions.cpp:477 and 482 — `mEulDegToAng` is documented "convert euler to degrees" and `mAngToEul` "convert degrees to euler"; they convert Euler degrees to axis-angle and axis-angle to Euler degrees.
+- **Fixed.** Engine/source/T3D/physics/physicsPlugin.cpp:175 — `physicsSimulationEnabled`'s usage string is "physicsStopSimulation( String worldName )" (copy-paste); it takes no arguments.
+- **Fixed.** Engine/source/gui/worldEditor/worldEditor.cpp:79-87 — `WorldEditorAlignmentType` values say "Snap towards the higher/lower position on the X plane", but the only use (worldEditor.cpp:1015-1043) picks a fixed rotation applied when orienting the selection to the snapped surface normal; it does not move the snap position.
+- **Fixed.** Engine/source/lighting/shadowManager.cpp:57 — `setShadowManager` is documented only by its parameter name, but its body is entirely commented out and it always returns true.
 
 ## Batch 12: Other-5
 
@@ -406,22 +406,22 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/navigation/guiNavEditorCtrl.cpp:122-123 — `getMesh` is documented as "Select a NavMesh object."; it returns the selected mesh's ID.
-- Engine/source/navigation/guiNavEditorCtrl.cpp:352-353 — `setDrawMode` is documented as "Deselect whatever is currently selected in the editor."
-- Engine/source/gui/editor/inspector/field.cpp:1091 — `setEditControl` is documented as "Reset to default value." (copied from `reset`).
-- Engine/source/T3D/Scene.cpp:750, 783, 790, 797 — `getObjectsByClass`, `dumpUtilizedAssets`, `getOriginatingFile` and `getLevelAsset` all carry the copied doc "Get the root Scene object that is loaded" and a wrong `@return`.
-- Engine/source/T3D/Scene.cpp:804-806 — `Scene::save` uses `@param True on success...` where `@return` is meant, and `saveSubScenes` is undocumented.
-- Engine/source/T3D/Scene.cpp:683-684 — `getScene` says it gets the root scene, but it takes a scene index.
-- Engine/source/T3D/Scene.cpp:107 — the `Scene::onSaving` callback is documented as called when a scene is saved, but `onSaving_callback` is never invoked; `saveScene` only calls `onSaving` on the scene's child objects (Scene.cpp:422-428).
-- Engine/source/environment/VolumetricFog.cpp:1308-1350 — the `SetFog*` method docs read "@brief ...\n\n." (stray period on its own paragraph) and use `@params`, which isn't a Doxygen command, so the parameter docs are lost.
-- Engine/source/gui/editor/guiDebugger.cpp:106-108 — `setBreakPosition` is documented as "Set a breakpoint at the specified line." (same as `setBreak`); it only marks a line where a breakpoint can be set.
-- Engine/source/app/banList.cpp:215 — the `addAbsolute` example passes `$pref::Server::KickBanTime` (a duration) as the absolute ban-end time.
-- Engine/source/app/banList.cpp:120-147, 251-283 — `removeBan` and `isBanned` document a `transportAddress` parameter, but the implementation ignores it and matches only `uniqueId` (`isTAEq` is never called).
-- Engine/source/assets/assetTagsManifest_ScriptBinding.h:34-37 — `renameTag` documents `@param tagName` but the parameter is `oldTagName`; `getTag`/`getAssetTag` say they return NULL when invalid but return an empty string.
+- **Fixed.** Engine/source/navigation/guiNavEditorCtrl.cpp:122-123 — `getMesh` is documented as "Select a NavMesh object."; it returns the selected mesh's ID.
+- **Fixed.** Engine/source/navigation/guiNavEditorCtrl.cpp:352-353 — `setDrawMode` is documented as "Deselect whatever is currently selected in the editor."
+- **Fixed.** Engine/source/gui/editor/inspector/field.cpp:1091 — `setEditControl` is documented as "Reset to default value." (copied from `reset`).
+- **Fixed.** Engine/source/T3D/Scene.cpp:750, 783, 790, 797 — `getObjectsByClass`, `dumpUtilizedAssets`, `getOriginatingFile` and `getLevelAsset` all carry the copied doc "Get the root Scene object that is loaded" and a wrong `@return`.
+- **Fixed.** Engine/source/T3D/Scene.cpp:804-806 — `Scene::save` uses `@param True on success...` where `@return` is meant, and `saveSubScenes` is undocumented.
+- **Fixed.** Engine/source/T3D/Scene.cpp:683-684 — `getScene` says it gets the root scene, but it takes a scene index.
+- **Fixed.** Engine/source/T3D/Scene.cpp:107 — the `Scene::onSaving` callback is documented as called when a scene is saved, but `onSaving_callback` is never invoked; `saveScene` only calls `onSaving` on the scene's child objects (Scene.cpp:422-428).
+- **Fixed.** Engine/source/environment/VolumetricFog.cpp:1308-1350 — the `SetFog*` method docs read "@brief ...\n\n." (stray period on its own paragraph) and use `@params`, which isn't a Doxygen command, so the parameter docs are lost.
+- **Fixed.** Engine/source/gui/editor/guiDebugger.cpp:106-108 — `setBreakPosition` is documented as "Set a breakpoint at the specified line." (same as `setBreak`); it only marks a line where a breakpoint can be set.
+- **Fixed.** Engine/source/app/banList.cpp:215 — the `addAbsolute` example passes `$pref::Server::KickBanTime` (a duration) as the absolute ban-end time.
+- **Fixed.** Engine/source/app/banList.cpp:120-147, 251-283 — `removeBan` and `isBanned` document a `transportAddress` parameter, but the implementation ignores it and matches only `uniqueId` (`isTAEq` is never called).
+- **Fixed.** Engine/source/assets/assetTagsManifest_ScriptBinding.h:34-37 — `renameTag` documents `@param tagName` but the parameter is `oldTagName`; `getTag`/`getAssetTag` say they return NULL when invalid but return an empty string.
 - **Fixed.** Engine/source/postFx/postEffectVis.cpp:311 — the error message says the window "was found" where "was not found" is meant.
-- Engine/source/util/settings.cpp:489-725 — Settings method docs are only usage lines (e.g. "settingObj.endGroup();"); `findFirstValue`/`findNextValue` return setting names, not values, despite their names.
-- Engine/source/T3D/assets/ImageAsset.cpp:278-279 — `useMips` ("Generate mip maps?") and `isHDRImage` ("HDR Image?") are documented as if they affect loading, but nothing reads them when textures are created.
-- Engine/source/T3D/assets/ShapeAnimationAsset.cpp:135, 141-142 — `isBlend` is documented as a blend flag but is never read; `padRotation`/`padTransforms` are passed to `addSequence` but can't take effect because the asset copies a sequence within the same shape (defaults never differ).
+- **Fixed.** Engine/source/util/settings.cpp:489-725 — Settings method docs are only usage lines (e.g. "settingObj.endGroup();"); `findFirstValue`/`findNextValue` return setting names, not values, despite their names.
+- **Fixed.** Engine/source/T3D/assets/ImageAsset.cpp:278-279 — `useMips` ("Generate mip maps?") and `isHDRImage` ("HDR Image?") are documented as if they affect loading, but nothing reads them when textures are created.
+- **Fixed.** Engine/source/T3D/assets/ShapeAnimationAsset.cpp:135, 141-142 — `isBlend` is documented as a blend flag but is never read; `padRotation`/`padTransforms` are passed to `addSequence` but can't take effect because the asset copies a sequence within the same shape (defaults never differ).
 
 ## Batch 13: FX
 
@@ -441,15 +441,15 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/T3D/fx/particle.cpp:735 — documented as "Reloads this particle." but the body of `ParticleData::reload` is entirely commented out; it does nothing.
-- Engine/source/T3D/fx/splash.cpp:111 — SoundAsset doc "Sound to play when splash, splashes." omits that it only plays when an explosion is set (see bug above), and is garbled.
-- Engine/source/T3D/fx/splash.cpp:115-116 — delayMS is documented as delaying the start of the effect; the value is never used.
-- Engine/source/T3D/fx/splash.cpp:122 — height "Height for the splash to reach." — the value is never used.
-- Engine/source/T3D/fx/lightning.cpp:263-265 — ThunderSoundAsset "Sounds for thunder." — they never play (numThunders bug).
-- Engine/source/T3D/fx/particleEmitter.cpp:303-304 — textureName doc says it overrides "ParticleData::textureName"; that field no longer exists (it is ParticleData.textureAsset).
-- Engine/source/T3D/fx/particle.cpp:161-162 — lifetimeVarianceMS says "from 0 - lifetimeMS", but onAdd (:476-479) forces it below lifetimeMS (lifetimeMS - 1).
-- Engine/source/forest/forestWindEmitter.cpp:251 — gustFrequency "The frequency of gusting in seconds" — it is the interval between gusts (`simTime + gustFrequency*1000`), not a frequency.
-- Engine/source/T3D/fx/explosion.cpp:442-443 — debrisNumVariance says "must be from 0 - debrisNum" but nothing enforces it (see bug).
+- **Fixed.** Engine/source/T3D/fx/particle.cpp:735 — documented as "Reloads this particle." but the body of `ParticleData::reload` is entirely commented out; it does nothing.
+- **Fixed.** Engine/source/T3D/fx/splash.cpp:111 — SoundAsset doc "Sound to play when splash, splashes." omits that it only plays when an explosion is set (see bug above), and is garbled.
+- **Fixed.** Engine/source/T3D/fx/splash.cpp:115-116 — delayMS is documented as delaying the start of the effect; the value is never used.
+- **Fixed.** Engine/source/T3D/fx/splash.cpp:122 — height "Height for the splash to reach." — the value is never used.
+- **Fixed.** Engine/source/T3D/fx/lightning.cpp:263-265 — ThunderSoundAsset "Sounds for thunder." — they never play (numThunders bug).
+- **Fixed.** Engine/source/T3D/fx/particleEmitter.cpp:303-304 — textureName doc says it overrides "ParticleData::textureName"; that field no longer exists (it is ParticleData.textureAsset).
+- **Fixed.** Engine/source/T3D/fx/particle.cpp:161-162 — lifetimeVarianceMS says "from 0 - lifetimeMS", but onAdd (:476-479) forces it below lifetimeMS (lifetimeMS - 1).
+- **Fixed.** Engine/source/forest/forestWindEmitter.cpp:251 — gustFrequency "The frequency of gusting in seconds" — it is the interval between gusts (`simTime + gustFrequency*1000`), not a frequency.
+- **Fixed.** Engine/source/T3D/fx/explosion.cpp:442-443 — debrisNumVariance says "must be from 0 - debrisNum" but nothing enforces it (see bug).
 
 ## Batch 14: Other-6
 
@@ -483,18 +483,18 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- `Engine/source/util/undo.cpp:527` — `UndoAction::redo` doc says "Reo action contained in undo." (typo; it also says "in undo" for redo).
-- `Engine/source/T3D/assets/CubemapAsset.cpp:119-123` — CubemapAsset's componentName/componentClass/friendlyName/componentType/description docs describe a "component". They were copied from the component asset, and the engine never reads these fields.
-- `Engine/source/T3D/assets/TerrainMaterialAsset.cpp:527`, `:534`, `:545` — `getScriptPath`, `getMaterial` and `getFXMaterialDefinition` all reuse `getAssetIdByMaterialName`'s doc ("Queries the Asset Database ... @return The AssetId ..."), which is wrong for all three.
-- `Engine/source/T3D/assets/ShapeAsset.cpp:226` — `constuctorFileName` (field name also misspelled) is documented as "Path to the shape file we want to render"; it's the constructor script file.
-- `Engine/source/T3D/assets/GameObjectAsset.cpp:117` — `gameObjectName` doc says it "Defines the created object's class", but `mGameObjectName` is never read.
-- `Engine/source/persistence/taml/taml_ScriptBinding.h:234` — `TamlWrite` doc says `compressed` defaults to 'true'; the default in the binding is `false` (line 229).
-- `Engine/source/gfx/gfxCardProfile.cpp:244` — `GFXCardProfilerAPI::getBestDepthFormat` doc says "Returns the card name."; it returns "GFXFormatD16" or "GFXFormatD24S8".
-- `Engine/source/T3D/gameBase/gameConnectionEvents.cpp:71` — `SetMissionCRCEvent` doc says it is used "to send a 3D sound event over the network" (copied from Sim3DAudioEvent).
-- `Engine/source/console/simDatablock.cpp:43` — `SimDataBlock`'s ConsoleDocClass is an empty skeleton: blank `@brief`, blank `@ingroup` and two empty `@section`s.
-- `Engine/source/gui/editor/guiRectHandles.cpp:61` — `handleColor` reuses `useCustomColor`'s doc ("Use given custom color for handles."); it's the color itself.
-- `Engine/source/T3D/assets/TerrainAsset.cpp:461` — `GuiInspectorTypeTerrainAssetPtr` doc says "Inspector field type for Material Asset Objects".
-- `Engine/source/T3D/assets/SubSceneAsset.cpp:129` — the SubScene asset field's "create new" button has the tooltip "Test play this sound" (copied from the sound asset field).
+- **Fixed.** `Engine/source/util/undo.cpp:527` — `UndoAction::redo` doc says "Reo action contained in undo." (typo; it also says "in undo" for redo).
+- **Fixed.** `Engine/source/T3D/assets/CubemapAsset.cpp:119-123` — CubemapAsset's componentName/componentClass/friendlyName/componentType/description docs describe a "component". They were copied from the component asset, and the engine never reads these fields.
+- **Fixed.** `Engine/source/T3D/assets/TerrainMaterialAsset.cpp:527`, `:534`, `:545` — `getScriptPath`, `getMaterial` and `getFXMaterialDefinition` all reuse `getAssetIdByMaterialName`'s doc ("Queries the Asset Database ... @return The AssetId ..."), which is wrong for all three.
+- **Fixed.** `Engine/source/T3D/assets/ShapeAsset.cpp:226` — `constuctorFileName` (field name also misspelled) is documented as "Path to the shape file we want to render"; it's the constructor script file.
+- **Fixed.** `Engine/source/T3D/assets/GameObjectAsset.cpp:117` — `gameObjectName` doc says it "Defines the created object's class", but `mGameObjectName` is never read.
+- **Fixed.** `Engine/source/persistence/taml/taml_ScriptBinding.h:234` — `TamlWrite` doc says `compressed` defaults to 'true'; the default in the binding is `false` (line 229).
+- **Fixed.** `Engine/source/gfx/gfxCardProfile.cpp:244` — `GFXCardProfilerAPI::getBestDepthFormat` doc says "Returns the card name."; it returns "GFXFormatD16" or "GFXFormatD24S8".
+- **Fixed.** `Engine/source/T3D/gameBase/gameConnectionEvents.cpp:71` — `SetMissionCRCEvent` doc says it is used "to send a 3D sound event over the network" (copied from Sim3DAudioEvent).
+- **Fixed.** `Engine/source/console/simDatablock.cpp:43` — `SimDataBlock`'s ConsoleDocClass is an empty skeleton: blank `@brief`, blank `@ingroup` and two empty `@section`s.
+- **Fixed.** `Engine/source/gui/editor/guiRectHandles.cpp:61` — `handleColor` reuses `useCustomColor`'s doc ("Use given custom color for handles."); it's the color itself.
+- **Fixed.** `Engine/source/T3D/assets/TerrainAsset.cpp:461` — `GuiInspectorTypeTerrainAssetPtr` doc says "Inspector field type for Material Asset Objects".
+- **Fixed.** `Engine/source/T3D/assets/SubSceneAsset.cpp:129` — the SubScene asset field's "create new" button has the tooltip "Test play this sound" (copied from the sound asset field).
 
 ## Batch 15: SFX
 
@@ -512,14 +512,14 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/sfx/sfxEnvironment.cpp:157 — `reverbGainLF` doc says "Reverb Gain to high frequencies"; it is the low-frequency gain.
-- Engine/source/sfx/sfxEnvironment.cpp:163 — `reverbDecayLFRatio` doc says "High frequency decay time ratio"; it is the low-frequency ratio.
-- Engine/source/sfx/sfxEnvironment.cpp:183 — `reverbModDepth` doc says "Reverb Modulation time."; it is modulation depth.
-- Engine/source/sfx/sfxEnvironment.cpp:48-97 — the REVERB_* constant docs refer to `SFXEnvironment::flags`, `envSize`, `airAbsorptionHF` and `decayHFRatio`; SFXEnvironment has no flags or envSize field, and the real fields are `airAbsorbtionGainHF` and `reverbDecayHFRatio`. Nothing reads these constants.
-- Engine/source/sfx/sfxSource.cpp:1687 — `getParameter` doc says `0<=index<=getParameterCount()`; the valid range is `index < getParameterCount()`.
-- Engine/source/sfx/sfxPlayList.cpp:343 — `repeatCount` doc "Number of times to loop this slot" is off by one: the slot plays repeatCount times in total (sfxController.cpp:610-618), so 2 plays twice, and 0 and 1 both play once.
-- Engine/source/sfx/sfxSystem.cpp:1441 — `sfxGetProviderType` doc lists "Null" but the enum value name is "NullProvider".
-- Engine/source/sfx/sfxDevice.cpp:43 — `$pref::SFX::bitrate` doc "The devices bitrate." implies a setting; the engine only writes it (sfxALDevice.cpp:524) and never reads it. Templates/BaseGame/game/data/defaults.tscript:100-112 comments likewise say frequency/bitrate set the mixing buffer format, which they don't.
+- **Fixed.** Engine/source/sfx/sfxEnvironment.cpp:157 — `reverbGainLF` doc says "Reverb Gain to high frequencies"; it is the low-frequency gain.
+- **Fixed.** Engine/source/sfx/sfxEnvironment.cpp:163 — `reverbDecayLFRatio` doc says "High frequency decay time ratio"; it is the low-frequency ratio.
+- **Fixed.** Engine/source/sfx/sfxEnvironment.cpp:183 — `reverbModDepth` doc says "Reverb Modulation time."; it is modulation depth.
+- **Fixed.** Engine/source/sfx/sfxEnvironment.cpp:48-97 — the REVERB_* constant docs refer to `SFXEnvironment::flags`, `envSize`, `airAbsorptionHF` and `decayHFRatio`; SFXEnvironment has no flags or envSize field, and the real fields are `airAbsorbtionGainHF` and `reverbDecayHFRatio`. Nothing reads these constants.
+- **Fixed.** Engine/source/sfx/sfxSource.cpp:1687 — `getParameter` doc says `0<=index<=getParameterCount()`; the valid range is `index < getParameterCount()`.
+- **Fixed.** Engine/source/sfx/sfxPlayList.cpp:343 — `repeatCount` doc "Number of times to loop this slot" is off by one: the slot plays repeatCount times in total (sfxController.cpp:610-618), so 2 plays twice, and 0 and 1 both play once.
+- **Fixed.** Engine/source/sfx/sfxSystem.cpp:1441 — `sfxGetProviderType` doc lists "Null" but the enum value name is "NullProvider".
+- **Fixed.** Engine/source/sfx/sfxDevice.cpp:43 — `$pref::SFX::bitrate` doc "The devices bitrate." implies a setting; the engine only writes it (sfxALDevice.cpp:524) and never reads it. Templates/BaseGame/game/data/defaults.tscript:100-112 comments likewise say frequency/bitrate set the mixing buffer format, which they don't.
 
 ## Batch 16: Other-2
 
@@ -540,9 +540,9 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/sfx/sfxDescription.cpp:357-361 — `rolloffFactor` doc says per-sound rolloff is supported on OpenAL; no code reads `SFXDescription::mRolloffFactor` (sfxSource.cpp:919 and the AL voice use the global/device rolloff), so it has no effect on any device.
-- Engine/source/sfx/sfxDescription.cpp:247-252 — `useHardware` doc says the sound system will try to allocate the voice in hardware; the per-description flag is only copied and networked, never read by a device (OpenAL uses its own device-level `mUseHardware`).
-- Engine/source/T3D/assets/SoundAsset.cpp:337-338 (and sfxPlayList.cpp:342-343) — `repeatCount` "Number of times to loop this slot": the controller (sfxController.cpp:177-181, :608-622) uses it as the total play count (3 plays the slot 3 times; 0 or 1 plays it once), not extra loops.
+- **Not a bug:** per-sound rolloff is passed to the voice (sfxSound.cpp) and used by OpenAL, as the doc says. Engine/source/sfx/sfxDescription.cpp:357-361 — `rolloffFactor` doc says per-sound rolloff is supported on OpenAL; no code reads `SFXDescription::mRolloffFactor` (sfxSource.cpp:919 and the AL voice use the global/device rolloff), so it has no effect on any device.
+- **Fixed.** Engine/source/sfx/sfxDescription.cpp:247-252 — `useHardware` doc says the sound system will try to allocate the voice in hardware; the per-description flag is only copied and networked, never read by a device (OpenAL uses its own device-level `mUseHardware`).
+- **Fixed.** Engine/source/T3D/assets/SoundAsset.cpp:337-338 (and sfxPlayList.cpp:342-343) — `repeatCount` "Number of times to loop this slot": the controller (sfxController.cpp:177-181, :608-622) uses it as the total play count (3 plays the slot 3 times; 0 or 1 plays it once), not extra loops.
 
 ## Batch 17: afxEffects
 
@@ -563,11 +563,11 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/afx/ce/afxAnimClip.cpp:142-145 — `ignoreDisabled` is documented as "A synonym for ignoreLiving" but writes `ignore_disabled` (same as `ignoreCorpse`); `ignoreEnabled` says "A synonym for ignoreCorpse" but writes `ignore_enabled` (same as `ignoreLiving`). The two are swapped.
-- Engine/source/afx/ce/afxModel.cpp:212-215 — `forceOnMaterialFlags` and `forceOffMaterialFlags` are documented as "deprecated", but they are still applied to the model's material list (afxModel.cpp:499-513). The other "Deprecated" group fields, and `fogMult`, are never read.
-- Engine/source/afx/afxConstraint.cpp:94-106 — the comment listing constraint spec forms says `object.NAME`, `effect.NAME`, but the parser uses `#scene.NAME` and `#effect.NAME` (lines 49-51, 219-238).
-- Engine/source/afx/ce/afxPlayerMovement.cpp:72 — enum doc has `@ingroup afxPlayerMovemen` (typo, missing "t").
-- Engine/source/afx/ce/afxZodiac.cpp:211-214 — `interiorIgnoreOpaque` and `interiorIgnoreTransparent` have empty docs; their flags (`INTERIOR_OPAQUE_IGNORE`, `INTERIOR_TRANSP_IGNORE`) are never tested by any zodiac renderer, so the fields do nothing.
+- **Fixed.** Engine/source/afx/ce/afxAnimClip.cpp:142-145 — `ignoreDisabled` is documented as "A synonym for ignoreLiving" but writes `ignore_disabled` (same as `ignoreCorpse`); `ignoreEnabled` says "A synonym for ignoreCorpse" but writes `ignore_enabled` (same as `ignoreLiving`). The two are swapped.
+- **Fixed.** Engine/source/afx/ce/afxModel.cpp:212-215 — `forceOnMaterialFlags` and `forceOffMaterialFlags` are documented as "deprecated", but they are still applied to the model's material list (afxModel.cpp:499-513). The other "Deprecated" group fields, and `fogMult`, are never read.
+- **Fixed.** Engine/source/afx/afxConstraint.cpp:94-106 — the comment listing constraint spec forms says `object.NAME`, `effect.NAME`, but the parser uses `#scene.NAME` and `#effect.NAME` (lines 49-51, 219-238).
+- **Fixed.** Engine/source/afx/ce/afxPlayerMovement.cpp:72 — enum doc has `@ingroup afxPlayerMovemen` (typo, missing "t").
+- **Fixed.** Engine/source/afx/ce/afxZodiac.cpp:211-214 — `interiorIgnoreOpaque` and `interiorIgnoreTransparent` have empty docs; their flags (`INTERIOR_OPAQUE_IGNORE`, `INTERIOR_TRANSP_IGNORE`) are never tested by any zodiac renderer, so the fields do nothing.
 
 ## Batch 18: misc-3
 
@@ -593,17 +593,17 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/util/messaging/eventManager.cpp:134 — `EventManager.queue` is documented as "List of events currently waiting"; it is the name of the message queue the manager registers and posts to.
-- Engine/source/util/messaging/eventManager.cpp:468 — `postEvent` doc starts with a stray "~" ("~Trigger an event.").
-- Engine/source/shaderGen/customShaderFeature.cpp:235-238 — `CustomShaderFeatureData::writeLine` doc is copied from `SimObject::call` ("Dynamically call a method on an object", `@param method`, `@return The result of the method call`); it appends a line of shader code and returns nothing.
-- Engine/source/T3D/lighting/reflectionProbe.cpp:188 — `ReflectionProbe.radius` is documented as "The name of the material used to render the mesh."
-- Engine/source/T3D/lighting/reflectionProbe.cpp:208, 217 — `$Light::renderReflectionProbes` and `$Light::renderPreviewProbes` are documented as toggling light-frustum rendering for shadow-mapped lights (copied text); they toggle probe rendering and the editor probe preview.
-- Engine/source/T3D/rigidShape.cpp:157 — `onEnterLiquid` says coverage is a "percentage"; it is a 0-1 fraction (waterPlane.cpp:916-931).
-- Engine/source/afx/ui/afxSpellCastBar.cpp:157 and afx/ui/afxStatusBar.cpp:182 — `setProgress` says "progress percentage", but the value is clamped to 0-1 as a fraction.
-- Engine/source/T3D/vehicles/vehicle.cpp:333, 338 — `controlMap` is registered twice (Movement and Steering groups), so it appears twice in the API and inspector.
+- **Fixed.** Engine/source/util/messaging/eventManager.cpp:134 — `EventManager.queue` is documented as "List of events currently waiting"; it is the name of the message queue the manager registers and posts to.
+- **Fixed.** Engine/source/util/messaging/eventManager.cpp:468 — `postEvent` doc starts with a stray "~" ("~Trigger an event.").
+- **Fixed.** Engine/source/shaderGen/customShaderFeature.cpp:235-238 — `CustomShaderFeatureData::writeLine` doc is copied from `SimObject::call` ("Dynamically call a method on an object", `@param method`, `@return The result of the method call`); it appends a line of shader code and returns nothing.
+- **Fixed.** Engine/source/T3D/lighting/reflectionProbe.cpp:188 — `ReflectionProbe.radius` is documented as "The name of the material used to render the mesh."
+- **Fixed.** Engine/source/T3D/lighting/reflectionProbe.cpp:208, 217 — `$Light::renderReflectionProbes` and `$Light::renderPreviewProbes` are documented as toggling light-frustum rendering for shadow-mapped lights (copied text); they toggle probe rendering and the editor probe preview.
+- **Fixed.** Engine/source/T3D/rigidShape.cpp:157 — `onEnterLiquid` says coverage is a "percentage"; it is a 0-1 fraction (waterPlane.cpp:916-931).
+- **Fixed.** Engine/source/afx/ui/afxSpellCastBar.cpp:157 and afx/ui/afxStatusBar.cpp:182 — `setProgress` says "progress percentage", but the value is clamped to 0-1 as a fraction.
+- **Needs a code change:** Engine/source/T3D/vehicles/vehicle.cpp:333, 338 — `controlMap` is registered twice (Movement and Steering groups), so it appears twice in the API and inspector.
 - **Fixed.** Engine/source/T3D/vehicles/hoverVehicle.cpp:248, 269, 271, 283 — `addGroup("Particle Effects")` is closed with `endGroup("Sounds")` twice, so the hover vehicle's sound asset fields are listed under "Particle Effects".
-- Engine/source/environment/waterObject.cpp:310, 326 — `rippleTexScale`/`foamTexScale` docs are broken string concatenations; `foamTexScale` reads only "applied to the surface." and the other foam fields (foamDir, foamSpeed, foamOpacity, overallFoamOpacity, foamMaxDepth, foamAmbientLerp, foamRippleInfluence) have empty docs.
-- Engine/source/T3D/vehicles/wheeledVehicle.cpp:306 and T3D/rigidShape.cpp:226 — `WheelImpactSoundAsset` and `WakeAsset` are documented as live sound slots, but nothing ever plays them; `WheeledVehicleTire.restitution` (line 134) and `RigidShapeData.maxDrag`/`minRollSpeed` (lines 588, 602) are also stored but never read, and only the tire's doc says so.
+- **Fixed.** Engine/source/environment/waterObject.cpp:310, 326 — `rippleTexScale`/`foamTexScale` docs are broken string concatenations; `foamTexScale` reads only "applied to the surface." and the other foam fields (foamDir, foamSpeed, foamOpacity, overallFoamOpacity, foamMaxDepth, foamAmbientLerp, foamRippleInfluence) have empty docs.
+- **Fixed.** Engine/source/T3D/vehicles/wheeledVehicle.cpp:306 and T3D/rigidShape.cpp:226 — `WheelImpactSoundAsset` and `WakeAsset` are documented as live sound slots, but nothing ever plays them; `WheeledVehicleTire.restitution` (line 134) and `RigidShapeData.maxDrag`/`minRollSpeed` (lines 588, 602) are also stored but never read, and only the tire's doc says so.
 
 ## Batch 19: GuiGame
 
@@ -626,15 +626,15 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/T3D/fps/guiClockHud.cpp:240, 254: "(IE: 00:02 would be 120)" -- 120 seconds is displayed as 02:00 (mm:ss, line 146).
-- Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1518: addRow `mode` doc says "0 = Default, 1 = OptionList, 2 == Keybind"; the enum (guiGameListMenuCtrl.h:64-70) is 2 = Slider, 3 = Keybind.
-- Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1582-1594: `clearRows` and `refresh` docs are copied from getSelectedRow ("Gets the index of the currently selected row", "@return Index").
-- Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1611-1640: `addSliderRow` and `addKeybindRow` docs list `options`/`wrapOptions` params they don't have and omit defaultValue/increment/range/bitmapName/tooltip.
-- Engine/source/gui/controls/guiGameSettingsCtrl.cpp:994-1018: same copy-paste in `setSliderSetting` and `setKeybindSetting` docs (`options`, `wrapOptions`).
-- Engine/source/gui/controls/guiGameSettingsCtrl.cpp:836-853: class example sets `debugRender`, which GuiGameSettingsCtrl doesn't have (it's a GuiGameListMenuCtrl field); the description also talks about rows, which this single-setting control doesn't have.
-- Engine/source/gui/controls/guiGameListOptionsCtrl.cpp:493-498: `clearOptions` doc says "Sets the list of options on the given row" with row/optionsList params; it takes no arguments and calls `clearRows()`.
-- Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1603, guiGameSettingsCtrl.cpp:987: option-list `callback` doc says it is used "when this control/row is activated"; in list mode it is called on option change with "LEFT"/"RIGHT".
-- Engine/source/T3D/fps/guiHealthBarHud.cpp:74-78 and guiHealthTextHud.cpp:71-76: class docs say the control object must be a PlayerObjectType; the code (guiHealthBarHud.cpp:152-155, guiHealthTextHud.cpp:154-157) uses the control object's own control object if any and accepts PlayerObjectType or VehicleObjectType.
+- **Fixed.** Engine/source/T3D/fps/guiClockHud.cpp:240, 254: "(IE: 00:02 would be 120)" -- 120 seconds is displayed as 02:00 (mm:ss, line 146).
+- **Fixed.** Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1518: addRow `mode` doc says "0 = Default, 1 = OptionList, 2 == Keybind"; the enum (guiGameListMenuCtrl.h:64-70) is 2 = Slider, 3 = Keybind.
+- **Fixed.** Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1582-1594: `clearRows` and `refresh` docs are copied from getSelectedRow ("Gets the index of the currently selected row", "@return Index").
+- **Fixed.** Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1611-1640: `addSliderRow` and `addKeybindRow` docs list `options`/`wrapOptions` params they don't have and omit defaultValue/increment/range/bitmapName/tooltip.
+- **Fixed.** Engine/source/gui/controls/guiGameSettingsCtrl.cpp:994-1018: same copy-paste in `setSliderSetting` and `setKeybindSetting` docs (`options`, `wrapOptions`).
+- **Fixed.** Engine/source/gui/controls/guiGameSettingsCtrl.cpp:836-853: class example sets `debugRender`, which GuiGameSettingsCtrl doesn't have (it's a GuiGameListMenuCtrl field); the description also talks about rows, which this single-setting control doesn't have.
+- **Fixed.** Engine/source/gui/controls/guiGameListOptionsCtrl.cpp:493-498: `clearOptions` doc says "Sets the list of options on the given row" with row/optionsList params; it takes no arguments and calls `clearRows()`.
+- **Fixed.** Engine/source/gui/controls/guiGameListMenuCtrl.cpp:1603, guiGameSettingsCtrl.cpp:987: option-list `callback` doc says it is used "when this control/row is activated"; in list mode it is called on option change with "LEFT"/"RIGHT".
+- **Fixed.** Engine/source/T3D/fps/guiHealthBarHud.cpp:74-78 and guiHealthTextHud.cpp:71-76: class docs say the control object must be a PlayerObjectType; the code (guiHealthBarHud.cpp:152-155, guiHealthTextHud.cpp:154-157) uses the control object's own control object if any and accepts PlayerObjectType or VehicleObjectType.
 
 ## Batch 20: misc-2
 
@@ -659,20 +659,20 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- gui/utility/messageVector.cpp:176 — `insertLine` brief says "Push a line onto the back of the list"; it inserts at insertPos (and the insertPos param is undocumented).
-- gui/utility/messageVector.cpp:373-379 — `getLineTag` example calls `%tag.delete()` on a tag number and always reads line 1.
-- gui/game/guiMessageVectorCtrl.cpp:74-85 — `attach` brief "Push a line onto the back of the list", "@param item The GUI element being pushed", "@return Value": copy-paste placeholders; it attaches a MessageVector.
-- gui/game/guiMessageVectorCtrl.cpp:113-115 — `detach` doc contains template placeholders "Detailed description" and "@param param Description".
-- gui/core/guiScriptNotifyControl.cpp:44-47 — class example sets `onChildAdded`, `onChildRemoved`, `onChildResized`, `onParentResized`; the fields are `notifyOnChildAdded` etc.
-- gui/shiny/guiAudioCtrl.cpp:34-35 — class doc is a placeholder ("Brief Description. Audio PLayback.").
-- gui/shiny/guiAudioCtrl.cpp:121-122 — `tickPeriodMS` doc refers to onTick()/onTickTrigger(), which GuiAudioCtrl doesn't have; :125-126 `useTrackDescriptionOnly` refers to #playOnAdd and #track (copied from SFXEmitter; this class has SoundAsset).
-- math/mConsoleFunctions.cpp:245-258 — `mAsin`/`mAcos` say "Input Value (in radians)"; the input is a ratio from -1 to 1 and the result is in radians.
-- math/mConsoleFunctions.cpp:199 — `mPow` says "Calculate b raised to the p-th power"; the parameter is v.
-- math/mRotation.cpp:374-378 — `setRotationRightVector` documents its vector as "New up vector"; params of both setRotation*Vector are unnamed.
-- console/scriptFilename.cpp:346 — `expandFilename` says it "Grabs the full path of a specified file" / "full filepath on disk"; it only expands "./", "~/" and "^" prefixes and returns other paths unchanged.
-- console/fileSystemFunctions.cpp:590-591 — `compareFileTimes` documents both params as `fileName`; they are fileA and fileB.
-- postFx/postEffectManager.cpp:63 — "eanbled" typo in `$pref::enablePostEffects`.
-- T3D/gameBase/moveManager.cpp:107-118 — `$mvYawLeftSpeed`/`$mvYawRightSpeed` and `$mvPitchUpSpeed`/`$mvPitchDownSpeed` are described as left/right and up/down, but the shipped bindings use the opposite names (turnRight sets $mvYawLeftSpeed, panDown sets $mvPitchUpSpeed; data/ExampleModule/scripts/client/inputCommands.tscript:77-95).
+- **Fixed.** gui/utility/messageVector.cpp:176 — `insertLine` brief says "Push a line onto the back of the list"; it inserts at insertPos (and the insertPos param is undocumented).
+- **Fixed.** gui/utility/messageVector.cpp:373-379 — `getLineTag` example calls `%tag.delete()` on a tag number and always reads line 1.
+- **Fixed.** gui/game/guiMessageVectorCtrl.cpp:74-85 — `attach` brief "Push a line onto the back of the list", "@param item The GUI element being pushed", "@return Value": copy-paste placeholders; it attaches a MessageVector.
+- **Fixed.** gui/game/guiMessageVectorCtrl.cpp:113-115 — `detach` doc contains template placeholders "Detailed description" and "@param param Description".
+- **Fixed.** gui/core/guiScriptNotifyControl.cpp:44-47 — class example sets `onChildAdded`, `onChildRemoved`, `onChildResized`, `onParentResized`; the fields are `notifyOnChildAdded` etc.
+- **Fixed.** gui/shiny/guiAudioCtrl.cpp:34-35 — class doc is a placeholder ("Brief Description. Audio PLayback.").
+- **Fixed.** gui/shiny/guiAudioCtrl.cpp:121-122 — `tickPeriodMS` doc refers to onTick()/onTickTrigger(), which GuiAudioCtrl doesn't have; :125-126 `useTrackDescriptionOnly` refers to #playOnAdd and #track (copied from SFXEmitter; this class has SoundAsset).
+- **Fixed.** math/mConsoleFunctions.cpp:245-258 — `mAsin`/`mAcos` say "Input Value (in radians)"; the input is a ratio from -1 to 1 and the result is in radians.
+- **Fixed.** math/mConsoleFunctions.cpp:199 — `mPow` says "Calculate b raised to the p-th power"; the parameter is v.
+- **Fixed.** math/mRotation.cpp:374-378 — `setRotationRightVector` documents its vector as "New up vector"; params of both setRotation*Vector are unnamed.
+- **Fixed.** console/scriptFilename.cpp:346 — `expandFilename` says it "Grabs the full path of a specified file" / "full filepath on disk"; it only expands "./", "~/" and "^" prefixes and returns other paths unchanged.
+- **Fixed.** console/fileSystemFunctions.cpp:590-591 — `compareFileTimes` documents both params as `fileName`; they are fileA and fileB.
+- **Fixed.** postFx/postEffectManager.cpp:63 — "eanbled" typo in `$pref::enablePostEffects`.
+- **Fixed.** T3D/gameBase/moveManager.cpp:107-118 — `$mvYawLeftSpeed`/`$mvYawRightSpeed` and `$mvPitchUpSpeed`/`$mvPitchDownSpeed` are described as left/right and up/down, but the shipped bindings use the opposite names (turnRight sets $mvYawLeftSpeed, panDown sets $mvPitchUpSpeed; data/ExampleModule/scripts/client/inputCommands.tscript:77-95).
 
 ## Batch 21: enviroMisc
 
@@ -692,16 +692,16 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/environment/timeOfDay.cpp:41 — class doc says "with a Sub object or ScatterSky"; should be Sun.
-- Engine/source/environment/timeOfDay.cpp:51 — class example sets `azimuthOverride = "572.958"`, outside the field's 0-360 validator range (it gets clamped with a console error).
-- Engine/source/environment/timeOfDay.cpp:65-67 — constructor comments: `mAxisTilt( 23.44f ) // 35 degree tilt` (it's 23.44), and `mStartTimeOfDay( 0.5f ) // High noon` (with the default azimuthOverride, 0.5 is elevation 180 degrees, i.e. the horizon).
-- Engine/source/T3D/zone.cpp:50-51 — class doc sentence "A portal overlapping with a zone" stops mid-sentence.
-- Engine/source/T3D/missionMarker.cpp:201-214 — WayPoint doc says it adds "two variables: markerName and team" and the example sets `team = "1"`, but WayPoint has no team field. It also says every WayPoint is added to WayPointSet; only client-side objects are (line 248-249).
-- Engine/source/scene/simPath.cpp:120 — Path doc says "Paths can be assigned a speed"; the `Speed` field is stored but never read (nor are `spawnCount`, `minDelay`, `maxDelay`, `mPathShape`).
-- Engine/source/scene/simPath.cpp:144 — Path class doc has "@see Path" pointing at itself.
-- Engine/source/scene/simPath.cpp:210 — `Path::onAdd` callback doc says "Called when this ScriptGroup is added to the system."
-- Engine/source/terrain/terrMaterial.cpp:229 — comment says `setDiffuseMap` "tries to set the asset and failing that attempts a flat file reference"; the setters (terrMaterial.h:115-132) only store the asset ID.
-- Engine/source/T3D/physicalZone.cpp:74, 88 — `PhysicalZone::activate`/`deactivate` docs are tagged `@ingroup Datablocks`; PhysicalZone is not a datablock.
+- **Fixed.** Engine/source/environment/timeOfDay.cpp:41 — class doc says "with a Sub object or ScatterSky"; should be Sun.
+- **Fixed.** Engine/source/environment/timeOfDay.cpp:51 — class example sets `azimuthOverride = "572.958"`, outside the field's 0-360 validator range (it gets clamped with a console error).
+- **Fixed.** Engine/source/environment/timeOfDay.cpp:65-67 — constructor comments: `mAxisTilt( 23.44f ) // 35 degree tilt` (it's 23.44), and `mStartTimeOfDay( 0.5f ) // High noon` (with the default azimuthOverride, 0.5 is elevation 180 degrees, i.e. the horizon).
+- **Fixed.** Engine/source/T3D/zone.cpp:50-51 — class doc sentence "A portal overlapping with a zone" stops mid-sentence.
+- **Fixed.** Engine/source/T3D/missionMarker.cpp:201-214 — WayPoint doc says it adds "two variables: markerName and team" and the example sets `team = "1"`, but WayPoint has no team field. It also says every WayPoint is added to WayPointSet; only client-side objects are (line 248-249).
+- **Fixed.** Engine/source/scene/simPath.cpp:120 — Path doc says "Paths can be assigned a speed"; the `Speed` field is stored but never read (nor are `spawnCount`, `minDelay`, `maxDelay`, `mPathShape`).
+- **Fixed.** Engine/source/scene/simPath.cpp:144 — Path class doc has "@see Path" pointing at itself.
+- **Fixed.** Engine/source/scene/simPath.cpp:210 — `Path::onAdd` callback doc says "Called when this ScriptGroup is added to the system."
+- **Fixed.** Engine/source/terrain/terrMaterial.cpp:229 — comment says `setDiffuseMap` "tries to set the asset and failing that attempts a flat file reference"; the setters (terrMaterial.h:115-132) only store the asset ID.
+- **Fixed.** Engine/source/T3D/physicalZone.cpp:74, 88 — `PhysicalZone::activate`/`deactivate` docs are tagged `@ingroup Datablocks`; PhysicalZone is not a datablock.
 
 ## Batch 22: Other
 
@@ -720,10 +720,10 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/gui/worldEditor/terrainEditor.cpp:2635 — `setTerraformOverlay` is documented as "sets the terraformer current heightmap to draw as an overlay", but its body is empty ("XA: This one needs to be implemented").
-- Engine/source/gui/worldEditor/worldEditor.cpp:79-88 — `WorldEditorAlignmentType` values are described as "Snap towards the higher/lower position on the X plane" etc., but the code (worldEditor.cpp around 847 and 1015) uses them to rotate the selection so that axis faces along the surface normal.
-- Engine/source/gui/worldEditor/worldEditor.cpp:3597-3616 — `softSnapRender`, `softSnapRenderTriangle` and `softSnapDebugRender` document their parameter as "True to ..., false to ..." but take an F32.
-- Engine/source/gui/worldEditor/terrainEditor.cpp:2808 — `renderBorder` is commented "Not currently used", but it is read in renderScene (line 1311); what is unused is `renderBorder()` itself, whose body is commented out (starting at line 1539). The other border fields' "Not currently used" comments are accurate.
+- **Fixed.** Engine/source/gui/worldEditor/terrainEditor.cpp:2635 — `setTerraformOverlay` is documented as "sets the terraformer current heightmap to draw as an overlay", but its body is empty ("XA: This one needs to be implemented").
+- **Fixed.** Engine/source/gui/worldEditor/worldEditor.cpp:79-88 — `WorldEditorAlignmentType` values are described as "Snap towards the higher/lower position on the X plane" etc., but the code (worldEditor.cpp around 847 and 1015) uses them to rotate the selection so that axis faces along the surface normal.
+- **Fixed.** Engine/source/gui/worldEditor/worldEditor.cpp:3597-3616 — `softSnapRender`, `softSnapRenderTriangle` and `softSnapDebugRender` document their parameter as "True to ..., false to ..." but take an F32.
+- **Fixed.** Engine/source/gui/worldEditor/terrainEditor.cpp:2808 — `renderBorder` is commented "Not currently used", but it is read in renderScene (line 1311); what is unused is `renderBorder()` itself, whose body is commented out (starting at line 1539). The other border fields' "Not currently used" comments are accurate.
 
 ## Batch 23: Editors
 
@@ -739,8 +739,8 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/gui/worldEditor/editTSCtrl.cpp:1208-1218 — `getOrthoFOV`/`setOrthoFOV` call the value an "FOV", but in orthographic views GuiTSCtrl uses it as half the visible height in world units (guiTSControl.cpp:689), not an angle; setOrthoFOV's text also has a typo ("Set the FOV for to use").
-- Engine/source/gui/worldEditor/editTSCtrl.cpp:271-275 — `$pref::WorldEditor::visibleDistanceScale` and `$pref::WorldEditor::cameraFOV` docs end with an empty `@ingroup `.
+- **Fixed.** Engine/source/gui/worldEditor/editTSCtrl.cpp:1208-1218 — `getOrthoFOV`/`setOrthoFOV` call the value an "FOV", but in orthographic views GuiTSCtrl uses it as half the visible height in world units (guiTSControl.cpp:689), not an angle; setOrthoFOV's text also has a typo ("Set the FOV for to use").
+- **Fixed.** Engine/source/gui/worldEditor/editTSCtrl.cpp:271-275 — `$pref::WorldEditor::visibleDistanceScale` and `$pref::WorldEditor::cameraFOV` docs end with an empty `@ingroup `.
 
 ## Batch 24: GFX
 
@@ -757,17 +757,17 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/materials/materialDefinition.cpp:263 — `TileScale` is documented as "The scale factor for the detail map." It actually scales the main texture coordinates (shaderFeatureHLSL.cpp getOutTexCoord, `texCoord * tileScale`); the detail map uses `detailScale`.
-- Engine/source/materials/materialDefinition.cpp:302 and :308 — `roughMapAsset` "(also needs MetalMap)" and `metalMapAsset` "(also needs RoughMap)": processedMaterial.cpp:467 builds the ORM texture when any one of the AO, rough or metal maps is set; missing ones are filled with defaults.
-- Engine/source/materials/materialDefinition.cpp:291 — `invertRoughness` doc "Treat Roughness as Roughness" says nothing; it flips roughness to 1 - value.
-- Engine/source/materials/materialDefinition.cpp:261 — `diffuseMapSRGB` ("Enable sRGB for the diffuse color texture map") is stored but never read; `getDiffuseMap` (materialDefinition.h:222) always uses GFXStaticTextureSRGBProfile.
-- Engine/source/materials/materialDefinition.cpp:830 — `Material::getAutogeneratedFile` is documented as "Get filename of autogenerated shader file" but returns `getFilename()`, the script file of the material, same as `getFilename`.
-- Engine/source/materials/materialDefinition.cpp:518 — `ImpactFXIndex` doc says "For a list of IDs, see #impactFXId"; there is no such field.
-- Engine/source/gfx/sim/cubemapData.cpp:278 — `CubemapData::save` doc is copied from `getFilename` ("Returns the script filename of where the CubemapData object was defined"); it actually saves the cubemap to a .dds file in the given format.
-- Engine/source/gfx/sim/cubemapData.cpp:85-90 — the `cubeMapFaceAsset` doc and the class example (line 66) still use the old `cubeFace[n]` field name.
-- Engine/source/gfx/sim/gfxStateBlockData.cpp:262 — the GFXSamplerStateData example sets `textureColorOp = GFXTOPModulate`, a field that no longer exists.
-- Engine/source/gfx/sim/gfxStateBlockData.cpp:318 — `borderColor` has an empty doc string.
-- Engine/source/materials/materialDefinition.cpp:446 — `planarReflection` is stored but never read anywhere (only `@internal` in the docs).
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:263 — `TileScale` is documented as "The scale factor for the detail map." It actually scales the main texture coordinates (shaderFeatureHLSL.cpp getOutTexCoord, `texCoord * tileScale`); the detail map uses `detailScale`.
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:302 and :308 — `roughMapAsset` "(also needs MetalMap)" and `metalMapAsset` "(also needs RoughMap)": processedMaterial.cpp:467 builds the ORM texture when any one of the AO, rough or metal maps is set; missing ones are filled with defaults.
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:291 — `invertRoughness` doc "Treat Roughness as Roughness" says nothing; it flips roughness to 1 - value.
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:261 — `diffuseMapSRGB` ("Enable sRGB for the diffuse color texture map") is stored but never read; `getDiffuseMap` (materialDefinition.h:222) always uses GFXStaticTextureSRGBProfile.
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:830 — `Material::getAutogeneratedFile` is documented as "Get filename of autogenerated shader file" but returns `getFilename()`, the script file of the material, same as `getFilename`.
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:518 — `ImpactFXIndex` doc says "For a list of IDs, see #impactFXId"; there is no such field.
+- **Fixed.** Engine/source/gfx/sim/cubemapData.cpp:278 — `CubemapData::save` doc is copied from `getFilename` ("Returns the script filename of where the CubemapData object was defined"); it actually saves the cubemap to a .dds file in the given format.
+- **Fixed.** Engine/source/gfx/sim/cubemapData.cpp:85-90 — the `cubeMapFaceAsset` doc and the class example (line 66) still use the old `cubeFace[n]` field name.
+- **Fixed.** Engine/source/gfx/sim/gfxStateBlockData.cpp:262 — the GFXSamplerStateData example sets `textureColorOp = GFXTOPModulate`, a field that no longer exists.
+- **Fixed.** Engine/source/gfx/sim/gfxStateBlockData.cpp:318 — `borderColor` has an empty doc string.
+- **Fixed.** Engine/source/materials/materialDefinition.cpp:446 — `planarReflection` is stored but never read anywhere (only `@internal` in the docs).
 
 ## Batch 25: afxChoreographers
 
@@ -783,9 +783,9 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/afx/afxMagicSpell.cpp:108-110: `onDeactivate` says it's "Called when the spell ends naturally". It's also called after an interrupted spell's cleanup: `enter_done_state_s()` (line 1852) runs for interrupts too (line 1856) and calls it at line 1886.
-- Engine/source/afx/afxMagicSpell.cpp:112-114: `onInterrupt` says it's called when the spell ends because of an interruption. It's only called when the casting stage is interrupted (`leave_casting_state_s`, lines 1929-1933). Interrupting delivery or linger doesn't call it.
-- Engine/source/afx/afxChoreographer.cpp:1076-1077: the `remapConstraint` doc says the source can be a 3-valued position or a 7-valued transform. Those two cases do nothing (lines 1062-1067).
+- **Fixed.** Engine/source/afx/afxMagicSpell.cpp:108-110: `onDeactivate` says it's "Called when the spell ends naturally". It's also called after an interrupted spell's cleanup: `enter_done_state_s()` (line 1852) runs for interrupts too (line 1856) and calls it at line 1886.
+- **Fixed.** Engine/source/afx/afxMagicSpell.cpp:112-114: `onInterrupt` says it's called when the spell ends because of an interruption. It's only called when the casting stage is interrupted (`leave_casting_state_s`, lines 1929-1933). Interrupting delivery or linger doesn't call it.
+- **Fixed.** Engine/source/afx/afxChoreographer.cpp:1076-1077: the `remapConstraint` doc says the source can be a 3-valued position or a 7-valued transform. Those two cases do nothing (lines 1062-1067).
 
 ## Batch 26: Foliage
 
@@ -801,12 +801,12 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/T3D/fx/fxFoliageReplicator.cpp:380 — `FixAspectRatio` doc says it maintains the image's aspect ratio and ignores MaxWidth; the code (lines 713-730) sets width equal to height (square billboards) and ignores both MinWidth and MaxWidth.
-- Engine/source/T3D/fx/groundCover.cpp:609 — `clumpRadius` doc says "maximum clump radius"; the code (lines 1230-1231) offsets clump members by `(rand - 0.5) * clumpRadius`, so they spread at most half of it from the clump center on each axis (it acts as a width, not a radius).
-- Engine/source/T3D/fx/groundCover.cpp:593 — `conformToNormal` doc ("Use the terrain's slope for angle") doesn't say it only affects shape types; billboards ignore it because `foliageProcessVert` (core/rendering/shaders/foliage.hlsl) overwrites the normal with (0,0,1).
-- Engine/source/T3D/fx/groundCover.cpp:587 — `windScale` doc ("The wind effect scale.") doesn't say shapes are never affected; only billboard vertices carry `windAmplitude`.
-- Engine/source/T3D/fx/fxShapeReplicator.cpp:105 (and tsStatic.cpp:190-191) — `fxShapeReplicatedStatic` field docs are inherited from TSStatic, e.g. shapeAsset "Model to use for this TSStatic", though on this class the value is set by the replicator.
-- Engine/source/T3D/fx/fxFoliageReplicator.cpp:403 — typo "Minumum sway cycle time".
+- **Fixed.** Engine/source/T3D/fx/fxFoliageReplicator.cpp:380 — `FixAspectRatio` doc says it maintains the image's aspect ratio and ignores MaxWidth; the code (lines 713-730) sets width equal to height (square billboards) and ignores both MinWidth and MaxWidth.
+- **Fixed.** Engine/source/T3D/fx/groundCover.cpp:609 — `clumpRadius` doc says "maximum clump radius"; the code (lines 1230-1231) offsets clump members by `(rand - 0.5) * clumpRadius`, so they spread at most half of it from the clump center on each axis (it acts as a width, not a radius).
+- **Fixed.** Engine/source/T3D/fx/groundCover.cpp:593 — `conformToNormal` doc ("Use the terrain's slope for angle") doesn't say it only affects shape types; billboards ignore it because `foliageProcessVert` (core/rendering/shaders/foliage.hlsl) overwrites the normal with (0,0,1).
+- **Fixed.** Engine/source/T3D/fx/groundCover.cpp:587 — `windScale` doc ("The wind effect scale.") doesn't say shapes are never affected; only billboard vertices carry `windAmplitude`.
+- **Fixed.** Engine/source/T3D/fx/fxShapeReplicator.cpp:105 (and tsStatic.cpp:190-191) — `fxShapeReplicatedStatic` field docs are inherited from TSStatic, e.g. shapeAsset "Model to use for this TSStatic", though on this class the value is set by the replicator.
+- **Fixed.** Engine/source/T3D/fx/fxFoliageReplicator.cpp:403 — typo "Minumum sway cycle time".
 
 ## Batch 27: misc-5
 
@@ -824,13 +824,13 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- Engine/source/i18n/lang.cpp:330-335 — `LangTable::addLanguage` doc says "@return True If file was successfully found"; it returns the new language ID or -1. The doc string also starts with a stray usage string "(string filename, [string languageName])" (same pattern on setDefaultLanguage:364, whose `@param language` doesn't match the argument name `langId`).
-- Engine/source/console/consoleFunctions.cpp:816 — `strIsMatchMultipleExpr` example passes space-separated patterns ("*.tscript *.gui *.mis"), but patterns are split only on tabs (core/strings/findMatch.cpp:156, comment at 152 says spaces are no longer supported), so the example returns false, not true.
-- Engine/source/console/consoleFunctions.cpp:1197-1198 — `isFloat` doc has no newline between the `@param sciOk` text and `@return`, so they run together ("(ex. 1.2e+14)@return ...").
-- Engine/source/ts/tsShapeConstruct.cpp:236-239 — `lodType` doc says DetectDTS is "The default value", but the constructor sets TrailingNumber (line 151); it also lists a "DEFAULT" value (copied from upAxis) that isn't in `TSShapeConstructorLodType`.
-- Engine/source/afx/ce/afxBillboard.cpp:108-110 — `blendStyle` doc lists a 'user' value, but `afxBillboard_BlendStyle` (lines 84-89) has no "user" entry; BlendUser is only reached by leaving blendStyle unset and setting both blend factors (preload, line 167).
-- Engine/source/terrain/terrData.cpp:180-181 — `baseTexFormat` enum doc is the placeholder "Description" with "@ingroup ?"; the `TerrainBlock.baseTexFormat` field (line 1310) has an empty doc.
-- Engine/source/app/version.cpp:93,99 — `getVersionNumber` / `getAppVersionNumber` docs say "as a string" but both return S32.
+- **Fixed.** Engine/source/i18n/lang.cpp:330-335 — `LangTable::addLanguage` doc says "@return True If file was successfully found"; it returns the new language ID or -1. The doc string also starts with a stray usage string "(string filename, [string languageName])" (same pattern on setDefaultLanguage:364, whose `@param language` doesn't match the argument name `langId`).
+- **Fixed.** Engine/source/console/consoleFunctions.cpp:816 — `strIsMatchMultipleExpr` example passes space-separated patterns ("*.tscript *.gui *.mis"), but patterns are split only on tabs (core/strings/findMatch.cpp:156, comment at 152 says spaces are no longer supported), so the example returns false, not true.
+- **Fixed.** Engine/source/console/consoleFunctions.cpp:1197-1198 — `isFloat` doc has no newline between the `@param sciOk` text and `@return`, so they run together ("(ex. 1.2e+14)@return ...").
+- **Fixed.** Engine/source/ts/tsShapeConstruct.cpp:236-239 — `lodType` doc says DetectDTS is "The default value", but the constructor sets TrailingNumber (line 151); it also lists a "DEFAULT" value (copied from upAxis) that isn't in `TSShapeConstructorLodType`.
+- **Fixed.** Engine/source/afx/ce/afxBillboard.cpp:108-110 — `blendStyle` doc lists a 'user' value, but `afxBillboard_BlendStyle` (lines 84-89) has no "user" entry; BlendUser is only reached by leaving blendStyle unset and setting both blend factors (preload, line 167).
+- **Fixed.** Engine/source/terrain/terrData.cpp:180-181 — `baseTexFormat` enum doc is the placeholder "Description" with "@ingroup ?"; the `TerrainBlock.baseTexFormat` field (line 1310) has an empty doc.
+- **Fixed.** Engine/source/app/version.cpp:93,99 — `getVersionNumber` / `getAppVersionNumber` docs say "as a string" but both return S32.
 
 ## Batch 28: gameObjects-2
 
@@ -863,21 +863,39 @@ Paths relative to Engine/source/afx/.
    (`T3D/shapeBase.cpp:2329`) and silently does nothing while returning true.
 
 ### Doc mistakes in the engine
-- `T3D/shapeBase.cpp:114-115`: `ShapeBaseData::onDamage` lists `@param obj` twice; delta is described as
+- **Fixed.** `T3D/shapeBase.cpp:114-115`: `ShapeBaseData::onDamage` lists `@param obj` twice; delta is described as
   "damage received" but is negative for repairs (called from `:1452` during repair).
-- `T3D/shapeBase.cpp:5518`: `getNodeTransform` says "@return the node position"; it returns the full
+- **Fixed.** `T3D/shapeBase.cpp:5518`: `getNodeTransform` says "@return the node position"; it returns the full
   transform. The `@param` lines of getNodeTransform/Vector/Point (`:5517, 5528, 5540`) are "node/bone name"
   rather than `nodeName`.
-- `T3D/shapeBase.cpp:4893`: `setWhiteOut` says level is 0-1; `setWhiteOut` clamps to 0-1.5 (`:2311`).
-- `ts/tsShapeConstruct.cpp:931`: `getNodeChildName` says the range is 0 - getNodeChildName()-1; should be
+- **Fixed.** `T3D/shapeBase.cpp:4893`: `setWhiteOut` says level is 0-1; `setWhiteOut` clamps to 0-1.5 (`:2311`).
+- **Fixed.** `ts/tsShapeConstruct.cpp:931`: `getNodeChildName` says the range is 0 - getNodeChildName()-1; should be
   getNodeChildCount().
-- `ts/tsShapeConstruct.cpp:1715, 1719`: `setDetailLevelSize` documents its first argument as an index,
+- **Fixed.** `ts/tsShapeConstruct.cpp:1715, 1719`: `setDetailLevelSize` documents its first argument as an index,
   but it is passed to `TSShape::setDetailSize(oldSize, newSize)` (`ts/tsShapeEdit.cpp:1229`) and the shape
   editor passes a size (`shapeEditorActions.ed.tscript:830`).
-- `ts/tsMeshFit.cpp:843`: `addPrimitive` says a mesh name without a detail size gets 2; `TSShape::addMesh`
+- **Fixed.** `ts/tsMeshFit.cpp:843`: `addPrimitive` says a mesh name without a detail size gets 2; `TSShape::addMesh`
   uses 999 (`ts/tsShapeEdit.cpp:969`).
-- `T3D/player.cpp:270`: `PlayerData::onEnterLiquid` coverage is described as a percentage; it is a 0-1
+- **Fixed.** `T3D/player.cpp:270`: `PlayerData::onEnterLiquid` coverage is described as a percentage; it is a 0-1
   fraction (`environment/waterBlock.cpp:705`, `environment/waterPlane.cpp:925`).
-- `T3D/turret/aiTurretShape.cpp:1347`: `getTarget` says "the target's current target"; it is the turret's.
-- `T3D/item.cpp:1191, 1216`: `isStatic`/`isRotating` examples call them on `%itemData` (a datablock);
+- **Fixed.** `T3D/turret/aiTurretShape.cpp:1347`: `getTarget` says "the target's current target"; it is the turret's.
+- **Fixed.** `T3D/item.cpp:1191, 1216`: `isStatic`/`isRotating` examples call them on `%itemData` (a datablock);
   they are Item methods.
+
+## Found while fixing the doc mistakes
+
+### Bugs
+
+- `T3D/Scene.cpp`: `Scene::getObjectsByClass` doesn't pass `checkSubscenes` on when it recurses into child scenes.
+- `T3D/assets/ShapeAsset.cpp`: the field `constuctorFileName` is misspelled; renaming it would break saved assets, so it needs a compatibility alias.
+- `environment/waterObject.cpp`: the `foamOpacity` shader constant handle is fetched but never set, so the field does nothing.
+- `afx/ce/afxZodiac.cpp`: `interiorIgnoreOpaque` and `interiorIgnoreTransparent` are read by no zodiac renderer.
+- `afx/afxCamera.cpp`: `setThirdPersonAngle`'s parameter is named `distance` but is an angle in degrees.
+- `util/settings.cpp`: `beginGroup`'s second parameter is named `includeDefaults` but clears the group stack first.
+
+### Doc mistakes
+
+- `T3D/AI/AIController.cpp`: `isStopped` has the same "is the player moving?" doc as `isInAir`.
+- `sfx/sfxSystem.h:90-98`: the comment on the SFX bitrate and frequency prefs repeats the mistake fixed in `sfxDevice.cpp`.
+- `persistence/taml/taml_ScriptBinding.h:269`: `TamlRead` says the format "Can be set to 'binary'" and leaves out 'json'.
+- `T3D/assets/SoundAsset.cpp`: the `useHardware` field doc has the same problem as the one fixed in `sfxDescription.cpp`.

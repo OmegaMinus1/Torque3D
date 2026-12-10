@@ -362,7 +362,7 @@ DefineEngineMethod( GuiPopUpMenuCtrl, forceClose, void, (), , "")
    object->closePopUp();
 }
 
-DefineEngineMethod( GuiPopUpMenuCtrl, getSelected, S32, (), , "Gets the selected index")
+DefineEngineMethod( GuiPopUpMenuCtrl, getSelected, S32, (), , "Gets the ID of the selected entry, or 0 if nothing is selected.")
 {
    return object->getSelected();
 }

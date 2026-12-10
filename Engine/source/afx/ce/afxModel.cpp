@@ -195,7 +195,7 @@ void afxModelData::initPersistFields()
    addGroup("Rendering");
       addFieldV("alphaMult", TypeRangedF32,      myOffset(alpha_mult), &CommonValidators::PositiveFloat,
          "An alpha multiplier used to set maximum opacity of the model.");
-      addFieldV("fogMult", TypeRangedF32,      myOffset(fog_mult), &CommonValidators::PositiveFloat, "");
+      addFieldV("fogMult", TypeRangedF32,      myOffset(fog_mult), &CommonValidators::PositiveFloat, "Not used.");
       addField("remapTextureTags",      TypeString,   myOffset(remap_txr_tags),
          "Rename one or more texture tags in the model. Texture tags are what link a "
          "model's textures to materials.\n"
@@ -210,15 +210,20 @@ void afxModelData::initPersistFields()
   addField("useVertexAlpha",        TypeBool,     myOffset(use_vertex_alpha),
     "deprecated");
   addField("forceOnMaterialFlags",  TypeS32,      myOffset(force_on_material_flags),
-    "deprecated");
+    "TSMaterialList flag bits to turn on for every material of the model. When this or "
+    "forceOffMaterialFlags is non-zero, the model gets its own copy of the material list "
+    "and the flags are applied to it.\n"
+    "default: 0\n");
   addField("forceOffMaterialFlags", TypeS32,      myOffset(force_off_material_flags),
-    "deprecated");
+    "TSMaterialList flag bits to turn off for every material of the model. Applied after "
+    "forceOnMaterialFlags.\n"
+    "default: 0\n");
   addField("textureFiltering",      TypeBool,     myOffset(texture_filtering),
     "deprecated");
   addField("overrideLightingOptions",       TypeBool,   myOffset(overrideLightingOptions),
     "deprecated");
   addField("receiveSunLight",               TypeBool,   myOffset(receiveSunLight),
-    "");
+    "deprecated");
   addField("receiveLMLighting",             TypeBool,   myOffset(receiveLMLighting),
     "deprecated");
   addField("useAdaptiveSelfIllumination",   TypeBool,   myOffset(useAdaptiveSelfIllumination),

@@ -524,15 +524,15 @@ DefineEngineStaticMethod(TerrainMaterialAsset, findMaterialDefinitionByAssetId, 
 
 
 DefineEngineMethod(TerrainMaterialAsset, getScriptPath, const char*, (), ,
-   "Queries the Asset Database to see if any asset exists that is associated with the provided material name.\n"
-   "@return The AssetId of the associated asset, if any.")
+   "Gets the full path of the asset's script file.\n"
+   "@return The script file path, or an empty string if there is none.")
 {
    return object->getScriptPath();
 }
 
 DefineEngineMethod(TerrainMaterialAsset, getMaterial, S32, (), ,
-   "Queries the Asset Database to see if any asset exists that is associated with the provided material name.\n"
-   "@return The AssetId of the associated asset, if any.")
+   "Gets the TerrainMaterial this asset defines. If the asset has none, the fallback TerrainMaterialAsset's material is returned.\n"
+   "@return The TerrainMaterial's object id, or 0 if there is none.")
 {
    SimObjectPtr<TerrainMaterial> mat = object->getMaterial();
    if (mat.isValid())
@@ -542,8 +542,8 @@ DefineEngineMethod(TerrainMaterialAsset, getMaterial, S32, (), ,
 }
 
 DefineEngineMethod(TerrainMaterialAsset, getFXMaterialDefinition, S32, (), ,
-   "Queries the Asset Database to see if any asset exists that is associated with the provided material name.\n"
-   "@return The AssetId of the associated asset, if any.")
+   "Gets the FX Material (a Material object) defined inside this asset alongside its TerrainMaterial.\n"
+   "@return The Material's object id, or 0 if there is none.")
 {
    SimObjectPtr<Material> mat = object->getFXMaterialDefinition();
    if (mat.isValid())

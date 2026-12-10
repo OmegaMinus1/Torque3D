@@ -77,15 +77,16 @@ ImplementEnumType( WorldEditorDropType,
 EndImplementEnumType;
 
 ImplementEnumType( WorldEditorAlignmentType,
-   "How to snap when snapping is enabled.\n"
+   "Which axis of the selection to align with the surface normal when snapping to terrain or soft snapping. "
+   "This only rotates the selection; it does not change where it is placed.\n"
    "@internal\n\n")
-	{ WorldEditor::AlignNone,  "None", "No alignement type.\n"   },
-   { WorldEditor::AlignPosX,  "+X", "Snap towards the higher position on the X plane.\n"   },
-   { WorldEditor::AlignPosY,  "+Y", "Snap towards the higher position on the Y plane.\n"   },
-   { WorldEditor::AlignPosZ,  "+Z", "Snap towards the higher position on the Z plane.\n"   },
-   { WorldEditor::AlignNegX,  "-X", "Snap towards the lower position on the X plane.\n"    },
-   { WorldEditor::AlignNegY,  "-Y", "Snap towards the lower position on the Y plane.\n"    },
-   { WorldEditor::AlignNegZ,  "-Z", "Snap towards the lower position on the Z plane.\n"    },
+	{ WorldEditor::AlignNone,  "None", "Do not rotate the selection.\n"   },
+   { WorldEditor::AlignPosX,  "+X", "Rotate the selection so its +X axis points along the surface normal.\n"   },
+   { WorldEditor::AlignPosY,  "+Y", "Rotate the selection so its +Y axis points along the surface normal.\n"   },
+   { WorldEditor::AlignPosZ,  "+Z", "Rotate the selection so its +Z axis points along the surface normal.\n"   },
+   { WorldEditor::AlignNegX,  "-X", "Rotate the selection so its -X axis points along the surface normal.\n"    },
+   { WorldEditor::AlignNegY,  "-Y", "Rotate the selection so its -Y axis points along the surface normal.\n"    },
+   { WorldEditor::AlignNegZ,  "-Z", "Rotate the selection so its -Z axis points along the surface normal.\n"    },
 EndImplementEnumType;
 
 
@@ -3596,21 +3597,21 @@ DefineEngineMethod( WorldEditor, setSoftSnapBackfaceTolerance, void, (F32 tolera
 
 DefineEngineMethod( WorldEditor, softSnapRender, void, (F32 render),,
 	"Render the soft snapping bounds."
-	"@param render True to render the soft snapping bounds, false to not.")
+	"@param render Any nonzero number to render the soft snapping bounds, 0 to not. The value is read as a number, so pass 1 or 0 rather than true or false.")
 {
 	object->mSoftSnapRender = render;
 }
 
 DefineEngineMethod( WorldEditor, softSnapRenderTriangle, void, (F32 renderTriangle),,
 	"Render the soft snapped triangle."
-	"@param renderTriangle True to render the soft snapped triangle, false to not.")
+	"@param renderTriangle Any nonzero number to render the soft snapped triangle, 0 to not. The value is read as a number, so pass 1 or 0 rather than true or false.")
 {
 	object->mSoftSnapRenderTriangle = renderTriangle;
 }
 
 DefineEngineMethod( WorldEditor, softSnapDebugRender, void, (F32 debugRender),,
 	"Toggle soft snapping debug rendering."
-	"@param debugRender True to turn on soft snapping debug rendering, false to turn it off.")
+	"@param debugRender Any nonzero number to turn on soft snapping debug rendering, 0 to turn it off. The value is read as a number, so pass 1 or 0 rather than true or false.")
 {
 	object->mSoftSnapDebugRender = debugRender;
 }

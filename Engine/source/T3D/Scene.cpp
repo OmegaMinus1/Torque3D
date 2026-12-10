@@ -104,7 +104,8 @@ IMPLEMENT_CALLBACK(Scene, onClientGhostingDone, void, (NetConnection* conn), (co
    "This callback specifically for the client to respond to ghosting finishing being sent from the server.\n\n"
    "@param conn The NetConnection ghosts are being sent to.\n");
 
-IMPLEMENT_CALLBACK(Scene, onSaving, void, (const char* fileName), (fileName),   "@brief Called when a scene is saved to allow scenes to special-handle prepwork for saving if required.\n\n"
+IMPLEMENT_CALLBACK(Scene, onSaving, void, (const char* fileName), (fileName),   "@brief Not currently called by the engine. When a scene is saved, Scene::save() "
+   "instead calls onSaving(fileName) on each of the scene's direct child objects that define it.\n\n"
 
    "@param fileName The level file being saved\n");
 
@@ -683,8 +684,9 @@ void Scene::releaseSubScene(U32 index)
    subScene->setUnloadTimeMS(Sim::getCurrentTime());
 }
 
-DefineEngineFunction(getScene, Scene*, (U32 sceneId), (0),   "Get the root Scene object that is loaded.\n"
-   "@return The id of the Root Scene. Will be 0 if no root scene is loaded")
+DefineEngineFunction(getScene, Scene*, (U32 sceneId), (0),   "Get a loaded Scene object by its index in the list of loaded scenes.\n"
+   "@param sceneId Index of the scene, from 0 to getSceneCount() - 1. Index 0 is the first scene loaded.\n"
+   "@return The Scene at that index, or 0 if the index is out of range")
 {
    if (Scene::smSceneList.empty() || sceneId >= Scene::smSceneList.size())
       return NULL;
@@ -750,7 +752,7 @@ DefineEngineMethod(Scene, findOwningSubScene, SubScene*, (SimObject* sceneObj), 
 }
 
 DefineEngineMethod(Scene, getObjectsByClass, String, (String className, bool checkSubScenes), ("", false),
-   "Get the root Scene object that is loaded.\n"
+   "Get every object in this scene whose class is exactly the given class, searching child groups recursively.\n"
    "@param className The name of the class of objects to get a list of.\n"
    "@param checkSubScenes If true, will also scan through currently loaded subscenes to get matching objects.\n"
    "@return A space-separated list of object ids that match the searched-for className")
@@ -783,30 +785,33 @@ DefineEngineMethod(Scene, getObjectsByClass, String, (String className, bool che
 }
 
 DefineEngineMethod(Scene, dumpUtilizedAssets, void, (), ,
-   "Get the root Scene object that is loaded.\n"
-   "@return The id of the Root Scene. Will be 0 if no root scene is loaded")
+   "Prints the assets used by this scene's objects to the console.\n"
+   "The asset collection step is currently disabled, so only the start and end lines are printed.")
 {
    object->dumpUtilizedAssets();
 }
 
 DefineEngineMethod(Scene, getOriginatingFile, const char*, (), ,
-   "Get the root Scene object that is loaded.\n"
-   "@return The id of the Root Scene. Will be 0 if no root scene is loaded")
+   "Get the file this scene was loaded from.\n"
+   "@return The scene's file path, or an empty string if it has none")
 {
    return object->getOriginatingFile();
 }
 
 DefineEngineMethod(Scene, getLevelAsset, const char*, (), ,
-   "Get the root Scene object that is loaded.\n"
-   "@return The id of the Root Scene. Will be 0 if no root scene is loaded")
+   "Get the LevelAsset whose level file is the file this scene was loaded from.\n"
+   "@return The LevelAsset's asset ID, or an empty string if none is found")
 {
    return object->getLevelAsset();
 }
 
 DefineEngineMethod(Scene, save, bool, (const char* fileName, bool saveSubScenes), ("", true),
-   "Save out the object to the given file.\n"
-   "@param fileName The name of the file to save to."
-   "@param True on success, false on failure.")
+   "Save out the scene to the given file. Only works on the server scene.\n"
+   "Before saving, onSaving(fileName) is called on each direct child object that defines it. "
+   "After saving, the matching LevelAsset's static object asset dependencies are updated.\n"
+   "@param fileName The name of the file to save to. If empty, the file the scene was loaded from is used.\n"
+   "@param saveSubScenes If true, each of the scene's SubScenes is saved as well.\n"
+   "@return True on success, false on failure.")
 {
    return object->saveScene(StringTable->insert(fileName), saveSubScenes);
 }

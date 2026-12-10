@@ -377,7 +377,7 @@ void fxFoliageReplicator::initPersistFields()
       addFieldV( "MaxWidth", TypeRangedF32,       Offset( mFieldData.mMaxWidth,             fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Maximum width of foliage billboards" );
       addFieldV( "MinHeight", TypeRangedF32,       Offset( mFieldData.mMinHeight,            fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Minimum height of foliage billboards" );
       addFieldV( "MaxHeight", TypeRangedF32,       Offset( mFieldData.mMaxHeight,            fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Maximum height of foliage billboards" );
-      addField( "FixAspectRatio",      TypeBool,      Offset( mFieldData.mFixAspectRatio,       fxFoliageReplicator ), "Maintain aspect ratio of image if true. This option ignores MaxWidth." );
+      addField( "FixAspectRatio",      TypeBool,      Offset( mFieldData.mFixAspectRatio,       fxFoliageReplicator ), "Make billboards square if true: the width is set equal to the chosen height. This option ignores MinWidth and MaxWidth." );
       addField( "FixSizeToMax",        TypeBool,      Offset( mFieldData.mFixSizeToMax,         fxFoliageReplicator ), "Use only MaxWidth and MaxHeight for billboard size. Ignores MinWidth and MinHeight." );
       addFieldV( "OffsetZ", TypeRangedF32,       Offset( mFieldData.mOffsetZ,              fxFoliageReplicator ), &CommonValidators::F32Range, "Offset billboards by this amount vertically." );
       addField( "RandomFlip",          TypeBool,      Offset( mFieldData.mRandomFlip,           fxFoliageReplicator ), "Randomly flip billboards left-to-right." );
@@ -400,7 +400,7 @@ void fxFoliageReplicator::initPersistFields()
       addField( "SwaySync",            TypeBool,      Offset( mFieldData.mSwaySync,             fxFoliageReplicator ), "Foliage instances should sway together when true and SwayOn is enabled." );
       addFieldV( "SwayMagSide", TypeRangedF32,       Offset( mFieldData.mSwayMagnitudeSide,    fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Left-to-right sway magnitude." );
       addFieldV( "SwayMagFront", TypeRangedF32,       Offset( mFieldData.mSwayMagnitudeFront,   fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Front-to-back sway magnitude." );
-      addFieldV( "MinSwayTime", TypeRangedF32,       Offset( mFieldData.mMinSwayTime,          fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Minumum sway cycle time in seconds." );
+      addFieldV( "MinSwayTime", TypeRangedF32,       Offset( mFieldData.mMinSwayTime,          fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Minimum sway cycle time in seconds." );
       addFieldV( "MaxSwayTime", TypeRangedF32,       Offset( mFieldData.mMaxSwayTime,          fxFoliageReplicator ), &CommonValidators::PositiveFloat, "Maximum sway cycle time in seconds." );
    endGroup( "Animation" );	// MM: Added Group Footer.
 

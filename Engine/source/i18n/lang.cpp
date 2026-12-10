@@ -328,11 +328,10 @@ void LangTable::setCurrentLanguage(S32 langid)
 
 
 DefineEngineMethod(LangTable, addLanguage, S32, (String filename, String languageName), ("", ""),
-			  "(string filename, [string languageName])"
 			  "@brief Adds a language to the table\n\n"
 			  "@param filename Name and path to the language file\n"
 			  "@param languageName Optional name to assign to the new language entry\n\n"
-			  "@return True If file was successfully found and language created\n"
+			  "@return The ID of the new language, or -1 if the file was not found\n"
 			  )
 {
 	UTF8 scriptFilenameBuffer[1024];
@@ -361,17 +360,16 @@ DefineEngineMethod(LangTable, getString, const char *, (U32 id), ,
 	return "";
 }
 
-DefineEngineMethod(LangTable, setDefaultLanguage, void, (S32 langId), , "(int language)"
+DefineEngineMethod(LangTable, setDefaultLanguage, void, (S32 langId), ,
 			  "@brief Sets the default language table\n\n"
-			  "@param language ID of the table\n")
+			  "@param langId ID of the table\n")
 {
 	object->setDefaultLanguage(langId);
 }
 
 DefineEngineMethod(LangTable, setCurrentLanguage, void, (S32 langId), ,
-			  "(int language)"
 			  "@brief Sets the current language table for grabbing text\n\n"
-			  "@param language ID of the table\n")
+			  "@param langId ID of the table\n")
 {
 	object->setCurrentLanguage(langId);
 }

@@ -127,7 +127,7 @@ ScriptTickObject::ScriptTickObject()
 void ScriptTickObject::initPersistFields()
 {
    docsURL;
-   addField("callOnAdvanceTime", TypeBool,   Offset(mCallOnAdvanceTime,  ScriptTickObject), "Call the onAdvaceTime() callback.");
+   addField("callOnAdvanceTime", TypeBool,   Offset(mCallOnAdvanceTime,  ScriptTickObject), "Call the onAdvanceTime() callback each frame.");
 
    Parent::initPersistFields();
 }

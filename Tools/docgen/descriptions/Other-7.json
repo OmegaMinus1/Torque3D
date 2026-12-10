@@ -83,5 +83,10 @@
   "CoverPointSize": "How much of a character a `CoverPoint` hides: prone, crouching or standing. Set with `CoverPoint.size`; nav mesh cover generation sets it from how high the cover reaches.",
   "ForestBrushMode": "What the Forest Editor brush does: paint items, erase any items, or erase only items of the selected types. Set with `ForestBrushTool.mode`. Editor-only.",
   "GizmoMode": "Which transform the World Editor gizmo does: none, move, rotate or scale. Set with `GizmoProfile.mode`. Editor-only.",
-  "WorldEditorAlignmentType": "How soft snapping rotates the selection to the surface it snaps to, set with `WorldEditor::setSoftSnapAlignment`. None keeps the selection's rotation. The other values orient it to the surface normal, each adding its own fixed rotation (+Y adds none). Editor-only."
+  "WorldEditorAlignmentType": "How soft snapping rotates the selection to the surface it snaps to, set with `WorldEditor::setSoftSnapAlignment`. None keeps the selection's rotation. The other values orient it to the surface normal, each adding its own fixed rotation (+Y adds none). Editor-only.",
+  "CubemapData::save": "Writes the cubemap's six faces to a .dds file. With no filename the object's name is used, and \".dds\" is added when the name lacks it. The faces are saved in the given texture format, BC1 by default.",
+  "GuiConvexEditorCtrl::getSelectedFaceMaterial": "Returns the material name on the selected face of the selected ConvexShape. A face with no material of its own returns the shape's material. Returns an empty string when no face is selected.",
+  "GuiConvexEditorCtrl::getSelectedFaceUVOffset": "Returns the texture offset (\"u v\") of the selected face of the selected ConvexShape, or \"0 0\" when no face is selected.",
+  "GuiConvexEditorCtrl::getSelectedFaceUVScale": "Returns the texture scale (\"u v\") of the selected face of the selected ConvexShape, or \"0 0\" when no face is selected.",
+  "physicsSimulationEnabled": "Returns true when a physics plugin is loaded and its simulation is running, and false when there is no plugin or the simulation is stopped with physicsStopSimulation."
 }

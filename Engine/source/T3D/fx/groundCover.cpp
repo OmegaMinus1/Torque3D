@@ -584,13 +584,13 @@ void GroundCover::initPersistFields()
 
          addFieldV( "sizeExponent", TypeRangedF32,       Offset( mSizeExponent, GroundCover ), &CommonValidators::PositiveFloat, MAX_COVERTYPES,    "An exponent used to bias between the minimum and maximum random sizes." );
 
-         addFieldV( "windScale", TypeRangedF32,       Offset( mWindScale, GroundCover ), &CommonValidators::PositiveFloat, MAX_COVERTYPES,       "The wind effect scale." );
+         addFieldV( "windScale", TypeRangedF32,       Offset( mWindScale, GroundCover ), &CommonValidators::PositiveFloat, MAX_COVERTYPES,       "The wind effect scale. Only billboard types sway in the wind; shape types are never affected." );
 
          addFieldV( "minSlope", TypeRangedF32,       Offset(mMinSlope, GroundCover), &CommonValidators::PosDegreeRangeQuarter, MAX_COVERTYPES,          "The minimum slope angle in degrees for placement.");
 
          addFieldV( "maxSlope", TypeRangedF32,       Offset( mMaxSlope, GroundCover ), &CommonValidators::PosDegreeRangeQuarter, MAX_COVERTYPES,        "The maximum slope angle in degrees for placement." );
 
-		 addField("conformToNormal",TypeBool,      Offset(mConformToNormal, GroundCover), MAX_COVERTYPES,   "Use the terrain's slope for angle");
+		 addField("conformToNormal",TypeBool,      Offset(mConformToNormal, GroundCover), MAX_COVERTYPES,   "Use the terrain's slope for angle. Only affects shape types; billboards always stay upright.");
 		 addFieldV("minRotX", TypeRangedF32,       Offset(mMinRotX, GroundCover), &CommonValidators::DegreeRange, MAX_COVERTYPES,           "minumum amount of rotation along the X axis to add");
 		 addFieldV("maxRotX", TypeRangedF32,       Offset(mMaxRotX, GroundCover), &CommonValidators::DegreeRange, MAX_COVERTYPES,           "maximum amount of rotation along the X axis to add");
 		 addFieldV("minRotY", TypeRangedF32,       Offset(mMinRotY, GroundCover), &CommonValidators::DegreeRange, MAX_COVERTYPES,           "minumum amount of rotation along the Y axis to add");
@@ -606,7 +606,7 @@ void GroundCover::initPersistFields()
 
          addFieldV( "clumpExponent", TypeRangedF32,       Offset( mClumpCountExponent, GroundCover ), &CommonValidators::PositiveFloat, MAX_COVERTYPES, "An exponent used to bias between the minimum and maximum clump counts for a particular clump." );
 
-         addFieldV( "clumpRadius", TypeRangedF32,       Offset( mClumpRadius, GroundCover ), &CommonValidators::PositiveFloat, MAX_COVERTYPES,     "The maximum clump radius." );
+         addFieldV( "clumpRadius", TypeRangedF32,       Offset( mClumpRadius, GroundCover ), &CommonValidators::PositiveFloat, MAX_COVERTYPES,     "The width of the square area a clump is spread over. Clump members are placed up to half of this value from the clump center along each axis." );
 
       endArray( "Types" );
 

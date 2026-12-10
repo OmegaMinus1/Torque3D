@@ -1089,7 +1089,7 @@ DefineEngineMethod(GuiInspectorField, setHeightOverride, void, (bool useOverride
    object->setHeightOverride(useOverride, heightOverride);
 }
 
-DefineEngineMethod(GuiInspectorField, setEditControl, void, (GuiControl* editCtrl), (nullAsType<GuiControl*>()), "() - Reset to default value.")
+DefineEngineMethod(GuiInspectorField, setEditControl, void, (GuiControl* editCtrl), (nullAsType<GuiControl*>()), "(GuiControl editCtrl) - Replace the field's edit control with editCtrl and add it as a child. The previous edit control is deleted.")
 {
    object->setEditControl(editCtrl);
 }

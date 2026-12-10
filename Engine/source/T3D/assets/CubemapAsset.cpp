@@ -116,14 +116,14 @@ void CubemapAsset::initPersistFields()
    // Call parent.
    Parent::initPersistFields();
 
-   addField("componentName", TypeString, Offset(mComponentName, CubemapAsset), "Unique Name of the component. Defines the namespace of the scripts for the component.");
-   addField("componentClass", TypeString, Offset(mComponentClass, CubemapAsset), "Class of object this component uses.");
-   addField("friendlyName", TypeString, Offset(mFriendlyName, CubemapAsset), "The human-readble name for the component.");
-   addField("componentType", TypeString, Offset(mComponentType, CubemapAsset), "The category of the component for organizing in the editor.");
-   addField("description", TypeString, Offset(mDescription, CubemapAsset), "Simple description of the component.");
+   addField("componentName", TypeString, Offset(mComponentName, CubemapAsset), "Unused. Stored with the asset but never read by the engine.");
+   addField("componentClass", TypeString, Offset(mComponentClass, CubemapAsset), "Unused. Stored with the asset but never read by the engine.");
+   addField("friendlyName", TypeString, Offset(mFriendlyName, CubemapAsset), "Unused. Stored with the asset but never read by the engine.");
+   addField("componentType", TypeString, Offset(mComponentType, CubemapAsset), "Unused. Stored with the asset but never read by the engine.");
+   addField("description", TypeString, Offset(mDescription, CubemapAsset), "Unused. Stored with the asset but never read by the engine.");
 
    addProtectedField("scriptFile", TypeAssetLooseFilePath, Offset(mScriptFile, CubemapAsset),
-      &setScriptFile, &getScriptFile, "A script file with additional scripted functionality for this component.");
+      &setScriptFile, &getScriptFile, "A script file with additional scripted functionality for this cubemap asset. It is executed when the asset is initialized or refreshed.");
 }
 
 //------------------------------------------------------------------------------

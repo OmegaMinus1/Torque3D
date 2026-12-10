@@ -458,7 +458,7 @@ DefineEngineMethod(TerrainAsset, getTerrainFilePath, const char*, (), ,
 IMPLEMENT_CONOBJECT(GuiInspectorTypeTerrainAssetPtr);
 
 ConsoleDocClass(GuiInspectorTypeTerrainAssetPtr,
-   "@brief Inspector field type for Material Asset Objects\n\n"
+   "@brief Inspector field type for Terrain Asset Objects\n\n"
    "Editor use only.\n\n"
    "@internal"
 );

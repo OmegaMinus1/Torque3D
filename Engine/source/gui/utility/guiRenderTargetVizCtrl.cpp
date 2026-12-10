@@ -35,22 +35,22 @@
 IMPLEMENT_CONOBJECT(GuiRenderTargetVizCtrl);
 
 ConsoleDocClass(GuiRenderTargetVizCtrl,
-   "@brief The most widely used button class.\n\n"
+   "@brief Displays the contents of a render target, for debugging and previews.\n\n"
 
-   "GuiRenderTargetVizCtrl renders seperately of, but utilizes all of the functionality of GuiBaseButtonCtrl.\n"
-   "This grants GuiRenderTargetVizCtrl the versatility to be either of the 3 button types.\n\n"
+   "The control fills its bounds with black, then draws a texture stretched to fit. "
+   "If cameraObject is set to a Camera, it draws that camera's render target. "
+   "Otherwise it draws the named render target given by RenderTargetName.\n\n"
 
    "@tsexample\n"
-   "// Create a PushButton GuiRenderTargetVizCtrl that calls randomFunction when clicked\n"
-   "%button = new GuiRenderTargetVizCtrl()\n"
+   "// Show the contents of a named render target\n"
+   "%viz = new GuiRenderTargetVizCtrl()\n"
    "{\n"
-   "   profile    = \"GuiButtonProfile\";\n"
-   "   buttonType = \"PushButton\";\n"
-   "   command    = \"randomFunction();\";\n"
+   "   RenderTargetName = \"deferred\";\n"
+   "   extent = \"256 256\";\n"
    "};\n"
    "@endtsexample\n\n"
 
-   "@ingroup GuiButtons"
+   "@ingroup GuiUtil"
 );
 
 

@@ -45,8 +45,9 @@
 #include "sim/netObject.h"
 
 ImplementBitfieldType(GameTypeMasksType,
-   "The type of animation effect to apply to this material.\n"
-   "@ingroup GFX\n\n")
+   "Scene object type flags, one per $TypeMasks constant. Used to filter objects by type, for example in "
+   "ray casts, container searches and trigger filters.\n"
+   "@ingroup gameObjects\n\n")
 { SceneObjectTypes::StaticObjectType, "$TypeMasks::StaticObjectType", "Static Objects.\n" },
 { SceneObjectTypes::EnvironmentObjectType, "$TypeMasks::EnvironmentObjectType" , "Objects considered part of the background or environment of a level.\n" },
 { SceneObjectTypes::TerrainObjectType, "$TypeMasks::TerrainObjectType" , "Terrain Objects.\n" },
@@ -3162,7 +3163,7 @@ DefineEngineMethod( SimObject, save, bool, ( const char* fileName, bool selected
    "@param fileName The name of the file to save to."
    "@param selectedOnly If true, only objects marked as selected will be saved out.\n"
    "@param preAppendString Text which will be preprended directly to the object serialization.\n"
-   "@param True on success, false on failure." )
+   "@return True on success, false on failure." )
 {
    return object->save( fileName, selectedOnly, preAppendString );
 }

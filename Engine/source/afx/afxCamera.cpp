@@ -520,7 +520,10 @@ DefineEngineMethod(afxCamera, getThirdPersonDistance, F32, (),, "")
    return object->getThirdPersonDistance();
 }
 
-DefineEngineMethod(afxCamera, setThirdPersonAngle, bool, (F32 distance),, "")
+DefineEngineMethod(afxCamera, setThirdPersonAngle, bool, (F32 distance),,
+   "Set the yaw angle of the third-person camera around its subject.\n"
+   "@param distance The angle in degrees, not a distance. Only used when the subject is a Player.\n"
+   "@return Always true.")
 {
    object->setThirdPersonAngle(distance);
 

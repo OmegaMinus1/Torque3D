@@ -172,7 +172,8 @@ DefineEngineFunction( physicsStopSimulation, void, (const char * worldName), , "
       PHYSICSMGR->enableSimulation( String( worldName ), false );
 }
 
-DefineEngineFunction( physicsSimulationEnabled, bool, (), , "physicsStopSimulation( String worldName )")
+DefineEngineFunction( physicsSimulationEnabled, bool, (), , "physicsSimulationEnabled()\n"
+   "@return True if a physics plugin is active and its simulation is enabled.")
 {
    return PHYSICSMGR && PHYSICSMGR->isSimulationEnabled();
 }

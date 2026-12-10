@@ -58,7 +58,7 @@ void GuiRectHandles::initPersistFields()
    addField("handleRect",     TypeRectF,  Offset(mHandleRect,  GuiRectHandles),     "RectF of handle's box." );
    addFieldV("handleSize",     TypeRangedS32,    Offset(mHandleSize,  GuiRectHandles), &CommonValidators::NaturalNumber,     "Size of handles in pixels." );
    addField("useCustomColor", TypeBool,   Offset(mUseCustomColor,  GuiRectHandles), "Use given custom color for handles." );
-   addField("handleColor",    TypeColorI, Offset(mHandleColor,  GuiRectHandles),    "Use given custom color for handles." );
+   addField("handleColor",    TypeColorI, Offset(mHandleColor,  GuiRectHandles),    "Color of the handles. Used only when useCustomColor is true." );
 
    Parent::initPersistFields();
 }

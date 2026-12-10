@@ -33,8 +33,9 @@
 IMPLEMENT_CONOBJECT( GuiAudioCtrl );
 
 ConsoleDocClass( GuiAudioCtrl,
-	"@brief Brief Description.\n\n"
-	"Audio PLayback.\n\n"
+	"@brief A GUI control that plays a looping SoundAsset while it is awake.\n\n"
+	"Playback starts when the control wakes and stops when it sleeps. If playIf is set, "
+	"the condition is checked every tickPeriodMS and the sound plays only while it is true.\n\n"
 
 	"@ingroup GuiUtil\n");
 
@@ -118,12 +119,13 @@ void GuiAudioCtrl::initPersistFields()
       ADD_FIELD("SoundAsset", TypeSoundAssetRef, Offset(mSoundAssetRef, GuiAudioCtrl))
          .doc("Looping SoundAsset to play while GuiAudioCtrl is active.");
       addFieldV("tickPeriodMS", TypeRangedS32, Offset(mTickPeriodMS, GuiAudioCtrl), &CommonValidators::MSTickRange,
-         "@brief Time in milliseconds between calls to onTick().\n\n"
-         "@see onTickTrigger()\n");
+         "@brief Approximate time in milliseconds between checks of the playIf condition, "
+         "which start or stop playback.\n\n");
       addField("playIf", TypeCommand, Offset(mPlayIf, GuiAudioCtrl), "evaluation condition to trip playback (true/false)");
       addField("useTrackDescriptionOnly", TypeBool, Offset(mUseTrackDescriptionOnly, GuiAudioCtrl),
-         "If this is true, all fields except for #playOnAdd and #track are ignored on the emitter object.\n"
-         "This is useful to prevent fields in the #track's description from being overridden by emitter fields.");
+         "If this is true, the sourceGroup, volume, pitch, fadeInTime and fadeOutTime fields are ignored, and the "
+         "SoundAsset's own description is used instead.\n"
+         "This is useful to prevent settings in the SoundAsset's description from being overridden by this control's fields.");
       addField("sourceGroup", TypeSFXSourceName, Offset(mSourceGroup, GuiAudioCtrl),
          "The SFXSource to which to assign the sound of this emitter as a child.\n"
          "@note This field is ignored if #useTrackDescriptionOnly is true.\n\n"

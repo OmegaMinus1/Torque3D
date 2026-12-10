@@ -5694,41 +5694,37 @@ DefineEngineMethod( GuiTreeViewCtrl, setFilterText, void, ( const char* pattern 
 }
 
 DefineEngineMethod(GuiTreeViewCtrl, setFilterChildren, void, (bool doFilterChildren), (true),
-   "Set the pattern by which to filter items in the tree.  Only items in the tree whose text "
-   "matches this pattern are displayed.\n\n"
-   "@param pattern New pattern based on which visible items in the tree should be filtered.  If empty, all items become visible.\n\n"
-   "@see getFilterText\n"
-   "@see clearFilterText")
+   "Set whether the filter text is also applied to the children of items that match it.  If false, "
+   "all children of a matching item are shown.  This is true by default.\n\n"
+   "@param doFilterChildren True to filter children individually, false to show every child of a matching item.\n\n"
+   "@see setFilterText")
 {
    object->setFilterChildren(doFilterChildren);
 }
 
 DefineEngineMethod(GuiTreeViewCtrl, setItemFilterException, void, (U32 item, bool isExempt), (0, true),
-   "Set the pattern by which to filter items in the tree.  Only items in the tree whose text "
-   "matches this pattern are displayed.\n\n"
-   "@param pattern New pattern based on which visible items in the tree should be filtered.  If empty, all items become visible.\n\n"
-   "@see getFilterText\n"
-   "@see clearFilterText")
+   "Set whether an item is exempt from the filter text.  An exempt item is shown even if its text "
+   "does not match the filter.\n\n"
+   "@param item ID of the item.\n"
+   "@param isExempt True to exempt the item, false to remove its exemption.\n\n"
+   "@see setFilterText")
 {
    object->setItemFilterException(item, isExempt);
 }
 
 DefineEngineMethod(GuiTreeViewCtrl, setItemHidden, void, (U32 item, bool hidden), (0, true),
-   "Set the pattern by which to filter items in the tree.  Only items in the tree whose text "
-   "matches this pattern are displayed.\n\n"
-   "@param pattern New pattern based on which visible items in the tree should be filtered.  If empty, all items become visible.\n\n"
-   "@see getFilterText\n"
-   "@see clearFilterText")
+   "Hide or show an item.  A hidden item is not displayed, whether or not a filter is active.  "
+   "Its children are not hidden.\n\n"
+   "@param item ID of the item.\n"
+   "@param hidden True to hide the item, false to show it again.\n\n"
+   "@see clearHiddenItems")
 {
    object->setItemHidden(item, hidden);
 }
 
 DefineEngineMethod(GuiTreeViewCtrl, clearHiddenItems, void, (),,
-   "Set the pattern by which to filter items in the tree.  Only items in the tree whose text "
-   "matches this pattern are displayed.\n\n"
-   "@param pattern New pattern based on which visible items in the tree should be filtered.  If empty, all items become visible.\n\n"
-   "@see getFilterText\n"
-   "@see clearFilterText")
+   "Show again all items hidden with setItemHidden.\n\n"
+   "@see setItemHidden")
 {
    object->clearHiddenItems();
 }
@@ -5751,9 +5747,10 @@ DefineEngineMethod(GuiTreeViewCtrl, getItemAtPosition, S32, (Point2I position), 
 }
 
 DefineEngineMethod(GuiTreeViewCtrl, reparentItem, void, (S32 itemId, S32 parentId), (0, 0),
-   "Check whether the given item is currently selected in the tree.\n\n"
-   "@param id Item/object ID.\n"
-   "@return True if the given item/object is currently selected in the tree.")
+   "Move an item so it becomes a child of another item.\n\n"
+   "Does nothing if the two IDs are equal, either ID is negative, or either item is not in the tree.\n\n"
+   "@param itemId ID of the item to move.\n"
+   "@param parentId ID of the item to move it under.")
 {
    if (itemId == parentId || itemId < 0 || parentId < 0)
       return;
@@ -5782,9 +5779,9 @@ DefineEngineMethod(GuiTreeViewCtrl, reparentItem, void, (S32 itemId, S32 parentI
 }
 
 DefineEngineMethod(GuiTreeViewCtrl, getTabLevel, S32, (S32 itemId), (0),
-   "Get the tree item at the passed in position.\n\n"
-   "@param position The position to check for what item is below it.\n"
-   "@return The id of the item under the position.")
+   "Get the indentation level of an item, as set the last time it was shown in the tree.\n\n"
+   "@param itemId ID of the item.\n"
+   "@return The item's indentation level, or 0 if no item has that ID.")
 {
    return object->getTabLevel(itemId);
 }

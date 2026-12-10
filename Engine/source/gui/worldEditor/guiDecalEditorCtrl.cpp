@@ -793,7 +793,7 @@ DefineEngineMethod( GuiDecalEditorCtrl, deleteSelectedDecal, void, (), , "delete
    object->deleteSelectedDecal();
 }
 
-DefineEngineMethod( GuiDecalEditorCtrl, deleteDecalDatablock, void, ( const char * datablock ), , "deleteSelectedDecalDatablock( String datablock )" )
+DefineEngineMethod( GuiDecalEditorCtrl, deleteDecalDatablock, void, ( const char * datablock ), , "deleteDecalDatablock( String datablock )" )
 {
 	String lookupName( datablock );
 	if( lookupName == String::EmptyString )

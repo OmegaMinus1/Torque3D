@@ -106,8 +106,8 @@ void GuiRolloutCtrl::initPersistFields()
       addField( "clickCollapse", TypeBool, Offset( mCanCollapse, GuiRolloutCtrl ),
          "Whether the rollout can be collapsed by clicking its header." );
       addField( "hideHeader", TypeBool, Offset( mHideHeader, GuiRolloutCtrl ),
-         "Whether to render the rollout header.\n\n"
-         "@note If this is false, the user cannot toggle the rollout state with the mouse." );
+         "Whether to hide the rollout header.\n\n"
+         "@note If this is true, the header has no height, so the user cannot toggle the rollout state with the mouse." );
       addField( "autoCollapseSiblings", TypeBool, Offset( mAutoCollapseSiblings, GuiRolloutCtrl ),
          "Whether to automatically collapse sibling rollouts.\n\n"
          "If this is true, the rollout will automatically collapse all sibling rollout controls when it "

@@ -140,9 +140,9 @@ void afxAnimClipData::initPersistFields()
 
   // synonyms
   addField("ignoreDisabled",    TYPEID< bool >(),              myOffset(ignore_disabled),
-    "A synonym for ignoreLiving.");
-  addField("ignoreEnabled",     TYPEID< bool >(),              myOffset(ignore_enabled),
     "A synonym for ignoreCorpse.");
+  addField("ignoreEnabled",     TYPEID< bool >(),              myOffset(ignore_enabled),
+    "A synonym for ignoreLiving.");
 
   Parent::initPersistFields();
 }

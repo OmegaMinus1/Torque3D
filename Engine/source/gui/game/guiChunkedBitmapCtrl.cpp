@@ -37,27 +37,18 @@
 IMPLEMENT_CONOBJECT(GuiChunkedBitmapCtrl);
 
 ConsoleDocClass( GuiChunkedBitmapCtrl,
-   "@brief This is a control that will render a specified bitmap or a bitmap specified in a referenced variable.\n\n"
+   "@brief This is a control that renders a bitmap stretched to fill its bounds.\n\n"
 
-   "This control allows you to either set a bitmap with the \"bitmap\" field or with the setBitmap method.  You can also choose "
-   "to reference a variable in the \"variable\" field such as \"$image\" and then set \"useVariable\" to true.  This will cause it to "
-   "synchronize the variable with the bitmap displayed (if the variable holds a valid image).  You can then change the variable and "
-   "effectively changed the displayed image.\n\n"
+   "Set the image with the \"bitmapAsset\" field or with the setBitmap method.\n\n"
 
    "@tsexample\n"
-   "$image = \"anotherbackground.png\";\n"
    "new GuiChunkedBitmapCtrl(ChunkedBitmap)\n"
    "{\n"
    "   bitmap = \"background.png\";\n"
-   "   variable = \"$image\";\n"
-   "   useVariable = false;\n"
    "};\n\n"
-   "// This will result in the control rendering \"background.png\"\n"
-   "// If we now set the useVariable to true it will now render \"anotherbackground.png\"\n"
-   "ChunkedBitmap.useVariable = true;\n"
+   "// Change the displayed image later\n"
+   "ChunkedBitmap.setBitmap(\"anotherbackground.png\");\n"
    "@endtsexample\n\n"
-
-   "@see GuiControl::variable\n\n"
 
    "@ingroup GuiImages\n"
 );
@@ -73,8 +64,8 @@ void GuiChunkedBitmapCtrl::initPersistFields()
          "Deprecated 3.x name for bitmapAsset, kept so old .gui files load. Takes an asset id or an image path; never saved.",
          AbstractClassRep::FIELD_HideInInspectors);
 
-      addField( "useVariable",   TypeBool,      Offset( mUseVariable, GuiChunkedBitmapCtrl ), "This decides whether to use the \"bitmap\" file "
-                                                                                            "or a bitmap stored in \"variable\"");
+      addField( "useVariable",   TypeBool,      Offset( mUseVariable, GuiChunkedBitmapCtrl ), "Not currently used. Stored and saved, but the control "
+                                                                                            "always renders bitmapAsset");
       addField( "tile",          TypeBool,      Offset( mTile, GuiChunkedBitmapCtrl ), "This is no longer in use", AbstractClassRep::FIELD_HideInInspectors);
    endGroup("GuiChunkedBitmapCtrl");
    Parent::initPersistFields();

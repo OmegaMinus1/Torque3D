@@ -192,26 +192,26 @@ void MissionMarker::initPersistFields()
 IMPLEMENT_CO_NETOBJECT_V1(WayPoint);
 
 ConsoleDocClass( WayPoint,
-   "@brief Special type of marker, distinguished by a name and team ID number\n\n"
+   "@brief Special type of marker, distinguished by a name\n\n"
 
    "The original Torque engines were built from a multi-player game called Tribes. "
    "The Tribes series featured various team based game modes, such as capture the flag. "
    "The WayPoint class survived the conversion from game (Tribes) to game engine (Torque).\n\n"
 
-   "Essentially, this is a MissionMarker with the addition of two variables: markerName and team. "
-   "Whenever a WayPoint is created, it is added to a unique global list called WayPointSet. "
-   "You can iterate through this set, seeking out specific markers determined by their markerName and team ID. "
+   "Essentially, this is a MissionMarker with the addition of one field: markerName. "
+   "Whenever the client-side copy of a WayPoint is created, it is added to a unique global list called WayPointSet. "
+   "On the client, you can iterate through this set, seeking out specific markers determined by their markerName. "
    "This avoids the overhead of constantly calling commandToClient and commandToServer to determine "
    "a WayPoint object's name, unique ID, etc.\n\n"
 
-   "@note The <i>markerName<i> field was previously called <i>name</i>, but was changed "
+   "@note The <i>markerName</i> field was previously called <i>name</i>, but was changed "
    "because this conflicted with the SimObject name field. Existing scripts that relied "
    "on the WayPoint <i>name</i> field will need to be updated.\n\n"
 
    "@tsexample\n"
    "new WayPoint()\n"
    "{\n"
-   "   team = \"1\";\n"
+   "   markerName = \"Alpha\";\n"
    "   dataBlock = \"WayPointMarker\";\n"
    "   position = \"-0.0224786 1.53471 2.93219\";\n"
    "   rotation = \"1 0 0 0\";\n"

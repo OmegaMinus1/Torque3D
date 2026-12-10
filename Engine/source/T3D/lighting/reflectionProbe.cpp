@@ -71,14 +71,14 @@ ConsoleDocClass(ReflectionProbe,
    "@ingroup Examples\n");
 
 ImplementEnumType(ReflectProbeType,
-   "Type of mesh data available in a shape.\n"
+   "Shape of a reflection probe's area of influence.\n"
    "@ingroup gameObjects")
 { ReflectionProbe::ProbeInfo::Sphere, "Sphere", "Sphere shaped" },
 { ReflectionProbe::ProbeInfo::Box, "Box", "Box shape" }
 EndImplementEnumType;
 
 ImplementEnumType(ReflectionModeEnum,
-   "Type of mesh data available in a shape.\n"
+   "Where a reflection probe gets its cubemap from.\n"
    "@ingroup gameObjects")
 { ReflectionProbe::NoReflection, "No Reflections", "This probe does not provide any local reflection data"},
 { ReflectionProbe::StaticCubemap, "Static Cubemap", "Uses a static CubemapData" },
@@ -185,7 +185,7 @@ void ReflectionProbe::initPersistFields()
 
    addGroup("Reflection");
       addProtectedFieldV("radius", TypeRangedF32, Offset(mRadius, ReflectionProbe), &_setRadius, &defaultProtectedGetFn, &CommonValidators::PositiveFloat,
-         "The name of the material used to render the mesh.");
+         "Radius of the probe's area of influence. Only used when the probe is sphere shaped.");
 
       addProtectedField("EditPosOffset", TypeBool, Offset(mEditPosOffset, ReflectionProbe),
       &_toggleEditPosOffset, &defaultProtectedGetFn, "Toggle Edit Pos Offset Mode", AbstractClassRep::FieldFlags::FIELD_ComponentInspectors);
@@ -205,8 +205,8 @@ void ReflectionProbe::initPersistFields()
    endGroup("Reflection");
 
    Con::addVariable("$Light::renderReflectionProbes", TypeBool, &RenderProbeMgr::smRenderReflectionProbes,
-      "Toggles rendering of light frustums when the light is selected in the editor.\n\n"
-      "@note Only works for shadow mapped lights.\n\n"
+      "Toggles rendering of reflection probes. When false, probes are not submitted for rendering "
+      "and contribute no reflections or ambient lighting.\n\n"
       "@ingroup Lighting");
 
    Con::addVariable("$Probes::Capturing", TypeBool, &RenderProbeMgr::smBakeReflectionProbes,
@@ -214,8 +214,8 @@ void ReflectionProbe::initPersistFields()
       "@ingroup Lighting");
 
    Con::addVariable("$Light::renderPreviewProbes", TypeBool, &ReflectionProbe::smRenderPreviewProbes,
-      "Toggles rendering of light frustums when the light is selected in the editor.\n\n"
-      "@note Only works for shadow mapped lights.\n\n"
+      "Toggles drawing of the preview sphere that shows each probe's baked reflection while editing a mission.\n\n"
+      "@note Only has an effect in tool builds.\n\n"
       "@ingroup Lighting");
 
    // SceneObject already handles exposing the transform

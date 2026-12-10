@@ -230,8 +230,8 @@ DefineEngineFunction(TamlWrite, bool, (SimObject* simObject, const char* filenam
                                         "(object, filename, [format], [compressed]) - Writes an object to a file using Taml.\n"
                                         "@param object The object to write.\n"
                                         "@param filename The filename to write to.\n"
-                                        "@param format The file format to use.  Optional: Defaults to 'xml'.  Can be set to 'binary'.\n"
-                                        "@param compressed Whether ZIP compression is used on binary formatting or not.  Optional: Defaults to 'true'.\n"
+                                        "@param format The file format to use: 'xml', 'binary' or 'json'.  Optional: Defaults to 'xml'.\n"
+                                        "@param compressed Whether ZIP compression is used on binary formatting or not.  Optional: Defaults to 'false'.\n"
                                         "@return Whether the write was successful or not.")
 {
 

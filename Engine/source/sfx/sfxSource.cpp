@@ -1684,10 +1684,10 @@ DefineEngineMethod( SFXSource, removeParameter, void, ( SFXParameter* parameter 
 
 DefineEngineMethod( SFXSource, getParameter, SFXParameter*, ( S32 index ),,
    "Get the parameter at the given index.\n"
-   "@param index Index of the parameter to fetch.  Must be 0<=index<=getParameterCount().\n"
+   "@param index Index of the parameter to fetch.  Must be 0<=index<getParameterCount().\n"
    "@return The parameter at the given @a index or null if @a index is out of range.\n\n"
    "@tsexample\n"
-      "// Print the name ofo each parameter attached to %source.\n"
+      "// Print the name of each parameter attached to %source.\n"
       "%numParams = %source.getParameterCount();\n"
       "for( %i = 0; %i < %numParams; %i ++ )\n"
       "   echo( %source.getParameter( %i ).getParameterName() );\n"

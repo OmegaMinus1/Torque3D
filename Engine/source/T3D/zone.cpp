@@ -48,7 +48,8 @@ ConsoleDocClass( Zone,
    "zone are not rendered.\n\n"
 
    "Usually, you will want to connect zones to each other by means of portals.  A portal overlapping "
-   "with a zone \n\n"
+   "with a zone connects to it, so the contents of the zone become visible through the portal from the "
+   "zone or outdoor area on the portal's other side.\n\n"
 
    "@tsexample\n"
    "// Example declaration of a Zone.  This creates a box-shaped zone.\n"

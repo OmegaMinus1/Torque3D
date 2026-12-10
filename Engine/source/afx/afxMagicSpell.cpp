@@ -106,12 +106,15 @@ IMPLEMENT_CALLBACK( afxMagicSpellData, onDamage, void,
    "@param spell the spell object\n" );
 
 IMPLEMENT_CALLBACK( afxMagicSpellData, onDeactivate, void, (afxMagicSpell* spell), (spell),
-   "Called when the spell ends naturally.\n"
+   "Called when the spell is done, after its cleanup stage. This is called whether the spell ended "
+   "naturally or was interrupted.\n"
    "@param spell the spell object\n" );
 
 IMPLEMENT_CALLBACK( afxMagicSpellData, onInterrupt, void, (afxMagicSpell* spell, ShapeBase* caster), (spell, caster),
-   "Called when the spell ends unnaturally due to an interruption.\n"
-   "@param spell the spell object\n" );
+   "Called when the spell's casting stage is interrupted. Interrupting the delivery or linger stage "
+   "does not call this.\n"
+   "@param spell the spell object\n"
+   "@param caster the object casting the spell\n" );
 
 IMPLEMENT_CALLBACK( afxMagicSpellData, onLaunch, void,
    (afxMagicSpell* spell, ShapeBase* caster, SceneObject* target, afxMagicMissile* missile),

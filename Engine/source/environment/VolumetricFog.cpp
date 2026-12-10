@@ -1306,53 +1306,53 @@ bool VolumetricFog::isInsideFog()
 }
 
 DefineEngineMethod(VolumetricFog, SetFogColorF, void, (LinearColorF new_color), ,
-"@brief Changes the color of the fog\n\n."
-"@params new_color the new fog color (rgb 0.0 - 1.0, a is ignored.")
+"@brief Changes the color of the fog\n\n"
+"@param new_color the new fog color (rgb 0.0 - 1.0, a is ignored).\n")
 {
    object->setFogColor(new_color);
 }
 
 DefineEngineMethod(VolumetricFog, SetFogColor, void, (ColorI new_color), ,
-"@brief Changes the color of the fog\n\n."
-"@params new_color the new fog color (rgb 0-255, a is ignored.")
+"@brief Changes the color of the fog\n\n"
+"@param new_color the new fog color (rgb 0-255, a is ignored).\n")
 {
    object->setFogColor(new_color);
 }
 
 DefineEngineMethod(VolumetricFog, SetFogDensity, void, (F32 new_density), ,
-"@brief Changes the density of the fog\n\n."
-"@params new_density the new fog density.")
+"@brief Changes the density of the fog\n\n"
+"@param new_density the new fog density.\n")
 {
    object->setFogDensity(new_density);
 }
 
 DefineEngineMethod(VolumetricFog, SetFogModulation, void, (F32 new_strenght, Point2F new_speed1, Point2F new_speed2), ,
-"@brief Changes the modulation of the fog\n\n."
-"@params new_strenght the new strength of the modulation.\n"
-"@params new_speed1 the new speed (x y) of the modulation layer 1.\n"
-"@params new_speed2 the new speed (x y) of the modulation layer 2.\n")
+"@brief Changes the modulation of the fog\n\n"
+"@param new_strenght the new strength of the modulation.\n"
+"@param new_speed1 the new speed (x y) of the modulation layer 1.\n"
+"@param new_speed2 the new speed (x y) of the modulation layer 2.\n")
 {
    object->setFogModulation(new_strenght, new_speed1, new_speed2);
 }
 
 DefineEngineMethod(VolumetricFog, SetFogGlow, void, (bool on_off,F32 strength), ,
-"@brief Changes the glow postfx when inside the fog\n\n."
-"@params on_off set to true to enable glow.\n"
-"@params strength glow strength.\n")
+"@brief Changes the glow postfx when inside the fog\n\n"
+"@param on_off set to true to enable glow.\n"
+"@param strength glow strength.\n")
 {
    object->setFogGlow(on_off, strength);
 }
 
 DefineEngineMethod(VolumetricFog, SetFogLightray, void, (bool on_off, F32 strength), ,
-"@brief Changes the lightrays postfx when inside the fog\n\n."
-"@params on_off set to true to modification of the lightray postfx.\n"
-"@params strength lightray strength.\n")
+"@brief Changes the lightrays postfx when inside the fog\n\n"
+"@param on_off set to true to enable modification of the lightray postfx.\n"
+"@param strength lightray strength.\n")
 {
    object->setFogLightray(on_off, strength);
 }
 
 DefineEngineMethod(VolumetricFog, isInsideFog, bool, (), ,
-"@brief returns true if control object is inside the fog\n\n.")
+"@brief Returns true if the camera is inside the fog.\n\n")
 {
    return object->isInsideFog();
 }

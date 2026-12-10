@@ -340,7 +340,7 @@ void SFXPlayList::initPersistFields()
             "Bounds on randomization of #pitchScale.\n\n"
             "@ref SFXPlayList_randomization\n" );
          addFieldV( "repeatCount",            TypeRangedS32,          Offset( mSlots.mRepeatCount, SFXPlayList ), &CommonValidators::PositiveInt, NUM_SLOTS,
-            "Number of times to loop this slot." );
+            "Total number of times to play this slot in a row, e.g. 2 plays it twice. 0 and 1 both play it once." );
          addField( "state",                  TypeSFXStateName, Offset( mSlots.mState, SFXPlayList ), NUM_SLOTS,
             "State that must be active for this slot to play.\n\n"
             "@ref SFXPlayList_states" );

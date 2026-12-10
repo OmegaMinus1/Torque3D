@@ -2639,7 +2639,7 @@ DefineEngineMethod( TerrainEditor, mirrorTerrain, void, (S32 mirrorIndex), , "")
 	object->mirrorTerrain(mirrorIndex);
 }
 
-DefineEngineMethod(TerrainEditor, setTerraformOverlay, void, (bool overlayEnable), , "(bool overlayEnable) - sets the terraformer current heightmap to draw as an overlay over the current terrain.")
+DefineEngineMethod(TerrainEditor, setTerraformOverlay, void, (bool overlayEnable), , "(bool overlayEnable) - Intended to draw the terraformer's current heightmap as an overlay over the terrain. Not implemented; currently does nothing.")
 {
    // XA: This one needs to be implemented :)
 }
@@ -2820,7 +2820,7 @@ void TerrainEditor::initPersistFields()
    addGroup("Misc");
    addField("isDirty", TypeBool, Offset(mIsDirty, TerrainEditor));
    addField("isMissionDirty", TypeBool, Offset(mIsMissionDirty, TerrainEditor));
-   addField("renderBorder", TypeBool, Offset(mRenderBorder, TerrainEditor));                    ///< Not currently used
+   addField("renderBorder", TypeBool, Offset(mRenderBorder, TerrainEditor));                    ///< Checked each frame, but has no visible effect: renderBorder() is disabled
    addField("borderHeight", TypeF32, Offset(mBorderHeight, TerrainEditor));                     ///< Not currently used
    addField("borderFillColor", TypeColorI, Offset(mBorderFillColor, TerrainEditor));            ///< Not currently used
    addField("borderFrameColor", TypeColorI, Offset(mBorderFrameColor, TerrainEditor));          ///< Not currently used

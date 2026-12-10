@@ -188,7 +188,7 @@ void TSStatic::initPersistFields()
    addGroup("Shape");
 
    ADD_FIELD("shapeAsset", TypeShapeAssetRef, Offset(mShapeAssetRef, TSStatic))
-      .doc("Model to use for this TSStatic")
+      .doc("Model to use for this object")
       .network(AdvancedStaticOptionsMask);
 
    endGroup("Shape");

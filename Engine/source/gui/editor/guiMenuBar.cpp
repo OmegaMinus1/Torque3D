@@ -115,7 +115,7 @@ IMPLEMENT_CALLBACK( GuiMenuBar, onMouseInMenu, void, (bool isInMenu),( isInMenu 
 
 IMPLEMENT_CALLBACK( GuiMenuBar, onMenuSelect, void, ( S32 menuId, const char* menuText ),( menuId , menuText ),
    "@brief Called whenever a menu is selected.\n\n"
-   "@param menuId Index id of the clicked menu\n"
+   "@param menuId ID of the clicked menu's PopupMenu object\n"
    "@param menuText Text of the clicked menu\n\n"
    "@tsexample\n"
    "// A menu has been selected, causing the callback to occur.\n"
@@ -617,7 +617,7 @@ PopupMenu* GuiMenuBar::findMenu(String barTitle)
 // Console Methods
 //-----------------------------------------------------------------------------
 #ifdef TORQUE_TOOLS
-DefineEngineMethod(GuiMenuBar, attachToCanvas, void, (const char *canvas, S32 pos), , "(GuiCanvas, pos)")
+DefineEngineMethod(GuiMenuBar, attachToCanvas, void, (const char *canvas, S32 pos), , "(GuiCanvas, pos) Set this menu bar as the canvas's menu bar. pos is not used.")
 {
    GuiCanvas* canv = dynamic_cast<GuiCanvas*>(Sim::findObject(canvas));
    if (canv)
@@ -662,7 +662,7 @@ DefineEngineMethod(GuiMenuBar, insert, void, (SimObject* pObject, S32 pos), (nul
    object->insert(pObject, pos);
 }
 
-DefineEngineMethod(GuiMenuBar, remove, void, (SimObject* pObject), (nullAsType<SimObject*>()), "(object, pos) remove object")
+DefineEngineMethod(GuiMenuBar, remove, void, (SimObject* pObject), (nullAsType<SimObject*>()), "(object) remove object")
 {
    if (pObject == NULL)
    {

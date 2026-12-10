@@ -526,7 +526,7 @@ DefineEngineMethod( UndoAction, undo, void, (),, "() - Undo action contained in 
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod( UndoAction, redo, void, (),, "() - Reo action contained in undo." )
+DefineEngineMethod( UndoAction, redo, void, (),, "() - Redo the action." )
 {
    object->redo();
 }

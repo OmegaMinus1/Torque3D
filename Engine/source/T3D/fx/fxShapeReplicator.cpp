@@ -103,7 +103,9 @@ ConsoleDocClass( fxShapeReplicator,
 );
 
 ConsoleDocClass( fxShapeReplicatedStatic,
-   "@brief The object definition for shapes that will be replicated across an area using an fxShapeReplicator.\n"
+   "@brief The object definition for shapes that will be replicated across an area using an fxShapeReplicator.\n\n"
+   "Its fields are inherited from TSStatic. The owning fxShapeReplicator creates these objects itself and sets "
+   "shapeAsset (from its own ShapeFile field), the transform and the scale, so they are not meant to be set by hand.\n"
    "@ingroup Foliage\n"
 );
 

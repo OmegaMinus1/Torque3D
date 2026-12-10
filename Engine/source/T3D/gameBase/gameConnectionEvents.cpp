@@ -68,7 +68,7 @@ ConsoleDocClass( Sim3DAudioEvent,
 				"@internal");
 
 ConsoleDocClass( SetMissionCRCEvent,
-				"@brief Use by GameConnection to send a 3D sound event over the network.\n\n"
+				"@brief Use by GameConnection to send the mission CRC over the network.\n\n"
 				"Not intended for game development, internal use only, but does expose GameConnection::setMissionCRC.\n\n "
 				"@internal");
 

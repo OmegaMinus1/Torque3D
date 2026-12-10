@@ -241,7 +241,8 @@ DefineEngineStaticMethod( GFXCardProfilerAPI, queryProfile, S32, ( const char *n
 
 
 DefineEngineStaticMethod( GFXCardProfilerAPI, getBestDepthFormat, String, (),,
-                         "Returns the card name." )
+                         "Returns the name of the depth format to use for depth buffers on this card.\n"
+                         "@return \"GFXFormatD16\" if the GL::Workaround::intel_mac_depth profile value is set, otherwise \"GFXFormatD24S8\"." )
 {
     if (GFX->getCardProfiler()->queryProfile("GL::Workaround::intel_mac_depth", false))
         return "GFXFormatD16";

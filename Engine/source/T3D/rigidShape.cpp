@@ -154,7 +154,7 @@ ConsoleDocClass( RigidShape,
 IMPLEMENT_CALLBACK(RigidShapeData, onEnterLiquid, void, (RigidShape* obj, F32 coverage, const char* type), (obj, coverage, type),
    "Called when the vehicle enters liquid.\n"
    "@param obj the Vehicle object\n"
-   "@param coverage percentage of the vehicle's bounding box covered by the liquid\n"
+   "@param coverage fraction (0-1) of the vehicle's bounding box height covered by the liquid\n"
    "@param type type of liquid the vehicle has entered\n");
 
 IMPLEMENT_CALLBACK(RigidShapeData, onLeaveLiquid, void, (RigidShape* obj, const char* type), (obj, type),
@@ -223,7 +223,7 @@ ImplementEnumType(waterSounds, "enum types.\n"
    { waterSounds::ImpactSoft,    "ImpactSoft", "..." },
    { waterSounds::ImpactMedium,  "ImpactMedium", "..." },
    { waterSounds::ImpactHard,    "ImpactHard", "..." },
-   { waterSounds::Wake,          "Wake", "..." },
+   { waterSounds::Wake,          "Wake", "Not played by the engine." },
 EndImplementEnumType;
 
 //----------------------------------------------------------------------------
@@ -585,7 +585,7 @@ void RigidShapeData::initPersistFields()
       addField("massBox", TypePoint3F, Offset(massBox, RigidShapeData), "Size of inertial box.");
       addFieldV("bodyRestitution", TypeRangedF32, Offset(body.restitution, RigidShapeData), &CommonValidators::PositiveFloat, "The percentage of kinetic energy kept by this object in a collision.");
       addFieldV("bodyFriction", TypeRangedF32, Offset(body.friction, RigidShapeData), &CommonValidators::PositiveFloat, "How much friction this object has. Lower values will cause the object to appear to be more slippery.");
-      addFieldV("maxDrag", TypeRangedF32, Offset(maxDrag, RigidShapeData), &CommonValidators::PositiveFloat, "Maximum drag available to this object.");
+      addFieldV("maxDrag", TypeRangedF32, Offset(maxDrag, RigidShapeData), &CommonValidators::PositiveFloat, "Maximum drag available to this object.\n\n@note Stored but not used by the engine.");
       addFieldV("minDrag", TypeRangedF32, Offset(minDrag, RigidShapeData), &CommonValidators::PositiveFloat, "Minimum drag available to this object.");
       addFieldV("integration", TypeRangedS32, Offset(integration, RigidShapeData), &CommonValidators::NaturalNumber, "Number of physics steps to process per tick.");
       addFieldV("collisionTol", TypeRangedF32, Offset(collisionTol, RigidShapeData), &CommonValidators::PositiveFloat, "Collision distance tolerance.");
@@ -599,7 +599,7 @@ void RigidShapeData::initPersistFields()
       "Minimum collision speed to classify collision as impact (triggers onImpact on server object)." );
       addFieldV("softImpactSpeed", TypeRangedF32, Offset(softImpactSpeed, RigidShapeData), &CommonValidators::PositiveFloat, "Minimum speed at which this object must be travelling for the soft impact sound to be played.");
       addFieldV("hardImpactSpeed", TypeRangedF32, Offset(hardImpactSpeed, RigidShapeData), &CommonValidators::PositiveFloat, "Minimum speed at which the object must be travelling for the hard impact sound to be played.");
-      addFieldV("minRollSpeed", TypeRangedF32, Offset(minRollSpeed, RigidShapeData), &CommonValidators::PositiveFloat);
+      addFieldV("minRollSpeed", TypeRangedF32, Offset(minRollSpeed, RigidShapeData), &CommonValidators::PositiveFloat, "@note Stored but not used by the engine.");
       addFieldV("exitSplashSoundVelocity", TypeRangedF32,       Offset(exitSplashSoundVel, RigidShapeData), &CommonValidators::PositiveFloat, "The minimum velocity at which the exit splash sound will be played when emerging from water.\n");
       addFieldV("softSplashSoundVelocity", TypeRangedF32,       Offset(softSplashSoundVel, RigidShapeData), &CommonValidators::PositiveFloat,"The minimum velocity at which the soft splash sound will be played when impacting water.\n");
       addFieldV("mediumSplashSoundVelocity", TypeRangedF32,     Offset(medSplashSoundVel, RigidShapeData), &CommonValidators::PositiveFloat, "The minimum velocity at which the medium splash sound will be played when impacting water.\n");

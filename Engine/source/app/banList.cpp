@@ -202,19 +202,20 @@ DefineEngineStaticMethod( BanList, addAbsolute, void, ( S32 uniqueId, const char
               "Ban a user until a given time.\n\n"
               "@param uniqueId Unique ID of the player.\n"
               "@param transportAddress Address from which the player connected.\n"
-              "@param banTime Time at which they will be allowed back in."
+              "@param banTime Time at which they will be allowed back in, in seconds since the Unix epoch. "
+              "0 bans them permanently. A time already in the past is ignored. To ban for a length of time, use BanList::add().\n\n"
 			  "@tsexample\n"
-			  "// Kick someone off the server\n"
-			  "// %client - This is the connection to the person we are kicking\n"
-			  "function kick(%client)\n"
+			  "// Ban someone from the server permanently\n"
+			  "// %client - This is the connection to the person we are banning\n"
+			  "function banForever(%client)\n"
 			  "{\n"
 			  "		// Let the server know what happened\n"
-			  "		messageAll( 'MsgAdminForce', '\\c2The Admin has kicked %1.', %client.playerName);\n\n"
+			  "		messageAll( 'MsgAdminForce', '\\c2The Admin has banned %1.', %client.playerName);\n\n"
 			  "		// If it is not an AI Player, execute the ban.\n"
 			  "		if (!%client.isAIControlled())\n"
-			  "			BanList::addAbsolute(%client.guid, %client.getAddress(), $pref::Server::KickBanTime);\n\n"				   
+			  "			BanList::addAbsolute(%client.guid, %client.getAddress(), 0);\n\n"				   
 			  "		// Let the player know they messed up\n"
-			  "		%client.delete(\"You have been kicked from this server\");\n"
+			  "		%client.delete(\"You have been banned from this server\");\n"
 			  "}\n"
 			  "@endtsexample\n\n")
 {
@@ -227,7 +228,7 @@ DefineEngineStaticMethod( BanList, add, void, ( S32 uniqueId, const char* transp
               "Ban a user for banLength seconds.\n\n"
               "@param uniqueId Unique ID of the player.\n"
               "@param transportAddress Address from which the player connected.\n"
-              "@param banLength Time period over which to ban the player."
+              "@param banLength Time period over which to ban the player, in seconds. -1 bans them permanently.\n\n"
 			  "@tsexample\n"
 			  "// Kick someone off the server\n"
 			  "// %client - This is the connection to the person we are kicking\n"
@@ -249,9 +250,9 @@ DefineEngineStaticMethod( BanList, add, void, ( S32 uniqueId, const char* transp
 //-----------------------------------------------------------------------------
 
 DefineEngineStaticMethod( BanList, removeBan, void, ( S32 uniqueId, const char* transportAddress ),,
-              "Unban someone.\n\n"
+              "Unban someone. The ban is matched by unique ID only.\n\n"
               "@param uniqueId Unique ID of the player.\n"
-              "@param transportAddress Address from which the player connected.\n" 
+              "@param transportAddress Not used; the ban is matched by uniqueId alone.\n" 
 			  "@tsexample\n"
 			  "BanList::removeBan(%userID, %ipAddress);\n"
 			  "@endtsexample\n\n")
@@ -262,13 +263,14 @@ DefineEngineStaticMethod( BanList, removeBan, void, ( S32 uniqueId, const char* 
 //-----------------------------------------------------------------------------
 
 DefineEngineStaticMethod( BanList, isBanned, bool, ( S32 uniqueId, const char* transportAddress ),,
-              "Is someone banned?\n\n"
+              "Is someone banned? Checks by unique ID only, and removes any bans that have expired.\n\n"
               "@param uniqueId Unique ID of the player.\n"
-              "@param transportAddress Address from which the player connected.\n\n"
+              "@param transportAddress Not used; the ban is matched by uniqueId alone.\n"
+              "@return True if a current ban exists for uniqueId.\n\n"
 			  "@tsexample\n"
 			  "//-----------------------------------------------------------------------------\n"
 			  "// This script function is called before a client connection\n"
-			  "// is accepted.  Returning "" will accept the connection,\n"
+			  "// is accepted.  Returning \"\" will accept the connection,\n"
 			  "// anything else will be sent back as an error to the client.\n"
 			  "// All the connect args are passed also to onConnectRequest\n"
 			  "function GameConnection::onConnectRequest( %client, %netAddress, %name )\n"
@@ -281,7 +283,7 @@ DefineEngineStaticMethod( BanList, isBanned, bool, ( S32 uniqueId, const char* t
 			  "	  // Is there room for an unbanned player?\n"
 			  "	  if($Server::PlayerCount >= $pref::Server::MaxPlayers)\n"
 			  "		  return \"CR_SERVERFULL\";\n"
-			  "	  return "";\n"
+			  "	  return \"\";\n"
 			  "}\n"
 			  "@endtsexample\n\n")
 {

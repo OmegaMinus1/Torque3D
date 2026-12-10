@@ -245,11 +245,9 @@ void SFXDescription::initPersistFields()
          "However, the priority of invidual sounds may be decreased or decreased through this field.\n\n"
          "@ref SFXSound_virtualization" );
       addField( "useHardware",         TypeBool, Offset( mUseHardware, SFXDescription ),
-         "Whether the sound is allowed to be mixed in hardware.\n"
-         "If true, the sound system will try to allocate the voice for the sound directly "
-         "on the sound hardware for mixing by the hardware mixer.  Be aware that a hardware mixer "
-         "may not provide all features available to sounds mixed in software.\n\n"
-         "@note Generally, it is preferable to let sounds be mixed in software.\n\n" );
+         "Whether the sound is allowed to be mixed in hardware.\n\n"
+         "@note This flag is saved and sent to clients but is not used by any sound device.  Hardware mixing "
+         "is decided by the device as a whole, not per sound.\n\n" );
       addField( "parameters",          TypeSFXParameterName, Offset( mParameters, SFXDescription ), MaxNumParameters,
          "Names of the parameters to which sources using this description will automatically be linked.\n\n"
          "Individual parameters are identified by their #internalName.\n\n"

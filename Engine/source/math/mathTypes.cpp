@@ -900,7 +900,7 @@ DefineEngineFunction( VectorDiv, VectorF, ( VectorF a, VectorF b ),,
 	"//\n"
 	"// The division of vector a, (ax, ay, az), and vector b, (bx, by, bz) is:\n"
 	"//\n"
-	"//     a * b = ( ax / bx, ay / by, az / bz )\n"
+	"//     a / b = ( ax / bx, ay / by, az / bz )\n"
 	"//\n"
 	"//-----------------------------------------------------------------------------\n\n"
 
@@ -1119,7 +1119,9 @@ DefineEngineFunction( VectorOrthoBasis, MatrixF, ( AngAxisF aa ),,
 }
 
 DefineEngineFunction(toEuler, VectorF, (MatrixF _in), ,
-   "#Brief get the rotation of a matrix\n")
+   "@brief Get the forward vector (the Y axis) of a matrix. Despite the name, this does not return Euler angles.\n"
+   "@param _in The transform matrix.\n"
+   "@return The matrix's forward vector.\n")
 {
    return _in.getForwardVector();
 }

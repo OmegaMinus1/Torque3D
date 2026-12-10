@@ -486,12 +486,24 @@ const char* Settings::findNextValue()
 }
 
 // make sure to replace the strings
-DefineEngineMethod(Settings, findFirstValue, const char*, ( const char* pattern, bool deepSearch, bool includeDefaults ), ("", false, false), "settingObj.findFirstValue();")
+DefineEngineMethod(Settings, findFirstValue, const char*, ( const char* pattern, bool deepSearch, bool includeDefaults ), ("", false, false),
+   "Start a search for settings by group path and return the first match. Despite the name, this returns a "
+   "setting name, not its value; pass it to value() to read the value.\n\n"
+   "@param pattern Group path to match against each setting's path with its last component removed "
+   "(e.g. \"Grid\" matches \"Grid/size\").\n"
+   "@param deepSearch If true, match any group path that contains the pattern; if false, the group path must equal it.\n"
+   "@param includeDefaults If true, also return the \"_default\" entries created by setDefaultValue().\n"
+   "@return Full path of the first matching setting, or an empty string (with a console error) if nothing matched.\n\n"
+   "@see findNextValue()")
 {
    return object->findFirstValue( pattern, deepSearch, includeDefaults );
 }
 
-DefineEngineMethod(Settings, findNextValue, const char*, (), , "settingObj.findNextValue();")
+DefineEngineMethod(Settings, findNextValue, const char*, (), ,
+   "Return the next result of the search started by findFirstValue(). Despite the name, this returns a setting "
+   "name, not its value.\n\n"
+   "@return Full path of the next matching setting, or an empty string when there are no more results.\n\n"
+   "@see findFirstValue()")
 {
 	return object->findNextValue();
 }
@@ -658,7 +670,10 @@ S32 QSORT_CALLBACK SettingSaveNode::_NodeCompare(SettingSaveNode* const* a, Sett
    return result;
 }
 
-DefineEngineMethod(Settings, setValue, void, (const char * settingName, const char * value), (""), "settingObj.setValue(settingName, value);")
+DefineEngineMethod(Settings, setValue, void, (const char * settingName, const char * value), (""),
+   "Set a setting's value. The name is prefixed with the current group path (see beginGroup()).\n\n"
+   "@param settingName Name of the setting.\n"
+   "@param value New value. Optional: defaults to an empty string.")
 {
    StringTableEntry fieldName = StringTable->insert( settingName );
    
@@ -668,13 +683,22 @@ DefineEngineMethod(Settings, setValue, void, (const char * settingName, const ch
       object->setValue( fieldName );
 }
 
-DefineEngineMethod(Settings, setDefaultValue, void, (const char * settingName, const char * value), , "settingObj.setDefaultValue(settingName, value);")
+DefineEngineMethod(Settings, setDefaultValue, void, (const char * settingName, const char * value), ,
+   "Set a setting's default value. value() returns it when the setting itself has no value. "
+   "Default values are not saved by write(). The name is prefixed with the current group path (see beginGroup()).\n\n"
+   "@param settingName Name of the setting.\n"
+   "@param value Default value.")
 {
    StringTableEntry fieldName = StringTable->insert( settingName );
    object->setDefaultValue( fieldName, value );
 }
 
-DefineEngineMethod(Settings, value, const char*, (const char * settingName, const char * defaultValue), (""), "settingObj.value(settingName, defaultValue);")
+DefineEngineMethod(Settings, value, const char*, (const char * settingName, const char * defaultValue), (""),
+   "Get a setting's value. The name is prefixed with the current group path (see beginGroup()).\n\n"
+   "@param settingName Name of the setting.\n"
+   "@param defaultValue Value to return if the setting has neither a value nor a default set with setDefaultValue(). "
+   "Optional: defaults to an empty string.\n"
+   "@return The setting's value; otherwise its default from setDefaultValue(); otherwise defaultValue.")
 {
    StringTableEntry fieldName = StringTable->insert( settingName );
    
@@ -686,7 +710,10 @@ DefineEngineMethod(Settings, value, const char*, (const char * settingName, cons
    return "";
 }
 
-DefineEngineMethod(Settings, remove, void, (const char * settingName, bool includeDefaults), (false), "settingObj.remove(settingName, includeDefaults = false);")
+DefineEngineMethod(Settings, remove, void, (const char * settingName, bool includeDefaults), (false),
+   "Clear a setting's value. The name is prefixed with the current group path (see beginGroup()).\n\n"
+   "@param settingName Name of the setting.\n"
+   "@param includeDefaults If true, also clear the default value set with setDefaultValue(). Optional: defaults to false.")
 {
    // there's a problem with some fields not being removed properly, but works if you run it twice,
    // a temporary solution for now is simply to call the remove twice
@@ -695,32 +722,44 @@ DefineEngineMethod(Settings, remove, void, (const char * settingName, bool inclu
 	object->remove( settingName, includeDefaults );
 }
 
-DefineEngineMethod(Settings, write, bool, (),, "%success = settingObj.write();")
+DefineEngineMethod(Settings, write, bool, (),, "Save all settings to the XML file named by the file field. Default values are not saved.\n\n"
+   "@return True if the file was written, false otherwise.")
 {
    return object->write();
 }
 
-DefineEngineMethod(Settings, read, bool, (), , "%success = settingObj.read();")
+DefineEngineMethod(Settings, read, bool, (), , "Load settings from the XML file named by the file field, replacing the current (non-default) values.\n\n"
+   "@return True if the file was loaded and contained an element named after this object, false otherwise.")
 {
    return object->read();
 }
 
-DefineEngineMethod(Settings, beginGroup, void, (const char * groupName, bool includeDefaults), (false), "settingObj.beginGroup(groupName, fromStart = false);")
+DefineEngineMethod(Settings, beginGroup, void, (const char * groupName, bool includeDefaults), (false),
+   "Push a group onto the group stack. Setting names passed to other methods are then prefixed with the "
+   "group path, e.g. \"Grid/size\".\n\n"
+   "@param groupName Name of the group.\n"
+   "@param includeDefaults If true, clear the group stack first, so the group starts from the root. "
+   "Optional: defaults to false.\n\n"
+   "@see endGroup()")
 {
 	object->beginGroup( groupName, includeDefaults );
 }
 
-DefineEngineMethod(Settings, endGroup, void, (), , "settingObj.endGroup();")
+DefineEngineMethod(Settings, endGroup, void, (), ,
+   "Pop the most recent group pushed with beginGroup(). Does nothing if the group stack is empty.")
 {
    object->endGroup();
 }
 
-DefineEngineMethod(Settings, clearGroups, void, (), , "settingObj.clearGroups();")
+DefineEngineMethod(Settings, clearGroups, void, (), ,
+   "Clear the group stack, so setting names are no longer prefixed with a group path.")
 {
    object->clearGroups();
 }
 
-DefineEngineMethod(Settings, getCurrentGroups, const char*, (), , "settingObj.getCurrentGroups();")
+DefineEngineMethod(Settings, getCurrentGroups, const char*, (), ,
+   "Get the current group path.\n\n"
+   "@return The groups on the group stack joined with \"/\", or an empty string if there are none.")
 {
    return object->getCurrentGroups();
 }

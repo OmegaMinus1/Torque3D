@@ -233,10 +233,9 @@ void TSShapeConstructor::initPersistFields()
    addField("lodType", TYPEID< ColladaUtils::ImportOptions::eLodType >(), Offset(mOptions.lodType, TSShapeConstructor),
       "Control how the COLLADA (.dae) importer interprets LOD in the model. No effect for DTS files.\n"
       "Set to one of the following values:\n"
-      "<dl><dt>DetectDTS</dt><dd>The default value. Instructs the importer to search for a 'baseXXX->startXXX' node hierarchy at the root level. If found, the importer acts as if ''TrailingNumber'' was set. Otherwise, all geometry is imported at a single detail size.</dd>"
+      "<dl><dt>DetectDTS</dt><dd>Instructs the importer to search for a 'baseXXX->startXXX' node hierarchy at the root level. If found, the importer acts as if ''TrailingNumber'' was set. Otherwise, all geometry is imported at a single detail size.</dd>"
       "<dt>SingleSize</dt><dd>All geometry is imported at a fixed detail size. Numbers at the end of geometry node's are ignored.</dd>"
-      "<dt>TrailingNumber</dt><dd>Numbers at the end of geometry node's name are interpreted as the detail size (similar to DTS exporting). Geometry instances with the same base name but different trailing number are grouped into the same object.</dd>"
-      "<dt>DEFAULT</dt><dd>The default value. Use the value in the .dae file (defaults to Z_AXIS if the <up_axis> element is not present).</dd></dl>");
+      "<dt>TrailingNumber</dt><dd>The default value. Numbers at the end of geometry node's name are interpreted as the detail size (similar to DTS exporting). Geometry instances with the same base name but different trailing number are grouped into the same object.</dd></dl>");
 
    addField("singleDetailSize", TypeS32, Offset(mOptions.singleDetailSize, TSShapeConstructor),
       "Sets the detail size when lodType is set to SingleSize. No effect otherwise, and no effect for DTS files.\n"
@@ -939,7 +938,7 @@ DefineTSShapeConstructorMethod(getNodeChildName, const char*, (const char* name,
    (name, index), "",
    "Get the name of the indexed child node.\n"
    "@param name name of the parent node to query.\n"
-   "@param index index of the child node (valid range is 0 - getNodeChildName()-1).\n"
+   "@param index index of the child node (valid range is 0 - getNodeChildCount()-1).\n"
    "@return the name of the indexed child node.\n\n"
    "@tsexample\n"
    "function dumpNode( %shape, %name, %indent )\n"
@@ -1720,14 +1719,15 @@ DefineTSShapeConstructorMethod(removeDetailLevel, bool, (S32 index), ,
 
 DefineTSShapeConstructorMethod(setDetailLevelSize, S32, (S32 index, S32 newSize), ,
    (index, newSize), index,
-   "Change the size of a detail level."
+   "Change the size of a detail level.\n"
    "@note Note that detail levels are always sorted in decreasing size order, "
    "so this command may cause detail level indices to change.\n"
-   "@param index index of the detail level to modify\n"
+   "@param index current size of the detail level to modify (a size in pixels, not a detail level index)\n"
    "@param newSize new size for the detail level\n"
-   "@return new index for this detail level\n\n"
+   "@return new index for this detail level, or -1 if no detail level has the given size\n\n"
    "@tsexample\n"
-   "%this.setDetailLevelSize( 2, 256 );\n"
+   "// Change the size of the detail level that is currently 128 pixels\n"
+   "%this.setDetailLevelSize( 128, 256 );\n"
    "@endtsexample\n")
 {
    S32 dl = mShape->setDetailSize(index, newSize);

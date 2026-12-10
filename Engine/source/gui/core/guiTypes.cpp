@@ -416,7 +416,7 @@ void GuiControlProfile::initPersistFields()
       addField("fontColorLinkHL",      TypeColorI,     Offset(mFontColors[ColorUser1], GuiControlProfile),
          "Font color for highlighted links in text (same as fontColors[5])." );
       addField("fontColorERR", TypeColorI, Offset(mFontColors[ColorERR], GuiControlProfile),
-         "Font color for links in text (same as fontColors[10]).");
+         "Font color for text in the error state (same as fontColors[10]).");
             
       addField( "justify",       TYPEID< GuiControlProfile::AlignmentType >(),       Offset(mAlignment, GuiControlProfile),
          "Horizontal alignment for text." );
@@ -449,9 +449,9 @@ void GuiControlProfile::initPersistFields()
          "If true, 'bitmap' is an array of images." );
 
       ADD_FIELD("SoundButtonDownAsset", TypeSoundAssetRef, Offset(mSoundButtonDownAssetRef, GuiControlProfile))
-         .doc("The sound button down.");
+         .doc("Sound played when a button using this profile is pressed.");
       ADD_FIELD("SoundButtonOverAsset", TypeSoundAssetRef, Offset(mSoundButtonOverAssetRef, GuiControlProfile))
-         .doc("The sound button down.");
+         .doc("Sound played when the mouse moves onto a button using this profile.");
 
       addField("profileForChildren", TypeString,      Offset(mChildrenProfileName, GuiControlProfile));
    

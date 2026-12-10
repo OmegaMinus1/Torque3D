@@ -178,8 +178,8 @@ typedef TerrainBlock::BaseTexFormat baseTexFormat;
 DefineEnumType(baseTexFormat);
 
 ImplementEnumType(baseTexFormat,
-   "Description\n"
-   "@ingroup ?\n\n")
+   "File format used to cache a TerrainBlock's generated base texture on disk.\n"
+   "@ingroup Terrain\n\n")
 { TerrainBlock::NONE, "NONE", "No cached terrain.\n" },
 { TerrainBlock::DDS, "DDS", "Cache the terrain in a DDS format.\n" },
 { TerrainBlock::PNG, "PNG", "Cache the terrain in a PNG format.\n" },
@@ -1306,11 +1306,11 @@ void TerrainBlock::initPersistFields()
 
       addProtectedField( "baseTexSize", TypeS32, Offset( mBaseTexSize, TerrainBlock ),
          &TerrainBlock::_setBaseTexSize, &defaultProtectedGetFn,
-         "Size of base texture size per meter." );
+         "Width and height in pixels of the terrain's base texture. Clamped to 0-2048 and rounded up to a power of two. Default is 1024." );
 
       addProtectedField("baseTexFormat", TYPEID<baseTexFormat>(), Offset(mBaseTexFormat, TerrainBlock),
          &TerrainBlock::_setBaseTexFormat, &defaultProtectedGetFn,
-         "");
+         "File format used to cache the generated base texture on disk: NONE (no cache file), DDS or PNG. Default is DDS.");
 
       addProtectedField( "lightMapSize", TypeS32, Offset( mLightMapSize, TerrainBlock ),
          &TerrainBlock::_setLightMapSize, &defaultProtectedGetFn,
@@ -1503,11 +1503,9 @@ DefineEngineMethod( TerrainBlock, save, bool, ( const char* fileName),,
 }
 
 DefineEngineMethod(TerrainBlock, saveAsset, bool, (), ,
-   "@brief Saves the terrain block's terrain file to the specified file name.\n\n"
+   "@brief Saves the terrain block's TerrainAsset and writes its terrain data to the asset's own terrain file.\n\n"
 
-   "@param fileName Name and path of file to save terrain data to.\n\n"
-
-   "@return True if file save was successful, false otherwise")
+   "@return True if the asset and terrain file were saved, false otherwise (including when the block has no valid TerrainAsset).")
 {
    return static_cast<TerrainBlock*>(object)->saveAsset();
 }

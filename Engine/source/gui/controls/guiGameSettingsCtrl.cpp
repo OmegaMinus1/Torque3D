@@ -830,16 +830,14 @@ const char* GuiGameSettingsCtrl::getTooltip()
 }
 
 ConsoleDocClass( GuiGameSettingsCtrl,
-   "@brief A base class for cross platform menu controls that are gamepad friendly.\n\n"
+   "@brief A gamepad-friendly control that shows a single setting: a label with a list of options, a slider, or a keybind.\n\n"
 
-   "This class is used to build row-based menu GUIs that can be easily navigated "
-   "using the keyboard, mouse or gamepad. The desired row can be selected using "
-   "the mouse, or by navigating using the Up and Down buttons.\n\n"
+   "Use setListSetting(), setSliderSetting() or setKeybindSetting() to choose what the control shows. "
+   "It can be used with the keyboard, mouse or gamepad.\n\n"
 
    "@tsexample\n\n"
    "new GuiGameSettingsCtrl()\n"
    "{\n"
-   "   debugRender = \"0\";\n"
    "   callbackOnA = \"applyOptions();\";\n"
    "   callbackOnB = \"Canvas.setContent(MainMenuGui);\";\n"
    "   callbackOnX = \"\";\n"
@@ -985,8 +983,11 @@ DefineEngineMethod(GuiGameSettingsCtrl, setListSetting, void,
    "@param label The text to display  as a label.\n"
    "@param options A tab separated list of options.\n"
    "@param wrapOptions Specify true to allow options to wrap at each end or false to prevent wrapping.\n"
-   "@param callback Name of a script function to use as a callback when this control is activated.\n"
-   "@param enabled [optional] If this control is initially enabled.")
+   "@param callback Name of a script function called with \"LEFT\" or \"RIGHT\" when the selected option changes, "
+   "and with no arguments when the control is activated with activate().\n"
+   "@param enabled [optional] If this control is initially enabled.\n"
+   "@param tooltip [optional] Tooltip text for the control.\n"
+   "@param defaultValue [optional] Option to select initially.")
 {
    object->setListSetting(label, options, wrapOptions, callback, enabled, tooltip, defaultValue);
 }
@@ -996,10 +997,12 @@ DefineEngineMethod(GuiGameSettingsCtrl, setSliderSetting, void,
 (true, ""),
 "Sets this setting to a slider.\n\n"
 "@param label The text to display as a label.\n"
-"@param options A tab separated list of options.\n"
-"@param wrapOptions Specify true to allow options to wrap at each end or false to prevent wrapping.\n"
-"@param callback Name of a script function to use as a callback when this control is activated.\n"
-"@param enabled [optional] If this control is initially enabled.")
+"@param defaultValue Initial value of the slider.\n"
+"@param increment Amount the value changes per step.\n"
+"@param range Minimum and maximum values, as \"min max\".\n"
+"@param callback Name of a script function called with no arguments when this control is activated with activate().\n"
+"@param enabled [optional] If this control is initially enabled.\n"
+"@param tooltip [optional] Tooltip text for the control.")
 {
    object->setSliderSetting(label, defaultValue, increment, range, callback, enabled, tooltip);
 }
@@ -1009,10 +1012,11 @@ DefineEngineMethod(GuiGameSettingsCtrl, setKeybindSetting, void,
 (true, ""),
 "Sets this setting to a keybind.\n\n"
 "@param label The text to display as a label.\n"
-"@param options A tab separated list of options.\n"
-"@param wrapOptions Specify true to allow options to wrap at each end or false to prevent wrapping.\n"
-"@param callback Name of a script function to use as a callback when this control is activated.\n"
-"@param enabled [optional] If this control is initially enabled.")
+"@param bitmapName Image to show for the current binding.\n"
+"@param callback Name of a script function called with this control as its argument when the control is clicked, "
+"and with no arguments when it is activated with activate().\n"
+"@param enabled [optional] If this control is initially enabled.\n"
+"@param tooltip [optional] Tooltip text for the control.")
 {
    object->setKeybindSetting(label, bitmapName, callback, enabled, tooltip);
 }

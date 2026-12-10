@@ -344,9 +344,12 @@ bool collapseScriptFilename(char *filename, U32 size, const char *src)
 //-----------------------------------------------------------------------------
 
 DefineEngineFunction(expandFilename, const char*, (const char* filename),,
-   "@brief Grabs the full path of a specified file\n\n"
-   "@param filename Name of the local file to locate\n"
-   "@return String containing the full filepath on disk\n"
+   "@brief Expands a script-relative path prefix in a file name\n\n"
+   "\"./\" is replaced with the directory of the currently executing script, \"~/\" with the top-level "
+   "directory of that script's path, and a leading \"^\" is removed and the rest made into a full path. "
+   "Any other path, or any path when no script is executing, is returned unchanged; it is not looked up on disk.\n\n"
+   "@param filename The file name to expand\n"
+   "@return The expanded file name, or an empty string if it could not be expanded\n"
    "@ingroup FileSystem")
 {
    static const U32 bufSize = 1024;

@@ -47,9 +47,9 @@ DefineEngineMethod(ModuleManager, scanModules, bool, (const char* pRootPath, boo
 //-----------------------------------------------------------------------------
 
 DefineEngineMethod(ModuleManager, registerModule, bool, (const char* pModulePath, const char* pModuleFile), ("", ""),
-   "Register the specified module.\n"
-   "@param moduleId The module Id to register.\n"
-   "@param versionId The version Id to register.\n"
+   "Read a module definition file and register the module it defines.\n"
+   "@param modulePath The folder that contains the module definition file.\n"
+   "@param moduleFile The module definition file name within that folder.\n"
    "@return Whether the module was registered or not.\n")
 {
    // Unregister the module.

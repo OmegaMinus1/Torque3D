@@ -645,7 +645,7 @@ DefineEngineMethod(NavMesh, deleteLink, void, (U32 id),,
 }
 
 DefineEngineMethod(NavMesh, deleteLinks, void, (),,
-   "Deletes all off-mesh links on this NavMesh.")
+   "Intended to delete all off-mesh links on this NavMesh. Currently does nothing: the body is disabled. Use deleteLink() for each link instead.")
 {
    //object->eraseLinks();
 }

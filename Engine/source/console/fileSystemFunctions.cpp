@@ -585,11 +585,12 @@ DefineEngineFunction( fileCreatedTime, String, ( const char* fileName ),,
 }
 
 DefineEngineFunction(compareFileTimes, S32, (const char* fileA, const char* fileB), ("", ""),
-   "@brief Compares 2 files' modified file times."
+   "@brief Compares 2 files' modified file times.\n\n"
 
-   "@param fileName Name and path of first file to compare\n"
-   "@param fileName Name and path of second file to compare\n"
-   "@return S32. If value is 1, then fileA is newer. If value is -1, then fileB is newer. If value is 0, they are equal.\n"
+   "@param fileA Name and path of first file to compare\n"
+   "@param fileB Name and path of second file to compare\n"
+   "@return S32. If value is 1, then fileA is newer. If value is -1, then fileB is newer. If value is 0, they are equal, "
+   "or either file is missing or its attributes can't be read.\n"
    "@ingroup FileSystem")
 {
    Torque::FS::FileNodeRef nodeA = Torque::FS::GetFileNode(fileA);

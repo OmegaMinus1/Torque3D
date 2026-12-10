@@ -71,9 +71,9 @@ ConsoleDocClass( GuiMessageVectorCtrl,
 
 //-------------------------------------- Console functions
 DefineEngineMethod( GuiMessageVectorCtrl, attach, bool, ( MessageVector* item),,
-	   "@brief Push a line onto the back of the list.\n\n"
+	   "@brief Make this control display the lines of the given MessageVector. Any MessageVector already attached is detached first.\n\n"
 
-	   "@param item The GUI element being pushed into the control\n\n"
+	   "@param item The MessageVector to display\n\n"
 
 	   "@tsexample\n"
 	   "// All messages are stored in this HudMessageVector, the actual\n"
@@ -83,7 +83,7 @@ DefineEngineMethod( GuiMessageVectorCtrl, attach, bool, ( MessageVector* item),,
 	   "chatHud.attach(HudMessageVector);\n"
 	   "@endtsexample\n\n"
 
-	   "@return Value")
+	   "@return True if attached; false if item is not a valid MessageVector or the control is not awake.")
 {
 	if (item == NULL)
 	{
@@ -109,10 +109,6 @@ DefineEngineMethod( GuiMessageVectorCtrl, attach, bool, ( MessageVector* item),,
 
 DefineEngineMethod( GuiMessageVectorCtrl, detach, void, (),,
 				   "@brief Stop listing messages from the MessageVector previously attached to, if any.\n\n"
-
-				   "Detailed description\n\n"
-
-				   "@param param Description\n\n"
 
 				   "@tsexample\n"
 				   "// Deatch the MessageVector from HudMessageVector\n"

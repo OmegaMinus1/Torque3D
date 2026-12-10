@@ -303,7 +303,7 @@ ImplementEnumType(WheeledVehicleSoundsEnum, "enum types.\n"
    { WheeledVehicleSoundsEnum::JetSound,          "JetSound", "..." },
    { WheeledVehicleSoundsEnum::EngineSound,       "EngineSound", "..." },
    { WheeledVehicleSoundsEnum::SquealSound,       "SquealSound", "..." },
-   { WheeledVehicleSoundsEnum::WheelImpactSound,  "WheelImpactSound", "..." },
+   { WheeledVehicleSoundsEnum::WheelImpactSound,  "WheelImpactSound", "Not played by the engine." },
 EndImplementEnumType;
 
 WheeledVehicleData::WheeledVehicleData()

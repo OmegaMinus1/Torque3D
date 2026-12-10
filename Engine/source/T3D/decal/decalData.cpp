@@ -55,7 +55,7 @@ ConsoleDocClass( DecalData,
    "@tsexample\n"
    "datablock DecalData(BulletHoleDecal)\n"
    "{\n"
-   "   material = \"DECAL_BulletHole\";\n"
+   "   materialAsset = \"MyModule:DECAL_BulletHole\";\n"
    "   size = \"5.0\";\n"
    "   lifeSpan = \"50000\";\n"
    "   randomize = \"1\";\n"

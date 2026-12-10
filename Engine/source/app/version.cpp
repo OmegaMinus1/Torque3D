@@ -92,13 +92,13 @@ const char* getCompileTimeString()
 
 ConsoleFunctionGroupBegin( CompileInformation, "Functions to get version information about the current executable." );
 
-DefineEngineFunction( getVersionNumber, S32, (), , "Get the version of the engine build, as a string.\n\n" 
+DefineEngineFunction( getVersionNumber, S32, (), , "Get the version of the engine build as a number (TORQUE_GAME_ENGINE, for example 4003 for 4.0.3).\n\n" 
 				"@ingroup Debugging")
 {
    return getVersionNumber();
 }
 
-DefineEngineFunction( getAppVersionNumber, S32, (), , "Get the version of the application build, as a string.\n\n" 
+DefineEngineFunction( getAppVersionNumber, S32, (), , "Get the version of the application build as a number (TORQUE_APP_VERSION from torqueConfig.h).\n\n" 
             "@ingroup Debugging")
 {
    return getAppVersionNumber();

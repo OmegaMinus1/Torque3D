@@ -53,7 +53,7 @@ ImplementEnumType( CameraMotionMode,
    { Camera::FlyMode,          "Fly",         "Camera may rotate and move freely." },
    { Camera::OrbitObjectMode,  "OrbitObject", "Camera orbits about a given object.  Damage flash and white out is determined by the object being orbited.  See Camera::setOrbitMode() to set the orbit object and other parameters." },
    { Camera::OrbitPointMode,   "OrbitPoint",  "Camera orbits about a given point.  See Camera::setOrbitMode() to set the orbit point and other parameters." },
-   { Camera::TrackObjectMode,  "TrackObject", "Camera always faces a given object.  See Camera::setTrackObject() to set the object to track and a distance to remain from the object." },
+   { Camera::TrackObjectMode,  "TrackObject", "Camera stays in place and always turns to face a given object.  See Camera::setTrackObject() to set the object to track." },
    { Camera::OverheadMode,     "Overhead",    "Camera moves in the XY plane." },
    { Camera::EditOrbitMode,    "EditOrbit",   "Used by the World Editor to orbit about a point.  When first activated, the camera is rotated to face the orbit point rather than move to it." }
 EndImplementEnumType;
@@ -1942,7 +1942,7 @@ DefineEngineMethod( Camera, setOrbitPoint, void, (TransformF orbitPoint, F32 min
 DefineEngineMethod( Camera, setTrackObject, bool, (GameBase* trackObject, Point3F offset), (Point3F::Zero),
                     "Set the camera to track a given object.\n\n"
                     "@param trackObject The object to track.\n"
-                    "@param offset [optional] An offset added to the camera's position.  Default is no offset.\n"
+                    "@param offset [optional] Stored as the camera's offset, but not used while in TrackObject mode (only the orbit modes apply it).  Default is no offset.\n"
                     "@returns false if the given object could not be found.\n")
 {
    if(!trackObject)

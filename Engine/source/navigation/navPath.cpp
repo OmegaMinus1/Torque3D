@@ -740,7 +740,9 @@ DefineEngineMethod(NavPath, getNode, Point3F, (S32 idx),,
 }
 
 DefineEngineMethod(NavPath, getFlags, S32, (S32 idx),,
-   "@brief Get a specified node along the path.")
+   "@brief Get the navmesh polygon flags of a specified node along the path.\n\n"
+   "@param idx Index of the node, from 0 to size()-1.\n"
+   "@return The node's polygon flags, or 0 if the index is out of range.")
 {
    return (S32)object->getFlags(idx);
 }

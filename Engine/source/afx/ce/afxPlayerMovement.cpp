@@ -69,7 +69,7 @@ afxPlayerMovementData::afxPlayerMovementData(const afxPlayerMovementData& other,
   movement_op = other.movement_op;
 }
 
-ImplementEnumType( afxPlayerMovement_OpType, "Possible player movement operation types.\n" "@ingroup afxPlayerMovemen\n\n" )  
+ImplementEnumType( afxPlayerMovement_OpType, "Possible player movement operation types.\n" "@ingroup afxEffects\n\n" )  
   { afxPlayerMovementData::OP_ADD,      "add",        "..." },
   { afxPlayerMovementData::OP_MULTIPLY, "multiply",   "..." },
   { afxPlayerMovementData::OP_REPLACE,  "replace",    "..." },

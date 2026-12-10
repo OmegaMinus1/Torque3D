@@ -110,10 +110,9 @@ IMPLEMENT_CALLBACK( ShapeBaseData, onCollision, void, ( ShapeBase* obj, SceneObj
    "@param len Length of the impact vector\n" );
 
 IMPLEMENT_CALLBACK( ShapeBaseData, onDamage, void, ( ShapeBase* obj, F32 delta ), ( obj, delta ),
-   "@brief Called when the object is damaged.\n\n"
+   "@brief Called when the object's damage level changes, including when it is repaired.\n\n"
    "@param obj The ShapeBase object\n"
-   "@param obj The ShapeBase object\n"
-   "@param delta The amount of damage received." );
+   "@param delta The change in damage level. Positive when damage is received, negative when the object is repaired." );
 
 IMPLEMENT_CALLBACK( ShapeBaseData, onTrigger, void, ( ShapeBase* obj, S32 index, bool state ), ( obj, index, state ),
    "@brief Called when a move trigger input changes state.\n\n"
@@ -4895,7 +4894,7 @@ DefineEngineMethod( ShapeBase, setWhiteOut, void, ( F32 level ),,
 
    "@note Relies on the flash postFx.\n"
 
-   "@param level flash level (0-1)\n"
+   "@param level white-out level (0-1.5; values outside this range are clamped)\n"
    
    "@see getWhiteOut()\n")
 {
@@ -5519,8 +5518,8 @@ void ShapeBase::setSelectionFlags(U8 flags)
 DefineEngineMethod(ShapeBase, getNodeTransform, MatrixF, (const char* nodeName), ,
    "@brief Get the node/bone transform.\n\n"
 
-   "@param node/bone name to query\n"
-   "@return the node position\n\n")
+   "@param nodeName name of the node/bone to query\n"
+   "@return the node's world-space transform (position and rotation)\n\n")
 {
    MatrixF mat(true);
    object->getNodeTransform(nodeName, &mat);
@@ -5530,8 +5529,8 @@ DefineEngineMethod(ShapeBase, getNodeTransform, MatrixF, (const char* nodeName),
 DefineEngineMethod(ShapeBase, getNodeVector, VectorF, (const char* nodeName), ,
    "@brief Get the node/bone vector.\n\n"
 
-   "@param node/bone name to query\n"
-   "@return the node vector\n\n")
+   "@param nodeName name of the node/bone to query\n"
+   "@return the node's forward (Y axis) vector in world space\n\n")
 {
    VectorF vec(0, 1, 0);
    object->getNodeVector(nodeName, &vec);
@@ -5542,8 +5541,8 @@ DefineEngineMethod(ShapeBase, getNodeVector, VectorF, (const char* nodeName), ,
 DefineEngineMethod(ShapeBase, getNodePoint, Point3F, (const char* nodeName), ,
    "@brief Get the node/bone position.\n\n"
 
-   "@param node/bone name to query\n"
-   "@return the node position\n\n")
+   "@param nodeName name of the node/bone to query\n"
+   "@return the node position in world space\n\n")
 {
    Point3F pos(0, 0, 0);
    object->getNodePoint(nodeName, &pos);

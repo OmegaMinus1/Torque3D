@@ -97,18 +97,16 @@ $pref::SFX::useHardware = false;
 /// more CPU time to process and mix.
 $pref::SFX::maxSoftwareBuffers = 16;
 
-/// This is the playback frequency for the primary 
-/// sound buffer used for mixing.  Although most
-/// providers will reformat on the fly, for best 
-/// quality and performance match your sound files
-/// to this setting.
+/// Output sample rate of the sound device, in Hz.
+/// The engine replaces this with the rate the
+/// device actually uses when it starts, so this
+/// value does not choose the mixing rate.
 $pref::SFX::frequency = 44100;
 
-/// This is the playback bitrate for the primary 
-/// sound buffer used for mixing.  Although most
-/// providers will reformat on the fly, for best 
-/// quality and performance match your sound files
-/// to this setting.
+/// Bit depth the sound device reports (32 with
+/// float32 playback support, otherwise 16). The
+/// engine writes this when the device starts;
+/// setting it has no effect.
 $pref::SFX::bitrate = 32;
 
 /// The overall system volume at startup.  Note that 

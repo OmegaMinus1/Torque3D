@@ -408,8 +408,8 @@ DefineEngineMethod(LevelAsset, getLevelPath, const char*, (), ,
 }
 
 DefineEngineMethod(LevelAsset, getPreviewImageAsset, const char*, (), ,
-   "Gets the full path of the asset's defined preview image file.\n"
-   "@return The string result of the level preview image path")
+   "Gets the asset ID of the asset's defined preview image.\n"
+   "@return The preview image asset ID")
 {
    return object->getPreviewImageAsset();
 }

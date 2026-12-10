@@ -197,7 +197,7 @@ DefineEngineFunction( mSqrt, F32, ( F32 v ),,
 }
 
 DefineEngineFunction( mPow, F32, ( F32 v, F32 p ),,
-    "Calculate b raised to the p-th power.\n"
+    "Calculate v raised to the p-th power.\n"
     "@param v Input Value."
     "@param p Power to raise value by."
     "@returns v raised to the p-th power."
@@ -244,8 +244,8 @@ DefineEngineFunction( mTan, F32, ( F32 v ),,
 
 DefineEngineFunction( mAsin, F32, ( F32 v ),,
     "Calculate the arc-sine of v.\n"
-    "@param v Input Value (in radians)."
-    "@returns The arc-sine of the input value."
+    "@param v Input Value, from -1 to 1."
+    "@returns The arc-sine of the input value, in radians."
     "@ingroup Math" )
 {
    return mAsin( v );
@@ -253,8 +253,8 @@ DefineEngineFunction( mAsin, F32, ( F32 v ),,
 
 DefineEngineFunction( mAcos, F32, ( F32 v ),,
     "Calculate the arc-cosine of v.\n"
-    "@param v Input Value (in radians)."
-    "@returns The arc-cosine of the input value."
+    "@param v Input Value, from -1 to 1."
+    "@returns The arc-cosine of the input value, in radians."
     "@ingroup Math" )
 {
    return mAcos( v );
@@ -476,12 +476,16 @@ DefineEngineFunction(mDecToBin, const char*, (S32 n), , "convert decimal to a bi
    return retBuffer;
 }
 
-DefineEngineFunction(mEulDegToAng, AngAxisF, (EulerF euler), , "convert euler to degrees")
+DefineEngineFunction(mEulDegToAng, AngAxisF, (EulerF euler), , "Convert Euler angles in degrees to an axis-angle rotation.\n"
+   "@param euler Rotation about the X, Y and Z axes, in degrees.\n"
+   "@return The rotation as \"x y z angle\", with the angle in degrees.")
 {
    return mEulDegToAng(euler);
 }
 
-DefineEngineFunction(mAngToEul, EulerF, (AngAxisF angAx), , "convert degrees to euler")
+DefineEngineFunction(mAngToEul, EulerF, (AngAxisF angAx), , "Convert an axis-angle rotation to Euler angles in degrees.\n"
+   "@param angAx The rotation as \"x y z angle\", with the angle in degrees.\n"
+   "@return Rotation about the X, Y and Z axes, in degrees.")
 {
    return mAngToEul(angAx);
 }

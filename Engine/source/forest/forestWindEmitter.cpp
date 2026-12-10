@@ -248,7 +248,7 @@ void ForestWindEmitter::initPersistFields()
       addFieldV( "strength", TypeRangedF32,       Offset( mWindStrength, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The strength of the wind force." );
       addFieldV( "radius",              TypeRangedF32,       Offset( mWindRadius, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The radius of the emitter for local radial emitters." );
       addFieldV( "gustStrength", TypeRangedF32,       Offset( mWindGustStrength, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The maximum strength of a gust." );
-      addFieldV( "gustFrequency", TypeRangedF32,       Offset( mWindGustFrequency, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The frequency of gusting in seconds." );
+      addFieldV( "gustFrequency", TypeRangedF32,       Offset( mWindGustFrequency, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The time between gusts, in seconds. Larger values mean less frequent gusts." );
       addFieldV( "gustYawAngle", TypeRangedF32,       Offset( mWindGustYawAngle, ForestWindEmitter ), &CommonValidators::PosDegreeRange, "The amount of degrees the wind direction can drift (both positive and negative)." );
       addFieldV( "gustYawFrequency", TypeRangedF32,       Offset( mWindGustYawFrequency, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The frequency of wind yaw drift, in seconds." );
       addFieldV( "gustWobbleStrength", TypeRangedF32,       Offset( mWindGustWobbleStrength, ForestWindEmitter ), &CommonValidators::PositiveFloat, "The amount of random wobble added to gust and turbulence vectors." );

@@ -958,7 +958,7 @@ DefineEngineMethod( SimSet, deleteAllObjects, void, (), , "() Delete all objects
 
 DefineEngineMethod( SimSet, getRandom, SimObject*, (),,
    "Return a random object from the set.\n"
-   "@return A randomly selected object from the set or -1 if the set is empty." )
+   "@return A randomly selected object from the set, or an empty string if the set is empty." )
 {
    return object->getRandom();
 }
@@ -1032,7 +1032,7 @@ DefineEngineMethod( SimSet, getFullCount, S32, (), , "() Get the number of direc
 DefineEngineMethod( SimSet, getObject, SimObject*, ( U32 index ),,
    "Get the object at the given index.\n"
    "@param index The object index.\n"
-   "@return The object at the given index or -1 if index is out of range." )
+   "@return The object at the given index, or an empty string if the index is out of range." )
 {
    if( index < 0 || index >= object->size() )
    {

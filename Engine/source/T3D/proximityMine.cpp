@@ -92,7 +92,7 @@ void ProximityMineData::initPersistFields()
       ADD_FIELD("ArmSoundAsset", TypeSoundAssetRef, Offset(mArmSoundAssetRef, ProximityMineData))
          .doc("Arming sound for this proximity mine.");
       ADD_FIELD("TriggerSoundAsset", TypeSoundAssetRef, Offset(mTriggerSoundAssetRef, ProximityMineData))
-         .doc("Arming sound for this proximity mine.");
+         .doc("Sound played when this proximity mine is triggered.");
    endGroup("Sounds");
 
    addGroup( "Arming" );

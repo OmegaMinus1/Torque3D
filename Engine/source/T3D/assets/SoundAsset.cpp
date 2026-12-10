@@ -335,7 +335,7 @@ void SoundAsset::initPersistFields()
             .doc("Bounds on randomization of #pitchScale.\n\n"
             "@ref SFXPlayList_randomization\n");
          ADD_FIELD("repeatCount", TypeRangedS32, Offset(mPlaylist.mSlots.mRepeatCount, SoundAsset)).validate(&CommonValidators::PositiveInt) 
-            .doc("Number of times to loop this slot.");
+            .doc("Total number of times to play this slot in a row, e.g. 2 plays it twice. 0 and 1 both play it once.");
          ADD_FIELD("state", TypeSFXStateName, Offset(mPlaylist.mSlots.mState, SoundAsset)) 
             .doc("State that must be active for this slot to play.\n\n"
             "@ref SFXPlayList_states");

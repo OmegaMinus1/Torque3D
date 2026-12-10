@@ -173,7 +173,7 @@ public:
 
    // Initial conditions
    enum ProjectileConstants {
-      SourceIdTimeoutTicks = 7,   // = 231 ms
+      SourceIdTimeoutTicks = 7,   // = 224 ms
       DeleteWaitTime       = 500, ///< 500 ms delete timeout (for network transmission delays)
       ExcessVelDirBits     = 7,
       MaxLivingTicks       = 4095,

@@ -174,11 +174,12 @@ DefineEngineMethod( MessageVector, popFrontLine, bool, (),,
 //}
 
 DefineEngineMethod( MessageVector, insertLine, bool, ( S32 insertPos, const char* msg, S32 tag ),,
-   "Push a line onto the back of the list.\n\n"
+   "Insert a line at the given position in the list.\n\n"
+   "@param insertPos Index the new line is inserted at; 0 inserts at the front, getNumLines() appends at the back\n"
    "@param msg Text that makes up the message\n"
    "@param tag Numerical value associated with this message, useful for searching.\n\n"
    "@tsexample\n"
-   "// Add the message...\n"
+   "// Insert the message as the second line...\n"
    "HudMessageVector.insertLine(1, \"Hello World\", 0);\n"
    "@endtsexample\n\n"
    "@return False if insertPos is greater than the number of lines in the current vector")
@@ -371,12 +372,11 @@ DefineEngineMethod( MessageVector, getLineTag, S32, ( S32 pos),,
    "@param pos Position in vector to grab tag from\n"
    "@tsexample\n"
    "// Remove all lines that do not have a tag value of 1.\n"
-   "while( HudMessageVector.getNumLines())\n"
+   "for (%i = HudMessageVector.getNumLines() - 1; %i >= 0; %i--)\n"
    "{\n"
-   "   %tag = HudMessageVector.getLineTag(1);\n"
+   "   %tag = HudMessageVector.getLineTag(%i);\n"
    "   if(%tag != 1)\n"
-   "      %tag.delete();\n"
-   "   HudMessageVector.popFrontLine();\n"
+   "      HudMessageVector.deleteLine(%i);\n"
    "}\n"
    "@endtsexample\n\n"
    "@return Tag value of a given line, if the position is greater than the number of lines return 0")

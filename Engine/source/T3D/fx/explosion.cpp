@@ -440,7 +440,7 @@ void ExplosionData::initPersistFields()
       addFieldV( "debrisNum", TypeRangedS32, Offset(debrisNum, ExplosionData), &expDebrisNumRange,
          "Number of debris objects to create." );
       addFieldV( "debrisNumVariance", TypeRangedS32, Offset(debrisNumVariance, ExplosionData), &expDebrisNumRange,
-         "Variance in the number of debris objects to create (must be from 0 - debrisNum)." );
+         "Variance in the number of debris objects to create (0 - 1000). Each explosion creates debrisNum plus a random value from -debrisNumVariance to +debrisNumVariance; a negative result creates none." );
       addFieldV( "debrisVelocity", TypeRangedF32, Offset(debrisVelocity, ExplosionData), &CommonValidators::PositiveFloat,
          "Velocity to toss debris at." );
       addFieldV( "debrisVelocityVariance", TypeRangedF32, Offset(debrisVelocityVariance, ExplosionData), &CommonValidators::PositiveFloat,

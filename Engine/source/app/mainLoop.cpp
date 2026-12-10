@@ -255,7 +255,9 @@ void StandardMainLoop::init()
    gResourceManager->addVFSRoot(vfs);
 #endif
 
-   Con::addVariable("timeScale", TypeF32, &ATTS(gTimeScale), "Animation time scale.\n"
+   Con::addVariable("timeScale", TypeF32, &ATTS(gTimeScale), "Simulation time scale. Multiplies the elapsed time passed each frame to server and client processing and to "
+      "Sim event time, so it speeds up or slows down the whole simulation, not only animation. Ignored while $timeAdvance is non-zero. "
+      "Default 1.\n"
 	   "@ingroup platform");
    Con::addVariable("timeAdvance", TypeS32, &ATTS(gTimeAdvance), "The speed at which system processing time advances.\n"
 	   "@ingroup platform");

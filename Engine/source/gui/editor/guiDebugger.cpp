@@ -104,7 +104,7 @@ DefineEngineMethod(DbgFileView, clearBreakPositions, void, (), , "()"
 }
 
 DefineEngineMethod(DbgFileView, setBreakPosition, void, (U32 line), , "(int line)"
-              "Set a breakpoint at the specified line.")
+              "Mark the specified line as one where a breakpoint can be set. This does not set a breakpoint; use setBreak for that.")
 {
    object->setBreakPosition(line);
 }

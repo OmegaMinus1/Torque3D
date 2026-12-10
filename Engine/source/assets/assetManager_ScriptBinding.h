@@ -291,7 +291,7 @@ DefineEngineMethod(AssetManager, isReferencedAsset, bool, (const char* assetId),
 DefineEngineMethod(AssetManager, renameDeclaredAsset, bool, (const char* assetIdFrom, const char* assetIdTo), ("", ""),
    "Rename declared asset Id.\n"
    "@param assetIdFrom The selected asset Id to rename from.\n"
-   "@param assetIdFrom The selected asset Id to rename to.\n"
+   "@param assetIdTo The asset Id to rename to.\n"
    "@return Whether the rename was successful or not.\n")
 {
    return object->renameDeclaredAsset(assetIdFrom, assetIdTo);
@@ -302,7 +302,7 @@ DefineEngineMethod(AssetManager, renameDeclaredAsset, bool, (const char* assetId
 DefineEngineMethod(AssetManager, renameReferencedAsset, bool, (const char* assetIdFrom, const char* assetIdTo), ("", ""),
    "Rename referenced asset Id. \n"
    "@param assetIdFrom The selected asset Id to rename from.\n"
-   "@param assetIdFrom The selected asset Id to rename to.\n"
+   "@param assetIdTo The asset Id to rename to.\n"
    "@return Whether the rename was successful or not.\n")
 {
    return object->renameReferencedAsset(assetIdFrom, assetIdTo);

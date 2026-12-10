@@ -226,7 +226,7 @@ TerrainMaterial* TerrainMaterial::findOrCreate( const char *nameOrPath )
 //signatures are:
 //using DiffuseMap as an example
 //material.getDiffuseMapAsset(); //returns the asset id
-//material.setDiffuseMap(%texture); //tries to set the asset and failing that attempts a flat file reference
+//material.setDiffuseMap(%assetId); //stores the given asset id as the asset reference
 DefineEngineMethod(TerrainMaterial, getDiffuseMapAsset, StringTableEntry, (), , "DiffuseMap asset reference")
 {
    return object->getDiffuseMapAssetId();

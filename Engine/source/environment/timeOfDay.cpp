@@ -38,7 +38,7 @@ IMPLEMENT_CO_NETOBJECT_V1(TimeOfDay);
 ConsoleDocClass( TimeOfDay,
    "@brief Environmental object that triggers a day/night cycle in level.\n\n"
 
-   "@note TimeOfDay only works in Advanced Lighting with a Sub object or ScatterSky\n\n"
+   "@note TimeOfDay only works in Advanced Lighting with a Sun object or ScatterSky\n\n"
 
    "@tsexample\n"
    "new TimeOfDay(tod)\n"
@@ -48,7 +48,7 @@ ConsoleDocClass( TimeOfDay,
    "   startTime = \"0.15\";\n"
    "   time = \"0.15\";\n"
    "   play = \"0\";\n"
-   "   azimuthOverride = \"572.958\";\n"
+   "   azimuthOverride = \"1\";\n"
    "   dayScale = \"1\";\n"
    "   nightScale = \"1.5\";\n"
    "   position = \"598.399 550.652 196.297\";\n"
@@ -62,9 +62,9 @@ ConsoleDocClass( TimeOfDay,
 );
 
 TimeOfDay::TimeOfDay() 
-   :  mStartTimeOfDay( 0.5f ),   // High noon
+   :  mStartTimeOfDay( 0.5f ),   // Elevation 180 degrees (sun on the horizon) with the default azimuthOverride
       mDayLen( 120.0f ),         // 2 minutes
-      mAxisTilt( 23.44f ),       // 35 degree tilt
+      mAxisTilt( 23.44f ),       // 23.44 degree tilt (Earth's)
       mAzimuth( 0.0f ),
       mElevation( 0.0f ),
       mTimeOfDay( 0.0f ),        // initialized to StartTimeOfDay in onAdd

@@ -586,7 +586,7 @@ DefineEngineMethod( GuiTextListCtrl, setSelectedById, void, (S32 id),,
 }
 
 DefineEngineMethod( GuiTextListCtrl, setSelectedRow, void, (S32 rowNum),,
-   "@briefSelects the specified row.\n\n"
+   "@brief Selects the specified row.\n\n"
    "@param rowNum Row number to set selected.\n"
    "@tsexample\n"
    "// Define the row number to set selected\n"
@@ -852,14 +852,15 @@ DefineEngineMethod( GuiTextListCtrl, findTextIndex, S32, (const char* needle),,
 
 DefineEngineMethod( GuiTextListCtrl, setRowActive, void, (S32 rowNum, bool active),,
    "@brief Mark a specified row as active/not.\n\n"
-   "@param rowNum Row number to change the active state.\n"
-   "@param active Boolean active state to set the row number.\n"
+   "Making the selected row inactive clears the selection.\n\n"
+   "@param rowNum ID of the row to change (the ID given to addRow), not its index.\n"
+   "@param active Boolean active state to set on the row.\n"
    "@tsexample\n"
-   "// Define the row number\n"
+   "// Define the row ID\n"
    "%rowNum = \"4\";\n\n"
    "// Define the boolean active state\n"
    "%active = \"true\";\n\n"
-   "// Informthe GuiTextListCtrl control to set the defined active state at the defined row number.\n"
+   "// Inform the GuiTextListCtrl control to set the defined active state on the row with that ID.\n"
    "%thisGuiTextListCtrl.setRowActive(%rowNum,%active);\n"
    "@endtsexample\n\n"
    "@see GuiControl")
@@ -869,14 +870,14 @@ DefineEngineMethod( GuiTextListCtrl, setRowActive, void, (S32 rowNum, bool activ
 
 DefineEngineMethod( GuiTextListCtrl, isRowActive, bool, (S32 rowNum),,
    "@brief Check if the specified row is currently active or not.\n\n"
-   "@param rowNum Row number to check the active state.\n"
+   "@param rowNum ID of the row to check (the ID given to addRow), not its index.\n"
    "@tsexample\n"
-   "// Define the row number\n"
+   "// Define the row ID\n"
    "%rowNum = \"5\";\n\n"
    "// Request the active state of the defined row number from the GuiTextListCtrl control.\n"
    "%rowActiveState = %thisGuiTextListCtrl.isRowActive(%rowNum);\n"
    "@endtsexample\n\n"
-   "@return Active state of the defined row number.\n\n"
+   "@return Active state of the row, or false if no row has that ID.\n\n"
    "@see GuiControl")
 {
    return( object->isEntryActive( U32( rowNum ) ) );

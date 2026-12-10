@@ -186,7 +186,10 @@ DefineEngineFunction( closeNetPort, void, (), , "()"
 }
 
 DefineEngineFunction( saveJournal, void, (const char * filename), , "(string filename)" 
-                "Save the journal to the specified file.\n\n"
+                "@brief Start recording a journal to the specified file.\n\n"
+                "Recording must start before any GuiCanvas or NetConnection is created; after that this prints an error "
+                "and does nothing. To record from startup, run the executable with -jSave <filename>.\n\n"
+                "@param filename Name and path of the journal file to write.\n"
 				"@ingroup Platform")
 {
    Journal::Record(filename);

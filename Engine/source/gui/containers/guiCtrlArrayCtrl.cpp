@@ -27,11 +27,18 @@
 IMPLEMENT_CONOBJECT(GuiControlArrayControl);
 
 ConsoleDocClass( GuiControlArrayControl,
-   "@brief Brief Desc.\n\n"
+   "@brief A container that arranges its children in a grid.\n\n"
+   "Children are placed left to right, then top to bottom, colCount per row. Each child is resized to its "
+   "column's width from colSizes and to rowSize in height. A column size of -1 fills the rest of the width.\n\n"
    
    "@tsexample\n"
-   "// Create a control array:\n"
-   "%array = new GuiControlArrayControl();\n"
+   "// Create a control array with a 100-pixel column and a column that fills the rest:\n"
+   "%array = new GuiControlArrayControl()\n"
+   "{\n"
+   "   colCount = \"2\";\n"
+   "   colSizes = \"100 -1\";\n"
+   "   rowSize = \"20\";\n"
+   "};\n"
    "@endtsexample\n\n"
    
    "@ingroup GuiContainers"

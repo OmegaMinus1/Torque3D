@@ -31,7 +31,9 @@
 IMPLEMENT_CONOBJECT( GuiContainer );
 
 ConsoleDocClass( GuiContainer,
-   "@brief Brief Desc.\n\n"
+   "@brief Base class for controls that hold other controls and lay them out.\n\n"
+   "Child containers are docked to its edges or to the remaining client area according to their docking field. "
+   "Undocked containers follow their anchor fields when their parent resizes.\n\n"
    
    "@tsexample\n"
    "// Create a container:\n"

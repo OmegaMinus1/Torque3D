@@ -132,14 +132,14 @@ void ShapeAnimationAsset::initPersistFields()
 
    addField("isCyclic", TypeBool, Offset(mIsCyclical, ShapeAnimationAsset), "Is this animation looping?");
 
-   addField("isBlend", TypeBool, Offset(mIsBlend, ShapeAnimationAsset), "Is this animation blended with another?");
+   addField("isBlend", TypeBool, Offset(mIsBlend, ShapeAnimationAsset), "Whether this animation is meant to be blended with another. Stored with the asset, but not currently read by the engine.");
    addField("blendRefAnimation", TypeString, Offset(mBlendAnimAssetName, ShapeAnimationAsset), "AssetID of the animation to reference for our blending");
    addFieldV("blendFrame", TypeRangedS32, Offset(mBlendFrame, ShapeAnimationAsset), &CommonValidators::PositiveInt, "Which frame of the reference animation do we use for our blending");
 
    addFieldV("startFrame", TypeRangedS32, Offset(mStartFrame, ShapeAnimationAsset), &CommonValidators::PositiveInt, "What frame does this animation clip start on");
    addFieldV("endFrame", TypeRangedS32, Offset(mEndFrame, ShapeAnimationAsset), &CommonValidators::PositiveInt, "What fram does this animation clip end on");
-   addField("padRotation", TypeBool, Offset(mPadRotation, ShapeAnimationAsset), "Are the rotation values padded");
-   addField("padTransforms", TypeBool, Offset(mPadTransforms, ShapeAnimationAsset), "Are the transform values padded");
+   addField("padRotation", TypeBool, Offset(mPadRotation, ShapeAnimationAsset), "Passed as the padRotKeys flag when the clip is built from the animation file. Because the clip is copied from a sequence of the same shape, the node defaults always match and no rotation keys are padded.");
+   addField("padTransforms", TypeBool, Offset(mPadTransforms, ShapeAnimationAsset), "Passed as the padTransKeys flag when the clip is built from the animation file. Because the clip is copied from a sequence of the same shape, the node defaults always match and no translation keys are padded.");
 }
 
 //------------------------------------------------------------------------------

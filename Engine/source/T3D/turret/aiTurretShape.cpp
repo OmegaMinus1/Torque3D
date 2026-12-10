@@ -1344,7 +1344,7 @@ DefineEngineMethod( AITurretShape, hasTarget, bool, (),,
 
 DefineEngineMethod( AITurretShape, getTarget, SimObject*, (),,
    "@brief Get the turret's current target.\n\n"
-   "@returns The object that is the target's current target, or 0 if no target.\n")
+   "@returns The turret's current target object, or 0 if it has no target.\n")
 {
    return object->getTarget();
 }

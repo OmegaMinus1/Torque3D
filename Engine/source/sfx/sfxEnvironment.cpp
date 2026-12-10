@@ -47,52 +47,40 @@ static const U32 sReverbFlagHighQualityDPL2Reverb  = 0x800;
 AFTER_MODULE_INIT( SFX )
 {
    Con::addConstant( "SFXEnvironment::REVERB_DECAYTIMESCALE", TypeS32, &sReverbFlagDecayTimeScale,
-      "SFXEnvironment::envSize affects reverberation decay time.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects reverberation decay time.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_REFLECTIONSSCALE", TypeS32, &sReverbFlagReflectionsScale,
-      "SFXEnvironment::envSize affects reflection level.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects reflection level.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_REFLECTIONSDELAYSCALE", TypeS32, &sReverbFlagReflectionsDelayScale,
-      "SFXEnvironment::envSize affects initial reflection delay time.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects initial reflection delay time.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_REVERBSCALE", TypeS32, &sReverbFlagReverbScale,
-      "SFXEnvironment::envSize affects reflections level.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects reflections level.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_REVERBDELAYSCALE", TypeS32, &sReverbFlagReverbDelayScale,
-      "SFXEnvironment::envSize affects late reverberation delay time.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects late reverberation delay time.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_DECAYHFLIMIT", TypeS32, &sReverbFlagDecayHFLimit,
-      "SFXEnvironment::airAbsorptionHF affects SFXEnvironment::decayHFRatio.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: high-frequency air absorption limits the high-frequency decay ratio.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_ECHOTIMESCALE", TypeS32, &sReverbFlagEchoTimeScale,
-      "SFXEnvironment::envSize affects echo time.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects echo time.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_MODULATIONTIMESCALE", TypeS32, &sReverbFlagModulationTimeScale,
-      "SFXEnvironment::envSize affects modulation time.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine: environment size affects modulation time.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_CORE0", TypeS32, &sReverbFlagCore0,
-      "PS2 Only - Reverb is applied to CORE0 (hw voices 0-23).\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine. PS2 Only - Reverb is applied to CORE0 (hw voices 0-23).\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_CORE1", TypeS32, &sReverbFlagCore1,
-      "PS2 Only - Reverb is applied to CORE1 (hw voices 24-47).\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine. PS2 Only - Reverb is applied to CORE1 (hw voices 24-47).\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_HIGHQUALITYREVERB", TypeS32, &sReverbFlagHighQualityReverb,
-      "GameCube/Wii Only - Use high-quality reverb.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine. GameCube/Wii Only - Use high-quality reverb.\n\n"
       "@ingroup SFXEnvironment" );
    Con::addConstant( "SFXEnvironment::REVERB_HIGHQUALITYDPL2REVERB", TypeS32, &sReverbFlagHighQualityDPL2Reverb,
-      "GameCube/Wii Only - Use high-quality DPL2 reverb.\n"
-      "@see SFXEnvironment::flags\n\n"
+      "Legacy EAX reverb flag, not used by the engine. GameCube/Wii Only - Use high-quality DPL2 reverb.\n\n"
       "@ingroup SFXEnvironment" );
 }
 
@@ -155,13 +143,13 @@ void SFXEnvironment::initPersistFields()
    addFieldV("reverbGainHF", TypeRangedF32, Offset(mReverb.flGainHF, SFXEnvironment), &CommonValidators::PositiveFloat,
       "Reverb Gain to high frequencies");
    addFieldV("reverbGainLF", TypeRangedF32, Offset(mReverb.flGainLF, SFXEnvironment), &CommonValidators::PositiveFloat,
-      "Reverb Gain to high frequencies");
+      "Reverb Gain to low frequencies");
    addFieldV("reverbDecayTime", TypeRangedF32, Offset(mReverb.flDecayTime, SFXEnvironment), &CommonValidators::PositiveFloat,
       "Decay time for the reverb.");
    addFieldV("reverbDecayHFRatio", TypeRangedF32, Offset(mReverb.flDecayHFRatio, SFXEnvironment), &CommonValidators::PositiveFloat,
       "High frequency decay time ratio.");
    addFieldV("reverbDecayLFRatio", TypeRangedF32, Offset(mReverb.flDecayLFRatio, SFXEnvironment), &CommonValidators::PositiveFloat,
-      "High frequency decay time ratio.");
+      "Low frequency decay time ratio.");
    addFieldV("reflectionsGain", TypeRangedF32, Offset(mReverb.flReflectionsGain, SFXEnvironment), &CommonValidators::PositiveFloat,
       "Reflection Gain.");
    addFieldV("reflectionDelay", TypeRangedF32, Offset(mReverb.flReflectionsDelay, SFXEnvironment), &CommonValidators::PositiveFloat,
@@ -181,7 +169,7 @@ void SFXEnvironment::initPersistFields()
    addFieldV("reverbModTime", TypeRangedF32, Offset(mReverb.flModulationTime, SFXEnvironment), &CommonValidators::PositiveFloat,
       "Reverb Modulation time.");
    addFieldV("reverbModDepth", TypeRangedF32, Offset(mReverb.flModulationDepth, SFXEnvironment), &CommonValidators::PositiveFloat,
-      "Reverb Modulation time.");
+      "Reverb Modulation depth.");
    addFieldV("airAbsorbtionGainHF", TypeRangedF32, Offset(mReverb.flAirAbsorptionGainHF, SFXEnvironment), &CommonValidators::PositiveFloat,
       "High Frequency air absorbtion");
    addFieldV("reverbHFRef", TypeRangedF32, Offset(mReverb.flHFReference, SFXEnvironment), &CommonValidators::PositiveFloat,

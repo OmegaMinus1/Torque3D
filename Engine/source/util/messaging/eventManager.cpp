@@ -131,7 +131,7 @@ EventManager::~EventManager()
 //-----------------------------------------------------------------------------
 void EventManager::initPersistFields()
 {
-   addProtectedField( "queue", TypeString, Offset( mQueue, EventManager ), &_setMessageQueue, &defaultProtectedGetFn, "List of events currently waiting" );
+   addProtectedField( "queue", TypeString, Offset( mQueue, EventManager ), &_setMessageQueue, &defaultProtectedGetFn, "Name of the message queue this manager registers and posts its events to. Setting it unregisters the previous queue and all its events; an empty string leaves no queue registered." );
 }
 
 //-----------------------------------------------------------------------------
@@ -467,7 +467,7 @@ DefineEngineMethod( EventManager, isRegisteredEvent, bool, ( const char * evt ),
 }
 
 DefineEngineMethod( EventManager, postEvent, bool, ( const char * evt, const char * data ), (""), "( String event, String data )\n"
-              "~Trigger an event.\n"
+              "Trigger an event.\n"
               "@param event The event to trigger.\n"
               "@param data The data associated with the event.\n"
               "@return Whether or not the event was dispatched successfully." )

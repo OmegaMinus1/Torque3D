@@ -41,12 +41,21 @@ SimObjectId SimDataBlock::sNextObjectId = DataBlockObjectIdFirst;
 S32 SimDataBlock::sNextModifiedKey = 0;
 
 ConsoleDocClass( SimDataBlock,
-   "@brief \n"
-   "@ingroup \n"
+   "@brief Base class for all datablocks.\n\n"
+   "A datablock holds relatively static data shared by many objects, such as which model a weapon uses "
+   "or how heavy a player class is. Game objects point at a datablock instead of carrying that data themselves.\n\n"
    
    "@section Datablock_Networking Datablocks and Networking\n"
+   "Datablocks declared on the server with the <i>datablock</i> keyword are added to DataBlockGroup and sent to "
+   "each client when it connects, before gameplay starts, so object updates don't need to carry this data. After a "
+   "datablock arrives on the client its preload() runs. If preload fails because files are missing, the client can "
+   "request them from the server and try again.\n\n"
    
    "@section Datablock_ClientSide Client-Side Datablocks\n"
+   "A datablock created with <i>new</i> instead of <i>datablock</i> is client-only. It gets an id outside the "
+   "datablock id range, is not added to DataBlockGroup and is never sent over the network. It is still added to "
+   "DataBlockSet.\n\n"
+   "@ingroup Datablocks\n"
 );
 
 

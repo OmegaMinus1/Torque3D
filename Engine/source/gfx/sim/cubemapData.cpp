@@ -63,12 +63,12 @@ ConsoleDocClass( CubemapData,
    "@tsexample\n"
    "singleton CubemapData( SkyboxCubemap )\n"
    "{\n"
-   "   cubeFace[0] = \"./skybox_1\";\n"
-   "   cubeFace[1] = \"./skybox_2\";\n"
-   "   cubeFace[2] = \"./skybox_3\";\n"
-   "   cubeFace[3] = \"./skybox_4\";\n"
-   "   cubeFace[4] = \"./skybox_5\";\n"
-   "   cubeFace[5] = \"./skybox_6\";\n"
+   "   cubeMapFaceAsset[0] = \"MyModule:skybox_1_image\";\n"
+   "   cubeMapFaceAsset[1] = \"MyModule:skybox_2_image\";\n"
+   "   cubeMapFaceAsset[2] = \"MyModule:skybox_3_image\";\n"
+   "   cubeMapFaceAsset[3] = \"MyModule:skybox_4_image\";\n"
+   "   cubeMapFaceAsset[4] = \"MyModule:skybox_5_image\";\n"
+   "   cubeMapFaceAsset[5] = \"MyModule:skybox_6_image\";\n"
    "};\n"
    "@endtsexample\n"
    "@note The dynamic cubemap functionality in CubemapData has been depreciated in favor of ReflectorDesc.\n"
@@ -82,12 +82,12 @@ void CubemapData::initPersistFields()
       .elements(6)
       .doc("@brief The 6 cubemap face textures for a static cubemap.\n\n"
       "They are in the following order:\n"
-      "  - cubeFace[0] is -X\n"
-      "  - cubeFace[1] is +X\n"
-      "  - cubeFace[2] is -Z\n"
-      "  - cubeFace[3] is +Z\n"
-      "  - cubeFace[4] is -Y\n"
-      "  - cubeFace[5] is +Y\n");
+      "  - cubeMapFaceAsset[0] is -X\n"
+      "  - cubeMapFaceAsset[1] is +X\n"
+      "  - cubeMapFaceAsset[2] is -Z\n"
+      "  - cubeMapFaceAsset[3] is +Z\n"
+      "  - cubeMapFaceAsset[4] is -Y\n"
+      "  - cubeMapFaceAsset[5] is +Y\n");
 
    ADD_FIELD("cubeMapAsset", TypeImageAssetRef, Offset(mCubeMapAssetRef, CubemapData))
       .doc("@brief Cubemap dds Image Asset.\n\n");
@@ -276,8 +276,9 @@ DefineEngineMethod( CubemapData, getFilename, const char*, (),,
 }
 
 DefineEngineMethod(CubemapData, save, void, (const char* filename, const GFXFormat format), ("", GFXFormatBC1),
-	"Returns the script filename of where the CubemapData object was "
-	"defined.  This is used by the material editor.")
+	"Saves the cubemap to a .dds file.\n\n"
+	"@param filename The file to write. If empty, the object's name is used. \".dds\" is added if the name doesn't end with it.\n"
+	"@param format The texture format to save the faces in. Defaults to GFXFormatBC1.\n")
 {
    if (dStrEqual(filename, ""))
       filename = object->getName();

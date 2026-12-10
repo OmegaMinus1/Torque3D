@@ -188,9 +188,9 @@ void GuiObjectView::initPersistFields()
       addFieldV( "orbitDiststance", TypeRangedF32, Offset( mOrbitDist, GuiObjectView ), &CommonValidators::PositiveFloat,
          "Distance from which to render the model." );
       addFieldV( "minOrbitDiststance", TypeRangedF32, Offset( mMinOrbitDist, GuiObjectView ), &CommonValidators::PositiveFloat,
-         "Maxiumum distance to which the camera can be zoomed out." );
-      addFieldV( "maxOrbitDiststance", TypeRangedF32, Offset( mMaxOrbitDist, GuiObjectView ), &CommonValidators::PositiveFloat,
          "Minimum distance below which the camera will not zoom in further." );
+      addFieldV( "maxOrbitDiststance", TypeRangedF32, Offset( mMaxOrbitDist, GuiObjectView ), &CommonValidators::PositiveFloat,
+         "Maximum distance to which the camera can be zoomed out." );
       addFieldV( "cameraSpeed", TypeRangedF32, Offset( mCameraSpeed, GuiObjectView ), &CommonValidators::PositiveFloat,
          "Multiplier for mouse camera operations." );
       addField( "cameraRotation", TypePoint3F, Offset( mCameraRotation, GuiObjectView ),
@@ -859,12 +859,12 @@ DefineEngineMethod( GuiObjectView, setMountedModel, void, (const char* assetId),
 
 //-----------------------------------------------------------------------------
 DefineEngineMethod(GuiObjectView, getShape, const char*, (), ,
-   "@brief Return the model displayed in this view.\n\n"
+   "@brief Return the asset ID of the shape displayed in this view.\n\n"
    "@tsexample\n"
-   "// Request the displayed model name from the GuiObjectView object.\n"
-   "%modelName = %thisGuiObjectView.getModel();\n"
+   "// Request the displayed shape's asset ID from the GuiObjectView object.\n"
+   "%assetId = %thisGuiObjectView.getShape();\n"
    "@endtsexample\n\n"
-   "@return Id of the displayed shape.\n\n"
+   "@return Asset ID of the displayed shape.\n\n"
    "@see GuiControl")
 {
    return Con::getReturnBuffer(object->getObjectShapeId());
@@ -889,12 +889,12 @@ DefineEngineMethod(GuiObjectView, setShape, bool, (const char* assetId), ,
 //-----------------------------------------------------------------------------
 
 DefineEngineMethod(GuiObjectView, getMountedShape, const char*, (), ,
-   "@brief Return the id of the mounted shape.\n\n"
+   "@brief Return the asset ID of the mounted shape.\n\n"
    "@tsexample\n"
-   "// Request the id of the mounted shape from the GuiObjectView object\n"
-   "%mountedShapeId = %thisGuiObjectView.getMounteShape();\n"
+   "// Request the asset ID of the mounted shape from the GuiObjectView object\n"
+   "%mountedShapeId = %thisGuiObjectView.getMountedShape();\n"
    "@endtsexample\n\n"
-   "@return Name of the mounted shape.\n\n"
+   "@return Asset ID of the mounted shape.\n\n"
    "@see GuiControl")
 {
    return Con::getReturnBuffer(object->getMountedShapeId());

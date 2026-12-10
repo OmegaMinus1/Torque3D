@@ -1540,7 +1540,7 @@ DefineEngineMethod( GuiGameListMenuCtrl, addRow, void,
    "@param yPad [optional] An extra amount of height padding before the row. Does nothing on the first row.\n"
    "@param useHighlightIcon [optional] Does this row use the highlight icon?.\n"
    "@param enabled [optional] If this row is initially enabled.\n"
-   "@param mode [optional] What option mode the row is in. 0 = Default, 1 = OptionList, 2 == Keybind")
+   "@param mode [optional] What option mode the row is in. 0 = Default, 1 = OptionList, 2 = Slider, 3 = Keybind")
 {
    object->addRow( label, callback, icon, yPad, useHighlightIcon, enabled, mode);
 }
@@ -1605,15 +1605,13 @@ DefineEngineMethod( GuiGameListMenuCtrl, getSelectedRow, S32, (),,
 }
 
 DefineEngineMethod(GuiGameListMenuCtrl, clearRows, void, (), ,
-   "Gets the index of the currently selected row.\n\n"
-   "@return Index of the selected row.")
+   "Removes all rows from the control and clears the selection.")
 {
    return object->clearRows();
 }
 
 DefineEngineMethod(GuiGameListMenuCtrl, refresh, void, (), ,
-   "Gets the index of the currently selected row.\n\n"
-   "@return Index of the selected row.")
+   "Re-applies the profile's constraints and makes sure the control is at least as tall as its minimum extent.")
 {
    return object->refresh();
 }
@@ -1625,10 +1623,13 @@ DefineEngineMethod(GuiGameListMenuCtrl, addOptionRow, void,
    "@param label The text to display on the row as a label.\n"
    "@param options A tab separated list of options.\n"
    "@param wrapOptions Specify true to allow options to wrap at each end or false to prevent wrapping.\n"
-   "@param callback Name of a script function to use as a callback when this row is activated.\n"
+   "@param callback Name of a script function called with \"LEFT\" or \"RIGHT\" when the selected option changes, "
+   "and with no arguments when the row is activated with activateRow().\n"
    "@param icon [optional] Index of the icon to use as a marker.\n"
    "@param yPad [optional] An extra amount of height padding before the row. Does nothing on the first row.\n"
-   "@param enabled [optional] If this row is initially enabled.")
+   "@param enabled [optional] If this row is initially enabled. A row with no options is always disabled.\n"
+   "@param tooltip [optional] Tooltip text for the row.\n"
+   "@param defaultValue [optional] Option to select initially; if it matches no option, the first option is selected.")
 {
    object->addRow(label, options, wrapOptions, callback, icon, yPad, enabled, tooltip, defaultValue);
 }
@@ -1636,14 +1637,16 @@ DefineEngineMethod(GuiGameListMenuCtrl, addOptionRow, void,
 DefineEngineMethod(GuiGameListMenuCtrl, addSliderRow, void,
 (const char* label, F32 defaultValue, F32 increment, Point2F range, const char* callback, S32 icon, S32 yPad, bool enabled, const char* tooltip),
 (-1, 0, true, ""),
-"Add a row to the list control.\n\n"
+"Add a slider row to the list control.\n\n"
 "@param label The text to display on the row as a label.\n"
-"@param options A tab separated list of options.\n"
-"@param wrapOptions Specify true to allow options to wrap at each end or false to prevent wrapping.\n"
-"@param callback Name of a script function to use as a callback when this row is activated.\n"
+"@param defaultValue Initial value of the slider.\n"
+"@param increment Amount the value changes per step; the value is rounded to a multiple of it.\n"
+"@param range Minimum and maximum values, as \"min max\".\n"
+"@param callback Name of a script function called with no arguments when this row is activated with activateRow().\n"
 "@param icon [optional] Index of the icon to use as a marker.\n"
 "@param yPad [optional] An extra amount of height padding before the row. Does nothing on the first row.\n"
-"@param enabled [optional] If this row is initially enabled.")
+"@param enabled [optional] If this row is initially enabled.\n"
+"@param tooltip [optional] Tooltip text for the row.")
 {
    object->addRow(label, defaultValue, increment, range, callback, icon, yPad, enabled, tooltip);
 }
@@ -1651,14 +1654,15 @@ DefineEngineMethod(GuiGameListMenuCtrl, addSliderRow, void,
 DefineEngineMethod(GuiGameListMenuCtrl, addKeybindRow, void,
 (const char* label, const char* bitmapName, const char* callback, S32 icon, S32 yPad, bool enabled, const char* tooltip),
 (-1, 0, true, ""),
-"Add a row to the list control.\n\n"
+"Add a keybind row to the list control.\n\n"
 "@param label The text to display on the row as a label.\n"
-"@param options A tab separated list of options.\n"
-"@param wrapOptions Specify true to allow options to wrap at each end or false to prevent wrapping.\n"
-"@param callback Name of a script function to use as a callback when this row is activated.\n"
+"@param bitmapName Image to show for the current binding.\n"
+"@param callback Name of a script function called with the row's index when its keybind button is clicked, "
+"and with no arguments when the row is activated with activateRow().\n"
 "@param icon [optional] Index of the icon to use as a marker.\n"
 "@param yPad [optional] An extra amount of height padding before the row. Does nothing on the first row.\n"
-"@param enabled [optional] If this row is initially enabled.")
+"@param enabled [optional] If this row is initially enabled.\n"
+"@param tooltip [optional] Tooltip text for the row.")
 {
    object->addRow(label, bitmapName, callback, icon, yPad, enabled, tooltip);
 }

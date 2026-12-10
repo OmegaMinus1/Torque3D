@@ -493,7 +493,7 @@ void PopupMenu::hidePopupSubmenus()
 //-----------------------------------------------------------------------------
 // Console Methods
 //-----------------------------------------------------------------------------
-DefineEngineMethod(PopupMenu, insertItem, S32, (S32 pos, const char * title, const char * accelerator, const char* cmd, S32 bitmapIndex), ("", "", "", -1), "(pos[, title][, accelerator][, cmd][, bitmapIndex])")
+DefineEngineMethod(PopupMenu, insertItem, S32, (S32 pos, const char * title, const char * accelerator, const char* cmd, S32 bitmapIndex), ("", "", "", -1), "(id[, title][, accelerator][, cmd][, bitmapIndex]) Append an item to the end of the menu. The first argument is stored as the item's ID and returned; it does not set the position. An empty title or \"-\" makes a separator.")
 {
    return object->insertItem(pos, title, accelerator, cmd, bitmapIndex);
 }
@@ -514,7 +514,7 @@ DefineEngineMethod(PopupMenu, insertSubMenu, S32, (S32 pos, String title, String
    return object->insertSubMenu(pos, title, mnu);
 }
 
-DefineEngineMethod(PopupMenu, setItem, bool, (S32 pos, const char * title, const char * accelerator, const char *cmd), (""), "(pos, title[, accelerator][, cmd])")
+DefineEngineMethod(PopupMenu, setItem, bool, (S32 pos, const char * title, const char * accelerator, const char *cmd), (""), "(id, title, accelerator[, cmd]) Find the item whose text matches title and set its ID, accelerator and command. Returns false if no item has that title.")
 {
    return object->setItem(pos, title, accelerator, cmd);
 }

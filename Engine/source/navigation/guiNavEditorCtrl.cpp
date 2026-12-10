@@ -120,7 +120,8 @@ S32 GuiNavEditorCtrl::getMeshId()
 }
 
 DefineEngineMethod(GuiNavEditorCtrl, getMesh, S32, (),,
-   "@brief Select a NavMesh object.")
+   "@brief Get the NavMesh currently selected in the editor.\n\n"
+   "@return The selected NavMesh's ID, or 0 if none is selected.")
 {
    return object->getMeshId();
 }
@@ -350,7 +351,8 @@ void GuiNavEditorCtrl::setDrawMode(S32 id)
 }
 
 DefineEngineMethod(GuiNavEditorCtrl, setDrawMode, void, (S32 id), ,
-   "@brief Deselect whatever is currently selected in the editor.")
+   "@brief Set how the selected NavMesh is drawn. Does nothing if no NavMesh is selected.\n\n"
+   "@param id Index into NavMesh::DrawMode (0 draws the navmesh, 1 draws it transparent, and so on).")
 {
    object->setDrawMode(id);
 }

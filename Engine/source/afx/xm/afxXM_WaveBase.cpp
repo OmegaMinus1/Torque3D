@@ -87,7 +87,7 @@ afxXM_WaveBaseData::afxXM_WaveBaseData(const afxXM_WaveBaseData& other, bool tem
   local_axis = true;
 }
 
-ImplementEnumType( afxXM_WaveFormType, "Possible waveform types.\n" "@ingroup afxXM_WaveBase\n\n" )
+ImplementEnumType( afxXM_WaveFormType, "Possible waveform types.\n" "@ingroup afxXMods\n\n" )
   { afxXM_WaveBaseData::WAVEFORM_NONE,      "none",      "..." },
   { afxXM_WaveBaseData::WAVEFORM_SINE,      "sine",      "..." },
   { afxXM_WaveBaseData::WAVEFORM_SQUARE,    "square",    "..." },
@@ -97,7 +97,7 @@ ImplementEnumType( afxXM_WaveFormType, "Possible waveform types.\n" "@ingroup af
   { afxXM_WaveBaseData::WAVEFORM_ONE,       "one",       "..." },
 EndImplementEnumType;
 
-ImplementEnumType( afxXM_WaveParamType, "Possible wave parameter types.\n" "@ingroup afxXM_WaveBase\n\n" )
+ImplementEnumType( afxXM_WaveParamType, "Possible wave parameter types.\n" "@ingroup afxXMods\n\n" )
   { afxXM_WaveBaseData::PARAM_NONE,     "none",                "..." },
   { afxXM_WaveBaseData::PARAM_POS,      "pos",                 "..." },
   {   afxXM_WaveBaseData::PARAM_POS_X,    "pos.x",             "..." },
@@ -134,7 +134,7 @@ ImplementEnumType( afxXM_WaveParamType, "Possible wave parameter types.\n" "@ing
   { afxXM_WaveBaseData::PARAM_VIS,        "visibility",        "..." },
 EndImplementEnumType;
 
-ImplementEnumType( afxXM_WaveOpType, "Possible wave operation types.\n" "@ingroup afxXM_WaveBase\n\n" )
+ImplementEnumType( afxXM_WaveOpType, "Possible wave operation types.\n" "@ingroup afxXMods\n\n" )
   { afxXM_WaveBaseData::OP_ADD,      "add",        "..." },
   { afxXM_WaveBaseData::OP_MULTIPLY, "multiply",   "..." },
   { afxXM_WaveBaseData::OP_REPLACE,  "replace",    "..." },

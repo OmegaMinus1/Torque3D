@@ -259,9 +259,11 @@ void Material::initPersistFields()
          "This color is multiplied against the diffuse texture color.  If no diffuse texture "
          "is present this is the material color.");
       addField("diffuseMapSRGB", TypeBool, Offset(mDiffuseMapSRGB, Material), MAX_STAGES,
-         "Enable sRGB for the diffuse color texture map.");
+         "Enable sRGB for the diffuse color texture map. Default is true.\n\n"
+         "@note The engine does not read this value; the diffuse map is always loaded as sRGB.");
       addField("TileScale", TypePoint2F, Offset(mTileScale, Material), MAX_STAGES,
-         "The scale factor for the detail map.");
+         "Scale applied to the stage's base texture coordinates. Default is \"1 1\". "
+         "The detail map has its own scale, #detailScale.");
 
       ADD_FIELD("normalMapAsset", TypeImageAssetRef, Offset(mNormalMapAssetRef, Material))
          .elements(MAX_STAGES)
@@ -289,7 +291,8 @@ void Material::initPersistFields()
       addField("isSRGb", TypeBool, Offset(mIsSRGb, Material), MAX_STAGES,
          "Substance Designer Workaround.");
       addField("invertRoughness", TypeBool, Offset(mInvertRoughness, Material), MAX_STAGES,
-         "Treat Roughness as Roughness");
+         "If true, roughness values are flipped to 1 minus the value, so the roughness map or value is "
+         "treated as smoothness (gloss).");
 
       ADD_FIELD("AOMapAsset", TypeImageAssetRef, Offset(mAOMapAssetRef, Material))
          .elements(MAX_STAGES)
@@ -299,13 +302,18 @@ void Material::initPersistFields()
 
       ADD_FIELD("roughMapAsset", TypeImageAssetRef, Offset(mRoughMapAssetRef, Material))
          .elements(MAX_STAGES)
-         .doc("@brief RoughMap (also needs MetalMap).");
+         .doc("@brief RoughMap.\n\n"
+         "When no ORMConfigMap is set, the AO, rough and metal maps are packed into one ORM map. Any one of them "
+         "is enough; a missing AO map counts as no occlusion, a missing rough map as fully rough, and a missing "
+         "metal map as non-metallic.");
       addField("roughnessChan", TYPEID< SourceChannelType >(), Offset(mRoughnessChan, Material), MAX_STAGES,
          "The input channel roughness maps use.");
 
       ADD_FIELD("metalMapAsset", TypeImageAssetRef, Offset(mMetalMapAssetRef, Material))
          .elements(MAX_STAGES)
-         .doc("@brief MetalMap (also needs RoughMap).");
+         .doc("@brief MetalMap.\n\n"
+         "When no ORMConfigMap is set, the AO, rough and metal maps are packed into one ORM map. Any one of them "
+         "is enough; see #roughMapAsset.");
       addField("metalChan", TYPEID< SourceChannelType >(), Offset(mMetalChan, Material),  MAX_STAGES,
          "The input channel metalness maps use.");
 
@@ -443,7 +451,7 @@ void Material::initPersistFields()
       addField("castShadows", TypeBool, Offset(mCastShadows, Material),
          "If set to false the lighting system will not cast shadows from this material.");
 
-      addField("planarReflection", TypeBool, Offset(mPlanarReflection, Material), "@internal");
+      addField("planarReflection", TypeBool, Offset(mPlanarReflection, Material), "@internal Stored but not used by the engine.");
 
       addField("translucent", TypeBool, Offset(mTranslucent, Material),
          "If true this material is translucent blended.");
@@ -485,24 +493,11 @@ void Material::initPersistFields()
          "What sound to play from the PlayerData sound list when the player walks over the material.  -1 (default) to not play any sound.\n"
          "\n"
          "The IDs are:\n\n"
-         "- 0: PlayerData::FootSoftSound\n"
-         "- 1: PlayerData::FootHardSound\n"
-         "- 2: PlayerData::FootMetalSound\n"
-         "- 3: PlayerData::FootSnowSound\n"
-         "- 4: PlayerData::FootShallowSound\n"
-         "- 5: PlayerData::FootWadingSound\n"
-         "- 6: PlayerData::FootUnderwaterSound\n"
-         "- 7: PlayerData::FootBubblesSound\n"
-         "- 8: PlayerData::movingBubblesSound\n"
-         "- 9: PlayerData::waterBreathSound\n"
-         "- 10: PlayerData::impactSoftSound\n"
-         "- 11: PlayerData::impactHardSound\n"
-         "- 12: PlayerData::impactMetalSound\n"
-         "- 13: PlayerData::impactSnowSound\n"
-         "- 14: PlayerData::impactWaterEasy\n"
-         "- 15: PlayerData::impactWaterMedium\n"
-         "- 16: PlayerData::impactWaterHard\n"
-         "- 17: PlayerData::exitingWater\n");
+         "- 0: PlayerData::FootSoftSoundAsset\n"
+         "- 1: PlayerData::FootHardSoundAsset\n"
+         "- 2: PlayerData::FootMetalSoundAsset\n"
+         "- 3: PlayerData::FootSnowSoundAsset\n\n"
+         "Any other value plays no sound from the material.");
 
       ADD_FIELD("CustomFootstepSoundAsset", TypeSoundAssetRef, Offset(mCustomFootstepSoundAssetRef, Material))
          .doc("The sound to play when the player walks over the material.  If this is set, it overrides #footstepSoundId.  This field is "
@@ -511,11 +506,16 @@ void Material::initPersistFields()
       addField("impactSoundId", TypeS32, Offset(mImpactSoundId, Material),
          "What sound to play from the PlayerData sound list when the player impacts on the surface with a velocity equal or greater "
          "than PlayerData::groundImpactMinSpeed.\n\n"
-         "For a list of IDs, see #footstepSoundId");
+         "The IDs are:\n\n"
+         "- 0: PlayerData::ImpactSoftSoundAsset\n"
+         "- 1: PlayerData::ImpactHardSoundAsset\n"
+         "- 2: PlayerData::ImpactMetalSoundAsset\n"
+         "- 3: PlayerData::ImpactSnowSoundAsset\n\n"
+         "Any other value plays no sound from the material.");
       addField("ImpactFXIndex", TypeS32, Offset(mImpactFXIndex, Material),
-         "What FX to play from the PlayerData sound list when the player impacts on the surface with a velocity equal or greater "
-         "than PlayerData::groundImpactMinSpeed.\n\n"
-         "For a list of IDs, see #impactFXId");
+         "Index of an FX to play when the player impacts on the surface with a velocity equal or greater "
+         "than PlayerData::groundImpactMinSpeed. Default is -1.\n\n"
+         "@note The engine stores this value but does not use it.");
       ADD_FIELD("CustomImpactSoundAsset", TypeSoundAssetRef, Offset(mCustomImpactSoundAssetRef, Material))
          .doc("The sound to play when the player impacts on the surface with a velocity equal or greater than PlayerData::groundImpactMinSpeed.  "
          "If this is set, it overrides #impactSoundId.  This field is useful for directly assigning custom impact sounds to materials "
@@ -840,7 +840,7 @@ DefineEngineMethod(Material, setAutoGenerated, void, (bool isAutoGenerated), ,
    object->setAutoGenerated(isAutoGenerated);
 }
 
-DefineEngineMethod(Material, getAutogeneratedFile, const char*, (), , "Get filename of autogenerated shader file")
+DefineEngineMethod(Material, getAutogeneratedFile, const char*, (), , "Get the filename of the script file this material was defined in. Returns the same value as getFilename().")
 {
    SimObject* material = static_cast<SimObject*>(object);
    return material->getFilename();

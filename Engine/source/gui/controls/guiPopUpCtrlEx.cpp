@@ -350,7 +350,7 @@ GuiPopUpMenuCtrlEx::~GuiPopUpMenuCtrlEx()
 void GuiPopUpMenuCtrlEx::initPersistFields(void)
 {
    docsURL;
-   addFieldV("maxPopupHeight",           TypeRangedS32,          Offset(mMaxPopupHeight, GuiPopUpMenuCtrlEx), &CommonValidators::PositiveInt, "Length of menu when it extends");
+   addFieldV("maxPopupHeight",           TypeRangedS32,          Offset(mMaxPopupHeight, GuiPopUpMenuCtrlEx), &CommonValidators::PositiveInt, "Not used; changing it has no effect on the popup.");
    addField("sbUsesNAColor",            TypeBool,         Offset(mRenderScrollInNA, GuiPopUpMenuCtrlEx), "Deprecated" "@internal");
    addField("reverseTextList",          TypeBool,         Offset(mReverseTextList, GuiPopUpMenuCtrlEx), "Reverses text list if popup extends up, instead of down");
 
@@ -529,9 +529,9 @@ DefineEngineMethod( GuiPopUpMenuCtrlEx, getSelected, S32, (),,
 }
 
 ConsoleDocFragment _GuiPopUpMenuCtrlExsetSelected(
-   "brief Manually set an entry as selected int his control\n\n"
+   "@brief Manually set an entry as selected in this control\n\n"
    "@param id The ID of the entry to select\n"
-   "@param scripCallback Optional boolean that forces the script callback if true\n",
+   "@param scriptCallback Optional boolean that forces the script callback if true\n",
    "GuiPopUpMenuCtrlEx",
    "setSelected(int id, bool scriptCallback=true);"
 );
@@ -543,10 +543,10 @@ DefineEngineMethod( GuiPopUpMenuCtrlEx, setSelected, void, (S32 id, bool scriptC
 }
 
 ConsoleDocFragment _GuiPopUpMenuCtrlExsetFirstSelected(
-   "brief Manually set the selection to the first entry\n\n"
-   "@param scripCallback Optional boolean that forces the script callback if true\n",
+   "@brief Manually set the selection to the first entry\n\n"
+   "@param scriptCallback Optional boolean that forces the script callback if true\n",
    "GuiPopUpMenuCtrlEx",
-   "setSelected(bool scriptCallback=true);"
+   "setFirstSelected(bool scriptCallback=true);"
 );
 
 
@@ -657,16 +657,17 @@ DefineEngineMethod( GuiPopUpMenuCtrlEx, size, S32, (), ,
 
 //------------------------------------------------------------------------------
 DefineEngineMethod( GuiPopUpMenuCtrlEx, replaceText, void, (S32 boolVal), , 
-           "@brief Flag that causes each new text addition to replace the current entry\n\n"
-           "@param True to turn on replacing, false to disable it")
+           "@brief Sets whether selecting an entry changes the control's displayed text to that entry's text.\n\n"
+           "This is on by default.\n\n"
+           "@param boolVal True to show the selected entry's text, false to leave the displayed text unchanged")
 {
    object->replaceText(boolVal);
 }
 
 //------------------------------------------------------------------------------
 DefineEngineMethod(GuiPopUpMenuCtrlEx, setSearchText, void, (const char* searchText), (""),
-   "@brief Flag that causes each new text addition to replace the current entry\n\n"
-   "@param True to turn on replacing, false to disable it")
+   "@brief Filters the popup list to entries whose text contains the given text, ignoring case, and opens the list again.\n\n"
+   "@param searchText Text to filter by; an empty string shows all entries")
 {
    object->setSearchText(searchText);
 }

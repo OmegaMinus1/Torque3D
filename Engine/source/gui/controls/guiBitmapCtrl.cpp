@@ -42,14 +42,14 @@ ConsoleDocClass(GuiBitmapCtrl,
    "The image is stretched to the constraints of the control by default. However, the control can also\n"
    "tile the image as well.\n\n"
 
-   "The image itself is stored inside the GuiBitmapCtrl::bitmap field. The boolean value that decides\n"
+   "The image itself is stored inside the GuiBitmapCtrl::bitmapAsset field. The boolean value that decides\n"
    "whether the image is stretched or tiled is stored inside the GuiBitmapCtrl::wrap field.\n"
 
    "@tsexample\n"
-   "// Create a tiling GuiBitmapCtrl that displays \"myImage.png\"\n"
+   "// Create a tiling GuiBitmapCtrl that displays the image asset \"MyModule:myImage\"\n"
    "%bitmapCtrl = new GuiBitmapCtrl()\n"
    "{\n"
-   "   bitmap = \"myImage.png\";\n"
+   "   bitmapAsset = \"MyModule:myImage\";\n"
    "   wrap = \"true\";\n"
    "};\n"
    "@endtsexample\n\n"

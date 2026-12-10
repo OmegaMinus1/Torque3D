@@ -68,12 +68,13 @@ public:
 IMPLEMENT_CONOBJECT(GuiHealthTextHud);  
   
 ConsoleDocClass(GuiHealthTextHud,  
-   "@brief Shows the health or energy value of the current PlayerObjectType control object.\n\n"  
-   "This gui can be configured to display either the health or energy value of the current Player Object. "  
+   "@brief Shows the health or energy value of the current Player or Vehicle control object.\n\n"  
+   "This gui can be configured to display either the health or energy value of the current control object. "
+   "If the control object is itself controlling another object, that object is used instead. "  
    "It can use an alternate display color if the health or drops below a set value. "  
    "It can also be set to pulse if the health or energy drops below a set value. "  
-   "This control only works if a server connection exists and it's control object "  
-   "is a PlayerObjectType. If either of these requirements is false, the control is not rendered.\n\n"  
+   "This control only works if a server connection exists and the object it uses "  
+   "is a PlayerObjectType or VehicleObjectType. If either of these requirements is false, the control is not rendered.\n\n"  
   
    "@tsexample\n"  
       "\n new GuiHealthTextHud()"  

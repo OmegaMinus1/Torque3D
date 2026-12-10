@@ -259,7 +259,6 @@ ConsoleDocClass(  GFXSamplerStateData,
                   "@tsexample\n"
                   "singleton GFXSamplerStateData(SamplerClampLinear)\n"
                   "{\n"
-                  "   textureColorOp = GFXTOPModulate;\n"
                   "   addressModeU = GFXAddressClamp;\n"
                   "   addressModeV = GFXAddressClamp;\n"
                   "   addressModeW = GFXAddressClamp;\n"
@@ -315,7 +314,8 @@ void GFXSamplerStateData::initPersistFields()
 
    endGroup( "Filter State" );
 
-   addField("borderColor", TypeColorI, Offset(mState.borderColor, GFXSamplerStateData), "");
+   addField("borderColor", TypeColorI, Offset(mState.borderColor, GFXSamplerStateData),
+      "The color returned for texture coordinates outside the texture when an address mode is GFXAddressBorder.  The default is white.");
 
    addField("samplerFunc", TypeGFXCmpFunc, Offset(mState.samplerFunc, GFXSamplerStateData),
       "Compares sampled data against existing sampled data.  The default is GFXCmpNever.");

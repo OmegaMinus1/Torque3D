@@ -159,7 +159,7 @@ void ParticleData::initPersistFields()
       addFieldV("lifetimeMS", TypeRangedS32, Offset(lifetimeMS, ParticleData), &CommonValidators::PositiveInt,
          "Time in milliseconds before this particle is destroyed.");
       addFieldV("lifetimeVarianceMS", TypeRangedS32, Offset(lifetimeVarianceMS, ParticleData), &CommonValidators::PositiveInt,
-         "Variance in lifetime of particle, from 0 - lifetimeMS.");
+         "Variance in lifetime of particle, in milliseconds. Each particle's lifetime is lifetimeMS plus a random value from -lifetimeVarianceMS to +lifetimeVarianceMS. Must be less than lifetimeMS; larger values are reduced to lifetimeMS - 1.");
    endGroup("Basic");
 
    addGroup("Motion");
@@ -733,15 +733,7 @@ bool ParticleData::reload(char errorBuffer[256])
 }
 
 DefineEngineMethod(ParticleData, reload, void, (),,
-   "Reloads this particle.\n"
-   "@tsexample\n"
-   "// Get the editor's current particle\n"
-   "%particle = PE_ParticleEditor.currParticle;\n\n"
-   "// Change a particle value\n"
-   "%particle.setFieldValue( %propertyField, %value );\n\n"
-   "// Reload it\n"
-   "%particle.reload();\n"
-   "@endtsexample\n" )
+   "Intended to reload this particle's textures. The reload code is currently disabled, so this method does nothing.\n" )
 {
    char errorBuffer[256];
    object->reload(errorBuffer);

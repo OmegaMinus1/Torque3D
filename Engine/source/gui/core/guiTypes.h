@@ -391,7 +391,7 @@ public:
    bool mTabable;                                  ///< True if this object is accessible from using the tab key
 
    bool mCanKeyFocus;                              ///< True if the object can be given keyboard focus (in other words, made a first responder @see GuiControl)
-   bool mModal;                                    ///< True if this is a Modeless dialog meaning it will pass input through instead of taking it all
+   bool mModal;                                    ///< True if this control takes mouse input; false makes it modeless, so clicks pass through to controls beneath it
 
    bool mOpaque;                                   ///< True if this object is not translucent, and should draw a fill
    ColorI mFillColor;                              ///< Fill color, this is used to fill the bounds of the control if it is opaque

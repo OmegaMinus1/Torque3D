@@ -223,7 +223,7 @@ void ShapeAsset::initPersistFields()
    addProtectedField("fileName", TypeAssetLooseFilePath, Offset(mShapeFile, ShapeAsset),
       &setShapeFile, &getShapeFile, "Path to the shape file we want to render");
    addProtectedField("constuctorFileName", TypeAssetLooseFilePath, Offset(mConstructorFileName, ShapeAsset),
-      &setShapeConstructorFile, &getShapeConstructorFile, "Path to the shape file we want to render");
+      &setShapeConstructorFile, &getShapeConstructorFile, "Path to the shape constructor script file (the TSShapeConstructor definition) for this shape");
 
    addProtectedField("diffuseImposterFileName", TypeAssetLooseFilePath, Offset(mDiffuseImposterFileName, ShapeAsset),
       &setDiffuseImposterFile, &getDiffuseImposterFile, "Path to the diffuse imposter file we want to render");

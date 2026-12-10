@@ -105,16 +105,20 @@ void MoveManager::init()
       "Current roll value, typically applied through input devices, such as a mouse.\n"
 	   "@ingroup Game");
    Con::addVariable("mvPitchUpSpeed", TypeF32, &mPitchUpSpeed, 
-      "Upwards pitch speed.\n"
+      "Pitch speed added to the pitch of each move. Despite the name, it pitches the view down "
+      "(the shipped panDown binding sets it); $mvPitchDownSpeed is subtracted.\n"
 	   "@ingroup Game");
    Con::addVariable("mvPitchDownSpeed", TypeF32, &mPitchDownSpeed, 
-      "Downwards pitch speed.\n"
+      "Pitch speed subtracted from the pitch of each move. Despite the name, it pitches the view up "
+      "(the shipped panUp binding sets it).\n"
 	   "@ingroup Game");
    Con::addVariable("mvYawLeftSpeed", TypeF32, &mYawLeftSpeed, 
-      "Left Yaw speed.\n"
+      "Yaw speed added to the yaw of each move. Despite the name, it turns right "
+      "(the shipped turnRight binding sets it); $mvYawRightSpeed is subtracted.\n"
 	   "@ingroup Game");
    Con::addVariable("mvYawRightSpeed", TypeF32, &mYawRightSpeed, 
-      "Right Yaw speed.\n"
+      "Yaw speed subtracted from the yaw of each move. Despite the name, it turns left "
+      "(the shipped turnLeft binding sets it).\n"
 	   "@ingroup Game");
    Con::addVariable("mvRollLeftSpeed", TypeF32, &mRollLeftSpeed, 
       "Left roll speed.\n"

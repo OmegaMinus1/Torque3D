@@ -216,6 +216,7 @@ DefineEngineFunction(saveObject, bool, ( SimObject *object, const char *filename
             "@brief Serialize the object to a file.\n\n"
             "@param object The object to serialize.\n"
             "@param filename The file name and path.\n"
+            "@return True on success, false if the object is invalid, the file can't be opened or the object fails to write.\n"
             "@ingroup Console\n")
 {
    return object && Sim::saveObject(object, filename);
@@ -223,7 +224,8 @@ DefineEngineFunction(saveObject, bool, ( SimObject *object, const char *filename
 
 DefineEngineFunction(loadObject, SimObject*, ( const char *filename ),,
             "@brief Loads a serialized object from a file.\n\n"
-            "@param Name and path to text file containing the object\n"
+            "@param filename Name and path of a file written by saveObject(). The file is in a binary format, not script.\n"
+            "@return The new object, registered with the Sim, or an empty string if the file can't be opened or the object can't be created.\n"
             "@ingroup Console\n")
 {
    return Sim::loadObjectStream(filename);

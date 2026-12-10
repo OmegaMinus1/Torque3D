@@ -237,7 +237,7 @@ bool GuiClockHud::setSignificantTime(void* object, const char* index, const char
 }
 
 DefineEngineMethod(GuiClockHud, setTime, void, (F32 timeInSeconds),(60), "Sets the current base time for the clock.\n"
-													"@param timeInSeconds Time to set the clock, in seconds (IE: 00:02 would be 120)\n"
+													"@param timeInSeconds Time to set the clock, in seconds (IE: 120 is displayed as 02:00)\n"
 													"@tsexample\n"
 														"// Define the time, in seconds\n"
 														"%timeInSeconds = 120;\n\n"
@@ -251,7 +251,7 @@ DefineEngineMethod(GuiClockHud, setTime, void, (F32 timeInSeconds),(60), "Sets t
 
 DefineEngineMethod(GuiClockHud, setReverseTime, void, (F32 timeInSeconds),(60), "@brief Sets a time for a countdown clock.\n\n"
    												"Setting the time like this will cause the clock to count backwards from the specified time.\n\n"
-													"@param timeInSeconds Time to set the clock, in seconds (IE: 00:02 would be 120)\n\n"
+													"@param timeInSeconds Time to set the clock, in seconds (IE: 120 is displayed as 02:00)\n\n"
 													"@see setTime\n"
 				  )
 {

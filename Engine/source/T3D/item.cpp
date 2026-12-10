@@ -1188,7 +1188,7 @@ DefineEngineMethod( Item, isStatic, bool, (),,
    "@return True if the object is static, false if it is not.\n"
    "@tsexample\n"
 	   "// Query the item on if it is or is not static.\n"
-	   "%isStatic = %itemData.isStatic();\n\n"
+	   "%isStatic = %item.isStatic();\n\n"
    "@endtsexample\n\n"
    "@see static\n"
    )
@@ -1213,7 +1213,7 @@ DefineEngineMethod( Item, isRotating, bool, (),,
    "@return True if the object is still rotating, false if it is not.\n"
    "@tsexample\n"
 	   "// Query the item on if it is or is not rotating.\n"
-	   "%isRotating = %itemData.isRotating();\n\n"
+	   "%isRotating = %item.isRotating();\n\n"
    "@endtsexample\n\n"
    "@see rotate\n"
    )

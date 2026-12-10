@@ -135,15 +135,17 @@ DefineEngineMethod(GameMode, setActive, void, (bool active), (true),
 }
 
 DefineEngineMethod(GameMode, isALwaysActive, bool, (), ,
-   "Returns if the GameMode is currently active.\n"
-   "@return The active status of the GameMode")
+   "Returns if the GameMode is flagged as always active. An always-active GameMode is treated as active "
+   "whatever its active state.\n"
+   "@return The always-active flag of the GameMode")
 {
    return object->isAlwaysActive();
 }
 
 DefineEngineMethod(GameMode, setAlwaysActive, void, (bool alwaysActive), (true),
-   "Sets the active state of the GameMode.\n"
-   "@param active A bool of the state the GameMode should be set to")
+   "Sets whether the GameMode is always active. This does not change its active state or call "
+   "onActivated/onDeactivated.\n"
+   "@param alwaysActive True to treat the GameMode as always active. Defaults to true.")
 {
    object->setAlwaysActive(alwaysActive);
 }

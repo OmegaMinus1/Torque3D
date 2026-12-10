@@ -530,21 +530,23 @@ StringTableEntry arcaneFX::convertLightingModelName(StringTableEntry lm_name)
 // Console Functions
 
 DefineEngineFunction(afxEndMissionNotify, void, (),,
-                     "...\n\n"
+                     "Tells AFX that the mission has ended. Clears the scoped-object, client choreographer and selectron registries, "
+                     "cleans up the residue manager and the zodiac manager. Call this when a mission ends.\n\n"
                      "@ingroup AFX")
 {
   arcaneFX::endMissionNotify();
 }
 
 DefineEngineFunction(afxGetVersion, const char*, (),,
-                     "...\n\n"
+                     "Returns the AFX version string (for example \"2.0\").\n\n"
+                     "@return The AFX version string.\n\n"
                      "@ingroup AFX")
 {
   return AFX_VERSION_STRING;
 }
 
 DefineEngineFunction(afxGetEngine, const char*, (),,
-                     "...\n\n"
+                     "Returns the name of the engine AFX is running in. Always returns \"T3D\".\n\n"
                      "@ingroup AFX")
 {
   return "T3D";

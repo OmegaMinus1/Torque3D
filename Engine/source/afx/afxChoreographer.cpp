@@ -1089,7 +1089,11 @@ bool afxChoreographer::remapConstraint(const char* source_spec, const char* cons
 }
 
 DefineEngineMethod( afxChoreographer, remapConstraint, void, ( const char* source, const char* name),,
-   "Remap a dynamic constraint to use a new source. The source can be a SceneObject, a 3-valued position, or a 7-valued transform. but must match type of existing source.\n" )
+   "Remap a dynamic object constraint to use a new SceneObject as its source. The existing constraint must be an object "
+   "constraint. A 3-valued position or 7-valued transform source is accepted but does nothing. An error is printed if the "
+   "source cannot be resolved.\n"
+   "@param source The new source object.\n"
+   "@param name The name of the constraint to remap.\n" )
 {
   if (!object->remapConstraint(source, name))
     Con::errorf("afxChoreographer::remapConstraint() -- failed to resolve constraint source [%s].", source);

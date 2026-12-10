@@ -22,9 +22,9 @@ IMPLEMENT_CO_NETOBJECT_V1(SubScene);
 S32 SubScene::mUnloadTimeoutMs = 5000;
 
 IMPLEMENT_CALLBACK(SubScene, onLoaded, void, (), (),
-   "@brief Called when a subScene has been loaded and has game mode implications.\n\n");
+   "@brief Called each time the subScene is loaded.\n\n");
 IMPLEMENT_CALLBACK(SubScene, onUnloaded, void, (), (),
-   "@brief Called when a subScene has been unloaded and has game mode implications.\n\n");
+   "@brief Called each time the subScene is unloaded.\n\n");
 
 SubScene::SubScene() :
    mSubSceneAssetId(StringTable->EmptyString()),
@@ -95,7 +95,7 @@ void SubScene::initPersistFields()
    addField("freezeLoading", TypeBool, Offset(mFreezeLoading, SubScene), "If true, will prevent the zone from being changed from it's current loading state.");
    addField("loadIf", TypeCommand, Offset(mLoadIf, SubScene), "evaluation condition (true/false)");
 
-   addField("onLoadCommand", TypeCommand, Offset(mOnLoadCommand, SubScene), "The command to execute when the subscene is loaded. Maximum 1023 characters.");
+   addField("onLoadCommand", TypeCommand, Offset(mOnLoadCommand, SubScene), "Intended as a command to execute when the subscene is loaded. The engine currently never executes it; use the onLoaded() callback instead.");
    addField("onUnloadCommand", TypeCommand, Offset(mOnUnloadCommand, SubScene), "The command to execute when subscene is unloaded. Maximum 1023 characters.");
    endGroup("LoadingManagement");
 

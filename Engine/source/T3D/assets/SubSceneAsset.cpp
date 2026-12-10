@@ -126,7 +126,7 @@ GuiControl* GuiInspectorTypeSubSceneAssetPtr::constructEditControl()
    mEditButton->setDataField(StringTable->insert("Profile"), NULL, "GuiButtonProfile");
    mEditButton->setDataField(StringTable->insert("tooltipprofile"), NULL, "GuiToolTipProfile");
    mEditButton->setDataField(StringTable->insert("hovertime"), NULL, "1000");
-   mEditButton->setDataField(StringTable->insert("tooltip"), NULL, "Test play this sound");
+   mEditButton->setDataField(StringTable->insert("tooltip"), NULL, "Create a new SubScene asset and assign it to this field");
 
    mEditButton->registerObject();
    addObject(mEditButton);

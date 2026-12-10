@@ -105,14 +105,15 @@ void afxBillboardData::initPersistFields()
     "corners of the billboard's quadrangle.");
 
   addField("blendStyle",      TYPEID<afxBillboardData::BlendStyle>(),   myOffset(blendStyle),
-    "Selects a common blend factor preset. When set to 'user', srcBlendFactor and "
-    "dstBlendFactor can be used to set additional blend factor combinations.\n"
-    "Possible values: normal, additive, subtractive, premultalpha, or user.");
+    "Selects a common blend factor preset. To use another blend factor combination, leave "
+    "blendStyle unset and set both srcBlendFactor and dstBlendFactor. If blendStyle and the "
+    "blend factors are all unset, normal is used.\n"
+    "Possible values: normal, additive, subtractive, or premultalpha.");
   addField("srcBlendFactor",  TYPEID<GFXBlend>(),   myOffset(srcBlendFactor),
-    "Specifies source blend factor when blendStyle is set to 'user'.\n"
+    "Specifies the source blend factor. Used only when blendStyle is unset and dstBlendFactor is also set.\n"
     "Possible values: GFXBlendZero, GFXBlendOne, GFXBlendDestColor, GFXBlendInvDestColor, GFXBlendSrcAlpha, GFXBlendInvSrcAlpha, GFXBlendDestAlpha, GFXBlendInvDestAlpha, or GFXBlendSrcAlphaSat");
   addField("dstBlendFactor",  TYPEID<GFXBlend>(),   myOffset(dstBlendFactor),
-    "Specifies destination blend factor when blendStyle is set to 'user'.\n"
+    "Specifies the destination blend factor. Used only when blendStyle is unset and srcBlendFactor is also set.\n"
     "Possible values: GFXBlendZero, GFXBlendOne, GFXBlendSrcColor, GFXBlendInvSrcColor, GFXBlendSrcAlpha, GFXBlendInvSrcAlpha, GFXBlendDestAlpha, or GFXBlendInvDestAlpha");
 
   Parent::initPersistFields();

@@ -75,11 +75,12 @@ ConsoleDocClass( GuiFrameSetCtrl,
 //-----------------------------------------------------------------------------
 
 ImplementEnumType( GuiFrameState,
-   "\n\n"
+   "Whether a GuiFrameSetCtrl border setting is on or off.\n\n"
+   "Only alwaysOff changes behavior; alwaysOn and dynamic both leave the setting on.\n\n"
    "@ingroup GuiContainers" )
-   { GuiFrameSetCtrl::FRAME_STATE_ON,    "alwaysOn"  },
-   { GuiFrameSetCtrl::FRAME_STATE_OFF,   "alwaysOff" },
-   { GuiFrameSetCtrl::FRAME_STATE_AUTO,  "dynamic"   }
+   { GuiFrameSetCtrl::FRAME_STATE_ON,    "alwaysOn",  "The setting is on." },
+   { GuiFrameSetCtrl::FRAME_STATE_OFF,   "alwaysOff", "The setting is off." },
+   { GuiFrameSetCtrl::FRAME_STATE_AUTO,  "dynamic",   "The setting is on; behaves the same as alwaysOn." }
 EndImplementEnumType;
 
 //-----------------------------------------------------------------------------
@@ -99,8 +100,8 @@ void GuiFrameSetCtrl::initPersistFields()
       "Color of interior borders between cells." );
 
    addField( "borderEnable", TYPEID< FrameState >(), Offset(mFramesetDetails.mBorderEnable, GuiFrameSetCtrl),
-      "Controls whether frame borders are enabled.\n\nFrames use this value "
-      "unless overridden for that frame using <i>%ctrl.frameBorder(index)</i>" );
+      "Controls whether frame borders are drawn and can be dragged.\n\nThis applies to the "
+      "whole control; values set for a single frame with <i>%ctrl.frameBorder(index)</i> are not used." );
 
    addField( "borderMovable", TYPEID< FrameState >(), Offset(mFramesetDetails.mBorderMovable, GuiFrameSetCtrl),
       "Controls whether borders can be dynamically repositioned with the mouse "
@@ -119,9 +120,10 @@ void GuiFrameSetCtrl::initPersistFields()
 
 //-----------------------------------------------------------------------------
 DefineEngineMethod( GuiFrameSetCtrl, frameBorder, void, ( S32 index, const char* state ), ( "dynamic" ),
-   "Override the <i>borderEnable</i> setting for this frame.\n\n"
+   "Store a <i>borderEnable</i> state for this frame.\n\n"
+   "@note The stored value is not used; borders are drawn according to the control's <i>borderEnable</i> field.\n\n"
    "@param index  Index of the frame to modify\n"
-   "@param state  New borderEnable state: \"on\", \"off\" or \"dynamic\"\n" )
+   "@param state  New borderEnable state: \"alwaysOn\", \"alwaysOff\" or \"dynamic\"\n" )
 {
    object->frameBorderEnable( index, state );
 }
@@ -129,7 +131,7 @@ DefineEngineMethod( GuiFrameSetCtrl, frameBorder, void, ( S32 index, const char*
 DefineEngineMethod( GuiFrameSetCtrl, frameMovable, void, ( S32 index, const char* state ), ( "dynamic" ),
    "Override the <i>borderMovable</i> setting for this frame.\n\n"
    "@param index  Index of the frame to modify\n"
-   "@param state  New borderEnable state: \"on\", \"off\" or \"dynamic\"\n" )
+   "@param state  New borderMovable state: \"alwaysOn\", \"alwaysOff\" or \"dynamic\"\n" )
 {
    object->frameBorderMovable( index, state );
 }

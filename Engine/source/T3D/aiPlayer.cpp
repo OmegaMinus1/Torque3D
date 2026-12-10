@@ -1178,7 +1178,7 @@ DefineEngineMethod( AIPlayer, setMoveSpeed, void, ( F32 speed ),,
    "This is multiplied by the AIPlayer's base movement rates (as defined in "
    "its PlayerData datablock)\n\n"
    
-   "@see getMoveDestination()\n")
+   "@see getMoveSpeed()\n")
 {
    object->setMoveSpeed(speed);
 }

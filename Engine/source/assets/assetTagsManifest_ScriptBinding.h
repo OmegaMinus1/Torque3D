@@ -34,7 +34,7 @@ DefineEngineMethod(AssetTagsManifest, createTag, void, (const char* tagName), ("
 
 DefineEngineMethod(AssetTagsManifest, renameTag, bool, (const char* oldTagName, const char* newTagName),,
    "Renames an existing asset tag.\n"
-   "@param tagName The tag name to rename.\n"
+   "@param oldTagName The tag name to rename.\n"
    "@param newTagName The new tag name to assign.\n"
    "@return Whether the asset tag was renamed or not.\n")
 {
@@ -75,7 +75,7 @@ DefineEngineMethod(AssetTagsManifest, getTagCount, S32, (),,
 DefineEngineMethod(AssetTagsManifest, getTag, const char*, (S32 tagIndex),,
    "Gets the asset tag at the specified index.\n"
    "@param tagIndex The asset tag index.This must be 0 to the asset tag count less one.\n"
-   "@return The asset tag at the specified index or NULL if invalid.\n")
+   "@return The asset tag at the specified index, or an empty string if the index is invalid.\n")
 {
     // Is the tag index out-of-bounds?
     if ( tagIndex < 0 || tagIndex >= object->getTagCount() )
@@ -102,9 +102,9 @@ DefineEngineMethod(AssetTagsManifest, getAssetTagCount, S32, (const char* assetI
 
 DefineEngineMethod(AssetTagsManifest, getAssetTag, const char*, (const char* assetId, S32 tagIndex), ,
    "Gets the asset tag on the specified asset Id at the specified index.\n"
-   "@param assetId The asset Id to count tags on.\n"
+   "@param assetId The asset Id to get the tag from.\n"
    "@param tagIndex The asset tag index.This must be 0 to the asset tag count less one.\n"
-   "@return The asset tag on the specified asset Id at the specified index or NULL if invalid.\n")
+   "@return The asset tag on the specified asset Id at the specified index, or an empty string if the index is invalid.\n")
 {
    // Is the tag index out-of-bounds?
    if (tagIndex < 0 || tagIndex >= object->getAssetTagCount(assetId))

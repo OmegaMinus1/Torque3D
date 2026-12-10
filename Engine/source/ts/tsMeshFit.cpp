@@ -840,7 +840,7 @@ DefineTSShapeConstructorMethod( addPrimitive, bool, ( const char* meshName, cons
    ( meshName, type, params, txfm, nodeName ), false,
    "Add a new mesh primitive to the shape.\n"
    "@param meshName full name (object name + detail size) of the new mesh. If "
-      "no detail size is present at the end of the name, a value of 2 is used.<br>"
+      "no detail size is present at the end of the name, a value of 999 is used.<br>"
       "An underscore before the number at the end of the name will be interpreted as "
       "a negative sign. eg. \"MyMesh_4\" will be interpreted as \"MyMesh-4\".\n"
    "@param type one of: \"box\", \"sphere\", \"capsule\"\n"

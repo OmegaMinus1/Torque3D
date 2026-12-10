@@ -31,7 +31,7 @@
 IMPLEMENT_CONOBJECT( GuiFadeinBitmapCtrl );
 
 ConsoleDocClass( GuiFadeinBitmapCtrl,
-   "@brief A GUI control which renders a black square over a bitmap image. The black square will fade out, then fade back in after a determined time.\n"
+   "@brief A GUI control which renders a solid overlay over a bitmap image. The overlay (fadeColor, black by default) fades out, then fades back in after a determined time.\n"
    "This control is especially useful for transitions and splash screens.\n\n"
 
    "@tsexample\n"

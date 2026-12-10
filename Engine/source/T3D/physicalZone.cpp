@@ -71,7 +71,7 @@ DefineEngineMethod(PhysicalZone, activate, void, (),, "Activate the physical zon
 														"// Activate effects for a specific physical zone.\n"
 														"%thisPhysicalZone.activate();\n"
 													"@endtsexample\n"
-													"@ingroup Datablocks\n"
+													"@ingroup enviroMisc\n"
 				  )
 {
    if (object->isClientObject())
@@ -85,7 +85,7 @@ DefineEngineMethod(PhysicalZone, deactivate, void, (),, "Deactivate the physical
 														"// Deactivate effects for a specific physical zone.\n"
 														"%thisPhysicalZone.deactivate();\n"
 													"@endtsexample\n"
-													"@ingroup Datablocks\n"
+													"@ingroup enviroMisc\n"
 				  )
 {
    if (object->isClientObject())

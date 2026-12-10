@@ -359,11 +359,10 @@ bool AIController::Movement::isInWater()
 DefineEngineMethod(AIController, setMoveSpeed, void, (F32 speed), ,
    "@brief Sets the move speed for an AI object.\n\n"
 
-   "@param speed A speed multiplier between 0.0 and 1.0.  "
-   "This is multiplied by the AIController controlled object's base movement rates (as defined in "
-   "its PlayerData datablock)\n\n"
+   "@param speed A speed multiplier, normally between 0.0 and 1.0.  "
+   "Each move's forward and sideways values are multiplied by it. The value is not clamped.\n\n"
 
-   "@see getMoveDestination()\n")
+   "@see getMoveSpeed()\n")
 {
    object->mMovement.setMoveSpeed(speed);
 }
@@ -391,7 +390,8 @@ DefineEngineMethod(AIController, isStopped, bool, (), ,
 }
 
 DefineEngineMethod(AIController, isInAir, bool, (), ,
-   "@brief is the player moving?.\n\n")
+   "@brief Is the controlled object in the air?\n\n"
+   "@return True if the last ground check below the controlled object found no ground.\n\n")
 {
    return object->mMovement.isInAir();
 }
@@ -669,11 +669,9 @@ void AIControllerData::initPersistFields()
       "rounding errors on its position calculation, etc.  By default it is set to 0.25.\n");
 
    addFieldV("followTolerance", TypeRangedF32, Offset(mFollowTolerance, AIControllerData), &CommonValidators::PositiveFloat,
-      "@brief Distance from destination before stopping.\n\n"
-      "When the AIController controlled object is moving to a given destination it will move to within "
-      "this distance of the destination and then stop.  By providing this tolerance "
-      "it helps the AIController controlled object from never reaching its destination due to minor obstacles, "
-      "rounding errors on its position calculation, etc.  By default it is set to 0.25.\n");
+      "@brief Distance from the goal before stopping.\n\n"
+      "When the AIController controlled object is following a goal object or position it moves until it is within "
+      "this distance of the goal, then stops and onTargetInRange() is called.  By default it is set to 1.0.\n");
 
    addFieldV("AttackRadius", TypeRangedF32, Offset(mAttackRadius, AIControllerData), &CommonValidators::PositiveFloat,
       "@brief Distance considered in firing range for callback purposes.");
@@ -685,11 +683,10 @@ void AIControllerData::initPersistFields()
       "the onMoveStuck() callback is called on the datablock.\n");
 
    addFieldV("HeightTolerance", TypeRangedF32, Offset(mHeightTolerance, AIControllerData), &CommonValidators::PositiveFloat,
-      "@brief Distance from destination before stopping.\n\n"
-      "When the AIController controlled object is moving to a given destination it will move to within "
-      "this distance of the destination and then stop.  By providing this tolerance "
-      "it helps the AIController controlled object from never reaching its destination due to minor obstacles, "
-      "rounding errors on its position calculation, etc.  By default it is set to 0.25.\n");
+      "@brief Vertical distance used for the ground check.\n\n"
+      "While following a path, a ray is cast from the controlled object's box center down to this distance "
+      "below its position.  If it hits nothing the object is considered in the air (see isInAir()).  "
+      "By default it is set to 0.1.\n");
    
    addFieldV("moveStuckTestDelay", TypeRangedS32, Offset(mMoveStuckTestDelay, AIControllerData), &CommonValidators::PositiveInt,
       "@brief The number of ticks to wait before testing if the AIController controlled object is stuck.\n\n"

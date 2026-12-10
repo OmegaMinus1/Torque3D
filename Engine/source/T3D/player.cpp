@@ -267,7 +267,7 @@ IMPLEMENT_CALLBACK( PlayerData, doDismount, void, ( Player* obj ), ( obj ),
 IMPLEMENT_CALLBACK( PlayerData, onEnterLiquid, void, ( Player* obj, F32 coverage, const char* type ), ( obj, coverage, type ),
    "@brief Called when the player enters a liquid.\n\n"
    "@param obj The Player object\n"
-   "@param coverage Percentage of the player's bounding box covered by the liquid\n"
+   "@param coverage Fraction (0-1) of the player's bounding box height covered by the liquid\n"
    "@param type The type of liquid the player has entered\n" );
 
 IMPLEMENT_CALLBACK( PlayerData, onLeaveLiquid, void, ( Player* obj, const char* type ), ( obj, type ),

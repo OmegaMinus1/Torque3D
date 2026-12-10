@@ -262,7 +262,7 @@ void LightningData::initPersistFields()
 
    ADD_FIELD("ThunderSoundAsset", TypeSoundAssetRef, Offset(mThunderSoundAssetRef, LightningData))
       .elements(MaxThunders)
-      .doc("Sounds for thunder.");
+      .doc("Sounds for thunder, one picked at random after each strike. Not currently played: the count of thunder sounds is never set from this list, so no thunder is scheduled.");
 
    addField( "strikeTextures", TypeString, Offset(strikeTextureNames, LightningData), MaxTextures,
       "List of textures to use to render lightning strikes." );

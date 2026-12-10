@@ -33,10 +33,25 @@
 IMPLEMENT_CONOBJECT( GuiTabBookCtrl );
 
 ConsoleDocClass( GuiTabBookCtrl,
-   "@brief A container \n\n"
+   "@brief A container that shows one of its GuiTabPageCtrl children at a time, with a row of tab headers for switching between them.\n\n"
    
    "@tsexample\n"
-   "// Create \n"
+   "// Create a tab book with two pages, showing the first one\n"
+   "%book = new GuiTabBookCtrl()\n"
+   "{\n"
+   "   tabPosition = \"Top\";\n"
+   "   defaultPage = \"0\";\n"
+   "   extent = \"300 200\";\n"
+   "\n"
+   "   new GuiTabPageCtrl()\n"
+   "   {\n"
+   "      text = \"General\";\n"
+   "   };\n"
+   "   new GuiTabPageCtrl()\n"
+   "   {\n"
+   "      text = \"Advanced\";\n"
+   "   };\n"
+   "};\n"
    "@endtsexample\n\n"
    
    "@note Only GuiTabPageCtrls must be added to GuiTabBookCtrls.  If an object of a different "
@@ -60,9 +75,10 @@ IMPLEMENT_CALLBACK( GuiTabBookCtrl, onTabSelected, void, ( const String& text, U
    "@param text Text of the page header for the tab that is being selected.\n"
    "@param index Index of the tab page being selected." );
 IMPLEMENT_CALLBACK(GuiTabBookCtrl, onTabUnSelected, void, (const String& text, U32 index), (text, index),
-   "Called when a new tab page is unselected.\n\n"
-   "@param text Text of the page header for the tab that is being unselected.\n"
-   "@param index Index of the tab page being unselected.");
+   "Called for every page other than the newly selected one, each time a page is selected, "
+   "whether or not that page was selected before.\n\n"
+   "@param text Text of the page header for the tab that is not selected.\n"
+   "@param index Index of the tab page that is not selected.");
 IMPLEMENT_CALLBACK( GuiTabBookCtrl, onTabRightClick, void, ( const String& text, U32 index ), ( text, index ),
    "Called when the user right-clicks on a tab page header.\n\n"
    "@param text Text of the page header for the tab that is being selected.\n"

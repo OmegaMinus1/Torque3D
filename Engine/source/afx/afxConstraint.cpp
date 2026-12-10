@@ -95,15 +95,17 @@ bool afxConstraintDef::parseSpec(const char* spec, bool runs_on_server,
   //    CONSTRAINT_NAME (only)
   //    CONSTRAINT_NAME.NODE (shapeBase objects only)
   //    CONSTRAINT_NAME.#center
-  //    object.OBJECT_NAME
-  //    object.OBJECT_NAME.NODE (shapeBase objects only)
-  //    object.OBJECT_NAME.#center
-  //    effect.EFFECT_NAME
-  //    effect.EFFECT_NAME.NODE
-  //    effect.EFFECT_NAME.#center
-  //    #ghost.EFFECT_NAME
+  //    #scene.OBJECT_NAME
+  //    #scene.OBJECT_NAME.NODE (shapeBase objects only)
+  //    #scene.OBJECT_NAME.#center
+  //    #effect.EFFECT_NAME
+  //    #effect.EFFECT_NAME.NODE
+  //    #effect.EFFECT_NAME.#center
+  //    #ghost.EFFECT_NAME (client only)
   //    #ghost.EFFECT_NAME.NODE
   //    #ghost.EFFECT_NAME.#center
+  //
+  // Any form may also carry a #history(AGE) or #history(AGE/RATE) part.
   //
 
   // create scratch buffer by duplicating spec.

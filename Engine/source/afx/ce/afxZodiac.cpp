@@ -209,9 +209,11 @@ void afxZodiacData::initPersistFields()
     "Specifies if interior zodiacs should not be rendered on interior surface which are "
     "backfacing to the zodiac's center.");
   addField("interiorIgnoreOpaque",      TypeBool,   Offset(interior_opaque_ignore, afxZodiacData),
-    "");
+    "Intended to keep interior zodiacs off opaque interior surfaces. Not used: no zodiac renderer reads this setting.\n"
+    "default: false\n");
   addField("interiorIgnoreTransparent", TypeBool,   Offset(interior_transp_ignore, afxZodiacData),
-    "");
+    "Intended to keep interior zodiacs off transparent interior surfaces. Not used: no zodiac renderer reads this setting.\n"
+    "default: true\n");
 
   addFieldV("altitudeMax", TypeRangedF32,      Offset(altitude_max, afxZodiacData), &CommonValidators::F32Range,
     "The altitude at which zodiac becomes invisible as the result of fading out or "
