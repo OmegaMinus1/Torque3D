@@ -100,12 +100,12 @@ ConsoleDocClass( GuiMenuBar,
 );
 
 IMPLEMENT_CALLBACK( GuiMenuBar, onMouseInMenu, void, (bool isInMenu),( isInMenu ),
-   "@brief Called whenever the mouse enters, or persists is in the menu.\n\n"
-   "@param isInMenu True if the mouse has entered the menu, otherwise is false.\n"
+   "@brief Called when the mouse enters the menu bar.\n\n"
+   "@param isInMenu True when the mouse is over the menu bar.\n"
    "@note To receive this callback, call setProcessTicks(true) on the menu bar.\n"
    "@tsexample\n"
-   "// Mouse enters or persists within the menu, causing the callback to occur.\n"
-   "function GuiMenuBar::onMouseInMenu(%this,%hasLeftMenu)\n"
+   "// The mouse entered the menu bar, causing the callback to occur.\n"
+   "function GuiMenuBar::onMouseInMenu(%this,%isInMenu)\n"
    "{\n"
    "  // Code to run when the callback occurs\n"
    "}\n"

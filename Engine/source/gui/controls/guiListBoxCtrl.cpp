@@ -142,17 +142,18 @@ IMPLEMENT_CALLBACK( GuiListBoxCtrl, onDeleteKey, void, (),(),
 );
 
 IMPLEMENT_CALLBACK( GuiListBoxCtrl, isObjectMirrored, bool, ( const char* indexIdString ),( indexIdString ),
-   "@brief Checks if a list item at a defined index id is mirrored, and returns the result.\n\n"
-   "@param indexIdString Index id of the list to check.\n"
+   "@brief Filters the objects doMirror() puts in the list.\n\n"
+   "doMirror() calls this once for each object in the mirrorSet, when script defines it. "
+   "Without it, every object in the set is listed.\n\n"
+   "@param indexIdString Id of the object in the mirrorSet.\n"
    "@tsexample\n"
-   "// Engine has requested of the script level to determine if a list entry is mirrored or not.\n"
+   "// Only list the objects that have a name.\n"
    "function GuiListBoxCtrl::isObjectMirrored(%this, %indexIdString)\n"
-   "  {\n"
-   "     // Perform code required to check and see if the list item at the index id is mirrored or not.\n"
-   "     return %isMirrored;\n"
-   "  }\n"
+   "{\n"
+   "   return %indexIdString.getName() !$= \"\";\n"
+   "}\n"
    "@endtsexample\n\n"
-   "@return A boolean value on if the list item is mirrored or not.\n\n"
+   "@return True to list the object, false to leave it out.\n\n"
    "@see GuiControl\n\n"
 );
 

@@ -941,12 +941,11 @@ DefineEngineMethod( GuiObjectView, setSkin, void, (const char* skinName),,
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod( GuiObjectView, getMountSkin, const char*, ( S32 param1, S32 param2),,
-   "@brief Return the name of skin used on the mounted model.\n\n"
+DefineEngineMethod( GuiObjectView, getMountSkin, const char*, (),,
+   "@brief Return the name of the skin used on the mounted model.\n\n"
    "@tsexample\n"
    "// Request the skin name from the model mounted on to the main model in the control\n"
-   "// (getMountSkin() requires two integer arguments, which are currently unused)\n"
-   "%mountModelSkin = %thisGuiObjectView.getMountSkin(0, 0);\n"
+   "%mountModelSkin = %thisGuiObjectView.getMountSkin();\n"
    "@endtsexample\n\n"
    "@return Name of the skin used on the mounted model.\n\n"
    "@see GuiControl")
