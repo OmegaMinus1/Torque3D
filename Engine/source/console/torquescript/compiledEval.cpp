@@ -1210,6 +1210,11 @@ Con::EvalResult CodeBlock::exec(U32 ip, const char* functionName, Namespace* thi
                // This error is usually caused by failing to call Parent::initPersistFields in the class' initPersistFields().
                Con::warnf(ConsoleLogEntry::General, "%s: Register object failed for object %s of class %s.", getFileLine(ip - 2), currentNewObject->getName(), currentNewObject->getClassName());
                ++Con::gObjectCopyFailures;
+               // The field assignments left curObject pointing at the object being deleted.
+               if (curObject == currentNewObject)
+                  curObject = NULL;
+               if (prevObject == currentNewObject)
+                  prevObject = NULL;
                delete currentNewObject;
                currentNewObject = NULL;
                ip = failJump;
@@ -1227,6 +1232,11 @@ Con::EvalResult CodeBlock::exec(U32 ip, const char* functionName, Namespace* thi
             Con::errorf(ConsoleLogEntry::General, "%s: preload failed for %s: %s.", getFileLine(ip - 2),
                currentNewObject->getName(), errorStr.c_str());
             ++Con::gObjectCopyFailures;
+            // The field assignments left curObject pointing at the datablock being deleted.
+            if (curObject == currentNewObject)
+               curObject = NULL;
+            if (prevObject == currentNewObject)
+               prevObject = NULL;
             dataBlock->deleteObject();
             currentNewObject = NULL;
             ip = failJump;

@@ -181,13 +181,13 @@ bool afxXM_PathConformData::onAdd()
   
   if (paths_string != ST_NULLSTRING && paths_string[0] == '\0')
   {
-     Con::warnf(ConsoleLogEntry::General, "afxEffectWrapperData(%s) empty paths string, invalid datablock", getName());
+     Con::warnf(ConsoleLogEntry::General, "afxXM_PathConformData(%s) empty paths string, invalid datablock", getName());
      return false;
   }
 
   if (paths_string != ST_NULLSTRING && dStrlen(paths_string) > 255) 
   {
-     Con::errorf(ConsoleLogEntry::General, "afxEffectWrapperData(%s) paths string too long [> 255 chars]", getName());
+     Con::errorf(ConsoleLogEntry::General, "afxXM_PathConformData(%s) paths string too long [> 255 chars]", getName());
      return false;
   }
 
@@ -206,7 +206,7 @@ bool afxXM_PathConformData::onAdd()
     }
     if (dataBlocks.size() == 0) 
     {
-      Con::warnf(ConsoleLogEntry::General, "afxEffectWrapperData(%s) invalid paths string.  No datablocks found", getName());
+      Con::warnf(ConsoleLogEntry::General, "afxXM_PathConformData(%s) invalid paths string.  No datablocks found", getName());
       delete [] tokCopy;
       return false;
     }
@@ -218,7 +218,7 @@ bool afxXM_PathConformData::onAdd()
       afxPathData* pData = NULL;
       if (Sim::findObject(dataBlocks[i], pData) == false) 
       {
-        Con::warnf(ConsoleLogEntry::General, "afxEffectWrapperData(%s) unable to find path datablock: %s", getName(), dataBlocks[i]);
+        Con::warnf(ConsoleLogEntry::General, "afxXM_PathConformData(%s) unable to find path datablock: %s", getName(), dataBlocks[i]);
       } 
       else 
       {
@@ -229,7 +229,7 @@ bool afxXM_PathConformData::onAdd()
     delete [] tokCopy;
     if (pathDataBlocks.size() == 0) 
     {
-      Con::warnf(ConsoleLogEntry::General, "afxEffectWrapperData(%s) unable to find any path datablocks", getName());
+      Con::warnf(ConsoleLogEntry::General, "afxXM_PathConformData(%s) unable to find any path datablocks", getName());
       return false;
     }
   }
@@ -250,7 +250,7 @@ bool afxXM_PathConformData::preload(bool server, String &errorStr)
     if (Sim::findObject(pathDataBlockIds[i], pData) == false)
     {
       Con::warnf(ConsoleLogEntry::General, 
-                 "afxEffectWrapperData(%s) unable to find path datablock: %d", 
+                 "afxXM_PathConformData(%s) unable to find path datablock: %d", 
                  getName(), pathDataBlockIds[i]);
     }
     else

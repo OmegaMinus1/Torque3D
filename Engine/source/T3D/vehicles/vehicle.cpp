@@ -335,8 +335,6 @@ void VehicleData::initPersistFields()
    endGroup("Movement");
 
    addGroup("Steering");
-   addField("controlMap", TypeString, Offset(mControlMap, VehicleData),
-      "@brief movemap used by these types of objects.\n\n");
       addFieldV( "jetForce", TypeRangedF32, Offset(jetForce, VehicleData), &CommonValidators::PositiveFloat,
          "@brief Additional force applied to the vehicle when it is jetting.\n\n"
          "For WheeledVehicles, the force is applied in the forward direction. For "

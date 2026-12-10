@@ -522,7 +522,7 @@ void Scene::getObjectsByClass(SimObject* object, StringTableEntry className, Vec
          SimObject* childObj = dynamic_cast<SimObject*>(group->getObject(c));
 
          //Recurse down
-         getObjectsByClass(childObj, className, objectsList);
+         getObjectsByClass(childObj, className, objectsList, checkSubscenes);
       }
    }
 }
@@ -760,26 +760,22 @@ DefineEngineMethod(Scene, getObjectsByClass, String, (String className, bool che
    if (className == String::EmptyString)
       return "";
 
-   Vector<SimObject*>* objectsList = new Vector<SimObject*>();
+   Vector<SimObject*> objectsList;
 
-   object->getObjectsByClass(object, StringTable->insert(className.c_str()), objectsList, checkSubScenes);
+   object->getObjectsByClass(object, StringTable->insert(className.c_str()), &objectsList, checkSubScenes);
 
-   char* retBuffer = Con::getReturnBuffer(1024);
-
+   // Each id is followed by a space separator.
    U32 len = 0;
-   S32 i;
-   //Get the length of our return string
-   for(i=0; i < objectsList->size(); i++)
-      len += dStrlen((*objectsList)[i]->getIdString());
+   for (U32 i = 0; i < objectsList.size(); i++)
+      len += dStrlen(objectsList[i]->getIdString()) + 1;
 
    char* ret = Con::getReturnBuffer(len + 1);
    ret[0] = 0;
-   for (i = 0; i < objectsList->size(); i++)
+   for (U32 i = 0; i < objectsList.size(); i++)
    {
-      dStrcat(ret, (*objectsList)[i]->getIdString(), len + 1);
+      dStrcat(ret, objectsList[i]->getIdString(), len + 1);
       dStrcat(ret, " ", len + 1);
    }
-      
 
    return ret;
 }

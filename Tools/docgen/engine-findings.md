@@ -51,7 +51,7 @@ Items marked **Fixed.** have been fixed (the crash-class bugs, the clear-cut log
 - **Fixed.** `materials/materialDefinition.cpp:484-500`: footstepSoundId and impactSoundId list IDs 0-17; the code
   accepts 0-3 (`player.cpp:7388, 7426`).
 - **Fixed.** `T3D/projectile.h:176`: says "= 231 ms"; 7 ticks × 32 ms is 224 ms.
-- **Needs a code change:** `T3D/vehicles/vehicle.cpp:333, 338`: the `controlMap` field is added twice.
+- **Fixed.** `T3D/vehicles/vehicle.cpp:333, 338`: the `controlMap` field is added twice.
 
 ## Batch 2: GuiCore
 
@@ -107,7 +107,7 @@ Paths relative to Engine/source/afx/.
 
 ### Doc mistakes in the engine
 
-- **Needs a code change:** xm/afxXM_PathConform.cpp:184, :190, :209, :221, :232, :253 — warnings/errors from afxXM_PathConformData::onAdd/preload are prefixed "afxEffectWrapperData(%s)", naming the wrong class.
+- **Fixed.** xm/afxXM_PathConform.cpp:184, :190, :209, :221, :232, :253 — warnings/errors from afxXM_PathConformData::onAdd/preload are prefixed "afxEffectWrapperData(%s)", naming the wrong class.
 - **Fixed.** xm/afxXM_WaveBase.cpp:90, :100, :137 — the three wave enums use `@ingroup afxXM_WaveBase`, a group that doesn't exist (the classes use afxXMods).
 
 ## Batch 4: GuiControls
@@ -508,7 +508,7 @@ Paths relative to Engine/source/afx/.
 - **Fixed.** Engine/source/scene/mixin/scenePolyhedralObject.impl.h:47-58 — `plane`, `point`, `edge` are registered with offset 0, TypeRealString and `defaultProtectedGetFn`, so reading `%obj.point` from script (SimObject::getDataField, simObject.cpp:1294) makes the console read the object's first bytes (vtable) as a String.
 - Templates/BaseGame/game/core/sfx/scripts/audioEnvironments.tscript:120 and :174 — `reflectionsPan = "0.2 0.0 -0.2";` style assignments set only element [0] of the 3-element array field (TypeRangedF32 parses one float, consoleTypes.cpp:488), so the y and z pans are never set.
 - Engine/source/sfx/openal/sfxALDevice.cpp:823 — `reconnectDevice` is never called anywhere, so the only engine read of `$pref::SFX::frequency` (line 849) is dead; the device is opened with a NULL attribute list (line 492) and the pref is just overwritten with the device rate (line 523).
-- Engine/source/sfx/sfxDevice.h:163 — `SFXDevice::getName()` returns a reference to the temporary String returned by `mProvider->getName()` (gcc warns -Wreturn-local-addr), so the caller reads a destroyed string. (Found while fixing the batch bugs.)
+- **Fixed.** Engine/source/sfx/sfxDevice.h:163 — `SFXDevice::getName()` returns a reference to the temporary String returned by `mProvider->getName()` (gcc warns -Wreturn-local-addr), so the caller reads a destroyed string. (Found while fixing the batch bugs.)
 
 ### Doc mistakes in the engine
 
@@ -600,7 +600,7 @@ Paths relative to Engine/source/afx/.
 - **Fixed.** Engine/source/T3D/lighting/reflectionProbe.cpp:208, 217 — `$Light::renderReflectionProbes` and `$Light::renderPreviewProbes` are documented as toggling light-frustum rendering for shadow-mapped lights (copied text); they toggle probe rendering and the editor probe preview.
 - **Fixed.** Engine/source/T3D/rigidShape.cpp:157 — `onEnterLiquid` says coverage is a "percentage"; it is a 0-1 fraction (waterPlane.cpp:916-931).
 - **Fixed.** Engine/source/afx/ui/afxSpellCastBar.cpp:157 and afx/ui/afxStatusBar.cpp:182 — `setProgress` says "progress percentage", but the value is clamped to 0-1 as a fraction.
-- **Needs a code change:** Engine/source/T3D/vehicles/vehicle.cpp:333, 338 — `controlMap` is registered twice (Movement and Steering groups), so it appears twice in the API and inspector.
+- **Fixed.** Engine/source/T3D/vehicles/vehicle.cpp:333, 338 — `controlMap` is registered twice (Movement and Steering groups), so it appears twice in the API and inspector.
 - **Fixed.** Engine/source/T3D/vehicles/hoverVehicle.cpp:248, 269, 271, 283 — `addGroup("Particle Effects")` is closed with `endGroup("Sounds")` twice, so the hover vehicle's sound asset fields are listed under "Particle Effects".
 - **Fixed.** Engine/source/environment/waterObject.cpp:310, 326 — `rippleTexScale`/`foamTexScale` docs are broken string concatenations; `foamTexScale` reads only "applied to the surface." and the other foam fields (foamDir, foamSpeed, foamOpacity, overallFoamOpacity, foamMaxDepth, foamAmbientLerp, foamRippleInfluence) have empty docs.
 - **Fixed.** Engine/source/T3D/vehicles/wheeledVehicle.cpp:306 and T3D/rigidShape.cpp:226 — `WheelImpactSoundAsset` and `WakeAsset` are documented as live sound slots, but nothing ever plays them; `WheeledVehicleTire.restitution` (line 134) and `RigidShapeData.maxDrag`/`minRollSpeed` (lines 588, 602) are also stored but never read, and only the tire's doc says so.
@@ -886,7 +886,8 @@ Paths relative to Engine/source/afx/.
 
 ### Bugs
 
-- `T3D/Scene.cpp`: `Scene::getObjectsByClass` doesn't pass `checkSubscenes` on when it recurses into child scenes.
+- **Fixed.** `T3D/Scene.cpp`: `Scene::getObjectsByClass` doesn't pass `checkSubscenes` on when it recurses into child scenes. The script method also leaked its result list, and its return buffer had no room for the separating spaces, so long lists were cut short.
+- **Fixed.** `console/torquescript/compiledEval.cpp` `OP_ADD_OBJECT`: when `new` fails (register or datablock preload), the object is deleted but the interpreter still points at it, so a later `Name.field` read on a missing object read freed memory. Reproduce: `new VehicleData(TV) { controlMap = "x"; };` (preload fails without a shape), then `echo(TV.controlMap);`.
 - `T3D/assets/ShapeAsset.cpp`: the field `constuctorFileName` is misspelled; renaming it would break saved assets, so it needs a compatibility alias.
 - `environment/waterObject.cpp`: the `foamOpacity` shader constant handle is fetched but never set, so the field does nothing.
 - `afx/ce/afxZodiac.cpp`: `interiorIgnoreOpaque` and `interiorIgnoreTransparent` are read by no zodiac renderer.

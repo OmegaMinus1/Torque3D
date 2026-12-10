@@ -160,7 +160,7 @@ public:
       S32 getMaxBuffers() const { return mMaxBuffers; }
 
       /// Returns the name of this device.
-      const String& getName() const { return mProvider->getName(); }
+      String getName() const { return mProvider->getName(); }
 
       /// Return the device capability flags.
       U32 getCaps() const { return mCaps; }
