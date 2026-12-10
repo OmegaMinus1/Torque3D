@@ -1,0 +1,1147 @@
+{
+ "format": 1,
+ "engine": {
+  "version": "4.1",
+  "appName": "Torque3D",
+  "exportedAt": "2026-12-10T12:00:00Z"
+ },
+ "classes": [
+  {
+   "name": "GFXCardProfilerAPI",
+   "parent": "",
+   "kind": "object",
+   "doc": "@brief This class is the interface between TorqueScript and GFXCardProfiler.\n\nYou will not actually declare GFXCardProfilerAPI in TorqueScript. It exists solely to give access to the GFXCardProfiler's querying functions, such as GFXCardProfiler::getRenderer.\n\n@tsexample\n// Example of accessing GFXCardProfiler function from script\n// Notice you are not using the API version\n%videoMem = GFXCardProfiler::getVideoMemoryMB();\n@endtsexample\n\n@see GFXCardProfiler for more information\n\n@ingroup GFX",
+   "fields": [],
+   "callbacks": [],
+   "methods": []
+  },
+  {
+   "name": "GuiControl",
+   "parent": "SimObject",
+   "kind": "object",
+   "doc": "@brief Base class for all Gui control objects.\n\nGuiControl is the basis for the Gui system.  It represents an individual control that can be placed on the canvas and with which the mouse and keyboard can potentially interact with.\n\n@section GuiControl_Hierarchy Control Hierarchies\nControls are arranged in a hierarchy.  All children of a control are placed in their parent's coordinate space.\n\n@ingroup GuiCore",
+   "fields": [
+    {
+     "name": "position",
+     "type": "Point2I",
+     "group": "Layout",
+     "count": 1,
+     "doc": "The position relative to the parent control.",
+     "protected": false
+    },
+    {
+     "name": "extent",
+     "type": "Point2I",
+     "group": "Layout",
+     "count": 1,
+     "doc": "The width and height of the control.",
+     "protected": false
+    },
+    {
+     "name": "horizSizing",
+     "type": "GuiHorizontalSizing",
+     "group": "Layout",
+     "count": 1,
+     "doc": "The horizontal resizing behavior.",
+     "protected": false
+    },
+    {
+     "name": "profile",
+     "type": "GuiControlProfile",
+     "group": "Control",
+     "count": 1,
+     "doc": "The control profile that determines fill styles, font settings, etc.",
+     "protected": false
+    },
+    {
+     "name": "visible",
+     "type": "bool",
+     "group": "Control",
+     "count": 1,
+     "doc": "Whether the control is visible or hidden.",
+     "protected": false
+    },
+    {
+     "name": "command",
+     "type": "string",
+     "group": "Control",
+     "count": 1,
+     "doc": "Command to execute on the primary action of the control.\n\n@note Within this script snippet, the control on which the #command is being executed is bound to the global variable $ThisControl.",
+     "protected": false
+    },
+    {
+     "name": "tooltip",
+     "type": "string",
+     "group": "ToolTip",
+     "count": 1,
+     "doc": "String to show in tooltip for this control.",
+     "protected": false
+    },
+    {
+     "name": "textID",
+     "type": "string",
+     "group": "Localization",
+     "count": 1,
+     "doc": "Unknown tag test: @obj stays as plain text, and so does @fancytag here.",
+     "protected": false
+    }
+   ],
+   "methods": [
+    {
+     "name": "setVisible",
+     "returns": "void",
+     "args": "( bool state=true )",
+     "minArgs": 0,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Set whether the control is visible or not.\n@param state The new visiblity flag state for the control.\n@tsexample\nMyControl.setVisible( true );\n@endtsexample"
+    },
+    {
+     "name": "isVisible",
+     "returns": "bool",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Test whether the control is currently set to be visible.\n@return True if the control is currently set to be visible.\n@note This method does not tell anything about whether the control is actually visible to the user at the moment."
+    },
+    {
+     "name": "getExtent",
+     "returns": "Point2I",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the width and height of the control.\n@return A point structure containing the width of the control in x and the height in y."
+    },
+    {
+     "name": "getRoot",
+     "returns": "GuiCanvas",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "Get the canvas on which the control is placed.\n@return The canvas on which the control's hierarchy is currently placed or 0 if the control is not currently placed on a GuiCanvas.\n@see GuiControl_Hierarchy"
+    }
+   ],
+   "callbacks": [
+    {
+     "name": "onWake",
+     "returns": "void",
+     "args": "()",
+     "doc": "Called when the control is woken up.\n@ref GuiControl_Waking"
+    },
+    {
+     "name": "onSleep",
+     "returns": "void",
+     "args": "()",
+     "doc": "Called when the control is put to sleep.\n@ref GuiControl_Waking"
+    },
+    {
+     "name": "onVisible",
+     "returns": "void",
+     "args": "( bool state )",
+     "doc": "Called when the control changes its visibility state, i.e. when going from visible to invisible or vice versa.\n@param state The new visibility state.\n@see isVisible\n@see setVisible"
+    }
+   ]
+  },
+  {
+   "name": "LightAnimData",
+   "parent": "SimDataBlock",
+   "kind": "datablock",
+   "doc": "@brief A datablock which defines and performs light animation, such as rotation, brightness fade, and colorization.\n\n@tsexample\ndatablock LightAnimData( SubtlePulseLightAnim )\n{\n   brightnessA = 0.5;\n   brightnessZ = 1;\n   brightnessPeriod = 1;\n   brightnessKeys = \"aza\";\n   brightnessSmooth = true;\n};\n@endtsexample\n\n@ingroup Lighting",
+   "fields": [
+    {
+     "name": "offsetA",
+     "type": "Point3F",
+     "group": "Offset",
+     "count": 3,
+     "doc": "The value of the A key in the keyframe sequence.",
+     "protected": false
+    },
+    {
+     "name": "offsetZ",
+     "type": "Point3F",
+     "group": "Offset",
+     "count": 3,
+     "doc": "The value of the Z key in the keyframe sequence.",
+     "protected": false
+    },
+    {
+     "name": "offsetPeriod",
+     "type": "float",
+     "group": "Offset",
+     "count": 3,
+     "doc": "The animation time for keyframe sequence.",
+     "protected": false
+    },
+    {
+     "name": "offsetKeys",
+     "type": "string",
+     "group": "Offset",
+     "count": 3,
+     "doc": "The keyframe sequence encoded into a string where characters from A to Z define a position between the two animation values.",
+     "protected": false
+    },
+    {
+     "name": "brightnessA",
+     "type": "float",
+     "group": "Brightness",
+     "count": 1,
+     "doc": "The value of the A key in the keyframe sequence.",
+     "protected": false
+    },
+    {
+     "name": "brightnessZ",
+     "type": "float",
+     "group": "Brightness",
+     "count": 1,
+     "doc": "The value of the Z key in the keyframe sequence.",
+     "protected": false
+    },
+    {
+     "name": "brightnessKeys",
+     "type": "string",
+     "group": "Brightness",
+     "count": 1,
+     "doc": "The keyframe sequence encoded into a string where characters from A to Z define a position between the two animation values.",
+     "protected": false
+    },
+    {
+     "name": "brightnessSmooth",
+     "type": "bool",
+     "group": "Brightness",
+     "count": 1,
+     "doc": "If true the transition between keyframes will be smooth.",
+     "protected": false
+    }
+   ],
+   "methods": [],
+   "callbacks": []
+  },
+  {
+   "name": "LightBase",
+   "parent": "SceneObject",
+   "kind": "netobject",
+   "doc": "@brief This is the base class for light objects.\n\nIt is *NOT* intended to be used directly in script, but exists to provide the base member variables and generic functionality. You should be using the derived classes PointLight and SpotLight, which can be declared in TorqueScript or added from the World Editor.\n\nFor this class, we only add basic lighting options that all lighting systems would use. The specific lighting system options are injected at runtime by the lighting system itself.\n\n@see PointLight\n\n@see SpotLight\n\n@ingroup Lighting\n",
+   "fields": [
+    {
+     "name": "isEnabled",
+     "type": "bool",
+     "group": "Light",
+     "count": 1,
+     "doc": "Enables/Disables the object rendering and functionality in the scene.",
+     "protected": false
+    },
+    {
+     "name": "color",
+     "type": "LinearColorF",
+     "group": "Light",
+     "count": 1,
+     "doc": "Changes the base color hue of the light.",
+     "protected": false
+    },
+    {
+     "name": "brightness",
+     "type": "float",
+     "group": "Light",
+     "count": 1,
+     "doc": "Adjusts the lights power, 0 being off completely.",
+     "protected": false
+    },
+    {
+     "name": "castShadows",
+     "type": "bool",
+     "group": "Light",
+     "count": 1,
+     "doc": "Enables/disabled shadow casts by this light.",
+     "protected": false
+    },
+    {
+     "name": "animate",
+     "type": "bool",
+     "group": "Light Animation",
+     "count": 1,
+     "doc": "Toggles animation for the light on and off",
+     "protected": false
+    },
+    {
+     "name": "animationType",
+     "type": "LightAnimData",
+     "group": "Light Animation",
+     "count": 1,
+     "doc": "Datablock containing light animation information (LightAnimData)",
+     "protected": false
+    },
+    {
+     "name": "animationPeriod",
+     "type": "float",
+     "group": "Light Animation",
+     "count": 1,
+     "doc": "The length of time in seconds for a single playback of the light animation (must be > 0)",
+     "protected": false
+    },
+    {
+     "name": "flareType",
+     "type": "LightFlareData",
+     "group": "Misc",
+     "count": 1,
+     "doc": "Datablock containing light flare information (LightFlareData)",
+     "protected": false
+    },
+    {
+     "name": "flareScale",
+     "type": "float",
+     "group": "Misc",
+     "count": 1,
+     "doc": "Globally scales all features of the light flare",
+     "protected": false
+    }
+   ],
+   "methods": [
+    {
+     "name": "setLightEnabled",
+     "returns": "void",
+     "args": "( bool state )",
+     "minArgs": 1,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Toggles the light on and off\n\n@param state Turns the light on (true) or off (false)\n@tsexample\n// Disable the light\nCrystalLight.setLightEnabled(false);\n\n// Renable the light\nCrystalLight.setLightEnabled(true);\n@endtsexample"
+    },
+    {
+     "name": "playAnimation",
+     "returns": "void",
+     "args": "( LightAnimData anim=NULL )",
+     "minArgs": 0,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Plays the light animation on this light using a new LightAnimData. If no LightAnimData is passed the existing one is played.\n\n@param anim Name of the LightAnimData datablock to be played\n\n@tsexample\n// Play the animation using a new LightAnimData datablock\nCrystalLight.playAnimation(SubtlePulseLightAnim);\n\n// Play the animation assigned to this light\nCrystalLight.playAnimation();\n@endtsexample\n"
+    },
+    {
+     "name": "pauseAnimation",
+     "returns": "void",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Stops the light animation.\n\n"
+    }
+   ],
+   "callbacks": []
+  },
+  {
+   "name": "NetEvent",
+   "parent": "SimObject",
+   "kind": "object",
+   "doc": "@brief An event to be sent over the network.\n\n@internal\n@ingroup Networking",
+   "fields": [],
+   "methods": [],
+   "callbacks": []
+  },
+  {
+   "name": "NetObject",
+   "parent": "SimObject",
+   "kind": "netobject",
+   "doc": "@brief Superclass for all ghostable networked objects.\n\n@section NetObject_intro Introduction To NetObject And Ghosting\nOne of the most powerful aspects of Torque's networking code is its support for ghosting and prioritized, most-recent-state network updates.\n\n@li Only the object's ghost is sent to clients in scope.\n@li Updates are prioritized.\n\n@ingroup Networking",
+   "fields": [],
+   "methods": [
+    {
+     "name": "scopeToClient",
+     "returns": "void",
+     "args": "( NetConnection client )",
+     "minArgs": 1,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Cause the NetObject to be forced as scoped on the specified NetConnection.\n@param client The connection this object will always be scoped to\n@tsexample\n// Called to create new cameras in TorqueScript\n// %this - The active GameConnection\n// %spawnPoint - The spawn point location where we creat the camera\nfunction GameConnection::spawnCamera(%this, %spawnPoint)\n{\n\t// If this connection's camera exists\n\tif(isObject(%this.camera))\n\t{\n\t\t// Add it to the mission group to be cleaned up later\n\t\tMissionCleanup.add( %this.camera );\n\n\t\t// Force it to scope to the client side\n\t\t%this.camera.scopeToClient(%this);\n\t}\n}\n@endtsexample\n@see clearScopeToClient()"
+    },
+    {
+     "name": "clearScopeToClient",
+     "returns": "void",
+     "args": "( NetConnection client )",
+     "minArgs": 1,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Undo the effects of a scopeToClient() call.\n@param client The connection to remove this object's scoping from\n@see scopeToClient()"
+    },
+    {
+     "name": "getGhostID",
+     "returns": "int",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the ghost index of this object from the server.\n@returns The ghost ID of this NetObject on the server"
+    }
+   ],
+   "callbacks": []
+  },
+  {
+   "name": "PointLight",
+   "parent": "LightBase",
+   "kind": "netobject",
+   "doc": "@brief Lighting object that radiates light in all directions.\n\nPointLight is one of the two types of lighting objects that can be added to a Torque 3D level, the other being SpotLight. Unlike directional or conical light, the PointLight emits lighting in all directions. The attenuation is controlled by a single variable: LightObject::radius.\n\n@tsexample\n// Declaration of a point light in script, or created by World Editor\nnew PointLight(CrystalLight)\n{\n   radius = \"10\";\n   isEnabled = \"1\";\n   color = \"1 0.905882 0 1\";\n   brightness = \"0.5\";\n   castShadows = \"1\";\n   priority = \"1\";\n   animate = \"1\";\n   animationType = \"SubtlePulseLightAnim\";\n   animationPeriod = \"3\";\n   animationPhase = \"3\";\n   flareScale = \"1\";\n   attenuationRatio = \"0 1 1\";\n   shadowType = \"DualParaboloidSinglePass\";\n   texSize = \"512\";\n   position = \"-61.3866 1.69186 5.1464\";\n   rotation = \"1 0 0 0\";\n};\n@endtsexample\n\n@see LightBase\n\n@see SpotLight\n\n@ingroup Lighting\n",
+   "fields": [
+    {
+     "name": "radius",
+     "type": "float",
+     "group": "Light",
+     "count": 1,
+     "doc": "@brief Controls the falloff of the light emission\n",
+     "protected": false
+    }
+   ],
+   "methods": [],
+   "callbacks": []
+  },
+  {
+   "name": "SceneObject",
+   "parent": "NetObject",
+   "kind": "netobject",
+   "doc": "@brief A networkable object that exists in the 3D world.\n\nThe SceneObject class provides the foundation for 3D objects in the Torque engine. It is the base class for all objects that are placed in the world.\n\n@ingroup gameObjects",
+   "fields": [
+    {
+     "name": "position",
+     "type": "MatrixPosition",
+     "group": "Transform",
+     "count": 1,
+     "doc": "Object world position.",
+     "protected": false
+    },
+    {
+     "name": "rotation",
+     "type": "MatrixRotation",
+     "group": "Transform",
+     "count": 1,
+     "doc": "Object world orientation.",
+     "protected": false
+    },
+    {
+     "name": "scale",
+     "type": "Point3F",
+     "group": "Transform",
+     "count": 1,
+     "doc": "Object world scale.",
+     "protected": false
+    },
+    {
+     "name": "isRenderEnabled",
+     "type": "bool",
+     "group": "Editing",
+     "count": 1,
+     "doc": "Controls client-side rendering of the object.\n@see isRenderable",
+     "protected": true
+    },
+    {
+     "name": "isSelectionEnabled",
+     "type": "bool",
+     "group": "Editing",
+     "count": 1,
+     "doc": "Determines if the object may be selected from wihin the Tools.",
+     "protected": true
+    },
+    {
+     "name": "mountPID",
+     "type": "pid",
+     "group": "Mounting",
+     "count": 1,
+     "doc": "@brief PersistentID of object we are mounted to.\n\nUnlike the SimObjectID that is determined at run time, the PersistentID of an object is saved with the level/mission and may be used to form a link between objects.",
+     "protected": true
+    }
+   ],
+   "methods": [
+    {
+     "name": "getPosition",
+     "returns": "Point3F",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the object's world position.\n@return The current world position of the object."
+    },
+    {
+     "name": "setTransform",
+     "returns": "void",
+     "args": "( TransformF txfm )",
+     "minArgs": 1,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Set the object's transform (orientation and position).\n@param txfm object transform to set"
+    },
+    {
+     "name": "getTransform",
+     "returns": "TransformF",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the object's transform.\n@return the current transform of the object"
+    },
+    {
+     "name": "getType",
+     "returns": "int",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Return the type mask for this object.\n@return The numeric type mask for the object (a combination of @ref ObjectTypes values)."
+    }
+   ],
+   "callbacks": []
+  },
+  {
+   "name": "ScriptMsgListener",
+   "parent": "SimObject",
+   "kind": "object",
+   "doc": "@class ScriptMsgListener\n@brief Script accessible version of Dispatcher::IMessageListener. Often used in conjunction with EventManager\n\nThe main use of ScriptMsgListener is to allow script to listen for messages. You can subclass ScriptMsgListener in script to receive the Dispatcher::IMessageListener callbacks.\n\n@tsexample\n// Create the EventManager.\n$MyEventManager = new EventManager() { queue = \"MyEventManager\"; };\n\n// Create an event.\n$MyEventManager.registerEvent( \"SomeCoolEvent\" );\n\n// Create a listener and subscribe.\n$MyListener = new ScriptMsgListener() { class = MyListener; };\n$MyEventManager.subscribe( $MyListener, \"SomeCoolEvent\" );\n\nfunction MyListener::onSomeCoolEvent( %this, %data )\n{\n   echo( \"onSomeCoolEvent Triggered\" );\n}\n\n// Trigger the event.\n$MyEventManager.postEvent( \"SomeCoolEvent\", \"Data\" );\n@endtsexample\n\n@ingroup Messaging",
+   "fields": [],
+   "methods": [],
+   "callbacks": [
+    {
+     "name": "onAdd",
+     "returns": "void",
+     "args": "()",
+     "doc": "Script callback when a listener is first created and registered."
+    },
+    {
+     "name": "onMessageReceived",
+     "returns": "bool",
+     "args": "( string queue, string event, string data )",
+     "doc": "Called when the listener has received a message.\n@param queue The name of the queue the message was dispatched to\n@param event The name of the event (function) that was triggered\n@param data The data (parameters) for the message\n\n@return false to prevent other listeners receiving this message, true otherwise"
+    }
+   ]
+  },
+  {
+   "name": "SimDataBlock",
+   "parent": "SimObject",
+   "kind": "datablock",
+   "doc": "@brief Base class for objects that hold static data that is shared between the server and its clients.\n\nDatablocks are transmitted from the server to each client when it connects; they never change while a mission runs.\n\n@note Datablock names must be unique: they share the global object namespace.\n\n@ingroup Console",
+   "fields": [],
+   "methods": [
+    {
+     "name": "reloadOnLocalClient",
+     "returns": "void",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Reload the datablock.  This can only be used with a local client configuration."
+    }
+   ],
+   "callbacks": [
+    {
+     "name": "onNewDataBlock",
+     "returns": "void",
+     "args": "( SimObjectId obj )",
+     "doc": "Called when the datablock of an object changes.\n@param obj The object whose datablock changed."
+    }
+   ]
+  },
+  {
+   "name": "SimObject",
+   "parent": "",
+   "kind": "object",
+   "doc": "@brief Base class for almost all objects involved in the simulation.\n\n@section SimObject_Naming Object Names\nSimObjects can be given a name, which is unique among all objects. The name can be used in place of the object's ID anywhere in script.\n\n@tsexample\n// Create an object and give it a name.\nnew SimObject( MyObject );\necho( MyObject.getId() );\n@endtsexample\n\n@see SimGroup\n\n@ingroup Console",
+   "fields": [
+    {
+     "name": "name",
+     "type": "string",
+     "group": "Object",
+     "count": 1,
+     "doc": "Optional global name of this object.",
+     "protected": true
+    },
+    {
+     "name": "internalName",
+     "type": "string",
+     "group": "Object",
+     "count": 1,
+     "doc": "Optional name that may be used to lookup this object within a SimSet.",
+     "protected": false
+    },
+    {
+     "name": "parentGroup",
+     "type": "SimGroup",
+     "group": "Object",
+     "count": 1,
+     "doc": "Group hierarchy parent of the object.",
+     "protected": true
+    },
+    {
+     "name": "class",
+     "type": "string",
+     "group": "Object",
+     "count": 1,
+     "doc": "Script class of object.",
+     "protected": true
+    },
+    {
+     "name": "superClass",
+     "type": "string",
+     "group": "Object",
+     "count": 1,
+     "doc": "Script super-class of object.",
+     "protected": true
+    },
+    {
+     "name": "canSave",
+     "type": "bool",
+     "group": "Editing",
+     "count": 1,
+     "doc": "Whether the object can be saved out. If false, the object is purposely excluded from mission files.",
+     "protected": true
+    },
+    {
+     "name": "hidden",
+     "type": "bool",
+     "group": "Editing",
+     "count": 1,
+     "doc": "Whether the object is visible.",
+     "protected": true
+    },
+    {
+     "name": "locked",
+     "type": "bool",
+     "group": "Editing",
+     "count": 1,
+     "doc": "Whether the object can be edited.",
+     "protected": true
+    },
+    {
+     "name": "persistentId",
+     "type": "pid",
+     "group": "Persistence",
+     "count": 1,
+     "doc": "@brief Unique identifier for this object.\n\n@internal",
+     "protected": false
+    }
+   ],
+   "methods": [
+    {
+     "name": "getId",
+     "returns": "int",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the underlying unique numeric ID of the object.\n@note Object IDs are unique only during single engine runs.\n@return The unique numeric ID of the object."
+    },
+    {
+     "name": "getName",
+     "returns": "string",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the global name of the object.\n@return The global name assigned to the object."
+    },
+    {
+     "name": "setName",
+     "returns": "void",
+     "args": "( string newName )",
+     "minArgs": 1,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Set the global name of the object.\n@param newName The new global name to assign to the object.\n@note If name changing is disallowed on the object, the method will fail with a console error."
+    },
+    {
+     "name": "getClassName",
+     "returns": "string",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Get the name of the C++ class which the object is an instance of.\n@return The name of the C++ class of the object."
+    },
+    {
+     "name": "delete",
+     "returns": "void",
+     "args": "()",
+     "minArgs": 0,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Delete and remove the object."
+    },
+    {
+     "name": "schedule",
+     "returns": "int",
+     "args": "( float time, string method, ... )",
+     "minArgs": 2,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Delay an invocation of a method.\n@param time The number of milliseconds after which to invoke the method.  This is a soft limit.\n@param method The method to call.\n@param args The arguments with which to call the method.\n@return The numeric ID of the created schedule.  Can be used to cancel the call.\n\n@tsexample\n%obj.schedule( 1000, \"delete\" );\n@endtsexample"
+    },
+    {
+     "name": "dump",
+     "returns": "void",
+     "args": "( bool detailed=false )",
+     "minArgs": 0,
+     "maxArgs": 1,
+     "static": false,
+     "doc": "@brief Dump a description of all fields and methods defined on this object to the console.\n@param detailed Whether to print detailed information about members."
+    },
+    {
+     "name": "call",
+     "returns": "string",
+     "args": "( string method, string args... )",
+     "minArgs": 1,
+     "maxArgs": 0,
+     "static": false,
+     "doc": "@brief Dynamically call a method on an object.\n@param method Name of method to call.\n@param args Zero or more arguments for the method.\n@return The result of the method call."
+    }
+   ],
+   "callbacks": []
+  },
+  {
+   "name": "SimpleMessageEvent",
+   "parent": "NetEvent",
+   "kind": "event",
+   "doc": "@brief A very simple example of a network event.\n\nThis object exists purely for instructional purposes. It is primarily geared toward developers that wish to understand the inner-working of Torque 3D's networking system.\n\n@tsexample\n// Send a message to the server\nSimpleMessageEvent::msg( ServerConnection, \"A message from the client\" );\n@endtsexample\n\n@ingroup Networking",
+   "fields": [],
+   "callbacks": [],
+   "methods": [
+    {
+     "name": "msg",
+     "returns": "void",
+     "args": "( NetConnection con, string message )",
+     "minArgs": 2,
+     "maxArgs": 2,
+     "static": true,
+     "doc": "@brief Send a SimpleMessageEvent message to the specified connection.\n\n@param con Target network connection\n@param message Message to send\n\n@tsexample\nSimpleMessageEvent::msg( LocalClientConnection, \"Hello\" );\n@endtsexample"
+    }
+   ]
+  },
+  {
+   "name": "SpotLight",
+   "parent": "LightBase",
+   "kind": "netobject",
+   "doc": "@brief Lighting object which emits conical light in a direction.\n\nSpotLight is one of the two types of lighting objects that can be added to a Torque 3D level, the other being PointLight.\n\n@see LightBase\n@see PointLight\n@ingroup Lighting",
+   "fields": [
+    {
+     "name": "range",
+     "type": "float",
+     "group": "Light",
+     "count": 1,
+     "doc": "",
+     "protected": false
+    },
+    {
+     "name": "innerAngle",
+     "type": "float",
+     "group": "Light",
+     "count": 1,
+     "doc": "",
+     "protected": false
+    },
+    {
+     "name": "outerAngle",
+     "type": "float",
+     "group": "Light",
+     "count": 1,
+     "doc": "",
+     "protected": false
+    }
+   ],
+   "methods": [],
+   "callbacks": []
+  }
+ ],
+ "functions": [
+  {
+   "name": "calcExplosionCoverage",
+   "namespace": "",
+   "returns": "float",
+   "args": "( Point3F pos=Point3F(0.0f,0.0f,0.0f), int id=NULL, int covMask=NULL )",
+   "minArgs": 0,
+   "maxArgs": 3,
+   "doc": "@brief Calculates how much an explosion effects a specific object.\n\nUse this to determine how much damage to apply to objects based on their distance from the explosion's center point, and whether the explosion is blocked by other objects.\n\n@param pos Center position of the explosion.\n@param id Id of the object of which to check coverage.\n@param covMask Mask of object types that may block the explosion.\n\n@return Coverage value from 0 (not affected by the explosion) to 1 (fully affected)\n\n@tsexample\n// Get the position of the explosion.\n%position = %explosion.getPosition();\n\n// Set a list of TypeMasks (defined in gameFunctioons.tscript), seperated by the | character.\n%TypeMasks = $TypeMasks::StaticObjectType | $TypeMasks::ItemObjectType;\n\n// Acquire the damage value from 0.0f - 1.0f.\n%coverage = calcExplosionCoverage( %position, %sceneObject, %TypeMasks );\n\n// Apply damage to object\n%sceneObject.applyDamage( %coverage * 20 );\n\n// This helper isn't defined anywhere, so the check flags it.\n%n = countSurvivors( %position );\n// One class has setLightEnabled, and it takes exactly one argument.\n%light.setLightEnabled();\n@endtsexample\n@ingroup FX"
+  },
+  {
+   "name": "echo",
+   "namespace": "",
+   "returns": "void",
+   "args": "( string message... )",
+   "minArgs": 1,
+   "maxArgs": -1,
+   "doc": "@brief Logs a message to the console.\nConcatenates all given arguments to a single string and prints the string to the console. A newline is added automatically after the text.\n@param message Any number of string arguments.\n@ingroup Logging"
+  },
+  {
+   "name": "error",
+   "namespace": "",
+   "returns": "void",
+   "args": "( string message... )",
+   "minArgs": 1,
+   "maxArgs": -1,
+   "doc": "@brief Logs an error message to the console.\n@param message Any number of string arguments.\n@ingroup Logging"
+  },
+  {
+   "name": "exec",
+   "namespace": "",
+   "returns": "bool",
+   "args": "( string fileName, bool noCalls=false, bool journalScript=false )",
+   "minArgs": 1,
+   "maxArgs": 3,
+   "doc": "Execute the given script file.\n@param fileName Path to the file to execute\n@param noCalls Deprecated\n@param journalScript Deprecated\n@return True if the script was successfully executed, false if not.\n\n@tsexample\n// Execute the init.tscript script file found in the same directory as the current script file.\nexec( \"./init.tscript\" );\n@endtsexample\n\n@see compile\n@see eval\n@ingroup Scripting"
+  },
+  {
+   "name": "getRandom",
+   "namespace": "",
+   "returns": "float",
+   "args": "( int a=1, int b=0 )",
+   "minArgs": 0,
+   "maxArgs": 2,
+   "doc": "@brief Returns a random number based on parameters passed in..\n\nIf no parameters are passed in, getRandom() will return a float between 0.0 and 1.0. If one parameter is passed an integer between 0 and the passed in value will be returned. Two parameters will return an integer between the specified numbers.\n\n@param a If this is the only parameter, a number between 0 and a is returned. Elsewise represents the lower bound.\n@param b Upper bound on the random number.  The random number will be <= @a b.\n@return A pseudo-random integer between @a a and @a b, between 0 and a, or a float between 0.0 and 1.1 depending on usage.\n\n@note All parameters are optional.\n\n@tsexample\n// Roll a die.\n%roll = getRandom( 1, 6 );\n// Too many arguments: this one is wrong on purpose.\n%x = getRandom( 1, 6, 8 );\n@endtsexample\n\n@see setRandomSeed\n@ingroup Random"
+  },
+  {
+   "name": "getRenderer",
+   "namespace": "GFXCardProfiler",
+   "returns": "string",
+   "args": "()",
+   "minArgs": 0,
+   "maxArgs": 0,
+   "doc": "@brief Returns the renderer name.  For example D3D11 or OpenGL.\n@tsexample\necho( \"Renderer: \" @ GFXCardProfiler::getRenderer() SPC \"with\" SPC GFXCardProfiler::getVideoMemoryMB() SPC \"MB\" );\n// A broken one: the exporter's compiler rejects it.\n%r = GFXCardProfiler::getRenderer(;\n@endtsexample\n@ingroup GFX"
+  },
+  {
+   "name": "getTerrainHeight",
+   "namespace": "",
+   "returns": "bool",
+   "args": "( Point2I position )",
+   "minArgs": 1,
+   "maxArgs": 2,
+   "doc": "@brief Gets the terrain height at the specified position\n\n@param position The world space point, minus the z (height) value. Formatted as (\"x y\")\n\n@return Returns the terrain height at the given point as an F32 value.\n\n@ingroup Terrain"
+  },
+  {
+   "name": "getVideoMemoryMB",
+   "namespace": "GFXCardProfiler",
+   "returns": "int",
+   "args": "()",
+   "minArgs": 0,
+   "maxArgs": 0,
+   "doc": "@brief Returns the amount of video memory in megabytes.\n@ingroup GFX"
+  },
+  {
+   "name": "getWord",
+   "namespace": "",
+   "returns": "string",
+   "args": "( string text, int index )",
+   "minArgs": 2,
+   "maxArgs": 2,
+   "doc": "@brief Extract the word at the given @a index in the whitespace-separated list in @a text.\n\nWords in @a text must be separated by newlines, spaces, and/or tabs.\n\n@param text A whitespace-separated list of words.\n@param index The zero-based index of the word to extract.\n@return The word at the given index or \"\" if the index is out of range.\n\n@tsexample\n   getWord( \"a b c\", 1 ) // Returns \"b\"\n@endtsexample\n\n@see getField\n@see getRecord\n@ingroup FieldManip"
+  },
+  {
+   "name": "isObject",
+   "namespace": "",
+   "returns": "bool",
+   "args": "( string objectName )",
+   "minArgs": 1,
+   "maxArgs": 1,
+   "doc": "@brief Return true if the given object exists.\n@param objectName The name or ID of the object to check.\n@return True if the object exists, false otherwise.\n@ingroup Scripting"
+  },
+  {
+   "name": "setRandomSeed",
+   "namespace": "",
+   "returns": "void",
+   "args": "( int seed=-1 )",
+   "minArgs": 0,
+   "maxArgs": 1,
+   "doc": "@brief Set the current seed for the random number generator.\nBased on this seed, a repeatable sequence of numbers will be produced by getRandom().\n@param seed The seed with which to initialize the randon number generator with.  The same seed will always leed to the same sequence of pseudo-random numbers.\nIf -1, the current timestamp will be used as the seed which is a good basis for randomization.\n@ingroup Random"
+  },
+  {
+   "name": "sfxPlayOnce",
+   "namespace": "",
+   "returns": "SFXSource",
+   "args": "( StringTableEntry assetID, float x, float y, float z, float fadeInTime=-1 )",
+   "minArgs": 1,
+   "maxArgs": 5,
+   "doc": "@brief Create a play-once source for the given given @a asset and position the source's 3D sound at the given coordinates only if the asset is set up for 3D sound).\n\nOnce playback has finished, the source will be automatically deleted in the next sound system update.\n@param assetId The sound asset.\n@param x The X coordinate of the 3D sound position.\n@param y The Y coordinate of the 3D sound position.\n@param z The Z coordinate of the 3D sound position.\n@param fadeInTime If >=0, this overrides the SFXDescription::fadeInTime value on the asset's definition.\n@return A newly created temporary source in \"Playing\" state or 0 if the operation failed.\n\n@tsexample\n// Immediately start playing the given asset.  Fade it in to full volume over 5 seconds.\nsfxPlayOnce( ExampleModule:MusicTrack, 0, 0, 0, 5.f );\n@endtsexample\n\n@ref SFXSource_playonce\n\n@ingroup SFX"
+  },
+  {
+   "name": "strlen",
+   "namespace": "",
+   "returns": "int",
+   "args": "( string str )",
+   "minArgs": 1,
+   "maxArgs": 1,
+   "doc": "@brief Get the length of the given string in bytes.\n@note This does @b not return a true character count for strings with multi-byte characters!\n@param str A string.\n@return The length of the given string in bytes.\n@ingroup Strings"
+  }
+ ],
+ "variables": [
+  {
+   "name": "$Con::logBufferEnabled",
+   "type": "bool",
+   "doc": "If true, the log buffer will be enabled.\n@ingroup Console"
+  },
+  {
+   "name": "$pref::Net::PacketRateToServer",
+   "type": "int",
+   "doc": "@brief Sets how often packets are sent from the client to the server.\n\nIt is possible to control how often packets may be sent to the server.  This is not raw network throughput, but the number of packets per second.\n\nThe packet rate is translated into the time between sends as follows:\n@code\nPacket Update Delay To Server = 1024 / $pref::Net::PacketRateToServer@endcode\nwith the result in ms.  A minimum rate of 8 is enforced in the source code.  The default value is 32.\n\n@note When using a local connection (@ref local_connections) be aware that this variable is always forced to 128.\n\n@ingroup Networking"
+  },
+  {
+   "name": "$pref::Video::disableVerticalSync",
+   "type": "bool",
+   "doc": "@brief Disables vertical sync on the active device.\n@note The video mode must be reset for the change to take affect.\n@ingroup GFX"
+  },
+  {
+   "name": "$pref::Video::displayDevice",
+   "type": "string",
+   "doc": "@brief The display device (renderer) to use: D3D11, OpenGL or Vulkan.\n@ingroup GFX"
+  },
+  {
+   "name": "$pref::Video::mode",
+   "type": "string",
+   "doc": "@brief The video mode: \"width height fullscreen bitDepth refreshRate antialiasLevel\".\n@ingroup GFX"
+  },
+  {
+   "name": "$timeScale",
+   "type": "float",
+   "doc": "@brief Animation time scale.\n@ingroup Platform"
+  }
+ ],
+ "enums": [
+  {
+   "name": "GFXBlend",
+   "bitfield": false,
+   "doc": "@brief The blend modes of the graphics device.\n@ingroup GFX",
+   "values": [
+    {
+     "name": "GFXBlendZero",
+     "value": 1,
+     "doc": "(0, 0, 0, 0)"
+    },
+    {
+     "name": "GFXBlendOne",
+     "value": 2,
+     "doc": "(1, 1, 1, 1)"
+    },
+    {
+     "name": "GFXBlendSrcColor",
+     "value": 3,
+     "doc": "(Rs, Gs, Bs, As)"
+    },
+    {
+     "name": "GFXBlendInvSrcColor",
+     "value": 4,
+     "doc": "(1 - Rs, 1 - Gs, 1 - Bs, 1 - As)"
+    },
+    {
+     "name": "GFXBlendSrcAlpha",
+     "value": 5,
+     "doc": "(As, As, As, As)"
+    },
+    {
+     "name": "GFXBlendInvSrcAlpha",
+     "value": 6,
+     "doc": "( 1 - As, 1 - As, 1 - As, 1 - As)"
+    }
+   ]
+  },
+  {
+   "name": "GuiHorizontalSizing",
+   "bitfield": false,
+   "doc": "Horizontal sizing behavior of a GuiControl.\n@ingroup GuiCore",
+   "values": [
+    {
+     "name": "right",
+     "value": 0,
+     "doc": ""
+    },
+    {
+     "name": "width",
+     "value": 1,
+     "doc": ""
+    },
+    {
+     "name": "left",
+     "value": 2,
+     "doc": ""
+    },
+    {
+     "name": "center",
+     "value": 3,
+     "doc": ""
+    },
+    {
+     "name": "relative",
+     "value": 4,
+     "doc": ""
+    },
+    {
+     "name": "windowRelative",
+     "value": 5,
+     "doc": ""
+    }
+   ]
+  },
+  {
+   "name": "ObjectTypes",
+   "bitfield": true,
+   "doc": "@brief The type masks of scene objects, used for ray casts and container searches.\n\n@tsexample\n%mask = $TypeMasks::StaticObjectType | $TypeMasks::ItemObjectType;\n@endtsexample\n@see SceneObject::getType\n@ingroup gameObjects",
+   "values": [
+    {
+     "name": "DefaultObjectType",
+     "value": 0,
+     "doc": ""
+    },
+    {
+     "name": "StaticObjectType",
+     "value": 1,
+     "doc": "@brief Any kind of SceneObject that is not supposed to change transforms."
+    },
+    {
+     "name": "EnvironmentObjectType",
+     "value": 2,
+     "doc": ""
+    },
+    {
+     "name": "TerrainObjectType",
+     "value": 4,
+     "doc": "A terrain object."
+    },
+    {
+     "name": "WaterObjectType",
+     "value": 8,
+     "doc": "An object defining a water volume."
+    },
+    {
+     "name": "ItemObjectType",
+     "value": 2048,
+     "doc": ""
+    }
+   ]
+  }
+ ],
+ "examples": [
+  {
+   "owner": "SimObject",
+   "index": 0,
+   "code": "// Create an object and give it a name.\nnew SimObject( MyObject );\necho( MyObject.getId() );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "SimObject::schedule",
+   "index": 0,
+   "code": "%obj.schedule( 1000, \"delete\" );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "NetObject::scopeToClient",
+   "index": 0,
+   "code": "// Called to create new cameras in TorqueScript\n// %this - The active GameConnection\n// %spawnPoint - The spawn point location where we creat the camera\nfunction GameConnection::spawnCamera(%this, %spawnPoint)\n{\n\t// If this connection's camera exists\n\tif(isObject(%this.camera))\n\t{\n\t\t// Add it to the mission group to be cleaned up later\n\t\tMissionCleanup.add( %this.camera );\n\n\t\t// Force it to scope to the client side\n\t\t%this.camera.scopeToClient(%this);\n\t}\n}",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "LightBase::setLightEnabled",
+   "index": 0,
+   "code": "// Disable the light\nCrystalLight.setLightEnabled(false);\n\n// Renable the light\nCrystalLight.setLightEnabled(true);",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "LightBase::playAnimation",
+   "index": 0,
+   "code": "// Play the animation using a new LightAnimData datablock\nCrystalLight.playAnimation(SubtlePulseLightAnim);\n\n// Play the animation assigned to this light\nCrystalLight.playAnimation();",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "PointLight",
+   "index": 0,
+   "code": "// Declaration of a point light in script, or created by World Editor\nnew PointLight(CrystalLight)\n{\n   radius = \"10\";\n   isEnabled = \"1\";\n   color = \"1 0.905882 0 1\";\n   brightness = \"0.5\";\n   castShadows = \"1\";\n   priority = \"1\";\n   animate = \"1\";\n   animationType = \"SubtlePulseLightAnim\";\n   animationPeriod = \"3\";\n   animationPhase = \"3\";\n   flareScale = \"1\";\n   attenuationRatio = \"0 1 1\";\n   shadowType = \"DualParaboloidSinglePass\";\n   texSize = \"512\";\n   position = \"-61.3866 1.69186 5.1464\";\n   rotation = \"1 0 0 0\";\n};",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "LightAnimData",
+   "index": 0,
+   "code": "datablock LightAnimData( SubtlePulseLightAnim )\n{\n   brightnessA = 0.5;\n   brightnessZ = 1;\n   brightnessPeriod = 1;\n   brightnessKeys = \"aza\";\n   brightnessSmooth = true;\n};",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "GuiControl::setVisible",
+   "index": 0,
+   "code": "MyControl.setVisible( true );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "ScriptMsgListener",
+   "index": 0,
+   "code": "// Create the EventManager.\n$MyEventManager = new EventManager() { queue = \"MyEventManager\"; };\n\n// Create an event.\n$MyEventManager.registerEvent( \"SomeCoolEvent\" );\n\n// Create a listener and subscribe.\n$MyListener = new ScriptMsgListener() { class = MyListener; };\n$MyEventManager.subscribe( $MyListener, \"SomeCoolEvent\" );\n\nfunction MyListener::onSomeCoolEvent( %this, %data )\n{\n   echo( \"onSomeCoolEvent Triggered\" );\n}\n\n// Trigger the event.\n$MyEventManager.postEvent( \"SomeCoolEvent\", \"Data\" );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "SimpleMessageEvent",
+   "index": 0,
+   "code": "// Send a message to the server\nSimpleMessageEvent::msg( ServerConnection, \"A message from the client\" );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "SimpleMessageEvent::msg",
+   "index": 0,
+   "code": "SimpleMessageEvent::msg( LocalClientConnection, \"Hello\" );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "GFXCardProfilerAPI",
+   "index": 0,
+   "code": "// Example of accessing GFXCardProfiler function from script\n// Notice you are not using the API version\n%videoMem = GFXCardProfiler::getVideoMemoryMB();",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "getRandom",
+   "index": 0,
+   "code": "// Roll a die.\n%roll = getRandom( 1, 6 );\n// Too many arguments: this one is wrong on purpose.\n%x = getRandom( 1, 6, 8 );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "sfxPlayOnce",
+   "index": 0,
+   "code": "// Immediately start playing the given asset.  Fade it in to full volume over 5 seconds.\nsfxPlayOnce( ExampleModule:MusicTrack, 0, 0, 0, 5.f );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "getWord",
+   "index": 0,
+   "code": "   getWord( \"a b c\", 1 ) // Returns \"b\"",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "exec",
+   "index": 0,
+   "code": "// Execute the init.tscript script file found in the same directory as the current script file.\nexec( \"./init.tscript\" );",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "GFXCardProfiler::getRenderer",
+   "index": 0,
+   "code": "echo( \"Renderer: \" @ GFXCardProfiler::getRenderer() SPC \"with\" SPC GFXCardProfiler::getVideoMemoryMB() SPC \"MB\" );\n// A broken one: the exporter's compiler rejects it.\n%r = GFXCardProfiler::getRenderer(;",
+   "syntaxOk": false,
+   "error": "scripts/docs/GFXCardProfiler::getRenderer#0 Line: 3 - parse error"
+  },
+  {
+   "owner": "calcExplosionCoverage",
+   "index": 0,
+   "code": "// Get the position of the explosion.\n%position = %explosion.getPosition();\n\n// Set a list of TypeMasks (defined in gameFunctioons.tscript), seperated by the | character.\n%TypeMasks = $TypeMasks::StaticObjectType | $TypeMasks::ItemObjectType;\n\n// Acquire the damage value from 0.0f - 1.0f.\n%coverage = calcExplosionCoverage( %position, %sceneObject, %TypeMasks );\n\n// Apply damage to object\n%sceneObject.applyDamage( %coverage * 20 );\n\n// This helper isn't defined anywhere, so the check flags it.\n%n = countSurvivors( %position );\n// One class has setLightEnabled, and it takes exactly one argument.\n%light.setLightEnabled();",
+   "syntaxOk": true,
+   "error": ""
+  },
+  {
+   "owner": "ObjectTypes",
+   "index": 0,
+   "code": "%mask = $TypeMasks::StaticObjectType | $TypeMasks::ItemObjectType;",
+   "syntaxOk": true,
+   "error": ""
+  }
+ ]
+}
