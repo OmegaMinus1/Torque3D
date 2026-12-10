@@ -15,7 +15,7 @@ functions) takes a second or two.
 | `--scripts` | `Templates/BaseGame/game` | the script folder scanned for "Used in" and the example checks; `none` skips it |
 | `--descriptions` | `Tools/docgen/descriptions/` | the hand-written descriptions (`*.json`); `none` skips them |
 
-To try it without an engine build: `node Tools/docgen/build-docs.js --in Tools/docgen/test/fixture.json --out /tmp/docgen-test`.
+To try it without an engine build: `node Tools/docgen/build-docs.js --in Tools/docgen/test/fixture.json --out /tmp/docgen-test --descriptions none`.
 
 ## What it writes
 

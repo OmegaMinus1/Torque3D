@@ -324,6 +324,12 @@ function applyDescription(it) {
 }
 for (const it of ITEMS) it.engineProse = proseOf(it.item.d).length >= PROSE_MIN;
 loadDescriptions(OPT.descriptions);
+// a field the engine registers twice (SubScene.tickPeriodMS, VehicleData.controlMap) is two items with one key:
+// the description goes to both
+for (const it of ITEMS) {
+  const first = ITEM_BY_KEY.get(lc(it.key));
+  if (!it.desc && first !== it && first.desc && first.kind === it.kind) { it.desc = first.desc; it.descFile = first.descFile; }
+}
 for (const it of ITEMS) if (it.desc) applyDescription(it);
 
 // categories, from each item's first @ingroup (none, or "UNDOCUMENTED": "Other")
