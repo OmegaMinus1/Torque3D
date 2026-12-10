@@ -22,19 +22,21 @@ const REPO = path.resolve(HERE, '..', '..');
 // command line
 // ------------------------------------------------------------------------------------------------
 function parseArgs(argv) {
-  const o = { in: path.join(HERE, 'scriptapi.json'), out: path.join(HERE, 'out'), scripts: path.join(REPO, 'Templates', 'BaseGame', 'game') };
+  const o = { in: path.join(HERE, 'scriptapi.json'), out: path.join(HERE, 'out'), scripts: path.join(REPO, 'Templates', 'BaseGame', 'game'),
+              descriptions: path.join(HERE, 'descriptions') };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    const m = /^--(in|out|scripts)(?:=(.*))?$/.exec(a);
+    const m = /^--(in|out|scripts|descriptions)(?:=(.*))?$/.exec(a);
     if (m) { o[m[1]] = m[2] !== undefined ? m[2] : argv[++i]; continue; }
     if (a === '-h' || a === '--help') {
-      console.log('usage: node build-docs.js [--in scriptapi.json] [--out dir] [--scripts dir|none]');
+      console.log('usage: node build-docs.js [--in scriptapi.json] [--out dir] [--scripts dir|none] [--descriptions dir|none]');
       process.exit(0);
     }
     console.error('unknown argument: ' + a); process.exit(2);
   }
   o.in = path.resolve(o.in); o.out = path.resolve(o.out);
   o.scripts = !o.scripts || o.scripts === 'none' ? '' : path.resolve(o.scripts);
+  o.descriptions = !o.descriptions || o.descriptions === 'none' ? '' : path.resolve(o.descriptions);
   return o;
 }
 const OPT = parseArgs(process.argv.slice(2));
@@ -117,6 +119,8 @@ function parseDoc(raw) {
     held.push({ kind, body: kind === 'code' ? body.replace(/^\{[^}\n]*\}/, '') : body });
     return '\n\u0001' + (held.length - 1) + '\u0001\n';
   });
+  // many engine doc strings run a block tag on from the sentence before ("... position.@param pos ..."): start a line there
+  text = text.replace(/([^\s@])[ \t]*@(brief|param|params|tparam|return|returns|retval|see|sa|ingroup|note|warning|internal|deprecated|hide)\b/g, '$1\n@$2');
   let para = null, cur = null, brief = null;
   const flush = () => { para = null; cur = null; };
   const addText = line => {
@@ -169,7 +173,7 @@ function parseDoc(raw) {
       const t = tag.endsWith('section') ? rest.replace(/^\S+\s*/, '') : rest;   // @section id Title
       if (t) d.blocks.push({ t: 'h', text: t });
     }
-    else if (tag === 'class' || tag === 'struct' || tag === 'fn' || tag === 'defgroup' || tag === 'file' || tag === 'hideinitializer') { flush(); }
+    else if (tag === 'class' || tag === 'struct' || tag === 'fn' || tag === 'defgroup' || tag === 'file' || tag === 'hide' || tag === 'hideinitializer') { flush(); }
     else addText(line);                                     // unknown tag: plain text
   }
   // the lede: @brief, else the first paragraph
@@ -179,8 +183,12 @@ function parseDoc(raw) {
   return d;
 }
 // plain-text form of inline markup (for summaries and the search index)
-const plainInline = s => String(s).replace(/@(?:a|e|em|b|c|p|ref|link)\b\s*/g, '').replace(/@endlink\b/g, '').replace(/@[{}]/g, '').replace(/\s+/g, ' ').trim();
-const summaryOf = d => shorten(plainInline(firstSentence(d.brief || '')), 140);
+// Hand-written descriptions (descriptions/*.json) are plain text with `code`, not Doxygen markup. Their text starts
+// with DESC, so every writer below (HTML, Markdown, summaries) can tell the two apart.
+const DESC = '\u0002';
+const isDesc = s => typeof s === 'string' && s.charCodeAt(0) === 2;
+const plainInline = s => isDesc(s) ? s.slice(1).replace(/`([^`]*)`/g, '$1').replace(/\s+/g, ' ').trim() : String(s).replace(/@(?:a|e|em|b|c|p|ref|link)\b\s*/g, '').replace(/@endlink\b/g, '').replace(/@[{}]/g, '').replace(/\s+/g, ' ').trim();
+const summaryOf = d => shorten(firstSentence(plainInline(d.brief || '')), 140);
 
 // ------------------------------------------------------------------------------------------------
 // the model: classes with parents and children, members, functions, enums, variables, categories
@@ -244,6 +252,11 @@ function resolve(ref) {
   const r = String(ref).replace(/\(\)$/, '').replace(/[.,;:]+$/, '');
   const k = lc(r);
   if (TARGET.has(k)) return TARGET.get(k);
+  const dot = /^([A-Za-z_]\w*)\.([A-Za-z_]\w*)$/.exec(r);
+  if (dot) {                                // Class.field (the descriptions' form)
+    const c = classByL.get(lc(dot[1])), hit = c && findMember(c, 'fields', dot[2]);
+    return hit ? hit.cls.url + '#' + hit.m.id : null;
+  }
   const i = r.lastIndexOf('::');
   if (i > 0) {                              // Class::member, inherited members too
     const c = classByL.get(lc(r.slice(0, i)));
@@ -257,6 +270,61 @@ function resolve(ref) {
   }
   return null;
 }
+
+// ------------------------------------------------------------------------------------------------
+// every documented item, with the key the descriptions use for it:
+//   Class, Class.field, Class::method, Class::callback, function or Ns::function, $variable, Enum
+// ------------------------------------------------------------------------------------------------
+const ITEMS = [];                         // { key, kind, item, cls }
+for (const c of CLS) {
+  ITEMS.push({ key: c.name, kind: 'class', item: c, cls: c });
+  for (const f of c.fields) ITEMS.push({ key: c.name + '.' + f.name, kind: 'field', item: f, cls: c });
+  for (const m of c.methods) ITEMS.push({ key: c.name + '::' + m.name, kind: 'method', item: m, cls: c });
+  for (const b of c.callbacks) ITEMS.push({ key: c.name + '::' + b.name, kind: 'callback', item: b, cls: c });
+}
+for (const f of FUNCS) ITEMS.push({ key: f.full, kind: 'function', item: f });
+for (const v of VARS) ITEMS.push({ key: v.name, kind: 'variable', item: v });
+for (const e of ENUMS) ITEMS.push({ key: e.name, kind: 'enum', item: e });
+// a class's key wins over a function or enum of the same name; a method over a callback
+const ITEM_BY_KEY = new Map();
+for (const it of ITEMS) if (!ITEM_BY_KEY.has(lc(it.key))) ITEM_BY_KEY.set(lc(it.key), it);
+// the engine doc's own prose: lede, paragraphs and list items, as plain text
+const proseOf = d => [d.brief, ...d.blocks.filter(b => b.t === 'p').map(b => b.text), ...d.blocks.filter(b => b.t === 'list').flatMap(b => b.items.map(x => x.text))]
+  .filter(Boolean).map(plainInline).join(' ').trim();
+const PROSE_MIN = 40;                     // engine prose shorter than this counts as thin
+
+// descriptions/*.json: { "key": "text" }, one file per category
+const DESCS = { dir: OPT.descriptions, files: [], keys: 0, applied: 0, unmatched: [], duplicates: [], errors: [] };
+function loadDescriptions(dir) {
+  if (!dir || !fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir).filter(f => /\.json$/i.test(f)).sort()) {
+    let obj;
+    try { obj = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); }
+    catch (e) { DESCS.errors.push({ file: name, error: e.message }); continue; }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { DESCS.errors.push({ file: name, error: 'not a JSON object' }); continue; }
+    DESCS.files.push(name);
+    for (const [key, text] of Object.entries(obj)) {
+      DESCS.keys++;
+      const it = ITEM_BY_KEY.get(lc(key.trim()));
+      if (!it || typeof text !== 'string' || !text.trim()) { DESCS.unmatched.push({ file: name, key, why: it ? 'empty text' : 'no such item' }); continue; }
+      if (it.desc) { DESCS.duplicates.push({ file: name, key, first: it.descFile }); continue; }
+      it.desc = text.trim(); it.descFile = name;
+    }
+  }
+}
+// an item with a description: the description replaces the engine doc's prose (lede, paragraphs, headings);
+// parameters, returns, examples, @see, notes, code and lists stay
+function applyDescription(it) {
+  const d = it.item.d;
+  const paras = it.desc.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  d.brief = DESC + paras[0];
+  d.blocks = paras.slice(1).map(x => ({ t: 'p', text: DESC + x })).concat(d.blocks.filter(b => b.t !== 'p' && b.t !== 'h'));
+  d.described = true;
+  DESCS.applied++;
+}
+for (const it of ITEMS) it.engineProse = proseOf(it.item.d).length >= PROSE_MIN;
+loadDescriptions(OPT.descriptions);
+for (const it of ITEMS) if (it.desc) applyDescription(it);
 
 // categories, from each item's first @ingroup (none, or "UNDOCUMENTED": "Other")
 const CATS = new Map();
@@ -542,7 +610,12 @@ function refLink(name, ctx, codeWrap) {
   const label = codeWrap ? `<code>${esc(name)}</code>` : esc(name);
   return u && u !== ctx.self ? `<a href="${ctx.rel}${u}">${label}</a>` : label;
 }
+// a description: plain text, `code` linked when it names an API item
+function descInline(s, ctx) {
+  return s.slice(1).split('`').map((part, i) => i % 2 ? refLink(part, ctx, true) : esc(part)).join('');
+}
 function inline(raw, ctx) {
+  if (isDesc(raw)) return descInline(raw, ctx);
   let out = '', last = 0, m;
   const s = String(raw);
   INLINE_RE.lastIndex = 0;
@@ -873,7 +946,7 @@ const N = {
 // ------------------------------------------------------------------------------------------------
 {
   const idx = [];
-  const s = d => shorten(plainInline(firstSentence(d.brief || '')), 110);
+  const s = d => shorten(firstSentence(plainInline(d.brief || '')), 110);
   for (const c of CLS) {
     idx.push({ n: c.name, k: 'class', c: c.cat, u: c.url, s: s(c.d) });
     for (const f of c.fields) idx.push({ n: c.name + '::' + f.name, k: 'field', c: '', u: c.url + '#' + f.id, s: s(f.d) });
@@ -890,27 +963,52 @@ const N = {
 // ------------------------------------------------------------------------------------------------
 // checks.json and internal/checks.html
 // ------------------------------------------------------------------------------------------------
+// coverage: an item "has prose" when it has a description, or engine prose of at least PROSE_MIN characters
+const COVER = { total: ITEMS.length, described: 0, engine: 0, prose: 0, thin: 0, byKind: {} };
+const THIN = [];
+for (const it of ITEMS) {
+  const k = COVER.byKind[it.kind] || (COVER.byKind[it.kind] = { total: 0, prose: 0, thin: 0 });
+  k.total++;
+  const has = !!it.desc || it.engineProse;
+  if (it.desc) COVER.described++; else if (it.engineProse) COVER.engine++;
+  if (has) { COVER.prose++; k.prose++; continue; }
+  COVER.thin++; k.thin++;
+  THIN.push({ key: it.key, kind: it.kind, category: (it.cls || it.item).cat, text: proseOf(it.item.d) });
+}
+write('internal/thin.json', JSON.stringify({ generated: new Date().toISOString(), proseMin: PROSE_MIN, count: THIN.length, items: THIN }, null, 1) + '\n');
+const descReport = { dir: DESCS.dir, files: DESCS.files, keys: DESCS.keys, applied: DESCS.applied, unmatched: DESCS.unmatched, duplicates: DESCS.duplicates, errors: DESCS.errors };
 write('checks.json', JSON.stringify({
   generated: new Date().toISOString(), input: path.basename(OPT.in), scripts: SCRIPTS ? { files: SCRIPTS.files, lines: SCRIPTS.lines } : null,
-  summary: CHECKS.counts, issues: CHECKS.issues.map(({ url, ...rest }) => rest)
+  summary: CHECKS.counts, issues: CHECKS.issues.map(({ url, ...rest }) => rest),
+  descriptions: descReport, coverage: COVER
 }, null, 1) + '\n');
 {
   const rel = '../', k = CHECKS.counts;
   const KIND = { parse: 'Doesn\'t parse', unknown: 'Unknown function', args: 'Argument count' };
-  let body = `<h1>Example checks</h1><p class="lede">${plural(k.examples, 'example')} from the doc strings. ${k.parseErrors} don't parse; ${plural(k.unknownCalls, 'call')} to unknown functions; ${plural(k.argCount, 'call')} with the wrong number of arguments (${k.callsChecked} of ${k.callsSeen} calls could be checked).</p>
+  let body = `<h1>Checks</h1><p class="toc"><a href="#examples">Examples</a><a href="#descriptions">Descriptions</a><a href="#coverage">Coverage</a></p><h2 id="examples">Examples</h2><p class="lede">${plural(k.examples, 'example')} from the doc strings. ${k.parseErrors} don't parse; ${plural(k.unknownCalls, 'call')} to unknown functions; ${plural(k.argCount, 'call')} with the wrong number of arguments (${k.callsChecked} of ${k.callsSeen} calls could be checked).</p>
 <p class="muted">How it checks: "doesn't parse" comes from the exporter (the TorqueScript compiler parsed each example). The rest is static: a call <code>name(</code> must be an engine function or a function defined in the scripts${SCRIPTS ? ` (${SCRIPTS.files} files under the script folder)` : ' (no script folder was read)'} or in the example itself, and its argument count must fit the function's. A method call <code>%x.name(</code> is checked only when exactly one class has a method of that name and no script defines one, since the object's class isn't known.</p>`;
   if (CHECKS.issues.length) {
     body += `<div class="table-box"><table><thead><tr><th>Example</th><th>Problem</th><th>Line</th></tr></thead><tbody>` +
       CHECKS.issues.map(is => `<tr><td class="n">${is.url ? `<a href="${rel}${is.url}">${esc(is.owner)}</a>` : esc(is.owner)} #${is.index + 1}</td><td><span class="badge ${is.kind === 'parse' ? 'bad' : 'warn'}">${KIND[is.kind]}</span> ${esc(is.message)}</td><td>${is.code ? `<code>${esc(is.code)}</code>` : ''}</td></tr>`).join('') +
       '</tbody></table></div>';
   } else body += '<p>No problems found.</p>';
-  write('internal/checks.html', page({ title: 'Example checks', rel, body, internal: true, crumbs: `<a href="${rel}index.html">Reference</a>` }));
+  // descriptions and coverage
+  const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
+  body += `<h2 id="descriptions">Descriptions</h2><p>${plural(DESCS.keys, 'key')} in ${plural(DESCS.files.length, 'file')}${DESCS.dir ? ` (<code>${esc(DESCS.dir)}</code>)` : ''}; ${DESCS.applied} applied.</p>`;
+  const probs = DESCS.unmatched.map(u => [u.file, u.key, u.why === 'no such item' ? 'Names no item in the export (a typo?)' : 'Empty text'])
+    .concat(DESCS.duplicates.map(u => [u.file, u.key, 'Also in ' + u.first + '; that one is used'])).concat(DESCS.errors.map(e => [e.file, '', 'Not read: ' + e.error]));
+  if (probs.length) body += '<div class="table-box"><table><thead><tr><th>File</th><th>Key</th><th>Problem</th></tr></thead><tbody>' +
+    probs.map(r => `<tr><td class="n">${esc(r[0])}</td><td class="n">${esc(r[1])}</td><td><span class="badge warn">key</span> ${esc(r[2])}</td></tr>`).join('') + '</tbody></table></div>';
+  body += `<h2 id="coverage">Coverage</h2><p>${COVER.prose} of ${COVER.total} items (${pct(COVER.prose, COVER.total)}) have prose: ${COVER.described} from a description, ${COVER.engine} from the engine doc (at least ${PROSE_MIN} characters). ${COVER.thin} are thin; they are listed in <a href="thin.json">thin.json</a>.</p>` +
+    '<div class="table-box"><table><thead><tr><th>Kind</th><th>Items</th><th>With prose</th><th>Thin</th></tr></thead><tbody>' +
+    Object.entries(COVER.byKind).map(([kd, v]) => `<tr><td>${esc(kd)}</td><td>${v.total}</td><td>${v.prose} (${pct(v.prose, v.total)})</td><td>${v.thin}</td></tr>`).join('') + '</tbody></table></div>';
+  write('internal/checks.html', page({ title: 'Checks', rel, body, internal: true, crumbs: `<a href="${rel}index.html">Reference</a>` }));
 }
 
 // ------------------------------------------------------------------------------------------------
 // Markdown copy for Claude: claude/<category>.md, each item under "### Name"; claude/INDEX.md
 // ------------------------------------------------------------------------------------------------
-const mdInline = s => String(s).replace(/@(a|e|em)\b[ \t]*([\w$%:.\-]*[\w$%)])/g, '*$2*').replace(/@b\b[ \t]*([\w$%:.\-]*[\w$%)])/g, '**$1**')
+const mdInline = s => isDesc(s) ? s.slice(1) : String(s).replace(/@(a|e|em)\b[ \t]*([\w$%:.\-]*[\w$%)])/g, '*$2*').replace(/@b\b[ \t]*([\w$%:.\-]*[\w$%)])/g, '**$1**')
   .replace(/@(c|p|ref|link)\b[ \t]*([\w$%:.\-]*[\w$%)])/g, '`$2`').replace(/@endlink\b/g, '').replace(/@[{}]/g, '').replace(/[ \t]+/g, ' ').trim();
 function mdDoc(d, owner) {
   let t = d.brief ? mdInline(d.brief) + '\n\n' : '';
@@ -1000,8 +1098,13 @@ if (broken.length) { console.warn(`Broken links (${broken.length}):\n  ` + broke
 // summary
 // ------------------------------------------------------------------------------------------------
 const k = CHECKS.counts;
+if (DESCS.unmatched.length || DESCS.duplicates.length || DESCS.errors.length) {
+  console.warn(`descriptions: ${DESCS.unmatched.length} keys match no item, ${DESCS.duplicates.length} duplicates, ${DESCS.errors.length} unreadable files:\n  ` +
+    DESCS.unmatched.map(u => `${u.file}: ${u.key} (${u.why})`).concat(DESCS.duplicates.map(u => `${u.file}: ${u.key} (duplicate of ${u.first})`), DESCS.errors.map(e => `${e.file}: ${e.error}`)).join('\n  '));
+}
 if (skipped) console.warn(`Skipped ${skipped} entries with no name (or a duplicate class name)`);
 console.log(`docgen: ${N.classes} classes (${N.fields} fields, ${N.methods} methods, ${N.callbacks} callbacks), ${N.functions} functions, ${N.enums} enums, ${N.variables} variables, ${CAT_LIST.length} categories`);
+console.log(`coverage: ${COVER.prose} of ${COVER.total} items have prose (${COVER.described} described, ${COVER.engine} from the engine doc), ${COVER.thin} thin -> internal/thin.json; descriptions: ${DESCS.applied} applied from ${DESCS.files.length} files`);
 if (SCRIPTS) console.log(`scripts: ${SCRIPTS.files} files, ${SCRIPTS.lines} lines, ${SCRIPTS.globalDefs.size + SCRIPTS.nsDefs.size} script functions indexed in ${SCRIPTS.ms} ms`);
 console.log(`checks: ${k.examples} examples, ${k.parseErrors} don't parse, ${k.unknownCalls} unknown calls, ${k.argCount} wrong argument counts (${k.callsChecked}/${k.callsSeen} calls checked) -> checks.json, internal/checks.html`);
 console.log(`wrote ${nPages} pages to ${OUT} in ${Date.now() - T0} ms; links: ${broken.length ? broken.length + ' broken' : 'all resolve'}`);

@@ -13,6 +13,7 @@ functions) takes a second or two.
 | `--in` | `Tools/docgen/scriptapi.json` | the API export |
 | `--out` | `Tools/docgen/out/` | the output folder; replaced on every run (it refuses to clear a non-empty folder it didn't write) |
 | `--scripts` | `Templates/BaseGame/game` | the script folder scanned for "Used in" and the example checks; `none` skips it |
+| `--descriptions` | `Tools/docgen/descriptions/` | the hand-written descriptions (`*.json`); `none` skips them |
 
 To try it without an engine build: `node Tools/docgen/build-docs.js --in Tools/docgen/test/fixture.json --out /tmp/docgen-test`.
 
@@ -29,17 +30,20 @@ To try it without an engine build: `node Tools/docgen/build-docs.js --in Tools/d
 | `classes.html`, `functions.html`, `enums.html` | the class tree and the full lists |
 | `search-index.js`, `docs.js`, `docs.css` | the search box (classes, `Class::member`, functions, variables, enums; press `/`) and the look |
 | `claude/*.md`, `claude/INDEX.md` | the same reference as plain Markdown for Claude: one file per category, each item under `### Name`, members under `#### Class::member` |
-| `checks.json`, `internal/checks.html` | the example checks (below) |
+| `checks.json`, `internal/checks.html` | the example checks, description keys that match nothing, and coverage (below) |
+| `internal/thin.json` | every item still without prose (key, kind, category, current text), for planning descriptions |
 
 Every run also checks that each link on each page points to a page and `#id` that exist, and prints the result.
 
 ## Where each page's content comes from
 
 - **Names, types, signatures, argument counts, field groups, kinds, parents:** the export.
-- **Text:** the doc strings in the export, parsed here. Understood: `@brief` (the lede; without it, the first paragraph),
+- **Text:** a hand-written description from `descriptions/*.json` when the item has one (see below); otherwise the
+  doc strings in the export, parsed here. Understood: `@brief` (the lede; without it, the first paragraph),
   `@param`, `@return(s)`, `@see`, `@ingroup` (the category), `@internal` and `@deprecated` (a badge), `@note` / `@warning`,
   `@li`, `@section` / `@name` (a small heading), `@code` ... `@endcode`, `@verbatim`, `@tsexample` ... `@endtsexample`,
-  and inline `@a`, `@b`, `@c`, `@p`, `@ref`, `@link`. Any other tag is shown as plain text.
+  and inline `@a`, `@b`, `@c`, `@p`, `@ref`, `@link`. A block tag run on from the sentence before (`... position.@param
+  pos ...`, common in the engine) starts a new line. `@hide` is ignored; any other tag is shown as plain text.
 - **Links in text:** `@see`, `@ref` and any CamelCase word or `Class::member` that names a class, member, function, enum,
   enum value or variable in the export.
 - **Examples:** the `@tsexample` blocks of each doc string. The export's `examples` list adds whether each one parses;
@@ -64,10 +68,29 @@ Every run also checks that each link on each page points to a page and `#id` tha
 
 The run prints one summary line. The checks are static: nothing is run, and no engine is needed.
 
+## Descriptions
+
+`descriptions/*.json` hold hand-written text for items whose engine doc string is empty or a fragment; format, key
+forms and style are in [descriptions/README.md](descriptions/README.md). Keys: `Class`, `Class.field`, `Class::method`
+(callbacks too), `function` or `Ns::function`, `$variable`, `Enum`; matched without regard to case.
+
+- A description replaces the engine doc's prose: its first paragraph becomes the lede (and the summary in lists and
+  search), the rest follow. Everything structured in the engine doc stays: parameters, returns, examples, `@see`,
+  notes, code blocks and lists. Described items look the same as the others.
+- Text in backticks that names an item (by its key, or `Class::member`) becomes a link; other backticked text is code.
+  In the Markdown copy the description is used as it is.
+- Keys that match no item (typos), duplicates across files and files that aren't valid JSON are printed as a warning and
+  listed in `checks.json` (`descriptions`) and on `internal/checks.html`.
+
+**Coverage:** an item has prose when it has a description, or when its engine doc has at least 40 characters of prose
+(lede, paragraphs, list items; not parameters or examples). The run prints the count; `internal/checks.html` and
+`checks.json` (`coverage`) break it down by kind, and `internal/thin.json` lists every thin item with its current text.
+
 ## Adding content
 
 - **Better text for an item:** edit its doc string in the engine source (`ConsoleDocClass`, `DefineEngineMethod`,
-  `addField` ...), re-export, and rerun. The doc strings are the only source of text.
+  `addField` ...), re-export, and rerun; or add a description (above), which needs no engine change. Pick items from
+  `internal/thin.json`.
 - **A category:** add `@ingroup Name` to the item's doc string.
 - **An example:** add a `@tsexample` ... `@endtsexample` block to the doc string; the exporter parses it and this
   generator checks its calls.
