@@ -76,6 +76,16 @@ public:
       RenderStyleStereoSeparate     = (1<<1),
    };
 
+   /// How a wide view is drawn: several 90-degree views around the camera are rendered and then
+   /// fused into one image with this projection (see guiTSWideView.cpp).
+   enum WideProjections {
+      WideOff = 0,         ///< the ordinary single perspective view
+      WideRectilinear,     ///< ordinary perspective, but built from the fused views (for comparison)
+      WidePanini,          ///< keeps vertical lines and radial lines straight; paniniDistance sets the strength
+      WideCylindrical,     ///< equal angle per pixel across, perspective up and down
+      WideStereographic,   ///< round fisheye that keeps local shapes (conformal)
+   };
+
 protected:
    static U32     smFrameCount;
    static bool    smUseLatestDisplayTransform;
@@ -117,6 +127,34 @@ protected:
    GFXStateBlockRef mStereoPreviewSB;
 
    SimObjectPtr<GuiOffscreenCanvas> mStereoCanvas;
+
+   /// @name Wide view
+   /// @{
+   U32 mWideProjection;
+   F32 mWideFov;           ///< horizontal field of view in degrees; 0 uses the camera's
+   F32 mPaniniDistance;
+   F32 mWideQuality;       ///< scales the resolution of the views that are fused
+   String mWideSkipEffects;///< post effects skipped while the views render (lens effects that would show seams)
+
+   enum { WideFaceCount = 6 };
+   GFXTexHandle mWideFaceTex[WideFaceCount];
+   GFXTextureTargetRef mWideFaceTarget[WideFaceCount];
+   GFXTexHandle mWideDepth;
+   U32 mWideFaceSize;
+   GFXStateBlockRef mWideSB;
+   GFXShaderRef mWideShader;
+   GFXShaderConstBufferRef mWideConsts;
+
+   /// What the last wide render used, for project() and unproject().
+   bool mWideActive;
+   MatrixF mWideCamToWorld;
+   RectI mWideRect;
+   Point2F mWideEdge;      ///< projection coordinates at the right and top edges of the control
+
+   /// Renders the wide view for the control's rect; false if it can't (no shader), in which case
+   /// the caller renders normally.
+   bool _renderWide(const RectI &controlRect, const RectI &updateRect);
+   /// @}
    
 public:
    
@@ -191,6 +229,16 @@ public:
 
    bool shouldRenderChildControls() { return mRenderStyle == RenderStyleStandard; }
 
+   /// Wide view mapping, shared by the renderer and project(): a direction in camera space
+   /// (x right, y forward, z up) for projection coordinates, and back. wideEdgeFor() gives the
+   /// projection x at half the horizontal field of view; wideMaxFov() the widest usable view.
+   static Point3F wideDirection(U32 projection, F32 paniniDistance, F32 x, F32 y);
+   static bool wideProjectDirection(U32 projection, F32 paniniDistance, const Point3F &dir, Point2F *xy);
+   static F32 wideEdgeFor(U32 projection, F32 paniniDistance, F32 halfFov);
+   static F32 wideMaxFov(U32 projection, F32 paniniDistance);
+   /// Which of the six views (front, back, right, left, up, down) a camera-space direction falls in.
+   static U32 wideFaceOf(const Point3F &dir);
+
    void setStereoGui(GuiOffscreenCanvas *canvas);
    void renderDisplayPreview(const RectI &updateRect, GFXTexHandle &previewTexture);
 
@@ -200,7 +248,9 @@ public:
 };
 
 typedef GuiTSCtrl::RenderStyles GuiTSRenderStyles;
+typedef GuiTSCtrl::WideProjections GuiTSWideProjections;
 
 DefineEnumType( GuiTSRenderStyles );
+DefineEnumType( GuiTSWideProjections );
 
 #endif // _GUITSCONTROL_H_

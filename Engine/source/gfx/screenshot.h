@@ -81,6 +81,9 @@ public:
    /// Returns true if we're in the middle of screenshot capture.
    bool isPending() const { return mPending; }
 
+   /// The number of tiles across (and down) the pending screenshot is rendered in.
+   U32 getTiles() const { return mTiles; }
+
    /// Prepares the view frustum for tiled screenshot rendering.
    /// @see GuiTSCtrl::setupFrustum
    void tileFrustum( Frustum& frustum );

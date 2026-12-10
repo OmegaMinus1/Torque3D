@@ -1,0 +1,363 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) 2026 the Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+// Wide view for GuiTSCtrl.
+//
+// An ordinary perspective view stretches everything toward its edges, more the wider it is, and it
+// can't reach 180 degrees at all. Instead the scene is rendered from the camera position in up to
+// six directions (the faces of a cube, each a little over 90 degrees so the fuse never samples a
+// face's border), each through the whole pipeline including post effects. A full-control pass then
+// picks, for every pixel, the direction its projection gives and samples the face that direction
+// falls in. Only the faces the picture reaches are rendered.
+//
+// Directions are in Torque camera space: x right, y forward, z up.
+
+#include "platform/platform.h"
+#include "gui/3d/guiTSControl.h"
+
+#include "gfx/gfxDevice.h"
+#include "gfx/gfxTarget.h"
+#include "gfx/gfxCardProfile.h"
+#include "gfx/gfxTransformSaver.h"
+#include "gfx/gfxDebugEvent.h"
+#include "materials/shaderData.h"
+#include "postFx/postEffect.h"
+#include "console/consoleTypes.h"
+#include "core/strings/stringUnit.h"
+
+namespace
+{
+   // The faces' axes in camera space, in the order wideFaceOf() numbers them:
+   // front, back, right, left, up, down. Each is { right, forward, up } and right x forward = up.
+   const Point3F gFaceAxes[6][3] =
+   {
+      { Point3F( 1, 0, 0), Point3F( 0, 1, 0), Point3F(0, 0, 1) },
+      { Point3F(-1, 0, 0), Point3F( 0,-1, 0), Point3F(0, 0, 1) },
+      { Point3F( 0,-1, 0), Point3F( 1, 0, 0), Point3F(0, 0, 1) },
+      { Point3F( 0, 1, 0), Point3F(-1, 0, 0), Point3F(0, 0, 1) },
+      { Point3F( 1, 0, 0), Point3F( 0, 0, 1), Point3F(0,-1, 0) },
+      { Point3F( 1, 0, 0), Point3F( 0, 0,-1), Point3F(0, 1, 0) },
+   };
+
+   // Face pixels of margin on each side, so bilinear sampling never reaches a face's border.
+   const F32 kFaceMarginPixels = 2.0f;
+}
+
+//-----------------------------------------------------------------------------
+// The projections. x and y are projection coordinates: 1 unit is 1 radian at the centre of the
+// picture for every projection, so the centre always has the same scale.
+//-----------------------------------------------------------------------------
+
+Point3F GuiTSCtrl::wideDirection(U32 projection, F32 d, F32 x, F32 y)
+{
+   switch (projection)
+   {
+   case WidePanini:
+   {
+      // A point on the unit cylinder seen from d behind the cylinder's axis onto the plane
+      // y = 1 lands at x; walk back along that ray to the cylinder: t solves
+      // (x t)^2 + (k t - d)^2 = 1, with k = 1 + d. Then up is y t, since the image scale at
+      // that column is k / (d + cos(theta)) = 1 / t.
+      const F32 k = 1.0f + d;
+      const F32 q = x * x + k * k;
+      const F32 disc = mMax(d * d * k * k - q * (d * d - 1.0f), 0.0f);
+      const F32 t = (d * k + mSqrt(disc)) / q;
+      return Point3F(x * t, k * t - d, y * t);
+   }
+   case WideCylindrical:
+      return Point3F(mSin(x), mCos(x), y);
+   case WideStereographic:
+   {
+      const F32 r = mSqrt(x * x + y * y);
+      if (r < 1e-6f)
+         return Point3F(0, 1, 0);
+      const F32 a = 2.0f * mAtan(r * 0.5f);
+      const F32 s = mSin(a) / r;
+      return Point3F(x * s, mCos(a), y * s);
+   }
+   default: // rectilinear
+      return Point3F(x, 1.0f, y);
+   }
+}
+
+bool GuiTSCtrl::wideProjectDirection(U32 projection, F32 d, const Point3F &dir, Point2F *xy)
+{
+   switch (projection)
+   {
+   case WidePanini:
+   case WideCylindrical:
+   {
+      const F32 h = mSqrt(dir.x * dir.x + dir.y * dir.y);
+      if (h < 1e-6f)
+         return false;
+      const F32 theta = mAtan2(dir.x, dir.y);
+      if (projection == WideCylindrical)
+      {
+         xy->set(theta, dir.z / h);
+         return true;
+      }
+      const F32 den = d + mCos(theta);
+      if (den <= 1e-4f)
+         return false;
+      const F32 k = 1.0f + d;
+      xy->set(k * mSin(theta) / den, k * (dir.z / h) / den);
+      return true;
+   }
+   case WideStereographic:
+   {
+      const F32 len = dir.len();
+      const F32 rho = mSqrt(dir.x * dir.x + dir.z * dir.z);
+      if (len < 1e-6f)
+         return false;
+      if (rho < 1e-6f)
+      {
+         if (dir.y < 0.0f)
+            return false;
+         xy->set(0, 0);
+         return true;
+      }
+      const F32 a = mAcos(mClampF(dir.y / len, -1.0f, 1.0f));
+      if (a > M_PI_F * 0.995f)
+         return false;
+      const F32 r = 2.0f * mTan(a * 0.5f);
+      xy->set(r * dir.x / rho, r * dir.z / rho);
+      return true;
+   }
+   default:
+      if (dir.y <= 1e-6f)
+         return false;
+      xy->set(dir.x / dir.y, dir.z / dir.y);
+      return true;
+   }
+}
+
+F32 GuiTSCtrl::wideEdgeFor(U32 projection, F32 d, F32 halfFov)
+{
+   Point2F xy(1, 1);
+   wideProjectDirection(projection, d, Point3F(mSin(halfFov), mCos(halfFov), 0), &xy);
+   return mMax(xy.x, 1e-4f);
+}
+
+F32 GuiTSCtrl::wideMaxFov(U32 projection, F32 d)
+{
+   switch (projection)
+   {
+   case WidePanini:
+   {
+      // The projection reaches theta where d + cos(theta) = 0; keep a margin, since the picture
+      // stretches without bound near there.
+      const F32 limit = d >= 1.0f ? M_PI_F : mAcos(-d);
+      return mMin(limit * 2.0f * 0.92f, mDegToRad(340.0f));
+   }
+   case WideCylindrical:   return mDegToRad(359.0f);
+   case WideStereographic: return mDegToRad(340.0f);
+   default:                return mDegToRad(170.0f);
+   }
+}
+
+U32 GuiTSCtrl::wideFaceOf(const Point3F &dir)
+{
+   const F32 ax = mFabs(dir.x), ay = mFabs(dir.y), az = mFabs(dir.z);
+   if (ay >= ax && ay >= az)
+      return dir.y >= 0.0f ? 0 : 1;
+   if (ax >= az)
+      return dir.x >= 0.0f ? 2 : 3;
+   return dir.z >= 0.0f ? 4 : 5;
+}
+
+//-----------------------------------------------------------------------------
+
+bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
+{
+   if (controlRect.extent.x <= 0 || controlRect.extent.y <= 0)
+      return false;
+
+   if (mWideShader.isNull())
+   {
+      ShaderData *shaderData;
+      if (!Sim::findObject("WideViewShader", shaderData) || !(mWideShader = shaderData->getShader()))
+      {
+         Con::errorf("GuiTSCtrl: the wide view needs the WideViewShader ShaderData (core/rendering/scripts/gfxData/shaders.tscript); rendering normally.");
+         mWideProjection = WideOff;
+         return false;
+      }
+      mWideConsts = mWideShader->allocConstBuffer();
+
+      GFXStateBlockDesc desc;
+      desc.setCullMode(GFXCullNone);
+      desc.setZReadWrite(false, false);
+      desc.setBlend(false);
+      desc.samplersDefined = true;
+      for (U32 i = 0; i < WideFaceCount; i++)
+         desc.samplers[i] = GFXSamplerStateDesc::getClampLinear();
+      mWideSB = GFX->createStateBlock(desc);
+   }
+
+   GFXDEBUGEVENT_SCOPE(GuiTSCtrl_RenderWide, ColorI::WHITE);
+
+   const U32 proj = mWideProjection;
+   const F32 d = mMax(mPaniniDistance, 0.0f);
+   const F32 aspect = F32(controlRect.extent.x) / F32(controlRect.extent.y);
+
+   // The horizontal field of view: the field, or the camera's (its fov is vertical).
+   F32 hfov = mWideFov > 0.0f ? mDegToRad(mWideFov) : 2.0f * mAtan(aspect * mTan(mLastCameraQuery.fov * 0.5f));
+   hfov = mClampF(hfov, mDegToRad(1.0f), wideMaxFov(proj, d));
+   const F32 edgeX = wideEdgeFor(proj, d, hfov * 0.5f);
+   const Point2F edge(edgeX, edgeX / aspect);
+
+   // Which faces the picture reaches: sample a grid over it, densely enough that a face can't
+   // hide between samples at any size that would show.
+   U32 faceMask = 0;
+   const S32 kGrid = 48;
+   for (S32 j = 0; j <= kGrid; j++)
+      for (S32 i = 0; i <= kGrid; i++)
+      {
+         const F32 x = (F32(i) / kGrid * 2.0f - 1.0f) * edge.x;
+         const F32 y = (F32(j) / kGrid * 2.0f - 1.0f) * edge.y;
+         faceMask |= 1 << wideFaceOf(wideDirection(proj, d, x, y));
+      }
+
+   // Face resolution: match the picture's pixels per radian at its centre (where every
+   // projection has 1 unit per radian), scaled by wideQuality.
+   const F32 pixelsPerRadian = controlRect.extent.x * 0.5f / edge.x;
+   const S32 maxSize = mMin(S32(GFX->getCardProfiler()->queryProfile("maxTextureSize", 4096)), 4096);
+   const U32 faceSize = mClamp(S32(mCeil(2.0f * pixelsPerRadian * mMax(mWideQuality, 0.05f) / 16.0f)) * 16, 64, maxSize);
+   const F32 tanHalf = 1.0f / (1.0f - 2.0f * kFaceMarginPixels / faceSize);
+
+   if (faceSize != mWideFaceSize)
+   {
+      for (U32 i = 0; i < WideFaceCount; i++)
+      {
+         mWideFaceTex[i] = NULL;
+         mWideFaceTarget[i] = NULL;
+      }
+      mWideDepth.set(faceSize, faceSize, GFXFormatD24S8, &GFXRenderTargetProfile, avar("%s() - wide view depth", __FUNCTION__), 1, 0);
+      mWideFaceSize = faceSize;
+   }
+   for (U32 i = 0; i < WideFaceCount; i++)
+   {
+      if (!(faceMask & (1 << i)) || mWideFaceTex[i].isValid())
+         continue;
+      mWideFaceTex[i].set(faceSize, faceSize, GFXFormatR8G8B8A8, &GFXRenderTargetSRGBProfile, avar("%s() - wide view face %d", __FUNCTION__, i), 1, 0);
+      mWideFaceTarget[i] = GFX->allocRenderToTextureTarget();
+      mWideFaceTarget[i]->attachTexture(GFXTextureTarget::DepthStencil, mWideDepth);
+      mWideFaceTarget[i]->attachTexture(GFXTextureTarget::Color0, mWideFaceTex[i]);
+   }
+
+   // Lens effects would darken or smear each face's edges, which would show as seams.
+   Vector<PostEffect*> skipped;
+   for (U32 i = 0, n = StringUnit::getUnitCount(mWideSkipEffects, " \t\n"); i < n; i++)
+   {
+      PostEffect *effect;
+      if (Sim::findObject(StringUnit::getUnit(mWideSkipEffects, i, " \t\n"), effect) && !effect->isSkipped())
+      {
+         effect->setSkip(true);
+         skipped.push_back(effect);
+      }
+   }
+
+   // The camera, with cameraZRot applied once here: _internalRender applies it to the camera
+   // matrix on every call.
+   MatrixF base = mLastCameraQuery.cameraMatrix;
+   if (mCameraZRot)
+      base.mul(MatrixF(EulerF(0, 0, mDegToRad(mCameraZRot))));
+   const F32 savedZRot = mCameraZRot;
+   mCameraZRot = 0;
+
+   GFXTarget *origTarget = GFX->getActiveRenderTarget();
+   const F32 n = mLastCameraQuery.nearPlane, f = mLastCameraQuery.farPlane;
+   const RectI faceRect(0, 0, faceSize, faceSize);
+
+   // The front face goes last, so what callers read from getLastProjectionMatrix() and the like
+   // is the view at the centre of the picture.
+   static const U32 order[WideFaceCount] = { 5, 4, 3, 2, 1, 0 };
+   for (U32 o = 0; o < WideFaceCount; o++)
+   {
+      const U32 face = order[o];
+      if (!(faceMask & (1 << face)))
+         continue;
+      MatrixF rot(true);
+      rot.setColumn(0, gFaceAxes[face][0]);
+      rot.setColumn(1, gFaceAxes[face][1]);
+      rot.setColumn(2, gFaceAxes[face][2]);
+      mLastCameraQuery.cameraMatrix = base;
+      mLastCameraQuery.cameraMatrix.mul(rot);
+
+      Frustum frustum;
+      frustum.set(false, -n * tanHalf, n * tanHalf, n * tanHalf, -n * tanHalf, n, f);
+
+      GFX->setActiveRenderTarget(mWideFaceTarget[face]);
+      _internalRender(faceRect, faceRect, frustum);
+   }
+
+   mLastCameraQuery.cameraMatrix = base;
+   mCameraZRot = savedZRot;
+   for (U32 i = 0; i < skipped.size(); i++)
+      skipped[i]->setSkip(false);
+
+   // Fuse into the control.
+   GFX->setActiveRenderTarget(origTarget);
+   {
+      GFXTransformSaver saver;
+      GFX->setClipRect(updateRect);
+
+      GFXVertexBufferHandle<GFXVertexPCT> verts(GFX, 4, GFXBufferTypeVolatile);
+      verts.lock();
+      const F32 l = controlRect.point.x, r = controlRect.point.x + controlRect.extent.x;
+      const F32 t = controlRect.point.y, b = controlRect.point.y + controlRect.extent.y;
+      verts[0].point.set(l, t, 0); verts[0].texCoord.set(-1,  1);
+      verts[1].point.set(r, t, 0); verts[1].texCoord.set( 1,  1);
+      verts[2].point.set(l, b, 0); verts[2].texCoord.set(-1, -1);
+      verts[3].point.set(r, b, 0); verts[3].texCoord.set( 1, -1);
+      for (U32 i = 0; i < 4; i++)
+         verts[i].color = ColorI::WHITE;
+      verts.unlock();
+
+      GFX->setVertexBuffer(verts);
+      GFX->setStateBlock(mWideSB);
+      GFX->setShader(mWideShader);
+      GFX->setShaderConstBuffer(mWideConsts);
+      const MatrixF modelview = GFX->getProjectionMatrix() * GFX->getViewMatrix() * GFX->getWorldMatrix();
+      mWideConsts->setSafe(mWideShader->getShaderConstHandle("$modelview"), modelview);
+      mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideParams"),
+         Point4F(edge.x, edge.y, d, 1.0f / tanHalf));
+      mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideProjection"), F32(proj));
+
+      // Every slot gets a texture: a face the picture doesn't reach is never sampled.
+      U32 any = 0;
+      while (!(faceMask & (1 << any)))
+         any++;
+      for (U32 i = 0; i < WideFaceCount; i++)
+         GFX->setTexture(i, (faceMask & (1 << i)) ? mWideFaceTex[i] : mWideFaceTex[any]);
+
+      GFX->drawPrimitive(GFXTriangleStrip, 0, 2);
+      for (U32 i = 0; i < WideFaceCount; i++)
+         GFX->setTexture(i, NULL);
+   }
+
+   mWideActive = true;
+   mWideCamToWorld = base;
+   mWideRect = controlRect;
+   mWideEdge = edge;
+   mSaveViewport = controlRect;
+   return true;
+}

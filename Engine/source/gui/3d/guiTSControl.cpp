@@ -69,6 +69,17 @@ ImplementEnumType( GuiTSRenderStyles,
    { GuiTSCtrl::RenderStyleStereoSeparate,   "stereo separate" },
 EndImplementEnumType;
 
+ImplementEnumType( GuiTSWideProjections,
+   "How a GuiTSCtrl draws a wide field of view. Every value except off renders several 90-degree views "
+   "around the camera and fuses them into one image.\n\n"
+   "@ingroup Gui3D" )
+   { GuiTSCtrl::WideOff,           "off",           "The ordinary single perspective view." },
+   { GuiTSCtrl::WideRectilinear,   "rectilinear",   "Ordinary perspective built from the fused views; for comparing with off." },
+   { GuiTSCtrl::WidePanini,        "panini",        "Vertical lines and lines through the centre stay straight; objects at the sides keep their shape. paniniDistance sets the strength." },
+   { GuiTSCtrl::WideCylindrical,   "cylindrical",   "The same angle per pixel across the whole width; up to 359 degrees." },
+   { GuiTSCtrl::WideStereographic, "stereographic", "A fisheye that keeps the local shape of objects everywhere." },
+EndImplementEnumType;
+
 //-----------------------------------------------------------------------------
 
 namespace 
@@ -166,6 +177,16 @@ GuiTSCtrl::GuiTSCtrl()
    mLastCameraQuery.ortho = false;
    mOrthoWidth = 0.1f;
    mOrthoHeight = 0.1f;
+
+   mWideProjection = WideOff;
+   mWideFov = 0.0f;
+   mPaniniDistance = 1.0f;
+   mWideQuality = 1.0f;
+   mWideSkipEffects = "VignettePostFX ChromaticAberrationPostFX CameraMotionBlurPostFX";
+   mWideFaceSize = 0;
+   mWideActive = false;
+   mWideCamToWorld.identity();
+   mWideEdge.set(1.0f, 1.0f);
 }
 
 //-----------------------------------------------------------------------------
@@ -193,6 +214,25 @@ void GuiTSCtrl::initPersistFields()
          "Indicates how this control should render its contents." );
 
    endGroup( "Rendering" );
+
+   addGroup( "Wide View" );
+
+      addField( "wideProjection", TYPEID< WideProjections >(), Offset( mWideProjection, GuiTSCtrl ),
+         "How to draw a wide field of view without stretching the edges. Anything but off renders up to six "
+         "90-degree views around the camera (only those the picture needs) and fuses them with this projection. "
+         "Only the standard render style uses it." );
+      addFieldV( "wideFov", TypeRangedF32, Offset( mWideFov, GuiTSCtrl ), &CommonValidators::PositiveFloat,
+         "The horizontal field of view of the wide view, in degrees; 0 uses the camera's. "
+         "Each projection has a widest usable value (cylindrical 359, stereographic 340, panini depends on paniniDistance)." );
+      addFieldV( "paniniDistance", TypeRangedF32, Offset( mPaniniDistance, GuiTSCtrl ), &CommonValidators::PositiveFloat,
+         "The panini projection's strength: 0 is ordinary perspective, 1 is the classic panini, larger values approach a cylinder." );
+      addFieldV( "wideQuality", TypeRangedF32, Offset( mWideQuality, GuiTSCtrl ), &CommonValidators::PositiveFloat,
+         "Scales the resolution of the fused views. 1 matches the screen's pixel size at the centre of the picture." );
+      addField( "wideSkipEffects", TypeRealString, Offset( mWideSkipEffects, GuiTSCtrl ),
+         "Names of post effects to skip while the fused views render, separated by spaces. Lens effects such as a "
+         "vignette darken the edge of each view, which would show as seams in the fused picture." );
+
+   endGroup( "Wide View" );
    
    Parent::initPersistFields();
 }
@@ -270,6 +310,25 @@ F32 GuiTSCtrl::projectRadius( F32 dist, F32 radius ) const
 
 bool GuiTSCtrl::project( const Point3F &pt, Point3F *dest ) const
 {
+   if ( mWideActive )
+   {
+      // Through the wide projection. Depth is what the front view's projection gives at the
+      // same distance, so callers that test it see the same range as in the ordinary view.
+      MatrixF worldToCam = mWideCamToWorld;
+      worldToCam.inverse();
+      Point3F dir;
+      worldToCam.mulP( pt, &dir );
+      Point2F xy;
+      const F32 dist = dir.len();
+      if ( dist <= 0.0f || !wideProjectDirection( mWideProjection, mPaniniDistance, dir, &xy ) )
+         return false;
+      Point3F depthPt;
+      MathUtils::mProjectWorldToScreen( Point3F( 0.0f, dist, 0.0f ), &depthPt, mSaveViewport, MatrixF::Identity, mSaveProjection );
+      dest->x = mWideRect.point.x + ( xy.x / mWideEdge.x * 0.5f + 0.5f ) * mWideRect.extent.x;
+      dest->y = mWideRect.point.y + ( 0.5f - xy.y / mWideEdge.y * 0.5f ) * mWideRect.extent.y;
+      dest->z = depthPt.z;
+      return true;
+   }
    return MathUtils::mProjectWorldToScreen(pt,dest,mSaveViewport,mSaveModelview,mSaveProjection);
 }
 
@@ -277,6 +336,18 @@ bool GuiTSCtrl::project( const Point3F &pt, Point3F *dest ) const
 
 bool GuiTSCtrl::unproject( const Point3F &pt, Point3F *dest ) const
 {
+   if ( mWideActive )
+   {
+      const F32 x = ( ( pt.x - mWideRect.point.x ) / F32( mWideRect.extent.x ) * 2.0f - 1.0f ) * mWideEdge.x;
+      const F32 y = ( 1.0f - ( pt.y - mWideRect.point.y ) / F32( mWideRect.extent.y ) * 2.0f ) * mWideEdge.y;
+      Point3F dir = wideDirection( mWideProjection, mPaniniDistance, x, y );
+      dir.normalizeSafe();
+      const F32 dist = mLastCameraQuery.nearPlane + pt.z * ( mLastCameraQuery.farPlane - mLastCameraQuery.nearPlane );
+      Point3F worldDir;
+      mWideCamToWorld.mulV( dir, &worldDir );
+      *dest = mWideCamToWorld.getPosition() + worldDir * dist;
+      return true;
+   }
    MathUtils::mProjectScreenToWorld(pt,dest,mSaveViewport,mSaveModelview,mSaveProjection,mLastCameraQuery.farPlane,mLastCameraQuery.nearPlane);
    return true;
 }
@@ -709,8 +780,16 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
          GFX->setViewMatrix(MatrixF::Identity);
       }
 
-      RectI tempRect = updateRect;
-      _internalRender(tempRect, tempRect, frustum);
+      // A wide view replaces the single perspective render. Tiled screenshots need the ordinary
+      // frustum, so they render normally.
+      const bool wide = mWideProjection != WideOff && !mLastCameraQuery.ortho &&
+         !(screenShotMode && gScreenShot->getTiles() > 1);
+      mWideActive = false;
+      if (!wide || !_renderWide(RectI(offset, getExtent()), updateRect))
+      {
+         RectI tempRect = updateRect;
+         _internalRender(tempRect, tempRect, frustum);
+      }
    }
 
    // TODO: Some render to sort of overlay system?

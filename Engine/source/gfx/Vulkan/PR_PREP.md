@@ -132,3 +132,40 @@ only by hand. A Vulkan path needs:
 Alternative worth weighing first: OpenXR, which Valve now recommends over
 OpenVR and SteamVR runs. `XR_KHR_vulkan_enable2` has the runtime create the
 instance and device through callbacks, which covers points 2 and 3.
+
+## Wide view (not part of the Vulkan series)
+
+`GuiTSCtrl` can draw a wide field of view without stretching the edges
+(`wideProjection`, `wideFov`, `paniniDistance`, `wideQuality`,
+`wideSkipEffects`; `gui/3d/guiTSWideView.cpp`, shaders in
+`core/rendering/shaders/wideView`). It renders up to six 90-degree views
+around the camera, each through the full pipeline, and a full-control pass
+fuses them with a panini, cylindrical or stereographic projection
+(`rectilinear` builds an ordinary perspective from the faces, for checking).
+It uses no API-specific code, so it works on D3D11, GL and Vulkan alike and
+would be its own PR. `project()` and `unproject()` go through the
+projection, so HUD markers and picking stay on target.
+
+Tested on PacificLevel (AMD, Linux, 1853x1048): every projection on Vulkan
+(0 validation errors) and GL; the fused `rectilinear` view projects a test
+point to the same pixel as the ordinary view (within 0.01 px), and no face
+seams are visible. Frame rate on Vulkan without validation: ordinary 102-105,
+panini 150 degrees 62, cylindrical 220 degrees 74, stereographic 200 degrees
+87, panini 100 degrees 48 (narrower views render larger faces to keep the
+centre sharp; `wideQuality` trades this off).
+
+Known limits:
+
+- Screen-space effects (SSAO, depth of field, light rays, bloom) run once
+  per face. Lens effects that darken or smear a face's edge (vignette,
+  chromatic aberration, camera motion blur) are skipped by default through
+  `wideSkipEffects`; HDR eye adaptation runs once per face per frame.
+- A first-person weapon is rendered like the rest of the scene, so the
+  downward view shows more of the arm model than an ordinary view would.
+- `drawLine()` and anything else that reads `getLastProjectionMatrix()`
+  gets the front view's projection, which is right only near the centre.
+- Tiled screenshots fall back to the ordinary view.
+
+Found on the way: `WaterPlane::innerRender` built a singular matrix (fatal
+assert) whenever the camera looked straight up or down; fixed separately, as
+a bug fix for part 1.

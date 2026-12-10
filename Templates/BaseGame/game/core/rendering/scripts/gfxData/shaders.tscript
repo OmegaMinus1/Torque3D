@@ -229,3 +229,24 @@ new ShaderData(afxZodiacPolysoupShader)
 };
 
 //~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~~//
+
+//-----------------------------------------------------------------------------
+// Wide view: GuiTSCtrl's wideProjection fuses up to six rendered views into one picture
+//-----------------------------------------------------------------------------
+singleton ShaderData( WideViewShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/wideView/wideViewV.hlsl";
+   DXPixelShaderFile    = $Core::CommonShaderPath @ "/wideView/wideViewP.hlsl";
+
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/wideView/gl/wideViewV.glsl";
+   OGLPixelShaderFile   = $Core::CommonShaderPath @ "/wideView/gl/wideViewP.glsl";
+
+   samplerNames[0] = "$faceFront";
+   samplerNames[1] = "$faceBack";
+   samplerNames[2] = "$faceRight";
+   samplerNames[3] = "$faceLeft";
+   samplerNames[4] = "$faceUp";
+   samplerNames[5] = "$faceDown";
+
+   pixVersion = 3.0;
+};
