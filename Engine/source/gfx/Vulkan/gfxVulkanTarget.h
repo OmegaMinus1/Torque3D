@@ -67,8 +67,12 @@ public:
    GFXVulkanImage* getDepthImage() { return mDepth.isValid() ? &mDepth : NULL; }
 
    /// The image copied out at the last present while a screenshot was
-   /// pending, as a bitmap (NULL if there is none).
+   /// pending or a capture was requested, as a bitmap (NULL if there is none).
    class GBitmap* captureBackBuffer();
+   /// Copy the back buffer out at the next present. A presented image
+   /// belongs to the display, so unlike D3D11 and GL a capture can't be
+   /// taken on demand; it is ready one frame later.
+   void requestCapture() { mCaptureRequested = true; }
 
 private:
    bool _createSwapchain();
@@ -110,6 +114,7 @@ private:
    VkExtent2D mCaptureExtent;
    VkFormat mCaptureFormat;
    bool mCaptureReady;
+   bool mCaptureRequested;
 
    bool mNeedsRecreate;
    bool mVSync;

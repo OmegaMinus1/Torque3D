@@ -150,7 +150,7 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | Input | Vertex declarations by semantic; missing inputs read zero | Yes | Yes | Done | `allocVertexDecl`; `_createPipeline` matches by semantic and points missing inputs at a dummy zero binding. |
 | Input | Multiple vertex streams | Yes | Yes | Done | `_prepareDraw` binds each stream with `vkCmdBindVertexBuffers2` and dynamic strides. |
 | Input | Instancing / setVertexStreamFrequency | Yes | Yes | Done | `setVertexStreamFrequency` (stream 0 = instance count). Stream 1 is per-instance when the format has instancing, as on D3D11. |
-| Draw | Primitive types (point, line list/strip, tri list/strip) | Yes | Yes | Done | `toVkTopology`, with dynamic topology. |
+| Draw | Primitive types (point, line list/strip, tri list/strip) | Yes | Yes | Done | `toVkTopology`, with dynamic topology. Points are 1 px through `VK_KHR_maintenance5` (shaders from HLSL never write a point size, which core Vulkan leaves undefined); without it a warning is logged at start-up. Checked 2026-12-10: a `GuiGraphCtrl` point plot lights 199 pixels on Vulkan, 200 on GL. |
 | Draw | drawPrimitive / drawIndexedPrimitive (base vertex) | Yes | Yes | Done | `GFXVulkanDevice::drawPrimitive`, `drawIndexedPrimitive`. |
 | Raster | Viewport | Yes | Yes | Done | `_prepareDraw` flips Y with a negative-height viewport. |
 | Raster | Clip rect / scissor | Yes | Yes | Done | `setClipRect` sets the viewport and an ortho projection, as on D3D11. The scissor always covers the whole target, matching D3D11's scissor-off. |
@@ -213,6 +213,38 @@ Not from reading code: these come from runs on the one machine tested so far.
 - **RT local shadows vary from run to run.** With `$pref::Video::RT::enable` and `localShadows` on, two runs of the same build differ by 0.03–0.85% of pixels on Mars and Burg (mean difference under 1.4 levels). A pixdiff baseline with RT on can't use the default 0.5% threshold.
 - **Uploading bitmaps' CPU mip chains** instead of building mips on the GPU made Outpost differ more (view b 0.65% → 3.9%), so that was not done. GL's `glGenerateMipmap` also replaces the uploaded levels.
 - **CPU per draw.** `GFXVulkanShaderConstBuffer::set(MatrixF)` and `_internalSet` take about 8% of the main thread on Pacific, called from `ProcessedShaderMaterial::setTransforms` (mostly in shadow passes) and `setSceneInfo`. Removing the transposes that instanced draws threw away made no measurable difference, so the cost is in how many constants are set per draw. A fix belongs in the material code, not the backend. `setTransforms` now skips the per-view matrices (world-to-camera, camera-to-world, view-projection) while a buffer already holds the current view (`MatrixSet::getViewGeneration`); mean frame time moved 5.78 → 5.71 ms, within noise, as these frames are GPU-bound.
+
+## Gap sweep (2026-12-10)
+
+Four read-only audits (API branches outside `gfx/`, HLSL under DXC, behaviour behind the GFX interfaces, editor rendering paths) and runtime runs on AMD: lss and menu flow on all 11 levels (22/22 pass, 0 VUIDs), and a new editor tour (`T3D-Demos/scripts/edtour.sh`: World Editor, wireframe, Mission Area, terrain painter, decal, road, forest, particle, material and shape editors, Asset Browser, a shape thumbnail, imposters, a probe bake, GUI editor, colour-picker eyedropper) with validation on: 0 errors.
+
+Fixed:
+- **Eyedropper crash.** `GuiColorPickerCtrl::activateEyeDropper` calls `ScreenShot::_captureBackBuffer` on demand, which Vulkan answered with NULL unless a screenshot was pending (assert "Bitmap is NULL"). A presented swapchain image can't be read back, so the window target now copies the back buffer at the next present on request, and the picker retries each frame and samples when the capture arrives. D3D11 and GL still capture at once.
+- **Point size** (see the Draw row).
+- **RGB8 alpha.** `GFXFormatR8G8B8` / `_SRGB` are stored as RGBA8; alpha now reads as 1 after rendering or copying into them, as D3D11's B8G8R8X8 does.
+- **Volumetric fog scale.** `VolumetricFogRTManager` forced full resolution only on D3D11; Vulkan took GL's scaled path while pairing the fog target with full-size scene depth. Only GL scales now.
+- **Adapter order.** Vulkan adapters are listed discrete, integrated, virtual, other, CPU, so a software renderer (lavapipe) is never the first "Vulkan" adapter.
+- **SDL** (found by the multi-window test): destroyed windows are removed from the event map.
+
+Open, for a decision:
+- **`invertRoughness` without an ORM map** (`deferredShadingFeaturesHLSL.cpp:220`): ShaderGen writes to the `roughness` uniform, which DXC rejects, so such a material doesn't compile on Vulkan. On D3D11 it compiles but the inversion comes after the value is stored, so it never takes effect (GLSL has the same line). No shipped material sets it. Either make the inversion work (changes D3D11's look for such materials) or drop the line (matches D3D11).
+- **Auto-selection** (`gfxInit.cpp:262-364`): a blank or unknown `$pref::Video::displayDevice` picks D3D11, then OpenGL off Windows; `getBestAdapterChoice` never ranks Vulkan. `defaults.tscript` sets Vulkan on Linux, so only `-autoVideo` and `-directX` reach this.
+- **OpenVR** (`openVRProvider.cpp:954-990`, `openVROverlay.cpp:482`): only D3D11 and GL submit eye textures; on Vulkan VR shows nothing. Needs a `VRVulkanTextureData_t` path if OpenVR is built.
+
+Open, to check at runtime:
+- Volatile vertex/index buffers are dropped if a mid-frame submit (`flushAndWait` from `copyToBmp`, another window's present) falls between lock and draw (`gfxVulkanBuffer.cpp:174`). D3D11 keeps them. The editor tour's thumbnail, imposter and bake readbacks showed nothing missing.
+- A zero-size viewport is clamped to 1 px (`gfxVulkanDevice.cpp:~2442`) instead of drawing nothing.
+- `resolveTo` from the sRGB back buffer into a UNORM texture copies raw bytes when the channel order matches and blits (decoding sRGB) when it doesn't, so the result depends on the swapchain's order. D3D11 always copies bytes. Callers mostly pass the target's own format.
+- Texture `lock` returns fresh memory, not the texture's contents; a partial write uploads garbage where D3D11 keeps old texels. Callers checked write every byte.
+
+Where this table overstated D3D11 (Vulkan's behaviour is the intended one):
+- **Anisotropy:** D3D11's filter selection ignores `maxAnisotropy` for materials' linear filtering; Vulkan and GL apply it, so Vulkan is sharper at grazing angles.
+- **Mip filter None:** D3D11 falls through to anisotropic over all mips; Vulkan and GL sample the top level only.
+- **Cubemap targets:** D3D11 renders only mip 0 of cubemap faces; Vulkan honours the mip, so probe prefiltering differs (Vulkan's is correct).
+- **Depth formats:** D3D11 turns D16/D32 targets into R32G8X24 (with stencil); Vulkan keeps them as asked. No engine code uses them.
+- **Volume textures:** D3D11's raw upload swaps red and blue for RGBA8/RGB8; Vulkan's doesn't.
+
+Not Vulkan: the Mission Area editor's level bitmap is black on GL too, and a second window on Wayland keeps its first size on GL too.
 
 ## Before a development PR (prioritised)
 

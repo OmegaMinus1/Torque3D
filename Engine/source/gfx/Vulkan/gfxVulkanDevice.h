@@ -355,6 +355,7 @@ public:
       bool occlusionQueryPrecise = false;
       bool depthBiasFloat = false;   ///< VK_EXT_depth_bias_control, float representation
       bool customBorderColor = false; ///< VK_EXT_custom_border_color: exact sampler border colours
+      bool pointSizeOne = false;      ///< VK_KHR_maintenance5: points are 1 px without a shader-written size
    };
    const Features& getFeatures() const { return mFeatures; }
 

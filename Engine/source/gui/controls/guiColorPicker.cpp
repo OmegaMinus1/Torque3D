@@ -327,6 +327,16 @@ void GuiColorPickerCtrl::renderAlphaSelector(RectI& bounds)
 
 void GuiColorPickerCtrl::renderEyeDropper()
 {
+   if (eyeDropperCap == NULL && mDropperActive && gScreenShot)
+   {
+      eyeDropperCap = gScreenShot->_captureBackBuffer();
+      if (eyeDropperCap)
+      {
+         eyeHandle.set(eyeDropperCap, &GFXStaticTextureSRGBProfile, false, avar("%s() - bb (line %d)", __FUNCTION__, __LINE__));
+         // The capture arrived after the mouse may have stopped moving.
+         _sampleEyeDropper();
+      }
+   }
    if (eyeDropperCap != NULL)
    {
       GFX->getDrawUtil()->drawBitmap(eyeHandle, getRoot()->getPosition());
@@ -574,6 +584,23 @@ void GuiColorPickerCtrl::onMouseDragged(const GuiEvent &event)
    }
 }
 
+void GuiColorPickerCtrl::_sampleEyeDropper()
+{
+   if (eyeDropperCap == NULL)
+      return;
+
+   // Sample the pixel color at the mouse position. Mouse position should translate directly.
+   ColorI sampledColor;
+   eyeDropperCap->getColor(eyeDropperPos.x, eyeDropperPos.y, sampledColor);
+
+   // Convert the sampled color to HSB
+   Hsb hsb = sampledColor.getHSB();
+   mSelectedHue = hsb.hue;
+   mSelectedSaturation = hsb.sat;
+   mSelectedBrightness = hsb.brightness;
+   mSelectedAlpha = sampledColor.alpha;
+}
+
 void GuiColorPickerCtrl::onMouseMove(const GuiEvent &event)
 {
    if (mDisplayMode != pDropperBackground)
@@ -585,19 +612,7 @@ void GuiColorPickerCtrl::onMouseMove(const GuiEvent &event)
    // should not need globalToLocal as we are capturing the whole screen.
    eyeDropperPos = globalToLocalCoord(event.mousePoint);
 
-   if (eyeDropperCap != NULL)
-   {
-      // Sample the pixel color at the mouse position. Mouse position should translate directly.
-      ColorI sampledColor;
-      eyeDropperCap->getColor(eyeDropperPos.x, eyeDropperPos.y, sampledColor);
-
-      // Convert the sampled color to HSB
-      Hsb hsb = sampledColor.getHSB();
-      mSelectedHue = hsb.hue;
-      mSelectedSaturation = hsb.sat;
-      mSelectedBrightness = hsb.brightness;
-      mSelectedAlpha = sampledColor.alpha;
-   }
+   _sampleEyeDropper();
 
 }
 
@@ -708,8 +723,10 @@ void GuiColorPickerCtrl::activateEyeDropper()
 
       eyeDropperCap = gScreenShot->_captureBackBuffer();
 
-      // Texture handle to resolve the target to.
-      eyeHandle.set(eyeDropperCap, &GFXStaticTextureSRGBProfile, false, avar("%s() - bb (line %d)", __FUNCTION__, __LINE__));
+      // Texture handle to resolve the target to. Some devices (Vulkan) can
+      // only capture at the next present; renderEyeDropper tries again then.
+      if (eyeDropperCap)
+         eyeHandle.set(eyeDropperCap, &GFXStaticTextureSRGBProfile, false, avar("%s() - bb (line %d)", __FUNCTION__, __LINE__));
    }
 }
 

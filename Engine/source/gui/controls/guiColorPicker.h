@@ -109,6 +109,8 @@ class GuiColorPickerCtrl : public GuiControl
    void renderAlphaSelector(RectI& bounds);
 
    void renderEyeDropper();
+   /// Sample the captured back buffer at the dropper position into the selected colour.
+   void _sampleEyeDropper();
 
    /// @name Core Variables
    /// @{

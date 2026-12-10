@@ -153,7 +153,9 @@ bool VolumetricFogRTManager::Init()
    mPlatformWindow = cv->getPlatformWindow();
    mPlatformWindow->resizeEvent.notify(this,&VolumetricFogRTManager::ResizeRT);
    
-   if (mTargetScale < 1 || GFX->getAdapterType() == Direct3D11)
+   // Only GL renders the fog at a lower resolution: D3D11 and Vulkan pair
+   // the fog target with the full-size default depth buffer.
+   if (mTargetScale < 1 || GFX->getAdapterType() != OpenGL)
       mTargetScale = 1;
    
    mWidth = mFloor(mPlatformWindow->getClientExtent().x / mTargetScale);
@@ -223,7 +225,9 @@ void VolumetricFogRTManager::FogAnswered()
    
 bool VolumetricFogRTManager::Resize()
 {
-   if (mTargetScale < 1 || GFX->getAdapterType() == Direct3D11)
+   // Only GL renders the fog at a lower resolution: D3D11 and Vulkan pair
+   // the fog target with the full-size default depth buffer.
+   if (mTargetScale < 1 || GFX->getAdapterType() != OpenGL)
       mTargetScale = 1;
 
    mWidth = mFloor(mPlatformWindow->getClientExtent().x / mTargetScale);

@@ -50,6 +50,7 @@ GFXVulkanWindowTarget::GFXVulkanWindowTarget(GFXVulkanDevice* device, PlatformWi
      mCapturePtr(NULL),
      mCaptureFormat(VK_FORMAT_UNDEFINED),
      mCaptureReady(false),
+     mCaptureRequested(false),
      mNeedsRecreate(true),
      mVSync(true),
      mImmediateFirst(false)
@@ -553,8 +554,11 @@ bool GFXVulkanWindowTarget::present()
    const U32 index = mImageIndex;
    VkCommandBuffer cmd = mDevice->getInlineTransferCommandBuffer();
 
-   if (gScreenShot && gScreenShot->isPending())
+   if ((gScreenShot && gScreenShot->isPending()) || mCaptureRequested)
+   {
       _recordCapture(cmd);
+      mCaptureRequested = false;
+   }
 
    imageBarrier(cmd, mImages[index], VK_IMAGE_ASPECT_COLOR_BIT,
                 mImageLayouts[index], VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,

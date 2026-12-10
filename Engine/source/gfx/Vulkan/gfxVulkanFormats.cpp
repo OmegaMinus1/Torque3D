@@ -72,10 +72,14 @@ void GFXVulkanInitFormats(VkPhysicalDevice physicalDevice)
    sFormats[GFXFormatD16].isDepth = true;
 
    // 24 bit: most drivers can't sample RGB8, so it is stored as RGBA8.
+   // Alpha reads as 1 even after the image is rendered to or copied into,
+   // as D3D11's B8G8R8X8 does.
    setFormat(GFXFormatR8G8B8, VK_FORMAT_R8G8B8A8_UNORM, 4);
    sFormats[GFXFormatR8G8B8].expandRGB = true;
+   sFormats[GFXFormatR8G8B8].swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
    setFormat(GFXFormatR8G8B8_SRGB, VK_FORMAT_R8G8B8A8_SRGB, 4);
    sFormats[GFXFormatR8G8B8_SRGB].expandRGB = true;
+   sFormats[GFXFormatR8G8B8_SRGB].swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
 
    // 32 bit
    setFormat(GFXFormatR8G8B8A8, VK_FORMAT_R8G8B8A8_UNORM, 4);

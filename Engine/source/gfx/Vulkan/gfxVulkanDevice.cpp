@@ -47,6 +47,7 @@
 #include "materials/shaderData.h"
 #include "shaderGen/shaderGen.h"
 #include "windowManager/platformWindow.h"
+#include "windowManager/platformWindowMgr.h"
 #include "core/util/safeDelete.h"
 #include "core/crc.h"
 
@@ -97,7 +98,18 @@ protected:
    GBitmap* _captureBackBuffer() override
    {
       GFXVulkanWindowTarget* target = dynamic_cast<GFXVulkanWindowTarget*>(GFX->getActiveRenderTarget());
-      return target ? target->captureBackBuffer() : NULL;
+      // Outside rendering (e.g. from a mouse event) the active target may be
+      // a texture target: use the first window's.
+      if (!target && WindowManager && WindowManager->getFirstWindow())
+         target = dynamic_cast<GFXVulkanWindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+      if (!target)
+         return NULL;
+      GBitmap* bitmap = target->captureBackBuffer();
+      // Nothing copied at the last present: ask for the next one. Callers
+      // that capture on demand must try again next frame.
+      if (!bitmap && !isPending())
+         target->requestCapture();
+      return bitmap;
    }
 };
 
@@ -322,8 +334,31 @@ void GFXVulkanDevice::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
    devices.setSize(deviceCount);
    vkEnumeratePhysicalDevices(instance, &deviceCount, devices.address());
 
-   for (U32 i = 0; i < deviceCount; i++)
+   // List real GPUs first, so the first Vulkan adapter (what a "Vulkan"
+   // device pref picks) isn't a software renderer such as lavapipe.
+   auto typeRank = [](VkPhysicalDeviceType t) {
+      switch (t)
+      {
+      case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   return 0;
+      case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 1;
+      case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    return 2;
+      case VK_PHYSICAL_DEVICE_TYPE_CPU:            return 4;
+      default:                                     return 3;
+      }
+   };
+   Vector<U32> order;
+   for (U32 rank = 0; rank <= 4; rank++)
+      for (U32 i = 0; i < deviceCount; i++)
+      {
+         VkPhysicalDeviceProperties p;
+         vkGetPhysicalDeviceProperties(devices[i], &p);
+         if (typeRank(p.deviceType) == rank)
+            order.push_back(i);
+      }
+
+   for (U32 n = 0; n < order.size(); n++)
    {
+      const U32 i = order[n];
       VkPhysicalDeviceProperties props;
       vkGetPhysicalDeviceProperties(devices[i], &props);
       if (!isDeviceSuitable(devices[i]))
@@ -801,6 +836,19 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    fBorder.customBorderColors = VK_TRUE;
    fBorder.customBorderColorWithoutFormat = supportedBorder.customBorderColorWithoutFormat;
 
+   // Points: shaders compiled from HLSL never write a point size, which
+   // core Vulkan leaves undefined. maintenance5 makes it 1, as in D3D11.
+   VkPhysicalDeviceMaintenance5FeaturesKHR supportedM5 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
+   if (hasDeviceExtension(mPhysicalDevice, VK_KHR_MAINTENANCE_5_EXTENSION_NAME))
+   {
+      VkPhysicalDeviceFeatures2 query = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+      query.pNext = &supportedM5;
+      vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &query);
+   }
+   const bool maintenance5 = supportedM5.maintenance5;
+   VkPhysicalDeviceMaintenance5FeaturesKHR fM5 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
+   fM5.maintenance5 = VK_TRUE;
+
    f12.pNext = &f13;
    VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
    features.pNext = &f12;
@@ -813,6 +861,11 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    {
       fBorder.pNext = features.pNext;
       features.pNext = &fBorder;
+   }
+   if (maintenance5)
+   {
+      fM5.pNext = features.pNext;
+      features.pNext = &fM5;
    }
    features.features.fillModeNonSolid = supported.features.fillModeNonSolid;
    features.features.depthClamp = supported.features.depthClamp;
@@ -888,6 +941,11 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
       extensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
    if (customBorder)
       extensions.push_back(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+   if (maintenance5)
+      extensions.push_back(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+   mFeatures.pointSizeOne = maintenance5;
+   if (!maintenance5)
+      Con::warnf("Vulkan: VK_KHR_maintenance5 is missing; point-list draws (editor grid dots, debug points) may not appear");
    Con::printf("Vulkan: compute %s, bindless %s, device addresses %s, acceleration structures %s, ray query %s%s",
                mComputeSupported ? "yes" : "no", bindless ? "yes" : "no", supported12.bufferDeviceAddress ? "yes" : "no",
                accel ? "yes" : "no", rayQuery ? "yes" : "no", hasRtPipelineExt ? " (RT pipelines available, not enabled)" : "");
@@ -2652,7 +2710,8 @@ VkSampler GFXVulkanDevice::getSampler(const GFXSamplerStateDesc& desc)
       info.compareOp = kCompareOps[desc.samplerFunc];
    }
    info.minLod = 0.0f;
-   // A mip filter of None samples only the top level, as in D3D11.
+   // A mip filter of None samples only the top level, as GL does. (D3D11 has
+   // no None case: its filter chain falls through to anisotropic, all mips.)
    info.maxLod = desc.mipFilter == GFXTextureFilterNone ? 0.25f : VK_LOD_CLAMP_NONE;
 
    // Core Vulkan has three fixed border colours. Others need
