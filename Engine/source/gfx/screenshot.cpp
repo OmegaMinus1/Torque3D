@@ -58,6 +58,13 @@ void ScreenShot::setPending( const char *filename, bool writeJPG, S32 tiles, F32
    dStrcpy( mFilename, filename, 256 );
    mWriteJPG = writeJPG;
    mTiles = getMax( tiles, 1 );
+
+   // The extension is added when the file is written (tiled shots are always PNG): drop it from
+   // the name if it's already there, so "shot.png" doesn't become "shot.png.png".
+   const char *ext = ( mWriteJPG && mTiles == 1 ) ? ".jpg" : ".png";
+   const dsize_t len = dStrlen( mFilename ), extLen = dStrlen( ext );
+   if ( len > extLen && dStricmp( mFilename + len - extLen, ext ) == 0 )
+      mFilename[len - extLen] = 0;
    mPixelOverlap.set(getMin(overlap, 0.25f), getMin(overlap, 0.25f));      
 
    mPending = true;
@@ -254,7 +261,7 @@ DefineEngineFunction( screenShot, void,
    ( const char *file, const char *format, U32 tileCount, F32 tileOverlap ),
    ( 1, 0 ),
    "Takes a screenshot with optional tiling to produce huge screenshots.\n"
-   "@param file The output image file path.\n"
+   "@param file The output image file path. The extension for the format is added if it's missing.\n"
    "@param format Either JPEG or PNG.\n"
    "@param tileCount If greater than 1 will tile the current screen size to take a large format screenshot.\n"
    "@param tileOverlap The amount of horizontal and vertical overlap between the tiles used to remove tile edge artifacts from post effects.\n"
