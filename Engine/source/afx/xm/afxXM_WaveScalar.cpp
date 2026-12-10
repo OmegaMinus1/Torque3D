@@ -68,7 +68,7 @@ void afxXM_WaveInterp_Scalar::set(F32 a, F32 b, F32 a_var, F32 b_var, bool sync_
   mB_var = b_var;
   mSync_var = sync_var;
   mA = a; 
-  mA = b;
+  mB = b;
 }
 
 inline void afxXM_WaveInterp_Scalar::pulse()

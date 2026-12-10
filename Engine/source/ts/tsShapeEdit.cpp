@@ -1911,7 +1911,7 @@ bool TSShape::addTrigger(const String& seqName, S32 keyframe, S32 state)
    for (trigIndex = seq.firstTrigger; trigIndex < (seq.firstTrigger + seq.numTriggers); trigIndex++)
    {
       const TSShape::Trigger& trig = triggers[trigIndex];
-      if ((S32)(trig.pos * seq.numKeyframes) > keyframe)
+      if ((S32)(trig.pos * (seq.numKeyframes-1) + 0.5f) > keyframe)
          break;
    }
 

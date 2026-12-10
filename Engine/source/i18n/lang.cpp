@@ -295,7 +295,7 @@ void LangTable::setDefaultLanguage(S32 langid)
 	{
 		if(mLangTable[langid]->activateLanguage())
 		{
-			if(mDefaultLang >= 0)
+			if(mDefaultLang >= 0 && mDefaultLang != langid && mDefaultLang != mCurrentLang)
 				mLangTable[mDefaultLang]->deactivateLanguage();
 
 			mDefaultLang = langid;

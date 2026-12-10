@@ -35,6 +35,7 @@
 //~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~//~~~~~~~~~~~~~~~~~~~~~//
 
 Vector<afxGuiTextHud::HudTextSpec>  afxGuiTextHud::text_items;
+S32 afxGuiTextHud::smAwakeCount = 0;
 
 IMPLEMENT_CONOBJECT(afxGuiTextHud);
 
@@ -88,6 +89,27 @@ void afxGuiTextHud::initPersistFields()
    Parent::initPersistFields();
 }
 
+bool afxGuiTextHud::onWake()
+{
+   if (!Parent::onWake())
+      return false;
+
+   smAwakeCount++;
+   return true;
+}
+
+void afxGuiTextHud::onSleep()
+{
+   smAwakeCount--;
+   if (smAwakeCount <= 0)
+   {
+      smAwakeCount = 0;
+      reset();
+   }
+
+   Parent::onSleep();
+}
+
 //----------------------------------------------------------------------------
 /// Core rendering method for this control.
 ///
@@ -107,16 +129,26 @@ void afxGuiTextHud::onRender( Point2I, const RectI &updateRect)
 
    // Must be in a TS Control
    GuiTSCtrl *parent = dynamic_cast<GuiTSCtrl*>(getParent());
-   if (!parent) return;
+   if (!parent)
+   {
+      reset();
+      return;
+   }
 
    // Must have a connection and control object
    GameConnection* conn = GameConnection::getConnectionToServer();
    if (!conn)
+   {
+      reset();
       return;
+   }
 
    GameBase * control = dynamic_cast<GameBase*>(conn->getControlObject());
    if (!control)
+   {
+      reset();
       return;
+   }
 
    // Get control camera info
    MatrixF cam;
@@ -309,6 +341,10 @@ void afxGuiTextHud::drawName(Point2I offset, const char *name, F32 opacity, Line
 void afxGuiTextHud::addTextItem(const Point3F& pos, const char* text, LinearColorF& color, SceneObject* obj)
 {
   if (!text || text[0] == '\0')
+    return;
+
+  // Items are only cleared when a HUD renders; with none awake they would pile up
+  if (smAwakeCount <= 0)
     return;
 
   HudTextSpec spec;

@@ -215,8 +215,6 @@ void GuiDragAndDropControl::onMouseDragged( const GuiEvent& event )
    
    // Allow the control under the drag to react to a potential drop
    GuiControl* enterTarget = findDragTarget( event.mousePoint, "onControlDragEnter" );
-   if(enterTarget != NULL)
-      Con::printf("GuiDragAndDropControl::onMouseDragged() - enterTarget: %d", enterTarget->getId());
 
    if( mLastTarget != enterTarget )
    {
@@ -255,13 +253,16 @@ GuiControl* GuiDragAndDropControl::findDragTarget( Point2I mousePoint, const cha
 {
    // If there are any children and we have a parent.
    GuiControl* parent = getParent();
+   GuiControl* hiddenParent = NULL;
 
-   if (mUseWholeCanvas)
+   if (mUseWholeCanvas && parent)
    {
+      hiddenParent = parent;
       parent->setVisible(false);
       parent = getRoot();
    }
 
+   GuiControl* result = NULL;
    if (size() && parent)
    {
       mVisible = false;
@@ -270,16 +271,19 @@ GuiControl* GuiDragAndDropControl::findDragTarget( Point2I mousePoint, const cha
       while( dropControl )
       {      
          if (dropControl->isMethod(method))
-            return dropControl;
+         {
+            result = dropControl;
+            break;
+         }
          else
             dropControl = dropControl->getParent();
       }
    }
 
-   if(mUseWholeCanvas)
-      parent->setVisible(true);
+   if(hiddenParent)
+      hiddenParent->setVisible(true);
 
-   return NULL;
+   return result;
 }
 
 //=============================================================================

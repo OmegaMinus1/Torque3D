@@ -1743,7 +1743,7 @@ void GuiWindowCtrl::parentResized(const RectI &oldParentRect, const RectI &newPa
       return;
 
    // Bail if were not sized both by windowrelative
-   if( mHorizSizing != horizResizeWindowRelative || mHorizSizing != vertResizeWindowRelative )
+   if( mHorizSizing != horizResizeWindowRelative || mVertSizing != vertResizeWindowRelative )
       return Parent::parentResized( oldParentRect, newParentRect );
 
    Point2I newPosition = getPosition();

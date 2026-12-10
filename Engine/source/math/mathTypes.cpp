@@ -1361,7 +1361,7 @@ DefineEngineFunction(getRandom, F32, (S32 a, S32 b), (S32_MAX, S32_MAX),
 
 DefineEngineFunction(mAddS32, const char *, (S32 v1, S32 v2), , "Add 2 large numbers")
 {
-   S32 res = v1 + v2;
+   S32 res = S32(U32(v1) + U32(v2)); // wrap instead of signed overflow (UB)
    char *ret = Con::getReturnBuffer(64);
    dSprintf(ret, 64, "%i", res);
 
@@ -1369,7 +1369,7 @@ DefineEngineFunction(mAddS32, const char *, (S32 v1, S32 v2), , "Add 2 large num
 }
 DefineEngineFunction(mSubS32, const char *, (S32 v1, S32 v2), , "Subtract 2 large numbers")
 {
-   S32 res = v1 - v2;
+   S32 res = S32(U32(v1) - U32(v2)); // wrap instead of signed overflow (UB)
    char *ret = Con::getReturnBuffer(64);
    dSprintf(ret, 64, "%i", res);
 
@@ -1378,7 +1378,7 @@ DefineEngineFunction(mSubS32, const char *, (S32 v1, S32 v2), , "Subtract 2 larg
 
 DefineEngineFunction(mMulS32, const char *, (S32 v1, S32 v2), , "Multiply 2 large numbers")
 {
-   S32 res = v1 * v2;
+   S32 res = S32(U32(v1) * U32(v2)); // wrap instead of signed overflow (UB)
    char *ret = Con::getReturnBuffer(64);
    dSprintf(ret, 64, "%i", res);
 

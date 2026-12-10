@@ -56,7 +56,7 @@ DefineEngineMethod(ModuleManager, registerModule, bool, (const char* pModulePath
    return object->registerModule(pModulePath, pModuleFile);
 }
 
-DefineEngineMethod(ModuleManager, unregisterModule, bool, (const char* pModuleId, bool versionId), ("", false),
+DefineEngineMethod(ModuleManager, unregisterModule, bool, (const char* pModuleId, U32 versionId), ("", 0),
    "Unregister the specified module.\n"
    "@param moduleId The module Id to unregister.\n"
    "@param versionId The version Id to unregister.\n"
@@ -306,7 +306,7 @@ DefineEngineMethod(ModuleManager, renameModule, bool, (const char* sourceModuleD
    {
       // No, so warn.
       Con::warnf("ModuleManager::renameModule() - Could not find source module definition '%s'.", sourceModuleDefinition);
-      return "";
+      return false;
    }
 
    // Copy module.

@@ -639,7 +639,7 @@ void SceneObject::setHidden( bool hidden )
 }
 
 //-----------------------------------------------------------------------------
-IRangeValidator soMountRange(-1, SceneObject::NumMountPoints);
+IRangeValidator soMountRange(-1, SceneObject::NumMountPoints - 1);
 void SceneObject::initPersistFields()
 {
    docsURL;
@@ -1972,7 +1972,7 @@ bool SceneObject::attachToParent(SceneObject *newParent, MatrixF *atThisOffset/*
 DefineEngineMethod(SceneObject, detachChild, bool, (const char*_subObject),, "SceneObject subObject")
 {   
     SceneObject * t;       
-    if(Sim::findObject(_subObject, t))   {
+    if(Sim::findObject(_subObject, t) && t->getParent() == object)   {
         return t->attachToParent(NULL);
     } else 
         return false;  

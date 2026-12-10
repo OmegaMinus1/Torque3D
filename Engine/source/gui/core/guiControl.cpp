@@ -1399,7 +1399,7 @@ void GuiControl::parentResized(const RectI &oldParentRect, const RectI &newParen
       newPosition.x = newLeft;
       newExtent.x = newWidth;
    }
-   else if (mHorizSizing == horizResizeAspectLeft && oldParentRect.extent.x != 0)
+   else if (mHorizSizing == horizResizeAspectLeft && oldParentRect.extent.y != 0)
    {
       F32 heightRatio = F32(newParentRect.extent.y) / F32(oldParentRect.extent.y);
       S32 newWidth = mRoundToNearest(F32(newExtent.x) * heightRatio + nudgeX);
@@ -1408,13 +1408,13 @@ void GuiControl::parentResized(const RectI &oldParentRect, const RectI &newParen
       newPosition.x = newRight - newWidth;
       newExtent.x = newWidth;
    }
-   else if (mHorizSizing == horizResizeAspectRight && oldParentRect.extent.x != 0)
+   else if (mHorizSizing == horizResizeAspectRight && oldParentRect.extent.y != 0)
    {
       F32 heightRatio = F32(newParentRect.extent.y) / F32(oldParentRect.extent.y);
       S32 newWidth = mRoundToNearest(F32(newExtent.x) * heightRatio + nudgeX);
       newExtent.x = newWidth;
    }
-   else if (mHorizSizing == horizResizeAspectCenter && oldParentRect.extent.x != 0)
+   else if (mHorizSizing == horizResizeAspectCenter && oldParentRect.extent.y != 0)
    {
       F32 heightRatio = F32(newParentRect.extent.y) / F32(oldParentRect.extent.y);
       S32 newWidth = mRoundToNearest(F32(newExtent.x) * heightRatio + nudgeX);
@@ -1438,20 +1438,20 @@ void GuiControl::parentResized(const RectI &oldParentRect, const RectI &newParen
       newPosition.y = newTop;
       newExtent.y = newHeight;
    }
-   else if (mVertSizing == vertResizeAspectTop && oldParentRect.extent.y != 0)
+   else if (mVertSizing == vertResizeAspectTop && oldParentRect.extent.x != 0)
    {
       F32 widthRatio = F32(newParentRect.extent.x) / F32(oldParentRect.extent.x);
       S32 newHeight = mRoundToNearest(F32(newExtent.y) * widthRatio + nudgeY);
       newPosition.y += deltaY;
       newExtent.y = newHeight;
    }
-   else if (mVertSizing == vertResizeAspectBottom && oldParentRect.extent.y != 0)
+   else if (mVertSizing == vertResizeAspectBottom && oldParentRect.extent.x != 0)
    {
       F32 widthRatio = F32(newParentRect.extent.x) / F32(oldParentRect.extent.x);
       S32 newHeight = mRoundToNearest(F32(newExtent.y) * widthRatio + nudgeY);
       newExtent.y = newHeight;
    }
-   else if (mVertSizing == vertResizeAspectCenter && oldParentRect.extent.y != 0)
+   else if (mVertSizing == vertResizeAspectCenter && oldParentRect.extent.x != 0)
    {
       F32 widthRatio = F32(newParentRect.extent.x) / F32(oldParentRect.extent.x);
       S32 newHeight = mRoundToNearest(F32(newExtent.y) * widthRatio + nudgeY);

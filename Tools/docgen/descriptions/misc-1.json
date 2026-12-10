@@ -33,7 +33,7 @@
   "$pref::Video::RT::shadowRays": "Rays traced per pixel per frame for ray traced sun shadows (`$pref::Video::RT::shadows`). Clamped to 1-8; default 1. More rays give smoother soft shadows and cost more.",
   "afxRPGMagicSpellData.iconBitmap": "Image file shown on the `afxSpellButton` for this spell. With none set, the button shows a stock unknown-spell image.",
   "AIClient::onConnect": "Called by `aiAddPlayer` once the new AIClient is registered and added to ClientGroup, with the player name given to `aiAddPlayer`.",
-  "$Sampler::frequency": "Take a sample every this many frames while the sampler started by `beginSampling` is running. Default 1 (every frame).",
+  "$Sampler::frequency": "Take a sample every this many frames while the sampler started by `beginSampling` is running. Default 1 (every frame); values below 1 also mean every frame. Changing it while sampling takes effect at the next sample.",
   "SimObject.Prototype": "Editor button (\"Click Here\" in the inspector). Setting it to 1 calls the script function PrototypeClass with this object, if that function exists; the editor tools define it to open the class prototyping dialog for the object's namespaces. Nothing is stored and it isn't saved.",
   "PersistenceManager::getDirtyObject": "ID of the object at this index in the manager's dirty list, from 0 to `PersistenceManager::getDirtyObjectCount` minus 1. Returns 0 if the index is out of range or that object has been deleted.",
   "PersistenceManager::getDirtyObjectCount": "Number of entries in this manager's dirty list, waiting for `PersistenceManager::saveDirty`.",

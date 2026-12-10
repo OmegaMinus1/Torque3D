@@ -384,7 +384,9 @@ void GuiMessageVectorCtrl::createSpecialMarkers(SpecialMarkers& rSpecial, const 
          if (mAllowedMatches[i][0] == '\0')
             continue;
 
-         const char* pMatch = dStrstr(pCurr, mAllowedMatches[i]);
+         // Match case-insensitively; pCurr is already lower-cased.
+         String lcMatch = String::ToLower( mAllowedMatches[i] );
+         const char* pMatch = dStrstr(pCurr, lcMatch.c_str());
          if (pMatch != NULL && pMatch < pMinMatch) {
             pMinMatch = pMatch;
             minMatchType = i;

@@ -43,6 +43,8 @@ class GuiConsole : public GuiArrayCtrl
       bool mDisplayWarnings;
       bool mDisplayNormalMessages;
       bool mFiltersDirty;
+      U32 mLastLogSize;   ///< Full log size at the last refresh.
+      const char* mLastLogFirst; ///< Text of the first log entry at the last refresh (changes when the log is cleared).
 
       S32 getMaxWidth(S32 startIndex, S32 endIndex);
 

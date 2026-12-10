@@ -218,17 +218,33 @@ U32 getEventTimeLeft(U32 eventSequence)
 
 U32 getScheduleDuration(U32 eventSequence)
 {
+   Mutex::lockMutex(gEventQueueMutex);
+
    for(SimEvent *walk = gEventQueue; walk; walk = walk->nextEvent)
       if(walk->sequenceCount == eventSequence)
-         return (walk->time-walk->startTime);
+      {
+         SimTime t = walk->time - walk->startTime;
+         Mutex::unlockMutex(gEventQueueMutex);
+         return t;
+      }
+
+   Mutex::unlockMutex(gEventQueueMutex);
    return 0;
 }
 
 U32 getTimeSinceStart(U32 eventSequence)
 {
+   Mutex::lockMutex(gEventQueueMutex);
+
    for(SimEvent *walk = gEventQueue; walk; walk = walk->nextEvent)
       if(walk->sequenceCount == eventSequence)
-         return (getCurrentTime()-walk->startTime);
+      {
+         SimTime t = getCurrentTime() - walk->startTime;
+         Mutex::unlockMutex(gEventQueueMutex);
+         return t;
+      }
+
+   Mutex::unlockMutex(gEventQueueMutex);
    return 0;
 }
 

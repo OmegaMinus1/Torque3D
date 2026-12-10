@@ -315,7 +315,7 @@ $guiContent = new GuiControl(ForestEditToolbar,EditorGuiGroup) {
             MinExtent = "8 16";
             canSave = "1";
             Visible = "1";
-            Command = "ForestTools->BrushTool.hardness = $ThisControl.getValue() / 100);";
+            Command = "ForestTools->BrushTool.hardness = $ThisControl.getValue() / 100;";
             tooltipprofile = "ToolsGuiToolTipProfile";
             hovertime = "1000";
             internalName = "textEdit";

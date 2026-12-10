@@ -350,6 +350,9 @@ void CustomFeatureGLSL::writeLine(String format, S32 argc, ConsoleValue * argv)
       case 5:
          meta->addStatement(new GenOp(format + "\n", varList[0], varList[1], varList[2], varList[3], varList[4]));
          break;
+      default:
+         Con::errorf("CustomShaderFeature::writeLine: too many variables (%d, max 5) in line '%s'; line dropped", varList.size(), format.c_str());
+         break;
    }
 }
 

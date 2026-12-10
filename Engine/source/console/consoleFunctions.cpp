@@ -102,8 +102,9 @@ bool isFloat(const char* str, bool sciOk = false)
       }
 
       bool seenDot = false;
+      bool seenDigit = false;
       int eLoc = -1;
-      for(int i = 0; i < len; i++)
+      for(int i = start; i < len; i++)
          switch(str[i])
       {
          case '+': case '-':
@@ -113,7 +114,7 @@ bool isFloat(const char* str, bool sciOk = false)
                if(eLoc == -1)
                {
                   //only allowed in beginning
-                  if(i != 0)
+                  if(i != start)
                      return false;
                }
                else
@@ -126,11 +127,12 @@ bool isFloat(const char* str, bool sciOk = false)
             else
             {
                //only allowed in beginning
-               if(i != 0)
+               if(i != start)
                   return false;
             }
             break;
          case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': case '0': 
+            seenDigit = true;
             break;
          case 'e': case 'E':
             if(!sciOk)
@@ -153,12 +155,12 @@ bool isFloat(const char* str, bool sciOk = false)
             for(int j = i+1; j < len; j++)
                if(str[j] != ' ')
                   return false;
-            return true;
+            return seenDigit;
             break;
          default:
             return false;
       }
-      return true;
+      return seenDigit;
 }
 
 bool isValidIP(const char* ip)

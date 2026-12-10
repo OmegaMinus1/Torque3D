@@ -535,11 +535,11 @@ void GuiPopUpMenuCtrl::clearEntry( S32 entry )
    }
    else
    {
-      if (entry < mSelIndex)
+      if ((S32)i < mSelIndex)
       {
          mSelIndex--;
       }
-      else if( entry == mSelIndex )
+      else if( (S32)i == mSelIndex )
       {
          setText("");
          mSelIndex = -1;
@@ -611,7 +611,7 @@ void GuiPopUpMenuCtrl::sort()
    if( size > 0 )
       dQsort( mEntries.address(), size, sizeof(Entry), textCompare);
       
-   if( selId != -1 )
+   if( mSelIndex != -1 )
       setSelected( selId, false );
 }
 
@@ -625,7 +625,7 @@ void GuiPopUpMenuCtrl::sortID()
    if( size > 0 )
       dQsort( mEntries.address(), size, sizeof(Entry), idCompare);
 
-   if( selId != -1 )
+   if( mSelIndex != -1 )
       setSelected( selId, false );
 }
 
@@ -776,7 +776,6 @@ void GuiPopUpMenuCtrl::setSelected(S32 id, bool bNotifyScript )
    {
       if( id == mEntries[i].id )
       {
-         i = ( mRevNum > i ) ? mRevNum - i : i;
          mSelIndex = i;
          
          if( mReplaceText ) //  Only change the displayed text if appropriate.
@@ -1071,7 +1070,7 @@ void GuiPopUpMenuCtrl::onRender( Point2I offset, const RectI &updateRect )
 
       //  Do we first draw a coloured box beside the text?
       ColorI boxColor;
-      bool drawbox = getColoredBox( boxColor, mSelIndex);
+      bool drawbox = ( mSelIndex != -1 ) && getColoredBox( boxColor, mEntries[mSelIndex].id );
       if ( drawbox )
       {
          Point2I coloredboxsize( 15, 10 );

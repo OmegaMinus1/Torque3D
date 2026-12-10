@@ -242,7 +242,8 @@ void UndoManager::clearStack(Vector<UndoAction*> &stack)
 //-----------------------------------------------------------------------------
 void UndoManager::clampStack(Vector<UndoAction*> &stack)
 {
-   while(stack.size() > mNumLevels)
+   // Always keep the newest action: callers may still hold a pointer to the one they just added.
+   while(stack.size() > mNumLevels && stack.size() > 1)
    {
       UndoAction *act = stack.front();
       stack.pop_front();
@@ -315,13 +316,14 @@ void UndoManager::undo()
    
    // add it to the redo stack
    mRedoStack.push_back(act);
-   if(mRedoStack.size() > mNumLevels)
-      mRedoStack.pop_front();
    
    Con::executef(this, "onUndo");
 
    // perform the undo, whatever it may be.
    (*act).undo();
+
+   // Drop (and delete) the oldest actions once the action has run.
+   clampStack(mRedoStack);
 }
 
 //-----------------------------------------------------------------------------
@@ -337,13 +339,14 @@ void UndoManager::redo()
    
    // add it to the undo stack
    mUndoStack.push_back(react);
-   if(mUndoStack.size() > mNumLevels)
-      mUndoStack.pop_front();
    
    Con::executef(this, "onRedo");
    
    // perform the redo, whatever it may be.
    (*react).redo();
+
+   // Drop (and delete) the oldest actions once the action has run.
+   clampStack(mUndoStack);
 }
 
 DefineEngineMethod(UndoManager, getUndoCount, S32, (),, "")
@@ -406,7 +409,7 @@ DefineEngineMethod(UndoManager, getRedoName, const char*, (S32 index), , "(index
 const char* UndoManager::getRedoName(S32 index)
 {
    if ((index < getRedoCount()) && (index >= 0))
-      return mRedoStack[getRedoCount() - index - 1]->mActionName;
+      return mRedoStack[index]->mActionName;
 
    return NULL;
 }
@@ -468,8 +471,7 @@ void UndoManager::addAction(UndoAction* action)
 
    // push the incoming action onto the stack, move old data off the end if necessary.
    mUndoStack.push_back(action);
-   if(mUndoStack.size() > mNumLevels)
-      mUndoStack.pop_front();
+   clampStack(mUndoStack);
 
    Con::executef(this, "onAddUndo");
 }

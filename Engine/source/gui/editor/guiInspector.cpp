@@ -336,14 +336,21 @@ bool GuiInspector::isInspectingObject( SimObject* object )
 
 //-----------------------------------------------------------------------------
 
+// Set while inspectObject() runs so the addInspectObject() it calls does not
+// fire onPre/onPostInspectObject a second time.
+static GuiInspector* sInspectObjectCaller = NULL;
+
 void GuiInspector::inspectObject( SimObject *object )
 {
-   onPreInspectObject_callback((mTargets.size() > 1)? mTargets[0] : NULL);
+   onPreInspectObject_callback((mTargets.size() > 0)? mTargets[0] : NULL);
 
    if( mTargets.size() > 1 || !isInspectingObject( object ) )
       clearInspectObjects();
          
+   GuiInspector* prevCaller = sInspectObjectCaller;
+   sInspectObjectCaller = this;
    addInspectObject( object );
+   sInspectObjectCaller = prevCaller;
    onPostInspectObject_callback(object);
 }
 
@@ -365,7 +372,9 @@ void GuiInspector::addInspectObject( SimObject* object, bool autoSync )
 {   
    // If we are already inspecting the object, just update the groups.
 
-   onPreInspectObject_callback((mTargets.size() > 1) ? mTargets[0] : NULL);
+   const bool fireCallbacks = ( sInspectObjectCaller != this );
+   if( fireCallbacks )
+      onPreInspectObject_callback((mTargets.size() > 0) ? mTargets[0] : NULL);
    if( isInspectingObject( object ) )
    {
       #ifdef DEBUG_SPEW
@@ -395,7 +404,8 @@ void GuiInspector::addInspectObject( SimObject* object, bool autoSync )
    
 	if( autoSync )
 		refresh();
-   onPostInspectObject_callback(object);
+   if( fireCallbacks )
+      onPostInspectObject_callback(object);
 }
 
 //-----------------------------------------------------------------------------

@@ -138,7 +138,7 @@ DefineEngineMethod(GameMode, isALwaysActive, bool, (), ,
    "Returns if the GameMode is currently active.\n"
    "@return The active status of the GameMode")
 {
-   return object->isActive();
+   return object->isAlwaysActive();
 }
 
 DefineEngineMethod(GameMode, setAlwaysActive, void, (bool alwaysActive), (true),
@@ -348,13 +348,16 @@ void GuiInspectorTypeGameModeList::setValue(StringTableEntry value)
    {
       GuiCheckBoxCtrl* pCheckBox = dynamic_cast<GuiCheckBoxCtrl*>(mArrayCtrl->at(i));
 
+      bool match = false;
       for (U32 m = 0; m < gameModeNames.size(); m++)
       {
          if (gameModeNames[m].equal(pCheckBox->getText()))
          {
-            pCheckBox->setStateOn(true);
+            match = true;
+            break;
          }
       }
+      pCheckBox->setStateOn(match);
    }
 
    mHelper->setValue(value);

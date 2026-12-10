@@ -245,6 +245,8 @@ void AccumulationVolume::unpackUpdate( NetConnection *connection, BitStream *str
    {
       mTextureAssetRef = AssetDatabase.unpackUpdateAsset(connection, stream);
       //setTexture(mTextureName);
+      if (isProperlyAdded())
+         refreshVolumes();
    }
 }
 

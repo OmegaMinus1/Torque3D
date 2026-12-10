@@ -794,7 +794,7 @@ DefineEngineMethod(AssetManager, getAssetLooseFile, const char*, (const char* as
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod(AssetManager, getDeclaredAssetCount, bool, (),,
+DefineEngineMethod(AssetManager, getDeclaredAssetCount, S32, (),,
    "Gets the number of declared assets.\n"
    "@return Returns the number of declared assets.\n")
 {
@@ -803,7 +803,7 @@ DefineEngineMethod(AssetManager, getDeclaredAssetCount, bool, (),,
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod(AssetManager, getReferencedAssetCount, bool, (), ,
+DefineEngineMethod(AssetManager, getReferencedAssetCount, S32, (), ,
    "Gets the number of asset referenced.\n"
    "@return Returns the number of asset references.\n")
 {
@@ -812,7 +812,7 @@ DefineEngineMethod(AssetManager, getReferencedAssetCount, bool, (), ,
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod(AssetManager, getLoadedInternalAssetCount, bool, (), ,
+DefineEngineMethod(AssetManager, getLoadedInternalAssetCount, S32, (), ,
    "Gets the number of loaded internal assets.\n"
    "@return Returns the number of loaded internal assets.\n")
 {
@@ -821,7 +821,7 @@ DefineEngineMethod(AssetManager, getLoadedInternalAssetCount, bool, (), ,
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod(AssetManager, getMaxLoadedInternalAssetCount, bool, (), ,
+DefineEngineMethod(AssetManager, getMaxLoadedInternalAssetCount, S32, (), ,
    "Gets the maximum number of loaded internal assets.\n"
    "@return Returns the maximum number of loaded internal assets.\n")
 {
@@ -830,7 +830,7 @@ DefineEngineMethod(AssetManager, getMaxLoadedInternalAssetCount, bool, (), ,
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod(AssetManager, getLoadedExternalAssetCount, bool, (), ,
+DefineEngineMethod(AssetManager, getLoadedExternalAssetCount, S32, (), ,
    "Gets the number of loaded external assets.\n"
    "@return Returns the number of loaded external assets.\n")
 {
@@ -839,7 +839,7 @@ DefineEngineMethod(AssetManager, getLoadedExternalAssetCount, bool, (), ,
 
 //-----------------------------------------------------------------------------
 
-DefineEngineMethod(AssetManager, getMaxLoadedExternalAssetCount, bool, (), ,
+DefineEngineMethod(AssetManager, getMaxLoadedExternalAssetCount, S32, (), ,
    "Gets the maximum number of loaded external assets.\n"
    "@return Returns the maximum number of loaded external assets.\n")
 {

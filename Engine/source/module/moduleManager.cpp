@@ -1357,7 +1357,7 @@ bool ModuleManager::renameModule(ModuleDefinition* pSourceModuleDefinition, cons
    {
       // No, so warn.
       Con::warnf("Module Manager: Cannot rename module Id '%s' as it is not registered with this module manager.", sourceModuleId);
-      return StringTable->EmptyString();
+      return false;
    }
 
    TamlModuleIdUpdateVisitor moduleIdUpdateVisitor;
@@ -1739,7 +1739,7 @@ bool ModuleManager::mergeModules( const char* pMergeTargetPath, const bool remov
         const ModuleDefinition* pSourceModuleDefinition = *sourceModuleItr;
 
         // Skip if we're performing a critical merge only and the module is not flagged as critical merge.
-        if ( criticalMergeOnly && pSourceModuleDefinition->getCriticalMerge() )
+        if ( criticalMergeOnly && !pSourceModuleDefinition->getCriticalMerge() )
             continue;
 
         // Fetch source module Id.

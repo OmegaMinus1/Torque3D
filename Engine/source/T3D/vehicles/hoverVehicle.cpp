@@ -266,9 +266,9 @@ void HoverVehicleData::initPersistFields()
       "vehicle's speed is divided by this value to determine how many particles "
       "to generate each frame. Lower values give a more dense trail, higher "
       "values a more sparse trail." );
-   endGroup("Sounds");
+   endGroup("Particle Effects");
 
-   addGroup("Particle Effects");
+   addGroup("Sounds");
       for (U32 i = 0; i < Sounds::MaxSounds; i++)
       {
          const hoverSoundsEnum itter = static_cast<hoverSoundsEnum>(i);

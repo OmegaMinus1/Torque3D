@@ -538,7 +538,22 @@ void GuiGameListMenuCtrl::removeRow(const S32& row)
    if (row == -1 || row >= mRows.size())
       return;
 
+   delete mRows[row];
    mRows.erase(row);
+
+   // Keep the selection and highlight on the same rows they were on.
+   if (mSelected == row)
+      mSelected = NO_ROW;
+   else if (mSelected > row)
+      mSelected--;
+
+   if (mHighlighted == row)
+      mHighlighted = NO_ROW;
+   else if (mHighlighted > row)
+      mHighlighted--;
+
+   if (hasValidProfile())
+      setHeight(getMinExtent().y);
 }
 
 Point2I  GuiGameListMenuCtrl::getMinExtent() const
@@ -650,8 +665,16 @@ void GuiGameListMenuCtrl::onMouseDown(const GuiEvent &event)
    S32 hitRow = getRow(event.mousePoint);
    if (hitRow != NO_ROW)
    {
-      S32 delta = (mSelected != NO_ROW) ? (hitRow - mSelected) : (mSelected + 1);
-      changeRow(delta);
+      if (mSelected != NO_ROW)
+      {
+         changeRow(hitRow - mSelected);
+      }
+      else if (isRowEnabled(hitRow))
+      {
+         // nothing selected yet: select the clicked row directly
+         setSelected(hitRow);
+         onChange_callback();
+      }
    }
 }
 
@@ -1036,10 +1059,12 @@ void GuiGameListMenuCtrl::clearRows()
    {
       if (mRows[i]->mBitmap != StringTable->EmptyString())
          mRows[i]->mBitmapTex = NULL;
+      delete mRows[i];
    }
 
    mRows.clear();
    setSelected(-1);
+   mHighlighted = NO_ROW;
    setHeight(mMinExtent.y);
 }
 
@@ -1381,7 +1406,7 @@ void GuiGameListMenuCtrl::clickKeybind(Row* row, S32 xPos)
    //drawer->drawBitmap(row->mBitmap, )
 
    Point2I button;
-   button.x = columnSplit + (columnSplit / 2)/* + (optionWidth / 2)*/;
+   button.x = columnSplit + (columnSplit / 2.5)/* + (optionWidth / 2)*/;
    button.y = rowHeight / 4;
 
    Point2I buttonSize;

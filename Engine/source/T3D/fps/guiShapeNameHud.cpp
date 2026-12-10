@@ -306,8 +306,9 @@ void GuiShapeNameHud::drawName(Point2I offset, const char *name, F32 opacity)
       drawUtil->drawRectFill(RectI(offset, extent), mLabelFillColor.toColorI());
 
    // Deal with opacity and draw.
-   mTextColor.alpha = opacity;
-   drawUtil->setBitmapModulation(mTextColor.toColorI());
+   LinearColorF textColor = mTextColor;
+   textColor.alpha = opacity;
+   drawUtil->setBitmapModulation(textColor.toColorI());
    drawUtil->drawText(mProfile->mFont, offset + mLabelPadding, name);
    drawUtil->clearBitmapModulation();
 

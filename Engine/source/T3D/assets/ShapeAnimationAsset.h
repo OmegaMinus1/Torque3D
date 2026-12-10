@@ -93,6 +93,7 @@ public:
       if (errCode > ShapeAnimationAssetErrCode::Extended) return "undefined error";
       return mErrCodeStrings[errCode - Parent::Extended];
    };
+   String getStatusErrstrn(U32 errCode) override { return getAssetErrstrn(errCode); }
    ShapeAnimationAsset();
    virtual ~ShapeAnimationAsset();
 

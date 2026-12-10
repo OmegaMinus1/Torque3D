@@ -148,6 +148,7 @@ bool GuiFadeinBitmapCtrl::onWake()
       
    // Reset reference time.
    mStartTime = 0;
+   mDone = false;
    
    return true;
 }
@@ -191,12 +192,15 @@ void GuiFadeinBitmapCtrl::onRender(Point2I offset, const RectI &updateRect)
    {
       // done state
       alpha = mFadeOutTime ? 255 : 0;
-      mDone = true;
       
-      // Trigger onDone callback except when in Gui Editor.
+      // Trigger onDone callback once, except when in Gui Editor.
 
-      if( !smDesignTime )
-		  onDone_callback();
+      if( !mDone )
+      {
+         mDone = true;
+         if( !smDesignTime )
+            onDone_callback();
+      }
    }
    
    // Render overlay on top of bitmap.

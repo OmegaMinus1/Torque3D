@@ -90,7 +90,7 @@ DefineEngineMethod(AssetBase, getStatusString, const char*, (), ,
    "Returns the load status of the asset.\n"
    "@return What status code the asset had after being loaded.\n")
 {
-   return object->getAssetErrstrn(object->getStatus());
+   return object->getStatusErrstrn(object->getStatus());
 }
 
 DefineEngineMethod(AssetBase, load, String, (), , 

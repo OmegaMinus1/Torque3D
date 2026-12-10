@@ -470,7 +470,8 @@ bool TerrainBlock::saveAsset()
 {
    if (!mTerrainAsset.isNull() && mTerrainAsset->isAssetValid())
    {
-      mTerrainAsset->clearAssetDependencyFields("terrainMaterailAsset");
+      mTerrainAsset->clearAssetDependencyFields("terrainMaterialAsset");
+      mTerrainAsset->clearAssetDependencyFields("terrainMaterailAsset"); // old misspelled key
 
       AssetQuery* pAssetQuery = new AssetQuery();
       pAssetQuery->registerObject();
@@ -496,7 +497,7 @@ bool TerrainBlock::saveAsset()
             StringTableEntry assetMatDefName = terrMatAsset->getMaterialName();
             if (assetMatDefName == intMatName)
             {
-               mTerrainAsset->addAssetDependencyField("terrainMaterailAsset", terrMatAsset.getAssetId());
+               mTerrainAsset->addAssetDependencyField("terrainMaterialAsset", terrMatAsset.getAssetId());
             }
          }
 

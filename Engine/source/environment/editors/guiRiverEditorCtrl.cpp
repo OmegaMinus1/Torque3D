@@ -1195,6 +1195,7 @@ void GuiRiverEditorCtrl::setMode( String mode, bool sourceShortcut = false )
 
 void GuiRiverEditorCtrl::setSelectedRiver( River *river )
 {
+   bool riverChanged = ( mSelRiver != river );
    mSelRiver = river;
 
    if ( mSelRiver != NULL )
@@ -1202,7 +1203,7 @@ void GuiRiverEditorCtrl::setSelectedRiver( River *river )
    else
       Con::executef( this, "onRiverSelected" );
 
-	if ( mSelRiver != river )
+	if ( riverChanged )
       setSelectedNode(-1);
 }
 

@@ -2132,6 +2132,13 @@ const char* TerrainEditor::getBrushPos()
 void TerrainEditor::setBrushPos(Point2I pos)
 {
    AssertFatal(mMouseBrush!=NULL, "TerrainEditor::setBrushPos: no mouse brush!");
+
+   // The brush rebuilds around the mouse position, so move that too.
+   GridPoint gridPoint = mMouseBrush->getGridPoint();
+   gridPoint.gridPos = pos;
+   if ( gridPoint.terrainBlock )
+      gridToWorld( gridPoint, mMousePos );
+
    mMouseBrush->setPosition(pos);
 }
 
@@ -2661,13 +2668,21 @@ DefineEngineMethod(TerrainEditor, addMaterial, S32, ( String matName ), ,
 {
    TerrainBlock *terr = object->getClientTerrain();
    if ( !terr )
-      return false;
+      return -1;
 
    terr->addMaterial( matName );
 
    object->setDirty();
 
-   return true;
+   // Return the index of the material (it may already have existed).
+   StringTableEntry matNameSTE = StringTable->insert( matName.c_str() );
+   for ( U32 i = 0; i < terr->getMaterialCount(); i++ )
+   {
+      if ( terr->getMaterialName( i ) == matNameSTE )
+         return i;
+   }
+
+   return -1;
 }
 
 DefineEngineMethod( TerrainEditor, removeMaterial, void, ( S32 index ), , "( int index ) - Remove the material at the given index." )

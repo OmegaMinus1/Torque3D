@@ -436,8 +436,8 @@ bool GuiSplitContainer::layoutControls( RectI &clientRect )
    // Dock Appropriately
    if( !( mFixedPanel == FirstPanel && !panelOne->isVisible() ) )
       dockControl( panelOne, panelOne->getDocking(), panelOneRect );
-   if( !( mFixedPanel == FirstPanel && !panelTwo->isVisible() ) )
-      dockControl( panelTwo, panelOne->getDocking(), panelTwoRect );   
+   if( !( mFixedPanel == SecondPanel && !panelTwo->isVisible() ) )
+      dockControl( panelTwo, panelTwo->getDocking(), panelTwoRect );   
 
    // 
    return false;
@@ -489,7 +489,7 @@ void GuiSplitContainer::solvePanelConstraints(Point2I newDragPos, GuiContainer *
       }
       else if ( mFixedPanel == FirstPanel && !firstPanel->isVisible() )
       {
-         newDragPos = Point2I( splitterSize, mSplitPoint.x );
+         newDragPos = Point2I( splitterSize, mSplitPoint.y );
       }
       else // Normal constraints
       {

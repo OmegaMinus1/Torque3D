@@ -1343,6 +1343,9 @@ bool TSShapeLoader::isSupportedFormat(String extension)
       if (smFormats[n].mExtension.equal(extLower))
          return true;
    }
+   // Importers (dae, fbx, gltf, ...) register through TSShape rather than smFormats
+   if (TSShape::sFindShapeRegInfo(extLower) != NULL)
+      return true;
    return false;
 }
 

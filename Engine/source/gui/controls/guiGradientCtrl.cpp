@@ -526,7 +526,7 @@ void GuiGradientCtrl::reInitSwatches( GuiGradientCtrl::PickMode )
 
 void GuiGradientCtrl::addColorRange(Point2I pos, const LinearColorF& color)
 {
-	if( pos.x + mSwatchFactor < mBlendRangeBox.point.x &&
+	if( pos.x + mSwatchFactor < mBlendRangeBox.point.x ||
 		pos.x + mSwatchFactor > mBlendRangeBox.extent.x )
 	{
 		return;
@@ -606,8 +606,8 @@ DefineEngineMethod(GuiGradientCtrl, getColorCount, S32, (), , "Get color count")
 {
 	if( object->getDisplayMode() == GuiGradientCtrl::pHorizColorRange )
 		return object->mColorRange.size();
-	else if( object->getDisplayMode() == GuiGradientCtrl::pHorizColorRange )
-		return object->mColorRange.size();
+	else if( object->getDisplayMode() == GuiGradientCtrl::pHorizAlphaRange )
+		return object->mAlphaRange.size();
 	
 	return 0;
 }
@@ -623,7 +623,7 @@ DefineEngineMethod(GuiGradientCtrl, getColor, LinearColorF, (S32 idx), , "Get co
 			return object->mColorRange[idx].swatch->getColor();
 		}
 	}
-	else if( object->getDisplayMode() == GuiGradientCtrl::pHorizColorRange )
+	else if( object->getDisplayMode() == GuiGradientCtrl::pHorizAlphaRange )
 	{
 		if ( idx >= 0 && idx < object->mAlphaRange.size() )
 		{

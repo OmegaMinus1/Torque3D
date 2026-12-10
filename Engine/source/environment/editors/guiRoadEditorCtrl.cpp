@@ -929,6 +929,13 @@ void GuiRoadEditorCtrl::deleteSelectedRoad( bool undoAble )
    {
       // Couldn't find it? Well just delete the road.
       Con::errorf( "GuiRoadEditorCtrl::on3DMouseDown() - EUndoManager not found!" );    
+
+      DecalRoad *lastRoad = mSelRoad;
+      setSelectedRoad(NULL);
+
+      lastRoad->deleteObject();
+      mIsDirty = true;
+
       return;
    }
    else
@@ -956,6 +963,7 @@ void GuiRoadEditorCtrl::setMode( String mode, bool sourceShortcut = false )
 
 void GuiRoadEditorCtrl::setSelectedRoad( DecalRoad *road )
 {
+   bool roadChanged = ( mSelRoad != road );
    mSelRoad = road;
 
    if ( road != NULL )
@@ -963,7 +971,7 @@ void GuiRoadEditorCtrl::setSelectedRoad( DecalRoad *road )
    else
       Con::executef( this, "onRoadSelected" );
 
-	if ( mSelRoad != road )
+	if ( roadChanged )
       setSelectedNode(-1);
 }
 

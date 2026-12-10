@@ -1461,6 +1461,7 @@ void GuiMeshRoadEditorCtrl::deleteSelectedNode()
 
       // Delete the SelectedNode of the SelectedRoad
       mSelRoad->deleteNode( mSelNode );
+      mIsDirty = true;
 
       // We deleted the Node but not the Road (it has nodes left)
       // so decrement the currently selected node.
@@ -1533,6 +1534,7 @@ void GuiMeshRoadEditorCtrl::setMode( String mode, bool sourceShortcut = false )
 
 void GuiMeshRoadEditorCtrl::setSelectedRoad( MeshRoad *road )
 {
+   bool roadChanged = ( mSelRoad != road );
    mSelRoad = road;
 
    if ( mSelRoad != NULL )
@@ -1540,7 +1542,7 @@ void GuiMeshRoadEditorCtrl::setSelectedRoad( MeshRoad *road )
    else
       Con::executef( this, "onRoadSelected" );
 
-	if ( mSelRoad != road )
+	if ( roadChanged )
       setSelectedNode(-1);
 }
 

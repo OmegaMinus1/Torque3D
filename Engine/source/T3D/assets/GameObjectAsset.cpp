@@ -161,7 +161,7 @@ void GameObjectAsset::setScriptFile(const char* pScriptFile)
    pScriptFile = StringTable->insert(pScriptFile, true);
 
    // Ignore no change,
-   if (pScriptFile == mTAMLFile)
+   if (pScriptFile == mScriptFile)
       return;
 
    // Update.

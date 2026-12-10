@@ -1635,9 +1635,12 @@ void GuiCanvas::popDialogControl(S32 layer)
    while (i != begin())
    {
       i--;
-      ctrl = static_cast<GuiControl*>(*i);
-      if (ctrl->mLayer == layer)
+      GuiControl *child = static_cast<GuiControl*>(*i);
+      if (child->mLayer == layer)
+      {
+         ctrl = child;
          break;
+      }
    }
    if (ctrl)
       popDialogControl(ctrl);

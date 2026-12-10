@@ -256,6 +256,15 @@ void PopupMenu::checkRadioItem(S32 firstPos, S32 lastPos, S32 checkPos)
          mMenuItems[i].mIsChecked = false;
       }
    }
+
+   for (U32 i = 0; i < mMenuItems.size(); i++)
+   {
+      if (mMenuItems[i].mID == checkPos)
+      {
+         mMenuItems[i].mIsChecked = true;
+         break;
+      }
+   }
 }
 
 bool PopupMenu::isItemChecked(S32 pos)

@@ -124,7 +124,11 @@ void VideoCapture::begin( GuiCanvas* canvas )
 
    // Start the encoder
    if (!mEncoder->begin())
+   {
+      delete mEncoder;
+      mEncoder = NULL;
       return;
+   }
 
    // We're now recording
    mIsRecording = true;

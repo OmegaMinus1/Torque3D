@@ -130,6 +130,7 @@ public:
       if (errCode > SoundAssetErrCode::Extended) return "undefined error";
       return mErrCodeStrings[errCode - Parent::Extended];
    };
+   String getStatusErrstrn(U32 errCode) override { return getAssetErrstrn(errCode); }
 
 private:
    StringTableEntry        mSoundFile[SFXPlayList::SFXPlaylistSettings::NUM_SLOTS];

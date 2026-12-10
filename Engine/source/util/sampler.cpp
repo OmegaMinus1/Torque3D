@@ -92,6 +92,13 @@ static U32					gCurrentFrameDelta;
 static Vector< SampleKey >	gSampleKeys( __FILE__, __LINE__ );
 static ISamplerBackend*		gSamplerBackend;
 
+/// True on frames that should be sampled.  Uses >= so that lowering
+/// $Sampler::frequency mid-run doesn't stop sampling; values < 1 mean every frame.
+static inline bool isSampleFrame()
+{
+   return gCurrentFrameDelta >= (U32)getMax( gSamplingFrequency, 1 );
+}
+
 //--------------------------------------------------------------------------------
 //	CSV Backend.
 //--------------------------------------------------------------------------------
@@ -328,13 +335,13 @@ void Sampler::init()
 void Sampler::beginFrame()
 {
    gCurrentFrameDelta ++;
-   if( gSamplerBackend && gCurrentFrameDelta == gSamplingFrequency )
+   if( gSamplerBackend && isSampleFrame() )
       gSamplerBackend->beginFrame();
 }
 
 void Sampler::endFrame()
 {
-   if( gSamplerBackend && gCurrentFrameDelta == gSamplingFrequency )
+   if( gSamplerBackend && isSampleFrame() )
    {
       gSamplerBackend->endFrame();
       gCurrentFrameDelta = 0;
@@ -380,7 +387,7 @@ void Sampler::enableKeys( const char* pattern, bool state )
    void Sampler::sample( U32 key, type value )        \
 {                                                     \
    if( gSamplerRunning                                \
-   && gCurrentFrameDelta == gSamplingFrequency        \
+   && isSampleFrame()                                 \
    && gSampleKeys[ key - 1 ].mEnabled )               \
    gSamplerBackend->sample( key, value );             \
 }

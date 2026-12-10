@@ -66,7 +66,7 @@ void OffMeshConnectionTool::on3DMouseDown(const Gui3DMouseEvent& evt)
 
          if (mLinkStart != Point3F::Max)
          {
-            mLink = mNavMesh->addLink(mLinkStart, ri.point, mBiDir, mLinkRadius);
+            mLink = mNavMesh->addLink(mLinkStart, ri.point, mBiDir, mLinkRadius, mLinkCache.getFlags());
             mNavMesh->selectLink(mLink, true, false);
 
             if (shift)

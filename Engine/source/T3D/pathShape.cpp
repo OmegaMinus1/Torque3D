@@ -105,7 +105,7 @@ PathShape::~PathShape()
 
 bool PathShape::onAdd()
 {
-   if(!Parent::onAdd() && !mDataBlock)
+   if(!Parent::onAdd() || !mDataBlock)
       return false;
 
    mTypeMask |= PathShapeObjectType | StaticShapeObjectType;
@@ -358,7 +358,9 @@ void PathShape::onNode(S32 node)
    if (!isGhost())
    {
       Con::executef(mDataBlock, "onNode", getIdString(), Con::getIntArg(node));
-      Con::executef(mDataBlock, mSpline.getKnot(node)->mHitCommand.c_str(), getIdString());   
+      S32 knot = node - mNodeBase;
+      if (knot >= 0 && knot < mSpline.size())
+         Con::executef(mDataBlock, mSpline.getKnot(knot)->mHitCommand.c_str(), getIdString());   
    }
 }
 

@@ -301,14 +301,14 @@ void PostEffectVis::onWindowClosed( GuiWindowCtrl *ctrl )
 
             // Avoid deleting immediately since this happens in response to a
             // script callback.
-            Con::evaluate( "%i.schedule( 1, \"delete\" );" );
+            Con::evaluatef( "%i.schedule( 1, \"delete\" );", ctrl->getId() );
 
             return;
          }
       }
    }
 
-   Con::errorf( "PostEffectVis::onWindowClosed, passed window (%s) [%i] was found.", StringTable->insert( ctrl->getName() ), ctrl->getId() );   
+   Con::errorf( "PostEffectVis::onWindowClosed, passed window (%s) [%i] was not found.", StringTable->insert( ctrl->getName() ), ctrl->getId() );   
 }
 
 GuiControl* PostEffectVis::_getContentControl()

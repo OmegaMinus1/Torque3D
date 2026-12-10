@@ -1183,12 +1183,12 @@ void GuiEditCtrl::justifySelection( Justification j )
       case JUSTIFY_RIGHT:
          for(i = mSelectedControls.begin(); i != mSelectedControls.end(); i++)
             if( !( *i )->isLocked() )
-               (*i)->setLeft( maxX - (*i)->getWidth() + 1 );
+               (*i)->setLeft( maxX - (*i)->getWidth() );
          break;
       case JUSTIFY_BOTTOM:
          for(i = mSelectedControls.begin(); i != mSelectedControls.end(); i++)
             if( !( *i )->isLocked() )
-               (*i)->setTop( maxY - (*i)->getHeight() + 1 );
+               (*i)->setTop( maxY - (*i)->getHeight() );
          break;
       case JUSTIFY_CENTER_VERTICAL:
          for(i = mSelectedControls.begin(); i != mSelectedControls.end(); i++)
@@ -1318,7 +1318,7 @@ void GuiEditCtrl::loadSelection( const char* filename )
 {
    // Set redefine behavior to rename.
    
-   const char* oldRedefineBehavior = Con::getVariable( "$Con::redefineBehavior" );
+   String oldRedefineBehavior = Con::getVariable( "$Con::redefineBehavior" );
    Con::setVariable( "$Con::redefineBehavior", "renameNew" );
    
    // Exec the file or clipboard contents with the saved selection set.
@@ -1335,12 +1335,13 @@ void GuiEditCtrl::loadSelection( const char* filename )
          Con::errorf( "GuiEditCtrl::loadSelection() - could not find 'guiClipboard' in '%s'", filename );
       else
          Con::errorf( "GuiEditCtrl::loadSelection() - could not find 'guiClipboard'" );
+      Con::setVariable( "$Con::redefineBehavior", oldRedefineBehavior.c_str() );
       return;
    }
    
    // Restore redefine behavior.
    
-   Con::setVariable( "$Con::redefineBehavior", oldRedefineBehavior );
+   Con::setVariable( "$Con::redefineBehavior", oldRedefineBehavior.c_str() );
    
    // Add the objects in the set.
 

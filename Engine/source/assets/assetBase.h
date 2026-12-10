@@ -90,6 +90,7 @@ public:
       if (errCode > AssetErrCode::Extended) return "undefined error";
       return mErrCodeStrings[errCode];
    };
+   virtual String getStatusErrstrn(U32 errCode) { return getAssetErrstrn(errCode); }
    U32 getStatus() { return mLoadedState; };
    virtual U32 load() { return NotLoaded; };
    AssetBase();

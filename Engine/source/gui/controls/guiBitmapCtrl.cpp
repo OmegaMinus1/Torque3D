@@ -167,6 +167,8 @@ void GuiBitmapCtrl::setBitmap(const char* name, bool resize)
          updateSizing();
       }
    }
+   else
+      mBitmap = NULL;
 
    setUpdate();
 }

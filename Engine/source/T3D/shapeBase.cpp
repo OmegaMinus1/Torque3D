@@ -1792,7 +1792,10 @@ void ShapeBase::updateContainer()
    mContainer->findObjects(info.box, WaterObjectType|PhysicalZoneObjectType,findRouter,&info);
       
    mWaterCoverage = info.waterCoverage;
-   mLiquidType    = info.liquidType;
+   // Keep the last liquid type once out of the water, so onLeaveLiquid
+   // can still report which liquid was left.
+   if (info.waterCoverage > 0.0f)
+      mLiquidType = info.liquidType;
    mLiquidHeight  = info.waterHeight;   
    setCurrentWaterObject( info.waterObject );
    
@@ -1836,6 +1839,8 @@ void ShapeBase::applyDamage(F32 amount)
 F32 ShapeBase::getDamageValue()
 {
    // Return a 0-1 damage value.
+   if (mDataBlock->maxDamage <= 0.0f)
+      return 0.0f;
    return mDamage / mDataBlock->maxDamage;
 }
 
@@ -2107,7 +2112,7 @@ void ShapeBase::getNodeTransform(const char* nodeName, MatrixF* outMat)
 
 void ShapeBase::getNodeVector(const char* nodeName, VectorF* vec)
 {
-   MatrixF mat;
+   MatrixF mat(true);
    getNodeTransform(nodeName, &mat);
 
    mat.getColumn(1, vec);
@@ -2115,7 +2120,7 @@ void ShapeBase::getNodeVector(const char* nodeName, VectorF* vec)
 
 void ShapeBase::getNodePoint(const char* nodeName, Point3F* pos)
 {
-   MatrixF mat;
+   MatrixF mat(true);
    getNodeTransform(nodeName, &mat);
    mat.getColumn(3, pos);
 }
@@ -5517,7 +5522,7 @@ DefineEngineMethod(ShapeBase, getNodeTransform, MatrixF, (const char* nodeName),
    "@param node/bone name to query\n"
    "@return the node position\n\n")
 {
-   MatrixF mat;
+   MatrixF mat(true);
    object->getNodeTransform(nodeName, &mat);
    return mat;
 }

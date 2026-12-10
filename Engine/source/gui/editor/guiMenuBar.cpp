@@ -574,11 +574,11 @@ void GuiMenuBar::remove(SimObject* pObject)
    {
       if (pObject != NULL)
       {
-         Con::errorf("GuiMenuBar::insert() - attempted to insert non-popupMenu object: %d", pObject->getId());
+         Con::errorf("GuiMenuBar::remove() - attempted to remove non-popupMenu object: %d", pObject->getId());
       }
       else
       {
-         Con::errorf("GuiMenuBar::insert() - attempted to insert a nullptr object.");
+         Con::errorf("GuiMenuBar::remove() - attempted to remove a nullptr object.");
       }
       return;
    }

@@ -284,7 +284,10 @@ void GuiTextEditCtrl::setText( const UTF8 *txt )
       mTextBuffer.set( txt );
    }
    else
+   {
+      Parent::setText("");
       mTextBuffer.set( "" );
+   }
 
    mCursorPos = mTextBuffer.length();
 }

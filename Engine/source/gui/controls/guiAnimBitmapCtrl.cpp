@@ -131,7 +131,7 @@ bool guiAnimBitmapCtrl::ptSetFrame(void *object, const char *index, const char *
    {
       if (pData->mLoop)
       {
-         int len = pData->mNumFrames;
+         int len = pData->mNumFrames + 1;
          val = (val >= 0 ? val % len : -val % len ? len - (-val % len) : 0);
       }
       else

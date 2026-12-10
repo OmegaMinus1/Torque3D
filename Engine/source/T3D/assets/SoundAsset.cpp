@@ -455,11 +455,12 @@ void SoundAsset::_onResourceChanged(const Torque::Path& path)
    for (U32 i = 0; i < SFXPlayList::NUM_SLOTS; i++)
    {
 
-      if (path != Torque::Path(mSoundFile[i]))
+      if (path == Torque::Path(mSoundFile[i]))
+      {
+         refreshAsset();
          return;
+      }
    }
-
-   refreshAsset();
 }
 
 void SoundAsset::onAssetRefresh(void)

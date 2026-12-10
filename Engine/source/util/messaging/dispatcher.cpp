@@ -246,13 +246,13 @@ bool dispatchMessage( const char* queue, const char* msg, const char* data)
    MutexHandle mh;
 
    if(! mh.lock(gDispatchData.mMutex, true))
-      return true;
+      return false;
 
    MessageQueue *q = gDispatchData.mQueues.retreive(queue);
    if(q == NULL)
    {
       Con::errorf("Dispatcher::dispatchMessage - Attempting to dispatch to unknown queue '%s'", queue);
-      return true;
+      return false;
    }
 
    return q->dispatchMessage(msg, data);
@@ -264,14 +264,14 @@ bool dispatchMessageObject(const char *queue, Message *msg)
    MutexHandle mh;
 
    if(msg == NULL)
-      return true;
+      return false;
 
    msg->addReference();
 
    if(! mh.lock(gDispatchData.mMutex, true))
    {
       msg->freeReference();
-      return true;
+      return false;
    }
 
    MessageQueue *q = gDispatchData.mQueues.retreive(queue);
@@ -279,7 +279,7 @@ bool dispatchMessageObject(const char *queue, Message *msg)
    {
       Con::errorf("Dispatcher::dispatchMessage - Attempting to dispatch to unknown queue '%s'", queue);
       msg->freeReference();
-      return true;
+      return false;
    }
 
    // [tom, 8/19/2006] Make sure that the message is registered with the sim, since

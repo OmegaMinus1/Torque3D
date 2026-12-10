@@ -186,6 +186,7 @@ StaticShape::StaticShape()
 {
    mTypeMask |= StaticShapeObjectType | StaticObjectType;
    mDataBlock = 0;
+   mPowered = false;
 
    mPhysicsRep = NULL;
 }

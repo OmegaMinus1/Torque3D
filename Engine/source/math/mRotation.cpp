@@ -239,9 +239,9 @@ AngAxisF RotationF::asAxisAngle(UnitFormat format) const
       returnAA.set(Point3F(x, y, z), w);
    }
 
-   if (format == Radians)
+   if (format == Degrees)
    {
-      returnAA.angle = mDegToRad(returnAA.angle);
+      returnAA.angle = mRadToDeg(returnAA.angle);
    }
 
    return returnAA;
@@ -378,8 +378,9 @@ DefineEngineFunction(setRotationRightVector, RotationF, (RotationF rot, VectorF 
    "@returns New rotation with the set right vector."
    "@ingroup Math")
 {
-   rot.asMatrixF().setColumn(0, rightVec);
-   return rot;
+   MatrixF mat = rot.asMatrixF();
+   mat.setColumn(0, rightVec);
+   return RotationF(mat);
 }
 
 DefineEngineFunction(setRotationUpVector, RotationF, (RotationF rot, VectorF upVec), ,
@@ -389,8 +390,9 @@ DefineEngineFunction(setRotationUpVector, RotationF, (RotationF rot, VectorF upV
    "@returns New rotation with the set up vector."
    "@ingroup Math")
 {
-   rot.asMatrixF().setColumn(2, upVec);
-   return rot;
+   MatrixF mat = rot.asMatrixF();
+   mat.setColumn(2, upVec);
+   return RotationF(mat);
 }
 
 DefineEngineFunction(getRotationForwardVector, VectorF, (RotationF rot), ,

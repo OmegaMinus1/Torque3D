@@ -172,16 +172,17 @@ void GuiHealthBarHud::onRender(Point2I offset, const RectI &updateRect)
       GFX->getDrawUtil()->drawRectFill(updateRect, mFillColor.toColorI());
 
    // Pulse the damage fill if it's below the threshold
+   LinearColorF damageFillColor = mDamageFillColor;
    if (mPulseRate != 0)
    {
       if (mValue < mPulseThreshold) 
       {
          U32 time = Platform::getVirtualMilliseconds();
          F32 alpha = 2.0f * F32(time % mPulseRate) / F32(mPulseRate);
-         mDamageFillColor.alpha = (alpha > 1.0f)? 2.0f - alpha: alpha;
+         damageFillColor.alpha = (alpha > 1.0f)? 2.0f - alpha: alpha;
       }
       else
-         mDamageFillColor.alpha = 1;
+         damageFillColor.alpha = 1;
    }
    // Render damage fill %
    RectI rect(updateRect);
@@ -202,7 +203,7 @@ void GuiHealthBarHud::onRender(Point2I offset, const RectI &updateRect)
       else
          rect.point.y = bottomY - rect.extent.y;
    }
-   GFX->getDrawUtil()->drawRectFill(rect, mDamageFillColor.toColorI());
+   GFX->getDrawUtil()->drawRectFill(rect, damageFillColor.toColorI());
 
    // Border last
    if (mShowFrame)

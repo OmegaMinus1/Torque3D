@@ -116,7 +116,7 @@ bool TimeOfDay::setDayLength( void *object, const char *index, const char *data 
 {
    TimeOfDay *tod = static_cast<TimeOfDay*>(object);
    F32 length = dAtof( data );
-   if( length != 0 )
+   if( length > 0 )
       tod->setDayLength( length );
 
    return false;

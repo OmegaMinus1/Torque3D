@@ -162,28 +162,28 @@ class GuiColorPickerCtrl : public GuiControl
    /// Set the selected hue.
    /// </summary>
    /// <param name="hueValue">Hue value, 0 - 360.</param>
-   void setSelectedHue(const U32& hueValue);
+   void setSelectedHue(S32 hueValue);
    U32 getSelectedHue() { return mSelectedHue; }
 
    /// <summary>
    /// Set the selected brightness.
    /// </summary>
    /// <param name="brightValue">Brightness value, 0 - 100.</param>
-   void setSelectedBrightness(const U32& brightValue);
+   void setSelectedBrightness(S32 brightValue);
    U32 getSelectedBrightness() { return mSelectedBrightness; }
 
    /// <summary>
    /// Set the selected saturation.
    /// </summary>
    /// <param name="satValue">Saturation value, 0 - 100.</param>
-   void setSelectedSaturation(const U32& satValue);
+   void setSelectedSaturation(S32 satValue);
    U32 getSelectedSaturation() { return mSelectedSaturation; }
 
    /// <summary>
    /// Set the selected alpha.
    /// </summary>
    /// <param name="alphaValue">Alpha value, 0 - 255.</param>
-   void setSelectedAlpha(const U32& alphaValue);
+   void setSelectedAlpha(S32 alphaValue);
    U32 getSelectedAlpha() { return mSelectedAlpha; }
 
    void activateEyeDropper();

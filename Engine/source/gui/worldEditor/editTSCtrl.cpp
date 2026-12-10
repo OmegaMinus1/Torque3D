@@ -604,7 +604,7 @@ void EditTSCtrl::onMiddleMouseDragged(const GuiEvent & event)
 bool EditTSCtrl::onMouseWheelUp( const GuiEvent &event )
 {
    // Looks like this should be zooming based on a factor of the GuiEvent.fval
-   if( isOrthoDisplayType() && !event.modifier )
+   if( mDisplayType != DisplayTypePerspective && !event.modifier )
    {
       orthoZoom( -2.f );
       return true;
@@ -1334,16 +1334,15 @@ DefineEngineMethod( EditTSCtrl, renderCircle, void, ( Point3F pos, Point3F norma
    {
       PrimBuild::color( object->mConsoleFillColor );
 
-      PrimBuild::begin( GFXTriangleStrip, points.size() + 2 );
+      PrimBuild::begin( GFXTriangleList, points.size() * 3 );
 
-      // Center point
-      PrimBuild::vertex3fv( pos );
-
-      // Edge verts
+      // One triangle per edge: center point and two edge verts
       for( S32 i = 0; i < points.size(); i++ )
+      {
+         PrimBuild::vertex3fv( pos );
          PrimBuild::vertex3fv( points[i] );
-
-      PrimBuild::vertex3fv( points[0] );
+         PrimBuild::vertex3fv( points[( i + 1 ) % points.size()] );
+      }
 
       PrimBuild::end();
    }

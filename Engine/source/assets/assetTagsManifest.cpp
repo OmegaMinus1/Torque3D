@@ -304,12 +304,12 @@ bool AssetTagsManifest::renameTag( const char* pOldTagName, const char* pNewTagN
     }
 
     // Create new tag.
-    AssetTag* pNewAssetTag = const_cast<AssetTag*>( createTag( pNewTagName ) );
+    createTag( pNewTagName );
 
     // Transfer asset tags.
     for ( Vector<typeAssetId>::iterator assetIdItr = pOldAssetTag->mAssets.begin(); assetIdItr != pOldAssetTag->mAssets.end(); ++assetIdItr )
     {
-        pNewAssetTag->mAssets.push_back( *assetIdItr );
+        tag( *assetIdItr, pNewTagName );
     }
 
     // Delete old tag.

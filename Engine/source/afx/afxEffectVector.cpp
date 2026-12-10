@@ -192,7 +192,11 @@ void afxEffectVector::effects_init(afxChoreographer* chor, afxEffectList& effect
           effect = afxEffectWrapper::ew_create(chor, ewd, cons_mgr, time_factor, group_index);
           if (effect)
             mFX_v->push_back(effect);
+          else if (ewd->isTempClone())
+            delete ewd;
         }      
+        else if (ewd->isTempClone())
+          delete ewd;
       }
       else
       {

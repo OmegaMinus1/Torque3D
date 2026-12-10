@@ -156,6 +156,8 @@ void EventManager::setMessageQueue( const char* queue )
       Dispatcher::registerMessageListener( queue, &mListener );
       mQueue = StringTable->insert( queue );
    }
+   else
+      mQueue = NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -364,7 +366,7 @@ void EventManager::remove(SimObject *cbObj, const char* event)
         if (iter->callDepth > 0)
            iter->removeFlag = true;
         else
-           subscribers->erase_fast( iter );
+           subscribers->erase( iter );
          break;
       }
    }
@@ -386,7 +388,7 @@ void EventManager::removeAll(SimObject *cbObj)
            if (iter2->callDepth > 0)
               iter2->removeFlag = true;
            else
-              subscribers->erase_fast( iter2 );
+              subscribers->erase( iter2 );
           break;
         }
       }

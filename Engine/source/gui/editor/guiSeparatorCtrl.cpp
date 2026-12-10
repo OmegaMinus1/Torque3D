@@ -137,8 +137,6 @@ void GuiSeparatorCtrl::onRender(Point2I offset, const RectI &updateRect)
          renderSlightlyLoweredBox(rect, mProfile);
       }
    }
-
-   renderChildControls(offset, updateRect);
 }
 
 

@@ -333,7 +333,11 @@ void ForestEditorCtrl::deleteMeshSafe( ForestItemData *mesh )
    SimSet* brushSet;
    if (!Sim::findObject("ForestBrushSet", brushSet))
    {
-      Con::errorf("ForestBrushTool::_collectElements() - could not find ForestBrushSet!");
+      Con::errorf("ForestEditorCtrl::deleteMeshSafe() - could not find ForestBrushSet!");
+
+      // Still submit the item deletions so they can be undone.
+      undoMan->addAction( compoundAction );
+      updateCollision();
       return;
    }
 
@@ -345,6 +349,7 @@ void ForestEditorCtrl::deleteMeshSafe( ForestItemData *mesh )
    MEDeleteUndoAction *elementAction = new MEDeleteUndoAction();
    elementAction->deleteObject( foundElements );
    elementAction->deleteObject( mesh );
+   compoundAction->addAction( elementAction );
    
    // Add compound action to the UndoManager. Done.
    undoMan->addAction( compoundAction );

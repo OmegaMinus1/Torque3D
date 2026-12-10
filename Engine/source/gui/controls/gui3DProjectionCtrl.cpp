@@ -285,8 +285,7 @@ void Gui3DProjectionCtrl::setAttachedTo(SceneObject* obj)
   
 DefineEngineMethod(Gui3DProjectionCtrl, setAttachedTo, void, (SceneObject* target), (nullAsType<SceneObject*>()), "(object)")
 {
-   if(target)
-      object->setAttachedTo(target);
+   object->setAttachedTo(target);
 }  
   
 DefineEngineMethod(Gui3DProjectionCtrl, getAttachedTo, S32, (),, "()")  

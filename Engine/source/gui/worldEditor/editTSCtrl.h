@@ -191,7 +191,7 @@ class EditTSCtrl : public GuiTSCtrl
 
       virtual bool isLeftMouseDown() { return mLeftMouseDown; }
       virtual bool isMiddleMouseDown() {return mMiddleMouseDown;}
-      virtual bool isRightMouseDown() { return mLeftMouseDown; }
+      virtual bool isRightMouseDown() { return mRightMouseDown; }
 
       bool resize(const Point2I& newPosition, const Point2I& newExtent) override;
 

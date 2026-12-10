@@ -234,7 +234,9 @@ void GuiCrossHairHud::onRender(Point2I offset, const RectI &updateRect)
 */
 void GuiCrossHairHud::drawDamage(Point2I offset, F32 damage, F32 opacity)
 {
-   mDamageFillColor.alpha = mDamageFrameColor.alpha = opacity;
+   LinearColorF fillColor = mDamageFillColor;
+   LinearColorF frameColor = mDamageFrameColor;
+   fillColor.alpha = frameColor.alpha = opacity;
 
    // Damage should be 0->1 (0 being no damage,or healthy), but
    // we'll just make sure here as we flip it.
@@ -245,7 +247,7 @@ void GuiCrossHairHud::drawDamage(Point2I offset, F32 damage, F32 opacity)
    rect.point.x -= mDamageRectSize.x / 2;
 
    // Draw the border
-   GFX->getDrawUtil()->drawRect(rect, mDamageFrameColor.toColorI());
+   GFX->getDrawUtil()->drawRect(rect, frameColor.toColorI());
 
    // Draw the damage % fill
    rect.point += Point2I(1, 1);
@@ -254,5 +256,5 @@ void GuiCrossHairHud::drawDamage(Point2I offset, F32 damage, F32 opacity)
    if (rect.extent.x == 1)
       rect.extent.x = 2;
    if (rect.extent.x > 0)
-      GFX->getDrawUtil()->drawRectFill(rect, mDamageFillColor.toColorI());
+      GFX->getDrawUtil()->drawRectFill(rect, fillColor.toColorI());
 }

@@ -95,7 +95,7 @@ bool FindMatch::findMatch( const char *str, bool caseSensitive )
 
 inline bool IsCharMatch( char e, char s, bool caseSensitive )
 {
-   return ( ( e == '?' ) || ( caseSensitive && e == s ) || ( dToupper(e) == dToupper(s) ) );
+   return ( ( e == '?' ) || ( caseSensitive ? ( e == s ) : ( dToupper(e) == dToupper(s) ) ) );
 }
 
 bool FindMatch::isMatch( const char *exp, const char *str, bool caseSensitive )

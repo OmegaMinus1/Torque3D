@@ -51,7 +51,7 @@ void SimResponseCurve::onRemove()
 
 void SimResponseCurve::addPoint(F32 value, F32 time)
 {
-   mCurve.addPoint( value, time );
+   mCurve.addPoint( time, value );
 }
 
 F32 SimResponseCurve::getValue(F32 time)

@@ -250,7 +250,12 @@ DefineEngineStaticMethod( TerrainBlock, import, S32, (S32 terrainObjectId, Strin
    else
    {
       terrain = new TerrainBlock();
-      terrain->import( (*heightmap), heightScale, metersPerPixel, layerMap, materials, flipYAxis );
+      if ( !terrain->import( (*heightmap), heightScale, metersPerPixel, layerMap, materials, flipYAxis ) )
+      {
+         Con::errorf( "TerrainBlock::import - Failed to import the new terrain!" );
+         delete terrain;
+         return 0;
+      }
       terrain->registerObject();
 
       // Add to scene!

@@ -77,14 +77,14 @@ void GuiBitmapBarCtrl::onRender(Point2I offset, const RectI &updateRect)
 
       RectI destRegion;
       Point2I modifiedDest;
-      modifiedDest.x = mVertical ? (F32)updateRect.len_x() : (F32)(updateRect.len_x()*pct);
-      modifiedDest.y = mVertical ? (F32)(updateRect.len_y()*pct) : (F32)updateRect.len_y();
+      modifiedDest.x = mVertical ? (F32)getExtent().x : (F32)(getExtent().x*pct);
+      modifiedDest.y = mVertical ? (F32)(getExtent().y*pct) : (F32)getExtent().y;
 
       Point2I offsetDest = Point2I::Zero;
       if (mFlipClip)
       {
-         offsetDest.x = updateRect.len_x() - modifiedDest.x;
-         offsetDest.y = updateRect.len_y() - modifiedDest.y;
+         offsetDest.x = getExtent().x - modifiedDest.x;
+         offsetDest.y = getExtent().y - modifiedDest.y;
       }
       offsetDest += offset;
       destRegion.set(offsetDest, modifiedDest);

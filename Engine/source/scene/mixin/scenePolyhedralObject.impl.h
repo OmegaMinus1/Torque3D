@@ -45,15 +45,15 @@ void ScenePolyhedralObject< Base, P >::initPersistFields()
    Parent::addGroup( "Internal" );
 
       Parent::addProtectedField( "plane", TypeRealString, 0,
-         &_setPlane, &defaultProtectedGetFn,
+         &_setPlane, &emptyStringProtectedGetFn,
          "For internal use only.",
          AbstractClassRep::FIELD_HideInInspectors );
       Parent::addProtectedField( "point", TypeRealString, 0,
-         &_setPoint, &defaultProtectedGetFn,
+         &_setPoint, &emptyStringProtectedGetFn,
          "For internal use only.",
          AbstractClassRep::FIELD_HideInInspectors );
       Parent::addProtectedField( "edge", TypeRealString, 0,
-         &_setEdge, &defaultProtectedGetFn,
+         &_setEdge, &emptyStringProtectedGetFn,
          "For internal use only.",
          AbstractClassRep::FIELD_HideInInspectors );
 
@@ -170,7 +170,7 @@ U32 ScenePolyhedralObject< Base, P >::packUpdate( NetConnection* connection, U32
       const U32 numPlanes = mPolyhedron.getNumPlanes();
       const typename PolyhedronType::PlaneType* planes = mPolyhedron.getPlanes();
 
-      stream->writeInt( numPlanes, 8 );
+      stream->writeInt( numPlanes, 16 );
       for( U32 i = 0; i < numPlanes; ++ i )
          mathWrite( *stream, planes[ i ] );
 
@@ -179,7 +179,7 @@ U32 ScenePolyhedralObject< Base, P >::packUpdate( NetConnection* connection, U32
       const U32 numPoints = mPolyhedron.getNumPoints();
       const typename PolyhedronType::PointType* points = mPolyhedron.getPoints();
 
-      stream->writeInt( numPoints, 8 );
+      stream->writeInt( numPoints, 16 );
       for( U32 i = 0; i < numPoints; ++ i )
          mathWrite( *stream, points[ i ] );
 
@@ -188,15 +188,15 @@ U32 ScenePolyhedralObject< Base, P >::packUpdate( NetConnection* connection, U32
       const U32 numEdges = mPolyhedron.getNumEdges();
       const typename PolyhedronType::EdgeType* edges = mPolyhedron.getEdges();
 
-      stream->writeInt( numEdges, 8 );
+      stream->writeInt( numEdges, 16 );
       for( U32 i = 0; i < numEdges; ++ i )
       {
          const typename PolyhedronType::EdgeType& edge = edges[ i ];
 
-         stream->writeInt( edge.face[ 0 ], 8 );
-         stream->writeInt( edge.face[ 1 ], 8 );
-         stream->writeInt( edge.vertex[ 0 ], 8 );
-         stream->writeInt( edge.vertex[ 1 ], 8 );
+         stream->writeInt( edge.face[ 0 ], 16 );
+         stream->writeInt( edge.face[ 1 ], 16 );
+         stream->writeInt( edge.vertex[ 0 ], 16 );
+         stream->writeInt( edge.vertex[ 1 ], 16 );
       }
    }
 
@@ -214,7 +214,7 @@ void ScenePolyhedralObject< Base, P >::unpackUpdate( NetConnection* connection, 
    {
       // Read planes.
 
-      const U32 numPlanes = stream->readInt( 8 );
+      const U32 numPlanes = stream->readInt( 16 );
       mPolyhedron.mPlaneList.setSize( numPlanes );
 
       for( U32 i = 0; i < numPlanes; ++ i )
@@ -222,7 +222,7 @@ void ScenePolyhedralObject< Base, P >::unpackUpdate( NetConnection* connection, 
 
       // Read points.
 
-      const U32 numPoints = stream->readInt( 8 );
+      const U32 numPoints = stream->readInt( 16 );
       mPolyhedron.mPointList.setSize( numPoints );
 
       for( U32 i = 0; i < numPoints; ++ i )
@@ -230,17 +230,17 @@ void ScenePolyhedralObject< Base, P >::unpackUpdate( NetConnection* connection, 
 
       // Read edges.
 
-      const U32 numEdges = stream->readInt( 8 );
+      const U32 numEdges = stream->readInt( 16 );
       mPolyhedron.mEdgeList.setSize( numEdges );
 
       for( U32 i = 0; i < numEdges; ++ i )
       {
          typename PolyhedronType::EdgeType& edge = mPolyhedron.mEdgeList[ i ];
 
-         edge.face[ 0 ] = stream->readInt( 8 );
-         edge.face[ 1 ] = stream->readInt( 8 );
-         edge.vertex[ 0 ] = stream->readInt( 8 );
-         edge.vertex[ 1 ] = stream->readInt( 8 );
+         edge.face[ 0 ] = stream->readInt( 16 );
+         edge.face[ 1 ] = stream->readInt( 16 );
+         edge.vertex[ 0 ] = stream->readInt( 16 );
+         edge.vertex[ 1 ] = stream->readInt( 16 );
       }
    }
 }

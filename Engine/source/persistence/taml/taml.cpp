@@ -167,7 +167,7 @@ void Taml::initPersistFields()
    Parent::initPersistFields();
 
    addField("Format", TYPEID<_TamlFormatMode>(), Offset(mFormatMode, Taml), "The read/write format that should be used.");
-   addField("JSONStrict", TypeBool, Offset(mBinaryCompression, Taml), "Whether to write JSON that is strictly compatible with RFC4627 or not.\n");
+   addField("JSONStrict", TypeBool, Offset(mJSONStrict, Taml), "Whether to write JSON that is strictly compatible with RFC4627 or not.\n");
    addField("BinaryCompression", TypeBool, Offset(mBinaryCompression, Taml), "Whether ZIP compression is used on binary formatting or not.\n");
    addField("WriteDefaults", TypeBool, Offset(mWriteDefaults, Taml), "Whether to write static fields that are at their default or not.\n");
    addField("ProgenitorUpdate", TypeBool, Offset(mProgenitorUpdate, Taml), "Whether to update each type instances file-progenitor or not.\n");
@@ -546,7 +546,7 @@ Taml::TamlFormatMode Taml::getFileAutoFormatMode(const char* pFilename)
          return Taml::XmlFormat;
 
       // Check for the Binary format.
-      if (binaryExtensionLength <= filenameLength && dStricmp(pEndOfFilename - xmlExtensionLength, mAutoFormatBinaryExtension) == 0)
+      if (binaryExtensionLength <= filenameLength && dStricmp(pEndOfFilename - binaryExtensionLength, mAutoFormatBinaryExtension) == 0)
          return Taml::BinaryFormat;
 
       // Check for the XML format.

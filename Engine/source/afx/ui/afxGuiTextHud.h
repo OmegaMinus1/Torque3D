@@ -52,6 +52,7 @@ class afxGuiTextHud : public GuiControl
    };
 
    static Vector<HudTextSpec> text_items;
+   static S32 smAwakeCount;
 
    // field data
    LinearColorF   mFillColor;
@@ -72,6 +73,8 @@ public:
    afxGuiTextHud();
 
    // GuiControl
+   bool onWake() override;
+   void onSleep() override;
    void onRender(Point2I offset, const RectI &updateRect) override;
 
    static void initPersistFields();

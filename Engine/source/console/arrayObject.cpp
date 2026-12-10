@@ -346,6 +346,9 @@ void ArrayObject::erase( S32 index )
       return;
 
    mArray.erase( index );
+
+   if( mCurrentIndex >= mArray.size() )
+      mCurrentIndex = mArray.size() - 1;
 }
 
 //-----------------------------------------------------------------------------

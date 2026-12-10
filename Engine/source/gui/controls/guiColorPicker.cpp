@@ -621,7 +621,7 @@ void GuiColorPickerCtrl::onMouseUp(const GuiEvent&)
    mouseUnlock();
 }
 
-void GuiColorPickerCtrl::setSelectedHue(const U32& hueValue)
+void GuiColorPickerCtrl::setSelectedHue(S32 hueValue)
 {
    if (hueValue < 0)
    {
@@ -639,7 +639,7 @@ void GuiColorPickerCtrl::setSelectedHue(const U32& hueValue)
    
 }
 
-void GuiColorPickerCtrl::setSelectedBrightness(const U32& brightValue)
+void GuiColorPickerCtrl::setSelectedBrightness(S32 brightValue)
 {
    if (brightValue < 0)
    {
@@ -656,7 +656,7 @@ void GuiColorPickerCtrl::setSelectedBrightness(const U32& brightValue)
    mSelectedBrightness = brightValue;
 }
 
-void GuiColorPickerCtrl::setSelectedSaturation(const U32& satValue)
+void GuiColorPickerCtrl::setSelectedSaturation(S32 satValue)
 {
    if (satValue < 0)
    {
@@ -673,7 +673,7 @@ void GuiColorPickerCtrl::setSelectedSaturation(const U32& satValue)
    mSelectedSaturation = satValue;
 }
 
-void GuiColorPickerCtrl::setSelectedAlpha(const U32& alphaValue)
+void GuiColorPickerCtrl::setSelectedAlpha(S32 alphaValue)
 {
    if (alphaValue < 0)
    {

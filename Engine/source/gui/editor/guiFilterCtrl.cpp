@@ -73,7 +73,7 @@ DefineEngineMethod( GuiFilterCtrl, getValue, const char*, (), , "Return a tuple 
    {
       char value[32];
       dSprintf(value, 32, "%1.5f ", *(filter->begin()+i) );
-      dStrcat(buffer, value, 32);
+      dStrcat(buffer, value, sizeof(buffer));
    }
 
    return buffer;

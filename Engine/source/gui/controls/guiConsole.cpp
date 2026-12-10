@@ -70,6 +70,8 @@ GuiConsole::GuiConsole()
    mDisplayWarnings = true;
    mDisplayNormalMessages = true;
    mFiltersDirty = true;
+   mLastLogSize = 0;
+   mLastLogFirst = NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -107,8 +109,12 @@ void GuiConsole::refreshLogText()
 
    Con::getLockLog(log, size);
 
-   if (mFilteredLog.size() != size || mFiltersDirty)
+   const char* first = size ? log[0].mString : NULL;
+   if (mLastLogSize != size || mLastLogFirst != first || mFiltersDirty)
    {
+      mLastLogSize = size;
+      mLastLogFirst = first;
+      mFiltersDirty = false;
       mFilteredLog.clear();
 
       U32 errorCount = 0;

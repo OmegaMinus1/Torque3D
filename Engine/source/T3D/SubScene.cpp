@@ -95,8 +95,6 @@ void SubScene::initPersistFields()
    addField("freezeLoading", TypeBool, Offset(mFreezeLoading, SubScene), "If true, will prevent the zone from being changed from it's current loading state.");
    addField("loadIf", TypeCommand, Offset(mLoadIf, SubScene), "evaluation condition (true/false)");
 
-   addField("tickPeriodMS", TypeS32, Offset(mTickPeriodMS, SubScene), "evaluation rate (ms)");
-
    addField("onLoadCommand", TypeCommand, Offset(mOnLoadCommand, SubScene), "The command to execute when the subscene is loaded. Maximum 1023 characters.");
    addField("onUnloadCommand", TypeCommand, Offset(mOnUnloadCommand, SubScene), "The command to execute when subscene is unloaded. Maximum 1023 characters.");
    endGroup("LoadingManagement");
@@ -109,7 +107,7 @@ void SubScene::consoleInit()
 {
    Parent::consoleInit();
 
-   Con::addVariable("$SubScene::UnloadTimeoutMS", TypeBool, &SubScene::mUnloadTimeoutMs, "The amount of time in milliseconds it takes for a SubScene to be unloaded if it's inactive.\n"
+   Con::addVariable("$SubScene::UnloadTimeoutMS", TypeS32, &SubScene::mUnloadTimeoutMs, "The amount of time in milliseconds it takes for a SubScene to be unloaded if it's inactive.\n"
       "@ingroup Editors\n");
 
    Con::addVariable("$SubScene::transformChildren", TypeBool, &SubScene::smTransformChildren,

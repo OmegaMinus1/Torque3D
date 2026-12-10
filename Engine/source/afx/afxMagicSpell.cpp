@@ -619,7 +619,7 @@ void CastingPhrase_C::update(F32 dt, F32 timestamp)
 void CastingPhrase_C::stop(F32 timestamp)
 {
   Parent::stop(timestamp);
-  if (mCastbar_progress)
+  if (mNotify_castbar)
   {
     onCastingEnd_callback();
     mNotify_castbar = false;

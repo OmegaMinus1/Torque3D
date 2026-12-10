@@ -1971,10 +1971,12 @@ DefineTSShapeConstructorMethod(getSequenceGroundSpeed, const char*, (const char*
 
       QuatF r1 = mShape->groundRotations[seq->firstGroundFrame].getQuatF();
       QuatF r2 = mShape->groundRotations[seq->firstGroundFrame + 1].getQuatF();
-      r2 -= r1;
+      r1.inverse();
+      QuatF delta;
+      delta.mul(r1, r2);
 
       MatrixF mat;
-      r2.setMatrix(&mat);
+      delta.setMatrix(&mat);
       rot = mat.toEuler();
    }
    else if (seq->numGroundFrames == 1)
@@ -2240,7 +2242,7 @@ DefineTSShapeConstructorMethod(getTrigger, const char*, (const char* name, S32 i
    CHECK_INDEX_IN_RANGE(getTrigger, index, seq->numTriggers, "");
 
    const TSShape::Trigger& trig = mShape->triggers[seq->firstTrigger + index];
-   S32 frame = trig.pos * seq->numKeyframes;
+   S32 frame = (S32)(trig.pos * (seq->numKeyframes-1) + 0.5f);
    S32 state = getBinLog2(trig.state & TSShape::Trigger::StateMask) + 1;
    if (!(trig.state & TSShape::Trigger::StateOn))
       state = -state;

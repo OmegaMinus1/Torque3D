@@ -183,8 +183,8 @@ StringTableEntry GUIAsset::getAssetIdByGUIName(StringTableEntry guiName)
 {
    StringTableEntry assetId = StringTable->EmptyString();
 
-   AssetQuery* query = new AssetQuery();
-   U32 foundCount = AssetDatabase.findAssetType(query, "GUIAsset");
+   AssetQuery query;
+   U32 foundCount = AssetDatabase.findAssetType(&query, "GUIAsset");
    if (foundCount == 0)
    {
       //Didn't work, so have us fall back to a placeholder asset
@@ -200,14 +200,14 @@ StringTableEntry GUIAsset::getAssetIdByGUIName(StringTableEntry guiName)
 
       for (U32 i = 0; i < foundCount; i++)
       {
-         GUIAsset* guiAsset = AssetDatabase.acquireAsset<GUIAsset>(query->mAssetList[i]);
+         GUIAsset* guiAsset = AssetDatabase.acquireAsset<GUIAsset>(query.mAssetList[i]);
          if (guiAsset && guiAsset->getGUIPath() == guiFile)
          {
             assetId = guiAsset->getAssetId();
-            AssetDatabase.releaseAsset(query->mAssetList[i]);
+            AssetDatabase.releaseAsset(query.mAssetList[i]);
             break;
          }
-         AssetDatabase.releaseAsset(query->mAssetList[i]);
+         AssetDatabase.releaseAsset(query.mAssetList[i]);
       }
    }
 

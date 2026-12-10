@@ -186,7 +186,11 @@ void GuiTheoraCtrl::onSleep()
    if( mTheoraTexture.isPlaying() )
    {
       if( mStopOnSleep )
+      {
          stop();
+         // Stopped by going to sleep, not by the user: a looping video restarts when shown again.
+         mDone = false;
+      }
       else
          pause();
    }
@@ -226,7 +230,8 @@ void GuiTheoraCtrl::onRender(Point2I offset, const RectI &updateRect)
       }
       else
       {
-         if(mLoop)
+         // mDone is set by stop(); don't restart a video the user stopped.
+         if(mLoop && !mDone)
          {
             play();
          } else {

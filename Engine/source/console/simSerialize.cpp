@@ -194,7 +194,7 @@ SimObject *loadObjectStream(Stream *stream)
    if(simObj == NULL)
    {
       Con::errorf("Sim::restoreObjectStream - Object of class \"%s\" is not a SimObject", className);
-      delete simObj;
+      delete conObj;
       return NULL;
    }
 

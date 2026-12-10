@@ -457,6 +457,20 @@ void PhysicalZone::unpackUpdate(NetConnection* con, BitStream* stream)
       mathRead(*stream, &mAppliedForce);
       force_type = stream->readInt(FORCE_TYPE_BITS); // AFX
       orient_force = stream->readFlag(); // AFX
+
+      switch (force_type)
+      {
+      case SPHERICAL:
+         force_mag = mAppliedForce.magnitudeSafe();
+         break;
+      case CYLINDRICAL:
+         {
+            Point3F force_vec = mAppliedForce;
+            force_vec.z = 0.0;
+            force_mag = force_vec.magnitudeSafe();
+         }
+         break;
+      }
    }
 
    if (stream->readFlag()) //FadeMask

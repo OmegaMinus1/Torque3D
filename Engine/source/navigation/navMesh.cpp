@@ -1451,7 +1451,10 @@ bool NavMesh::createCoverPoints()
 
    dtNavMeshQuery *query = dtAllocNavMeshQuery();
    if(!query || dtStatusFailed(query->init(nm, 1)))
+   {
+      dtFreeNavMeshQuery(query);
       return false;
+   }
 
    dtQueryFilter f;
 
@@ -1514,6 +1517,7 @@ bool NavMesh::createCoverPoints()
          }
       }
    }
+   dtFreeNavMeshQuery(query);
    return true;
 }
 

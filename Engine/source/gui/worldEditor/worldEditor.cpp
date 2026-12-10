@@ -680,7 +680,7 @@ void WorldEditor::dropSelection(Selection*  sel)
       {
          Point3F center = centroid;
          if(mDropAtBounds && !sel->containsGlobalBounds())
-            sel->getBoxBottomCenter();
+            center = sel->getBoxBottomCenter();
 
          sel->offset(Point3F(smCamPos - center), (!mUseGroupCenter && mGridSnap) ? mGridPlaneSize : 0.f);
          break;
@@ -1740,7 +1740,7 @@ void WorldEditor::renderScreenObj( SceneObject *obj, const Point3F& projPos, con
       F32 fade = 1;
 
       if(dist >= noteFadeStartDist)
-         fade = -((dist - noteFadeStartDist) / (maxNoteDistance - noteFadeStartDist));
+         fade = 1.0f - ((dist - noteFadeStartDist) / (maxNoteDistance - noteFadeStartDist));
 
       if (dist >= maxNoteDistance)
          return;
@@ -3064,7 +3064,7 @@ bool WorldEditor::alignByBounds( S32 boundsAxis )
    else
       pos = TypeTraits< F32 >::MAX;
 
-   for(S32 i=1; i<mSelected->size(); ++i)
+   for(S32 i=0; i<mSelected->size(); ++i)
    {
       SceneObject* object = dynamic_cast< SceneObject* >( ( *mSelected )[ i ] );
       if( !object )

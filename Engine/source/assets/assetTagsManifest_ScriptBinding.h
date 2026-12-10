@@ -78,7 +78,7 @@ DefineEngineMethod(AssetTagsManifest, getTag, const char*, (S32 tagIndex),,
    "@return The asset tag at the specified index or NULL if invalid.\n")
 {
     // Is the tag index out-of-bounds?
-    if ( tagIndex >= object->getTagCount() )
+    if ( tagIndex < 0 || tagIndex >= object->getTagCount() )
     {
         // Yes, so warn.
         Con::warnf( "AssetTagsManifest: Asset tag index '%d' is out of bounds.  Asset tag count is '%d'", tagIndex, object->getTagCount() );
@@ -107,7 +107,7 @@ DefineEngineMethod(AssetTagsManifest, getAssetTag, const char*, (const char* ass
    "@return The asset tag on the specified asset Id at the specified index or NULL if invalid.\n")
 {
    // Is the tag index out-of-bounds?
-   if (tagIndex >= object->getAssetTagCount(assetId))
+   if (tagIndex < 0 || tagIndex >= object->getAssetTagCount(assetId))
    {
       // Yes, so warn.
       Con::warnf("AssetTagsManifest: Asset tag index '%d' is out of bounds.  Asset tag count is '%d'", tagIndex, object->getAssetTagCount(assetId));

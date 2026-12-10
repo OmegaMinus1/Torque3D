@@ -945,6 +945,24 @@ bool AssetManager::renameDeclaredAsset( const char* pAssetIdFrom, const char* pA
     mDeclaredAssets.erase( assetIdFrom );
     mDeclaredAssets.insert( assetIdTo, pAssetDefinition );
 
+    // Re-key the network id maps.
+    typeAssetToNetIdMap::iterator oldNetId = mAssetToNetId.find( assetIdFrom );
+    if ( oldNetId != mAssetToNetId.end() )
+    {
+       typeNetIdToAssetMap::iterator oldNetChar = mNetIdToAsset.find( oldNetId->value );
+       if ( oldNetChar != mNetIdToAsset.end() && oldNetChar->value == assetIdFrom )
+          mNetIdToAsset.erase( oldNetChar );
+       mAssetToNetId.erase( oldNetId );
+    }
+    U32 newNetId = HashAssetId( assetIdTo );
+    typeNetIdToAssetMap::iterator collision = mNetIdToAsset.find( newNetId );
+    if ( collision != mNetIdToAsset.end() )
+    {
+       Con::warnf( "AssetManager: Hash collision for '%s' and '%s'", assetIdTo, collision->value );
+    }
+    mNetIdToAsset.insert( newNetId, assetIdTo );
+    mAssetToNetId.insert( assetIdTo, newNetId );
+
     // Info.
     if ( mEchoInfo )
     {

@@ -213,6 +213,7 @@ void Sun::initPersistFields()
 
 void Sun::inspectPostApply()
 {
+   Parent::inspectPostApply();
    _conformLights();
    setMaskBits(UpdateMask);
 }

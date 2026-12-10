@@ -636,8 +636,8 @@ bool GuiBitmapButtonCtrl::pointInControl(const Point2I& parentCoordPoint)
       S32 relativeYRange = this->getExtent().y;
       if (!bmp || relativeXRange == 0 || relativeYRange == 0)
          return Parent::pointInControl(parentCoordPoint);
-      S32 fileXRange = bmp->getHeight(0);
-      S32 fileYRange = bmp->getWidth(0);
+      S32 fileXRange = bmp->getWidth(0);
+      S32 fileYRange = bmp->getHeight(0);
       //Con::errorf("xRange:[%i -- %i],  Range:[%i -- %i]  pos:(%i,%i)",relativeXRange,fileXRange,relativeYRange,fileYRange,xt,yt);
 
       S32 fileX = (xt*fileXRange) / relativeXRange;

@@ -2127,5 +2127,6 @@ DefineEngineMethod( ConvexShape, getMaterialAsset, String, (), , "Returns the pr
 DefineEngineMethod( ConvexShape, setMaterial, bool, ( const char* assetName ), , "Sets the primary material asset id." )
 {
    object->setMaterial( StringTable->insert( assetName ) );
+   object->setMaskBits( ConvexShape::UpdateMask );
    return true;
 }

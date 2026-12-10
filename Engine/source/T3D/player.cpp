@@ -3451,7 +3451,7 @@ void Player::updateMove(const Move* move)
    }
 
    // Apply drag
-   if ( mSwimming )
+   if ( mSwimming && mDataBlock->maxUnderwaterForwardSpeed > 0.0f )
       mVelocity -= mVelocity * mDrag * TickSec * ( mVelocity.len() / mDataBlock->maxUnderwaterForwardSpeed );
    else
       mVelocity -= mVelocity * mDrag * TickSec;

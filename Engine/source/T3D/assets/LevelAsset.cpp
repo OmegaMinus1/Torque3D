@@ -426,7 +426,7 @@ DefineEngineMethod(LevelAsset, getPreviewImagePath, const char*, (), ,
    }
 
    char* returnBuffer = Con::getReturnBuffer(previewPath.size());
-   dSprintf(returnBuffer, 256, "%s", previewPath.c_str());
+   dSprintf(returnBuffer, previewPath.size(), "%s", previewPath.c_str());
 
    return returnBuffer;
 }
@@ -443,7 +443,7 @@ DefineEngineMethod(LevelAsset, getPostFXPresetPath, const char*, (), ,
    }
 
    char* returnBuffer = Con::getReturnBuffer(pfxPath.size());
-   dSprintf(returnBuffer, 256, "%s", pfxPath.c_str());
+   dSprintf(returnBuffer, pfxPath.size(), "%s", pfxPath.c_str());
 
    return returnBuffer;
 }
@@ -463,7 +463,7 @@ DefineEngineMethod(LevelAsset, getDecalsPath, const char*, (), ,
    }
 
    char* returnBuffer = Con::getReturnBuffer(decalPath.size());
-   dSprintf(returnBuffer, 256, "%s", decalPath.c_str());
+   dSprintf(returnBuffer, decalPath.size(), "%s", decalPath.c_str());
 
    return returnBuffer;
 }
@@ -480,7 +480,7 @@ DefineEngineMethod(LevelAsset, getForestPath, const char*, (), ,
    }
 
    char* returnBuffer = Con::getReturnBuffer(forestPath.size());
-   dSprintf(returnBuffer, 256, "%s", forestPath.c_str());
+   dSprintf(returnBuffer, forestPath.size(), "%s", forestPath.c_str());
 
    return returnBuffer;
 }
@@ -497,7 +497,7 @@ DefineEngineMethod(LevelAsset, getNavmeshPath, const char*, (), ,
    }
 
    char* returnBuffer = Con::getReturnBuffer(navPath.size());
-   dSprintf(returnBuffer, 256, "%s", navPath.c_str());
+   dSprintf(returnBuffer, navPath.size(), "%s", navPath.c_str());
 
    return returnBuffer;
 }

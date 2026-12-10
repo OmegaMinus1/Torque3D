@@ -189,7 +189,7 @@ DefineEngineFunction( physicsSetTimeScale, void, (F32 scale), , "physicsSetTimeS
 // Get the currently set time scale.
 DefineEngineFunction( physicsGetTimeScale, F32, (), , "physicsGetTimeScale()")
 {
-   return PHYSICSMGR && PHYSICSMGR->getTimeScale();
+   return PHYSICSMGR ? PHYSICSMGR->getTimeScale() : 0.0f;
 }
 
 // Used to send a signal to objects in the

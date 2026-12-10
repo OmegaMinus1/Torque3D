@@ -889,6 +889,11 @@ DefineEngineMethod( afxChoreographer, addExplicitClient, void, ( NetConnection* 
 DefineEngineMethod( afxChoreographer, setTriggerBit, void, ( U32 bit_num ),,
    "Set a bit of the trigger-mask.\n" )
 {
+  if (bit_num >= 32)
+  {
+    Con::errorf("afxChoreographer::setTriggerBit() -- bit_num %u out of range (0-31).", bit_num);
+    return;
+  }
   U32 set_bit = 1 << bit_num;
   object->setTriggerMask(set_bit | object->getTriggerMask());
 }
@@ -896,6 +901,11 @@ DefineEngineMethod( afxChoreographer, setTriggerBit, void, ( U32 bit_num ),,
 DefineEngineMethod( afxChoreographer, clearTriggerBit, void, ( U32 bit_num ),,
    "Unset a bit of the trigger-mask.\n" )
 {
+  if (bit_num >= 32)
+  {
+    Con::errorf("afxChoreographer::clearTriggerBit() -- bit_num %u out of range (0-31).", bit_num);
+    return;
+  }
   U32 clear_bit = 1 << bit_num;
   object->setTriggerMask(~clear_bit & object->getTriggerMask());
 }
@@ -903,6 +913,11 @@ DefineEngineMethod( afxChoreographer, clearTriggerBit, void, ( U32 bit_num ),,
 DefineEngineMethod( afxChoreographer, testTriggerBit, bool, ( U32 bit_num ),,
    "Test state of a trigger-mask bit.\n" )
 {
+  if (bit_num >= 32)
+  {
+    Con::errorf("afxChoreographer::testTriggerBit() -- bit_num %u out of range (0-31).", bit_num);
+    return false;
+  }
   U32 test_bit = 1 << bit_num;
   return ((test_bit & object->getTriggerMask()) != 0);
 }

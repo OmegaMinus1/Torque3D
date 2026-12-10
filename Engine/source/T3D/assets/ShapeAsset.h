@@ -88,6 +88,7 @@ public:
       if (errCode > ShapeAssetErrCode::Extended) return "undefined error";
       return mErrCodeStrings[errCode - Parent::Extended];
    };
+   String getStatusErrstrn(U32 errCode) override { return getAssetErrstrn(errCode); }
 
 private:
    StringTableEntry   mShapeFile;

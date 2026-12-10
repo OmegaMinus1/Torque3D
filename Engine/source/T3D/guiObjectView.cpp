@@ -127,6 +127,9 @@ GuiObjectView::~GuiObjectView()
 {
    if( mLight )
       SAFE_DELETE( mLight );
+
+   SAFE_DELETE( mModelInstance );
+   SAFE_DELETE( mMountedModelInstance );
 }
 
 //------------------------------------------------------------------------------
@@ -140,6 +143,7 @@ void GuiObjectView::initPersistFields()
          .onSet(&GuiObjectView::setShapeAsset);
       ADD_FIELD("modelAsset", TypeShapeAssetRef, Offset(mShapeAssetRef, GuiObjectView))
          .doc("The source shape asset.")
+         .onSet(&GuiObjectView::setShapeAsset)
          .withFlags(AbstractClassRep::FieldFlags::FIELD_HideInInspectors | AbstractClassRep::FieldFlags::FIELD_DontWriteToFile);
 
       addField( "skin", TypeRealString, Offset( mSkinName, GuiObjectView ),
@@ -159,6 +163,7 @@ void GuiObjectView::initPersistFields()
          .onSet(&GuiObjectView::setMountedShapeAsset);
       ADD_FIELD("mountedModelAsset", TypeShapeAssetRef, Offset(mMountedShapeAssetRef, GuiObjectView))
          .doc("The source shape asset.")
+         .onSet(&GuiObjectView::setMountedShapeAsset)
          .withFlags(AbstractClassRep::FieldFlags::FIELD_HideInInspectors | AbstractClassRep::FieldFlags::FIELD_DontWriteToFile);
       addField( "mountedSkin", TypeRealString, Offset( mMountSkinName, GuiObjectView ),
          "Skin name used on mounted shape file." );
@@ -387,6 +392,7 @@ bool GuiObjectView::setObjectShape( const String& assetId )
 
    // Instantiate it.
 
+   SAFE_DELETE( mModelInstance );
    mModelInstance = new TSShapeInstance(shape, true );
    mModelInstance->resetMaterialList();
    mModelInstance->cloneMaterialList();
@@ -445,6 +451,7 @@ bool GuiObjectView::setMountedShape( const String& assetId )
 
    if (!mMountedShapeAssetRef.assetPtr->preloadMaterialList()) return false;
 
+   SAFE_DELETE( mMountedModelInstance );
    mMountedModelInstance = new TSShapeInstance(shape, true);
    mMountedModelInstance->resetMaterialList();
    mMountedModelInstance->cloneMaterialList();

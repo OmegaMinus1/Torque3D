@@ -750,12 +750,12 @@ void GuiPopUpMenuCtrlEx::clearEntry( S32 entry )
    }
    else
    {
-      if( entry == mSelIndex )
+      if( (S32)i == mSelIndex )
       {
          setText("");
          mSelIndex = -1;
       }
-      else
+      else if( (S32)i < mSelIndex )
       {
          mSelIndex--;
       }
@@ -828,9 +828,24 @@ void GuiPopUpMenuCtrlEx::setBitmap(const char *name)
 //------------------------------------------------------------------------------
 void GuiPopUpMenuCtrlEx::sort()
 {
+   S32 selId = ( mSelIndex != -1 ) ? mEntries[mSelIndex].id : -1;
+
    S32 size = mEntries.size();
    if( size > 0 )
       dQsort( mEntries.address(), size, sizeof(Entry), textCompare);
+
+   // Keep the selection on the same entry after it moves.
+   if( mSelIndex != -1 )
+   {
+      for( U32 i = 0; i < mEntries.size(); i++ )
+      {
+         if( mEntries[i].id == selId )
+         {
+            mSelIndex = i;
+            break;
+         }
+      }
+   }
 
    // Entries need to re-Id themselves
    for( U32 i = 0; i < mEntries.size(); i++ )
@@ -841,9 +856,24 @@ void GuiPopUpMenuCtrlEx::sort()
 //------------------------------------------------------------------------------
 void GuiPopUpMenuCtrlEx::sortID()
 {
+   S32 selId = ( mSelIndex != -1 ) ? mEntries[mSelIndex].id : -1;
+
    S32 size = mEntries.size();
    if( size > 0 )
       dQsort( mEntries.address(), size, sizeof(Entry), idCompare);
+
+   // Keep the selection on the same entry after it moves.
+   if( mSelIndex != -1 )
+   {
+      for( U32 i = 0; i < mEntries.size(); i++ )
+      {
+         if( mEntries[i].id == selId )
+         {
+            mSelIndex = i;
+            break;
+         }
+      }
+   }
 
    // Entries need to re-Id themselves
    for( U32 i = 0; i < mEntries.size(); i++ )
@@ -971,7 +1001,6 @@ void GuiPopUpMenuCtrlEx::setSelected(S32 id, bool bNotifyScript )
    {
       if ( id == mEntries[i].id )
       {
-         i = ( mRevNum > i ) ? mRevNum - i : i;
          mSelIndex = i;
          if ( mReplaceText ) //  Only change the displayed text if appropriate.
          {
@@ -1021,7 +1050,7 @@ void GuiPopUpMenuCtrlEx::setFirstSelected( bool bNotifyScript )
       // Now perform the popup action:
       char idval[24];
       dSprintf( idval, sizeof(idval), "%d", mEntries[mSelIndex].id );
-      if ( isMethod( "onSelect" ) )
+      if ( isMethod( "onSelect" ) && bNotifyScript )
          Con::executef( this, "onSelect", idval, mEntries[mSelIndex].buf );
       
       // Execute the popup console command:
@@ -1238,7 +1267,7 @@ void GuiPopUpMenuCtrlEx::onRender(Point2I offset, const RectI &updateRect)
 
       //  Do we first draw a coloured box beside the text?
       ColorI boxColor;
-      bool drawbox = getColoredBox( boxColor, mSelIndex);
+      bool drawbox = ( mSelIndex != -1 ) && getColoredBox( boxColor, mEntries[mSelIndex].id );
       if ( drawbox )
       {
          Point2I coloredboxsize( 15, 10 );

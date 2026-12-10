@@ -108,7 +108,7 @@ DefineEngineFunction( strToPlayerName, const char*, (const char* ptr ), , "strTo
       bool space = false;
 
       U8 ch;
-      while ( *ptr && dStrlen( ret ) < MaxPlayerNameLength )
+      while ( *ptr && U32( rptr - ret ) < MaxPlayerNameLength )
       {
          ch = (U8) *ptr;
 

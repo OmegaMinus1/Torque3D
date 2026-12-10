@@ -102,7 +102,7 @@ bool afxSpellButton::onAdd()
   if (!Parent::onAdd())
     return false;
 
-  if (sSpellCooldownBitmaps != NULL)
+  if (sSpellCooldownBitmaps != NULL && sSpellCooldownBitmaps[0] != '\0')
   {
     char buffer[256];
     for (int i = 0; i < NUM_COOLDOWN_FRAMES; i++)

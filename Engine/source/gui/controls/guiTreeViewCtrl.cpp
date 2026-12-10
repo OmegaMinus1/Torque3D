@@ -2421,8 +2421,11 @@ bool GuiTreeViewCtrl::setItemSelected(S32 itemId, bool select)
 
    if(select)
    {
+      const bool wasSelected = isSelected( item );
       addSelection( item->mId );
-      onItemSelected( item );
+      // addSelection already called onItemSelected if this became the only selection.
+      if( wasSelected || !( isSelected( item ) && mSelected.size() == 1 ) )
+         onItemSelected( item );
    }
    else
    {

@@ -186,7 +186,7 @@ void GuiSpeedometerHud::onRender(Point2I offset, const RectI &updateRect)
 
    // Handle rotation calculations  
    F32 rotation, spinAngle;
-   rotation = mMinAngle + (mMaxAngle - mMinAngle) * (mSpeed / mMaxSpeed);
+   rotation = mMinAngle + (mMaxAngle - mMinAngle) * ((mMaxSpeed > 0.0f) ? (mSpeed / mMaxSpeed) : 0.0f);
    spinAngle = mDegToRad(rotation);
    MatrixF rotMatrix(EulerF(0.0, 0.0, spinAngle));
 

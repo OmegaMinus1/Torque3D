@@ -736,7 +736,7 @@ DefineEngineMethod( GuiTextListCtrl, getRowId, S32, (S32 index),,
    "@return RowId at the defined index.\n\n"
    "@see GuiControl")
 {
-   if(index >= object->getNumEntries())
+   if(index < 0 || index >= object->getNumEntries())
       return -1;
 
    return object->mList[index].id;

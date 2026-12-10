@@ -244,7 +244,7 @@ void GuiInspectorDynamicGroup::addDynamicField()
    {
       SimObject* target = mParent->getInspectObject( i );
       
-      Con::evaluatef( "%d.dynamicField = \"defaultValue\";", target->getId(), buf );
+      Con::evaluatef( "%d.%s = \"defaultValue\";", target->getId(), buf );
  
       // Notify script.
    

@@ -284,7 +284,7 @@ DefineEngineMethod(CubemapData, save, void, (const char* filename, const GFXForm
 
    //add dds extension if needed
    String finalName = String(filename);
-   if(!finalName.endsWith(".dds") || !finalName.endsWith(".DDS"))
+   if(!finalName.endsWith(".dds") && !finalName.endsWith(".DDS"))
       finalName += String(".dds");
 
    CubemapSaver::save(object->mCubemap, finalName, format);

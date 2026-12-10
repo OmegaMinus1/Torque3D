@@ -333,7 +333,7 @@ void Scene::processTick()
             mSubScenes[i]->setUnloadTimeMS(Sim::getCurrentTime());
          }
 
-         if (Sim::getCurrentTime() - mSubScenes[i]->getUnloadTimsMS() > 5000)
+         if (Sim::getCurrentTime() - mSubScenes[i]->getUnloadTimsMS() > SubScene::mUnloadTimeoutMs)
             mSubScenes[i]->unload();
       }
    }
