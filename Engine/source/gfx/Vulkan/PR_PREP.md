@@ -160,8 +160,12 @@ Known limits:
   per face. Lens effects that darken or smear a face's edge (vignette,
   chromatic aberration, camera motion blur) are skipped by default through
   `wideSkipEffects`; HDR eye adaptation runs once per face per frame.
-- A first-person weapon is rendered like the rest of the scene, so the
-  downward view shows more of the arm model than an ordinary view would.
+- A first-person weapon and arms are left out of the faces and drawn
+  unwarped, from one more render of the ordinary view. That render covers
+  only the weapon's screen area (bounded from its animated bones) and is
+  only as deep as the weapon, and it leaves HDR eye adaptation alone. It
+  costs about 50 to 45 fps at panini 150 on the RX 9070 (the first version,
+  a full ordinary view, cost 50 to 38).
 - `drawLine()` and anything else that reads `getLastProjectionMatrix()`
   gets the front view's projection, which is right only near the centre.
 - Tiled screenshots fall back to the ordinary view.

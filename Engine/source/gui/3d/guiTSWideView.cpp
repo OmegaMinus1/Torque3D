@@ -385,6 +385,7 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
          Point4F(edge.x, edge.y, d, 1.0f / tanHalf));
       mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideProjection"), F32(proj));
       mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideViewModel"), viewModel ? 1.0f : 0.0f);
+      mWideConsts->setSafe(mWideShader->getShaderConstHandle("$wideViewModelUV"), mWideViewModelUV);
 
       // Every slot gets a texture: a face the picture doesn't reach is never sampled.
       U32 any = 0;
@@ -430,8 +431,79 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
 {
    GFXDEBUGEVENT_SCOPE(GuiTSCtrl_RenderWideViewModel, ColorI::WHITE);
 
-   if (mWideViewModelTex.isNull() || mWideViewModelTex.getWidth() != size.x || mWideViewModelTex.getHeight() != size.y)
+   // Only the part of the ordinary view the view model covers is rendered: its bounds, clipped
+   // to the near plane (arms reach behind the eye) and projected, with a margin for animation.
+   const F32 n = mLastCameraQuery.nearPlane, f = mLastCameraQuery.farPlane;
+   const F32 top = n * mTan(mLastCameraQuery.fov * 0.5f);
+   const F32 right = top * F32(size.x) / F32(size.y);
+   Vector<Point3F> segments;
+   Vector<F32> radii;
+   if (!obj->getViewModelSegments(segments, radii))
+      return false;
+   MatrixF worldToCam = camToWorld;
+   worldToCam.inverse();
+   // Each segment with its radius is a capsule; its box in camera space, cut at the near plane,
+   // contains it, and the box's corners bound its projection (x/y and z/y are monotonic in each
+   // coordinate while y > 0).
+   F32 x0 = F32_MAX, y0 = F32_MAX, x1 = -F32_MAX, y1 = -F32_MAX;
+   F32 farthest = n;
+   for (U32 i = 0; i < radii.size(); i++)
    {
+      Point3F a, b;
+      worldToCam.mulP(segments[2 * i], &a);
+      worldToCam.mulP(segments[2 * i + 1], &b);
+      const F32 r = radii[i];
+      // In pieces about as long as the radius, so a long bone's boxes hug it.
+      const U32 pieces = mClamp(S32(mCeil((b - a).len() / mMax(r, 0.001f))), 1, 8);
+      for (U32 k = 0; k < pieces; k++)
+      {
+      const Point3F pa = a + (b - a) * (F32(k) / pieces), pb = a + (b - a) * (F32(k + 1) / pieces);
+      Point3F lo(mMin(pa.x, pb.x) - r, mMin(pa.y, pb.y) - r, mMin(pa.z, pb.z) - r);
+      Point3F hi(mMax(pa.x, pb.x) + r, mMax(pa.y, pb.y) + r, mMax(pa.z, pb.z) + r);
+      if (hi.y <= n)
+         continue;
+      lo.y = mMax(lo.y, n);
+      F32 bx0 = F32_MAX, by0 = F32_MAX, bx1 = -F32_MAX, by1 = -F32_MAX;
+      for (U32 c = 0; c < 8; c++)
+      {
+         const Point3F p((c & 1) ? hi.x : lo.x, (c & 2) ? hi.y : lo.y, (c & 4) ? hi.z : lo.z);
+         const F32 sx = (p.x / p.y * n / right * 0.5f + 0.5f) * size.x;
+         const F32 sy = (0.5f - p.z / p.y * n / top * 0.5f) * size.y;
+         bx0 = mMin(bx0, sx); bx1 = mMax(bx1, sx);
+         by0 = mMin(by0, sy); by1 = mMax(by1, sy);
+      }
+      // Off the screen on either axis (an upper arm below it, beside the eye), it isn't seen.
+      if (bx1 < 0.0f || bx0 > size.x || by1 < 0.0f || by0 > size.y)
+         continue;
+      farthest = mMax(farthest, hi.y);
+      x0 = mMin(x0, bx0); x1 = mMax(x1, bx1);
+      y0 = mMin(y0, by0); y1 = mMax(y1, by1);
+      }
+   }
+   const F32 margin = 8.0f;
+   const S32 rx0 = mClamp(S32(mFloor(x0 - margin)), 0, size.x), rx1 = mClamp(S32(mCeil(x1 + margin)), 0, size.x);
+   const S32 ry0 = mClamp(S32(mFloor(y0 - margin)), 0, size.y), ry1 = mClamp(S32(mCeil(y1 + margin)), 0, size.y);
+   if (x0 > x1 || rx1 - rx0 < 2 || ry1 - ry0 < 2)
+      return false;
+
+   // The textures only grow (in 64-pixel steps), or shrink when they're over twice what's
+   // needed, so a bobbing weapon doesn't reallocate them; the rendered area is the needed one
+   // widened to the textures' size.
+   Point2I need(rx1 - rx0, ry1 - ry0);
+   Point2I alloc = mWideViewModelTex.isNull() ? Point2I::Zero : Point2I(mWideViewModelTex.getWidth(), mWideViewModelTex.getHeight());
+   if (need.x > alloc.x || need.y > alloc.y || alloc.x > size.x || alloc.y > size.y || alloc.x * alloc.y > 2 * need.x * need.y)
+   {
+      alloc.x = mMin(S32(mCeil(need.x * 1.1f / 64.0f)) * 64, size.x);
+      alloc.y = mMin(S32(mCeil(need.y * 1.1f / 64.0f)) * 64, size.y);
+      mWideViewModelTex = NULL;
+   }
+   const S32 ox = mClamp(rx0 - (alloc.x - need.x) / 2, 0, size.x - alloc.x);
+   const S32 oy = mClamp(ry0 - (alloc.y - need.y) / 2, 0, size.y - alloc.y);
+   mWideViewModelUV.set(F32(ox) / size.x, F32(oy) / size.y, F32(size.x) / alloc.x, F32(size.y) / alloc.y);
+
+   if (mWideViewModelTex.isNull())
+   {
+      const Point2I &size = alloc;
       mWideViewModelTex.set(size.x, size.y, GFXFormatR8G8B8A8, &GFXRenderTargetSRGBProfile, avar("%s() - wide view model", __FUNCTION__), 1, 0);
       mWideViewModelMask.set(size.x, size.y, GFXFormatR8G8B8A8, &GFXRenderTargetProfile, avar("%s() - wide view model mask", __FUNCTION__), 1, 0);
       mWideViewModelDepth.set(size.x, size.y, GFXFormatD24S8, &GFXRenderTargetProfile, avar("%s() - wide view model depth", __FUNCTION__), 1, 0);
@@ -452,14 +524,14 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
       gWideViewModelPass = pass;
    }
 
-   // The ordinary view, as with the wide view off; the fuse uses only its view model pixels. Its
+   // The ordinary view, as with the wide view off, over that area alone and only as deep as the
+   // view model, which culls nearly all the scene: the fuse uses only its view model pixels. Its
    // water is never shown, so it doesn't update reflections.
-   const F32 n = mLastCameraQuery.nearPlane, f = mLastCameraQuery.farPlane;
-   const F32 top = n * mTan(mLastCameraQuery.fov * 0.5f);
-   const F32 right = top * F32(size.x) / F32(size.y);
    Frustum frustum;
-   frustum.set(false, -right, right, top, -top, n, f);
-   const RectI rect(Point2I::Zero, size);
+   frustum.set(false,
+      -right + 2.0f * right * ox / size.x, -right + 2.0f * right * (ox + alloc.x) / size.x,
+      top - 2.0f * top * oy / size.y, top - 2.0f * top * (oy + alloc.y) / size.y, n, mMin(f, farthest + 0.5f));
+   const RectI rect(Point2I::Zero, alloc);
 
    const MatrixF savedModelview = mSaveModelview;
    const MatrixF savedProjection = mSaveProjection;
@@ -471,9 +543,20 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
 
    GFXTarget *origTarget = GFX->getActiveRenderTarget();
    GFX->setActiveRenderTarget(mWideViewModelTarget);
+   // HDR eye adaptation moves toward each render's brightness, and this one is mostly the view
+   // model: it's tone mapped with the faces' exposure and leaves it be.
+   PostEffect *adapt = NULL;
+   if (SimGroup *hdr = dynamic_cast<SimGroup*>(Sim::findObject("HDRPostFX")))
+      adapt = dynamic_cast<PostEffect*>(hdr->findObjectByInternalName(StringTable->insert("finalLum"), true));
+   if (adapt && adapt->isSkipped())
+      adapt = NULL;
+   if (adapt)
+      adapt->setSkip(true);
    GFX->beginField();
    _internalRender(rect, rect, frustum);
    GFX->endField();
+   if (adapt)
+      adapt->setSkip(false);
 
    mReflectPriority = savedPriority;
    mSaveModelview = savedModelview;
@@ -488,9 +571,7 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
       GFX->setViewport(rect);
       GFX->clear(GFXClearTarget | GFXClearZBuffer | GFXClearStencil, ColorI(0, 0, 0, 0), 0.0f, 0);
       GFX->setFrustum(frustum);
-      MatrixF worldToCamera = camToWorld;
-      worldToCamera.inverse();
-      GFX->setWorldMatrix(worldToCamera);
+      GFX->setWorldMatrix(worldToCam);
 
       SceneRenderState state(gClientSceneGraph, SPT_Diffuse, SceneCameraState::fromGFX(), gWideViewModelPass, false);
       state.getMaterialDelegate().bind(this, &GuiTSCtrl::_wideViewModelMaterial);

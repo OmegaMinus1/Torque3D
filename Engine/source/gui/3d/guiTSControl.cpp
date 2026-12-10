@@ -184,6 +184,7 @@ GuiTSCtrl::GuiTSCtrl()
    mWideQuality = 1.0f;
    mWideSkipEffects = "VignettePostFX ChromaticAberrationPostFX CameraMotionBlurPostFX";
    mWideFaceSize = 0;
+   mWideViewModelUV.set(0.0f, 0.0f, 1.0f, 1.0f);
    mWideActive = false;
    mWideCamToWorld.identity();
    mWideEdge.set(1.0f, 1.0f);

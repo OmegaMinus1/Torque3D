@@ -161,6 +161,9 @@ protected:
    GFXTexHandle mWideViewModelDepth;
    GFXTextureTargetRef mWideViewModelTarget;
    GFXTextureTargetRef mWideViewModelMaskTarget;
+   /// Where the view model textures sit in the control: origin (0-1, from the top left) in xy,
+   /// control size over texture size in zw.
+   Point4F mWideViewModelUV;
 
    /// Renders the wide view for the control's rect; false if it can't (no shader), in which case
    /// the caller renders normally.

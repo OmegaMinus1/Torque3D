@@ -6156,6 +6156,25 @@ void Player::getMuzzleVector(U32 imageSlot,VectorF* vec)
    mat.getColumn(1,vec);
 }
 
+bool Player::getViewModelSegments( Vector<Point3F> &segments, Vector<F32> &radii )
+{
+   segments.clear();
+   radii.clear();
+   for ( U32 i = 0; i < MaxMountedImages; i++ )
+   {
+      MountedImage& image = mMountedImageList[i];
+      const U32 imageShapeIndex = getImageShapeIndex( image );
+      if ( !image.dataBlock || !image.shapeInstance[imageShapeIndex] )
+         continue;
+      MatrixF world;
+      _getMountedImageRenderTransform( i, imageShapeIndex, false, &world );
+      _addViewModelSegments( image.shapeInstance[imageShapeIndex], world, segments, radii );
+      if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape && mShapeFPInstance[i] )
+         _addViewModelSegments( mShapeFPInstance[i], world, segments, radii );
+   }
+   return !segments.empty();
+}
+
 void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state )
 {
    GFX->pushWorldMatrix();
@@ -6163,7 +6182,6 @@ void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRend
    MatrixF world;
 
    MountedImage& image = mMountedImageList[imageSlot];
-   ShapeBaseImageData& data = *image.dataBlock;
    U32 imageShapeIndex;
    if ( state->isShadowPass() )
    {
@@ -6175,7 +6193,30 @@ void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRend
       imageShapeIndex = getImageShapeIndex(image);
    }
 
-   if ( !state->isShadowPass() && isFirstPerson() && (data.useEyeOffset || (data.useEyeNode && data.eyeMountNode[imageShapeIndex] != -1)) ) 
+   _getMountedImageRenderTransform( imageSlot, imageShapeIndex, state->isShadowPass(), &world );
+
+   GFX->setWorldMatrix( world );
+
+   image.shapeInstance[imageShapeIndex]->animate();
+   image.shapeInstance[imageShapeIndex]->render( rstate );
+
+   // Render the first person mount image shape?
+   if (!state->isShadowPass() && imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape && mShapeFPInstance[imageSlot])
+   {
+      mShapeFPInstance[imageSlot]->animate();
+      mShapeFPInstance[imageSlot]->render( rstate );
+   }
+
+   GFX->popWorldMatrix();
+}
+
+void Player::_getMountedImageRenderTransform( U32 imageSlot, U32 imageShapeIndex, bool shadowPass, MatrixF *outWorld )
+{
+   MatrixF &world = *outWorld;
+   MountedImage& image = mMountedImageList[imageSlot];
+   ShapeBaseImageData& data = *image.dataBlock;
+
+   if ( !shadowPass && isFirstPerson() && (data.useEyeOffset || (data.useEyeNode && data.eyeMountNode[imageShapeIndex] != -1)) ) 
    {
       if (data.useEyeNode && data.eyeMountNode[imageShapeIndex] != -1)
       {
@@ -6216,20 +6257,6 @@ void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRend
       getRenderMountTransform( 0.0f, data.mountPoint, MatrixF::Identity, &nmat);
       world.mul(nmat,data.mountTransform[imageShapeIndex]);
    }
-
-   GFX->setWorldMatrix( world );
-
-   image.shapeInstance[imageShapeIndex]->animate();
-   image.shapeInstance[imageShapeIndex]->render( rstate );
-
-   // Render the first person mount image shape?
-   if (!state->isShadowPass() && imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape && mShapeFPInstance[imageSlot])
-   {
-      mShapeFPInstance[imageSlot]->animate();
-      mShapeFPInstance[imageSlot]->render( rstate );
-   }
-
-   GFX->popWorldMatrix();
 }
 
 // Bot aiming code calls this frequently and will work fine without the check

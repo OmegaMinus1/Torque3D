@@ -48,6 +48,7 @@ TORQUE_UNIFORM_SAMPLER2D(viewModelMask, 7); // alpha 1 where the view model cove
 uniform float4 wideParams;    // projection x and y at the edges, panini distance, 1 / tan(face half-angle)
 uniform float wideProjection; // 1 rectilinear, 2 panini, 3 cylindrical, 4 stereographic
 uniform float wideViewModel;  // 1 if viewModel and viewModelMask are set
+uniform float4 wideViewModelUV; // the view model textures' area: origin (0-1, top left) in xy, control size / texture size in zw
 
 float3 wideDirection(float2 p)
 {
@@ -84,8 +85,9 @@ float4 main( Conn IN ) : TORQUE_TARGET0
    // The view model isn't warped: it's drawn as in the ordinary view, over the scene.
    if (wideViewModel > 0.5)
    {
-      float4 uv = float4(0.5 + 0.5 * IN.screen.x, 0.5 - 0.5 * IN.screen.y, 0.0, 0.0);
-      if (TORQUE_TEX2DLOD(viewModelMask, uv).a > 0.5)
+      float2 st = (float2(0.5 + 0.5 * IN.screen.x, 0.5 - 0.5 * IN.screen.y) - wideViewModelUV.xy) * wideViewModelUV.zw;
+      float4 uv = float4(st, 0.0, 0.0);
+      if (all(st >= 0.0) && all(st <= 1.0) && TORQUE_TEX2DLOD(viewModelMask, uv).a > 0.5)
          return TORQUE_TEX2DLOD(viewModel, uv);
    }
 

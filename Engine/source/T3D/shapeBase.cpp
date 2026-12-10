@@ -2708,6 +2708,92 @@ bool ShapeBase::hasViewModel() const
    return false;
 }
 
+bool ShapeBase::getViewModelSegments( Vector<Point3F> &segments, Vector<F32> &radii )
+{
+   segments.clear();
+   radii.clear();
+   for ( U32 i = 0; i < MaxMountedImages; i++ )
+   {
+      MountedImage& image = mMountedImageList[i];
+      TSShapeInstance *si = image.dataBlock ? image.shapeInstance[getImageShapeIndex( image )] : NULL;
+      if ( !si )
+         continue;
+      MatrixF mat;
+      getRenderImageTransform( i, &mat, false );
+      _addViewModelSegments( si, mat, segments, radii );
+   }
+   return !segments.empty();
+}
+
+void ShapeBase::_addViewModelSegments( TSShapeInstance *si, const MatrixF &mat, Vector<Point3F> &segments, Vector<F32> &radii )
+{
+   const TSShape *shape = si->getShape();
+
+   // The shape's own bounds are its rest pose, and a view model's animation (arms raising the
+   // weapon to the eye) moves it far from that, while skinned vertices live on the GPU. The
+   // animated node transforms are current. A rigid mesh is its own bounds where its node puts
+   // it; a skinned mesh is its bones and everything below them, each joined to its parent and
+   // padded in proportion to its length for the mesh around it.
+   si->animate();
+   const F32 scale = mat.getScale().x;
+   const F32 size = shape->mBounds.len() * scale;
+   const S32 numNodes = shape->nodes.size();
+   Vector<bool> used( __FILE__, __LINE__ );
+   used.setSize( numNodes );
+   for ( S32 n = 0; n < numNodes; n++ )
+      used[n] = false;
+   const S32 dl = getMax( si->getCurrentDetail(), 0 );
+   const S32 od = dl < shape->details.size() ? shape->details[dl].objectDetailNum : 0;
+   for ( S32 m = 0; m < si->mMeshObjects.size(); m++ )
+   {
+      const TSShapeInstance::MeshObjectInstance &mi = si->mMeshObjects[m];
+      TSMesh *mesh = mi.getMesh( od );
+      if ( !mesh )
+         continue;
+      if ( mesh->getMeshType() == TSMesh::SkinMeshType )
+      {
+         const Vector<S32> &bones = static_cast<TSSkinMesh*>( mesh )->batchData.nodeIndex;
+         for ( S32 b = 0; b < bones.size(); b++ )
+            if ( bones[b] >= 0 && bones[b] < numNodes )
+               used[bones[b]] = true;
+      }
+      else
+      {
+         const Box3F &bounds = mesh->getBounds();
+         Point3F c = bounds.getCenter();
+         if ( mi.object->nodeIndex >= 0 && mi.object->nodeIndex < numNodes )
+            si->mNodeTransforms[mi.object->nodeIndex].mulP( c );
+         mat.mulP( c );
+         segments.push_back( c );
+         segments.push_back( c );
+         radii.push_back( bounds.len() * 0.5f * scale );
+      }
+   }
+   // Nodes are stored parents first, so one pass marks every descendant.
+   for ( S32 n = 0; n < numNodes; n++ )
+   {
+      const S32 p = shape->nodes[n].parentIndex;
+      if ( p >= 0 && used[p] )
+         used[n] = true;
+   }
+
+   for ( S32 n = 0; n < numNodes; n++ )
+   {
+      if ( !used[n] )
+         continue;
+      const S32 p = shape->nodes[n].parentIndex;
+      Point3F a, b;
+      mat.mulP( si->mNodeTransforms[n].getPosition(), &a );
+      if ( p >= 0 )
+         mat.mulP( si->mNodeTransforms[p].getPosition(), &b );
+      else
+         b = a;
+      segments.push_back( a );
+      segments.push_back( b );
+      radii.push_back( mClampF( ( a - b ).len() * 0.35f, size * 0.03f, size * 0.15f ) );
+   }
+}
+
 void ShapeBase::_applyViewModelRender( const SceneRenderState* state, bool &renderSelf, bool &renderMountedImages ) const
 {
    // Only the diffuse pass: shadows and reflections keep what they show with the view model in

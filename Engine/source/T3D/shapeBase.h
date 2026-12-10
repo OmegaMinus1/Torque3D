@@ -1795,6 +1795,14 @@ public:
    /// mounted image to draw.
    virtual bool hasViewModel() const;
 
+   /// Where the view model's mounted images are as they're drawn now, for bounding them on
+   /// screen: world-space segments (pairs of points: each node carrying geometry, or below one,
+   /// and its parent) and, per segment, how far the mesh may reach from it. False if there is none.
+   virtual bool getViewModelSegments( Vector<Point3F> &segments, Vector<F32> &radii );
+
+   /// Adds one view model shape, drawn with world transform mat, to getViewModelSegments().
+   static void _addViewModelSegments( TSShapeInstance *si, const MatrixF &mat, Vector<Point3F> &segments, Vector<F32> &radii );
+
    /// Returns true if the camera uses this objects eye point (defined by modeler)
    bool useObjsEyePoint() const override;
 

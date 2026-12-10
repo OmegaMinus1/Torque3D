@@ -620,6 +620,9 @@ protected:
 
    // First person mounted image shapes
    TSShapeInstance*  mShapeFPInstance[ShapeBase::MaxMountedImages];
+
+   /// The world transform renderMountedImage() draws an image's shapes with.
+   void _getMountedImageRenderTransform( U32 imageSlot, U32 imageShapeIndex, bool shadowPass, MatrixF *outWorld );
    TSThread *mShapeFPAmbientThread[ShapeBase::MaxMountedImages];
    TSThread *mShapeFPVisThread[ShapeBase::MaxMountedImages];
    TSThread *mShapeFPAnimThread[ShapeBase::MaxMountedImages];
@@ -841,6 +844,7 @@ public:
 
    void prepRenderImage( SceneRenderState* state ) override;
    bool hasViewModel() const override;
+   bool getViewModelSegments( Vector<Point3F> &segments, Vector<F32> &radii ) override;
    virtual void renderConvex( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );   
    void renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state ) override;
 protected:

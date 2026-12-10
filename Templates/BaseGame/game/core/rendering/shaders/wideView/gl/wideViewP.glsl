@@ -38,6 +38,7 @@ uniform sampler2D viewModelMask;
 uniform vec4 wideParams;
 uniform float wideProjection;
 uniform float wideViewModel;
+uniform vec4 wideViewModelUV;
 
 out vec4 OUT_col;
 
@@ -74,8 +75,8 @@ void main()
 {
    if (wideViewModel > 0.5)
    {
-      vec2 uv = vec2(0.5 + 0.5 * screen.x, 0.5 - 0.5 * screen.y);
-      if (textureLod(viewModelMask, uv, 0.0).a > 0.5)
+      vec2 uv = (vec2(0.5 + 0.5 * screen.x, 0.5 - 0.5 * screen.y) - wideViewModelUV.xy) * wideViewModelUV.zw;
+      if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0))) && textureLod(viewModelMask, uv, 0.0).a > 0.5)
       {
          OUT_col = textureLod(viewModel, uv, 0.0);
          return;
