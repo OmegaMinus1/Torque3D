@@ -136,6 +136,13 @@ public:
 
    F32 score;
    U32 lastUpdateMs;
+
+   /// Set by calcScore(): enabled, not occluded and inside the view (whatever the score).
+   bool inView;
+
+   /// True for reflections that depend on the camera's direction (planar ones), which a
+   /// render from another direction can't reuse.
+   virtual bool isViewDependent() const { return false; }
    
 
 };
@@ -209,6 +216,7 @@ public:
                            ReflectorDesc *inDesc );
 
    F32 calcScore( const ReflectParams &params ) override;
+   bool isViewDependent() const override { return true; }
    void updateReflection( const ReflectParams &params, Point3F explicitPostion = Point3F::Max) override;
 
    /// Set up the GFX matrices

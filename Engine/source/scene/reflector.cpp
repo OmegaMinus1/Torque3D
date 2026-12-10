@@ -189,6 +189,7 @@ ReflectorBase::ReflectorBase()
    mQueryPending = false;
    score = 0.0f;
    lastUpdateMs = 0;
+   inView = false;
 }
 
 ReflectorBase::~ReflectorBase()
@@ -234,6 +235,7 @@ F32 ReflectorBase::calcScore( const ReflectParams &params )
 
    // If we're disabled for any reason then there
    // is nothing more left to do.
+   inView = false;
    if (  !mEnabled || 
          mOccluded || 
          params.culler.isCulled( mObject->getWorldBox() ) )
@@ -241,6 +243,7 @@ F32 ReflectorBase::calcScore( const ReflectParams &params )
       score = 0;
       return score;
    }
+   inView = true;
 
    // This mess is calculating a score based on LOD.
 

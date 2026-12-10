@@ -141,6 +141,16 @@ protected:
 
    /// Platform time in milliseconds of the last update.
    U32 mLastUpdateMs;
+
+   /// See setForceViewUpdates().
+   bool mForceViewUpdates;
+
+public:
+
+   /// While set, every update() re-renders each visible view-dependent (planar) reflection,
+   /// whatever its score and the time budget. For renders of one frame from several directions
+   /// (GuiTSCtrl's wide view), where a reflection made for one direction is wrong for another.
+   void setForceViewUpdates( bool force ) { mForceViewUpdates = force; }
    
 public:
    // For ManagedSingleton.

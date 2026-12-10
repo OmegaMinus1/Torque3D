@@ -41,6 +41,7 @@
 #include "gfx/gfxDebugEvent.h"
 #include "materials/shaderData.h"
 #include "postFx/postEffect.h"
+#include "scene/reflectionManager.h"
 #include "console/consoleTypes.h"
 #include "core/strings/stringUnit.h"
 
@@ -285,6 +286,13 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
 
    GFXTarget *origTarget = GFX->getActiveRenderTarget();
    const F32 n = mLastCameraQuery.nearPlane, f = mLastCameraQuery.farPlane;
+
+   // Planar reflections (water) are rendered for the camera's frustum and sampled at screen
+   // positions, so each face needs its own, made with the face's field of view: the query's fov
+   // is what the reflection manager and the reflectors build their frustums from.
+   const F32 savedFov = mLastCameraQuery.fov;
+   mLastCameraQuery.fov = 2.0f * mAtan(tanHalf);
+   REFLECTMGR->setForceViewUpdates(true);
    const RectI faceRect(0, 0, faceSize, faceSize);
 
    // The front face goes last, so what callers read from getLastProjectionMatrix() and the like
@@ -305,11 +313,17 @@ bool GuiTSCtrl::_renderWide(const RectI &controlRect, const RectI &updateRect)
       Frustum frustum;
       frustum.set(false, -n * tanHalf, n * tanHalf, n * tanHalf, -n * tanHalf, n, f);
 
+      // Each face is its own field, as each eye is in stereo: water copies the rendered scene
+      // once per field for refraction, and must copy this face's, not the first face's.
       GFX->setActiveRenderTarget(mWideFaceTarget[face]);
+      GFX->beginField();
       _internalRender(faceRect, faceRect, frustum);
+      GFX->endField();
    }
 
    mLastCameraQuery.cameraMatrix = base;
+   mLastCameraQuery.fov = savedFov;
+   REFLECTMGR->setForceViewUpdates(false);
    mCameraZRot = savedZRot;
    for (U32 i = 0; i < skipped.size(); i++)
       skipped[i]->setSkip(false);

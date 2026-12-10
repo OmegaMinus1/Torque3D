@@ -86,7 +86,8 @@ F32 ReflectionManager::smRefractTexScale = 0.5f;
 ReflectionManager::ReflectionManager() 
  : mReflectFormat( GFXFormatR8G8B8A8_SRGB ),
    mUpdateRefract( true ),
-   mLastUpdateMs( 0 )
+   mLastUpdateMs( 0 ),
+   mForceViewUpdates( false )
 {
    mTimer = PlatformTimer::create();
 
@@ -209,13 +210,17 @@ void ReflectionManager::update(  F32 timeSlice,
    mTimer->getElapsedMs();
    mTimer->reset();
    U32 numUpdated = 0;
+   bool outOfTime = false;
    reflectorIter = mReflectors.begin();
    for ( ; reflectorIter != mReflectors.end(); reflectorIter++ )
    {      
+      // Forced reflections are updated whatever their score and the time left.
+      const bool forced = mForceViewUpdates && (*reflectorIter)->inView && (*reflectorIter)->isViewDependent();
+
       // We're sorted by score... so once we reach 
       // a zero score we have nothing more to update.
-      if ( (*reflectorIter)->score <= 0.0f && !screenShotMode )
-         break;
+      if ( !forced && ( outOfTime || ( (*reflectorIter)->score <= 0.0f && !screenShotMode ) ) )
+         continue;
 
       (*reflectorIter)->updateReflection( refparams );
 
@@ -226,9 +231,9 @@ void ReflectionManager::update(  F32 timeSlice,
 
       numUpdated++;
 
-      // If we run out of update time then stop.
+      // If we run out of update time then stop (except for forced ones).
       if ( mTimer->getElapsedMs() > targetMs && !screenShotMode && (*reflectorIter)->score < 1000.0f )
-         break;
+         outOfTime = true;
    }
 
    // Set metric/debug related script variables...
