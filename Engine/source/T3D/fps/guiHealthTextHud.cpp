@@ -80,7 +80,7 @@ ConsoleDocClass(GuiHealthTextHud,
       "{\n"  
       "   fillColor = \"0.0 0.0 0.0 0.5\"; // Fills with a transparent black color\n"  
       "   frameColor = \"1.0 1.0 1.0 1.0\"; // Solid white frame color\n"  
-      "   textColor = \"0.0 1.0 0.0 1.0\" // Solid green text color\n"  
+      "   textColor = \"0.0 1.0 0.0 1.0\"; // Solid green text color\n"  
       "   warningColor = \"1.0 0.0 0.0 1.0\"; // Solid red color, used when damaged\n"  
       "   showFill = \"true\";\n"  
       "   showFrame = \"true\";\n"  

@@ -168,7 +168,7 @@ DefineEngineFunction(calcExplosionCoverage, F32, (Point3F pos, S32 id, U32 covMa
    "// Get the position of the explosion.\n"
    "%position = %explosion.getPosition();\n\n"
    "// Set a list of TypeMasks (defined in gameFunctioncs.cpp), seperated by the | character.\n"
-   "%TypeMasks = $TypeMasks::StaticObjectType | $TypeMasks::ItemObjectType\n\n"
+   "%TypeMasks = $TypeMasks::StaticObjectType | $TypeMasks::ItemObjectType;\n\n"
    "// Acquire the damage value from 0.0f - 1.0f.\n"
    "%coverage = calcExplosionCoverage( %position, %sceneObject, %TypeMasks );\n\n"
    "// Apply damage to object\n" 

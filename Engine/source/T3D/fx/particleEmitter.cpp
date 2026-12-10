@@ -2568,7 +2568,7 @@ DefineEngineMethod(ParticleEmitterData, reload, void,(),,
    "Reloads the ParticleData datablocks and other fields used by this emitter.\n"
    "@tsexample\n"
    "// Get the editor's current particle emitter\n"
-   "%emitter = PE_EmitterEditor.currEmitter\n\n"
+   "%emitter = PE_EmitterEditor.currEmitter;\n\n"
    "// Change a field value\n"
    "%emitter.setFieldValue( %propertyField, %value );\n\n"
    "// Reload this emitter\n"

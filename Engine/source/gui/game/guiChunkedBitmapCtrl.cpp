@@ -51,7 +51,7 @@ ConsoleDocClass( GuiChunkedBitmapCtrl,
    "   bitmap = \"background.png\";\n"
    "   variable = \"$image\";\n"
    "   useVariable = false;\n"
-   "}\n\n"
+   "};\n\n"
    "// This will result in the control rendering \"background.png\"\n"
    "// If we now set the useVariable to true it will now render \"anotherbackground.png\"\n"
    "ChunkedBitmap.useVariable = true;\n"

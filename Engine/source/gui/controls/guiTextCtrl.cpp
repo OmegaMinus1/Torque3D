@@ -40,7 +40,7 @@ ConsoleDocClass( GuiTextCtrl,
    "  new GuiTextCtrl()\n"
    "  {\n"
    "     text = \"Hello World\";\n"
-   "     textID = \"\"STR_HELLO\"\";\n"
+   "     textID = \"STR_HELLO\";\n"
    "     maxlength = \"1024\";\n"
    "      //Properties not specific to this control have been omitted from this example.\n"
    "  };\n"

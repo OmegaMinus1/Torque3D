@@ -2664,7 +2664,7 @@ DefineEngineMethod( GuiCanvas, getModeCount, S32, (),,
                "@param param Description\n\n"
 
                "@tsexample\n"
-               "%modeCount = Canvas.getModeCount()\n"
+               "%modeCount = Canvas.getModeCount();\n"
                "@endtsexample\n\n"
 
                "@return The number of video modes supported by the device")

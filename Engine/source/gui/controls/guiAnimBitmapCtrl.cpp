@@ -82,7 +82,7 @@ void guiAnimBitmapCtrl::initPersistFields()
       "as forward (eg. 19-14). Frame numbers exceeding the number of tiles will "
       "wrap.\n"
       "@tsexample\n"
-      "mAnimTexFrames = \"0-16 20 19 18 17 31-21\";\n"
+      "%animBitmapCtrl.AnimTexFrames = \"0-16 20 19 18 17 31-21\";\n"
       "@endtsexample\n");
 
    addField("loop", TypeBool, Offset(mLoop, guiAnimBitmapCtrl), "loop?");

@@ -260,7 +260,7 @@ void TSShapeConstructor::initPersistFields()
       "   baseShape = \"./myShape.dae\";\n"
       "   alwaysImport = \"mount*\" TAB \"eye\";\n"
       "   neverImport = \"*-PIVOT\";\n"
-      "}\n"
+      "};\n"
       "@endtsexample");
 
    addField("neverImport", TypeRealString, Offset(mOptions.neverImport, TSShapeConstructor),
@@ -284,7 +284,7 @@ void TSShapeConstructor::initPersistFields()
       "   baseShape = \"./myShape.dae\";\n"
       "   alwaysImportMesh = \"body*\" TAB \"armor\" TAB \"bounds\";\n"
       "   neverImportMesh = \"*-dummy\";\n"
-      "}\n"
+      "};\n"
       "@endtsexample");
 
    addField("neverImportMesh", TypeRealString, Offset(mOptions.neverImportMesh, TSShapeConstructor),
@@ -361,7 +361,7 @@ void TSShapeConstructor::initPersistFields()
       "   sequence = \"../anims/root.dae root\";\n"
       "   sequence = \"../anims/walk.dae walk\";\n"
       "   sequence = \"../anims/jump.dsq jump\";\n"
-      "}\n"
+      "};\n"
       "@endtsexample");
    endGroup("Sequences");
 
@@ -946,7 +946,7 @@ DefineTSShapeConstructorMethod(getNodeChildName, const char*, (const char* name,
    "   {\n"
    "      // dump top level nodes\n"
    "      %name = %shape.getNodeName( %i );\n"
-   "      if ( %shape.getNodeParentName( %name ) $= "" )\n"
+   "      if ( %shape.getNodeParentName( %name ) $= \"\" )\n"
    "         dumpNode( %shape, %name, \"\" );\n"
    "   }\n"
    "}\n"
@@ -1531,8 +1531,8 @@ DefineTSShapeConstructorMethod(addMesh, bool, (const char* meshName, const char*
    "copy from the DTS/DAE file into this shape</li>"
    "@return true if successful, false otherwise\n\n"
    "@tsexample\n"
-   "%this.addMesh( \"ColMesh-1\", \"./collision.dts\", \"ColMesh\", \"Col-1\" );\n"
-   "%this.addMesh( \"SimpleShape10\", \"./testShape.dae\", \"MyMesh2\", "" );\n"
+   "%this.addMesh( \"ColMesh-1\", \"./collision.dts\", \"ColMesh\" );\n"
+   "%this.addMesh( \"SimpleShape10\", \"./testShape.dae\", \"MyMesh2\" );\n"
    "@endtsexample\n")
 {
    const char* targShape = StringTable->EmptyString();
@@ -2271,7 +2271,7 @@ DefineTSShapeConstructorMethod(removeTrigger, bool, (const char* name, S32 keyfr
 DefineEngineFunction(findShapeConstructorByAssetId, S32, (const char* assetId),,
    "Attempts to find an existing TSShapeConstructor by looking up an AssetId\n"
    "@tsexample\n"
-   "findConstructorByAssetId(\"MyModule:MyShape\");\n"
+   "findShapeConstructorByAssetId(\"MyModule:MyShape\");\n"
    "@endtsexample")
 {
    StringTableEntry assetIdSTE = StringTable->insert(assetId);

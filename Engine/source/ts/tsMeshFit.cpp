@@ -856,9 +856,9 @@ DefineTSShapeConstructorMethod( addPrimitive, bool, ( const char* meshName, cons
    "object's node if adding a new mesh to an existing object)\n"
    "@return true if successful, false otherwise\n\n"
    "@tsexample\n"
-   "%this.addMesh( \"Box4\", \"box\", \"2 4 2\", \"0 2 0 0 0 1 0\", \"eye\" );\n"
-   "%this.addMesh( \"Sphere256\", \"sphere\", \"2\", \"0 0 0 0 0 1 0\", \"root\" );\n"
-   "%this.addMesh( \"MyCapsule-1\", \"capsule\", \"2 5\", \"0 0 2 0 0 1 0\", \"base01\" );\n"
+   "%this.addPrimitive( \"Box4\", \"box\", \"2 4 2\", \"0 2 0 0 0 1 0\", \"eye\" );\n"
+   "%this.addPrimitive( \"Sphere256\", \"sphere\", \"2\", \"0 0 0 0 0 1 0\", \"root\" );\n"
+   "%this.addPrimitive( \"MyCapsule-1\", \"capsule\", \"2 5\", \"0 0 2 0 0 1 0\", \"base01\" );\n"
    "@endtsexample\n" )
 {
    MeshFit fit( mShape );

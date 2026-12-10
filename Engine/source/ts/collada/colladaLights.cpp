@@ -156,7 +156,7 @@ DefineEngineFunction( loadColladaLights, bool, (const char * filename, const cha
    "// load the lights in room.dae and add them to the RoomLights group\n"
    "loadColladaLights( \"art/shapes/collada/room.dae\", \"RoomLights\" );\n\n"
    "// load the lights in room.dae and use the transform of the \"Room\"\n"
-   "object as the origin\n"
+   "// object as the origin\n"
    "loadColladaLights( \"art/shapes/collada/room.dae\", \"\", \"Room\" );\n"
    "@endtsexample\n\n"
    "@note Currently for editor use only\n"

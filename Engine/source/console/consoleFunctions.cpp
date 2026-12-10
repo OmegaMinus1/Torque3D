@@ -314,7 +314,7 @@ DefineEngineFunction( strnatcmp, S32, ( const char* str1, const char* str2 ),,
    "         %swapped = true;\n"
    "      }\n"
    "}\n"
-   "while( %swapped );\n"
+   "while( %swapped )\n"
    "@endtsexample\n"
    "@see strcmp\n"
    "@see strinatcmp\n"
@@ -349,7 +349,7 @@ DefineEngineFunction( strinatcmp, S32, ( const char* str1, const char* str2 ),,
    "         %swapped = true;\n"
    "      }\n"
    "}\n"
-   "while( %swapped );\n"
+   "while( %swapped )\n"
    "@endtsexample\n"
    "@see stricmp\n"
    "@see strnatcmp\n"
@@ -412,7 +412,7 @@ DefineEngineFunction( strstr, S32, ( const char* string, const char* substring )
    "@param substring The string to search for.\n"
    "@return The index into @a string at which the first occurrence of @a substring was found or -1 if @a substring could not be found.\n\n"
    "@tsexample\n"
-   "strstr( \"abcd\", \"c\" ) // Returns 2.\n"
+   "strstr( \"abcd\", \"c\" ); // Returns 2.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -431,7 +431,7 @@ DefineEngineFunction( strpos, S32, ( const char* haystack, const char* needle, S
    "@param needle The string to search for.\n"
    "@return The index at which the first occurrence of @a needle was found in @a haystack or -1 if no match was found.\n\n"
    "@tsexample\n"
-   "strpos( \"b ab\", \"b\", 1 ) // Returns 3.\n"
+   "strpos( \"b ab\", \"b\", 1 ); // Returns 3.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -456,7 +456,7 @@ DefineEngineFunction( strposr, S32, ( const char* haystack, const char* needle, 
    "@param needle The string to search for.\n"
    "@return The index at which the first occurrence of @a needle was found in @a heystack or -1 if no match was found.\n\n"
    "@tsexample\n"
-   "strposr( \"b ab\", \"b\", 1 ) // Returns 2.\n"
+   "strposr( \"b ab\", \"b\", 1 ); // Returns 2.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -580,7 +580,7 @@ DefineEngineFunction(sanitizeString, const char*, (const char* str), ,
    "@param str The string to sanitize.\n"
    "@return A version of @a str with all occurrences of invalid characters removed.\n\n"
    "@tsexample\n"
-   "cleanString( \"123 .-_abc\"); // Returns \"__abc\"."
+   "sanitizeString( \"123 .-_abc\"); // Returns \"__abc\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -614,7 +614,7 @@ DefineEngineFunction( strlwr, const char*, ( const char* str ),,
    "@param str A string.\n"
    "@return A version of @a str with all characters converted to lower-case.\n\n"
    "@tsexample\n"
-   "strlwr( \"TesT1\" ) // Returns \"test1\"\n"
+   "strlwr( \"TesT1\" ); // Returns \"test1\"\n"
    "@endtsexample\n"
    "@see strupr\n"
    "@ingroup Strings" )
@@ -632,7 +632,7 @@ DefineEngineFunction( strupr, const char*, ( const char* str ),,
    "@param str A string.\n"
    "@return A version of @a str with all characters converted to upper-case.\n\n"
    "@tsexample\n"
-   "strupr( \"TesT1\" ) // Returns \"TEST1\"\n"
+   "strupr( \"TesT1\" ); // Returns \"TEST1\"\n"
    "@endtsexample\n"
    "@see strlwr\n"
    "@ingroup Strings" )
@@ -680,7 +680,7 @@ DefineEngineFunction( strreplace, const char*, ( const char* source, const char*
    "@param to The string with which to replace occurrences of @from.\n"
    "@return A string with all occurrences of @a from in @a source replaced by @a to.\n\n"
    "@tsexample\n"
-   "strreplace( \"aabbccbb\", \"bb\", \"ee\" ) // Returns \"aaeeccee\".\n"
+   "strreplace( \"aabbccbb\", \"bb\", \"ee\" ); // Returns \"aaeeccee\".\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -731,7 +731,7 @@ DefineEngineFunction( strrepeat, const char*, ( const char* str, S32 numTimes, c
    "@param delimiter The string to put between each repetition of @a str.\n"
    "@return A string containing @a str repeated @a numTimes times.\n\n"
    "@tsexample\n"
-   "strrepeat( \"a\", 5, \"b\" ) // Returns \"ababababa\".\n"
+   "strrepeat( \"a\", 5, \"b\" ); // Returns \"ababababa\".\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -761,7 +761,7 @@ DefineEngineFunction( getSubStr, const char*, ( const char* str, S32 start, S32 
       "of the input string are copied.\n"
    "@return A string that contains the given portion of the input string.\n\n"
    "@tsexample\n"
-   "getSubStr( \"foobar\", 1, 2 ) // Returns \"oo\".\n"
+   "getSubStr( \"foobar\", 1, 2 ); // Returns \"oo\".\n"
    "@endtsexample\n\n"
    "@ingroup Strings" )
 {
@@ -801,7 +801,7 @@ DefineEngineFunction( strIsMatchExpr, bool, ( const char* pattern, const char* s
       "this string.  If false, differences in casing are ignored.\n"
    "@return True if @a str matches the given @a pattern.\n\n"
    "@tsexample\n"
-   "strIsMatchExpr( \"f?o*R\", \"foobar\" ) // Returns true.\n"
+   "strIsMatchExpr( \"f?o*R\", \"foobar\" ); // Returns true.\n"
    "@endtsexample\n"
    "@see strIsMatchMultipleExpr\n"
    "@ingroup Strings" )
@@ -820,7 +820,7 @@ DefineEngineFunction( strIsMatchMultipleExpr, bool, ( const char* patterns, cons
       "this string.  If false, differences in casing are ignored.\n"
    "@return True if @a str matches any of the given @a patterns.\n\n"
    "@tsexample\n"
-   "strIsMatchMultipleExpr( \"*." TORQUE_SCRIPT_EXTENSION " *.gui *.mis\", \"mymission.mis\" ) // Returns true.\n"
+   "strIsMatchMultipleExpr( \"*." TORQUE_SCRIPT_EXTENSION " *.gui *.mis\", \"mymission.mis\" ); // Returns true.\n"
    "@endtsexample\n"
    "@see strIsMatchExpr\n"
    "@ingroup Strings" )
@@ -835,7 +835,7 @@ DefineEngineFunction( getTrailingNumber, S32, ( const char* str ),,
    "@param str The string from which to read out the numeric suffix.\n"
    "@return The numeric value of the number suffix of @a str or -1 if @a str has no such suffix.\n\n"
    "@tsexample\n"
-   "getTrailingNumber( \"test123\" ) // Returns '123'.\n"
+   "getTrailingNumber( \"test123\" ); // Returns '123'.\n"
    "@endtsexample\n\n"
    "@see stripTrailingNumber\n"
    "@ingroup Strings" )
@@ -852,7 +852,7 @@ DefineEngineFunction( stripTrailingNumber, String, ( const char* str ),,
    "@param str The string from which to strip its numeric suffix.\n"
    "@return The string @a str without its number suffix or the original string @a str if it has no such suffix.\n\n"
    "@tsexample\n"
-   "stripTrailingNumber( \"test123\" ) // Returns \"test\".\n"
+   "stripTrailingNumber( \"test123\" ); // Returns \"test\".\n"
    "@endtsexample\n\n"
    "@see getTrailingNumber\n"
    "@ingroup Strings" )
@@ -917,7 +917,7 @@ DefineEngineFunction( startsWith, bool, ( const char* str, const char* prefix, b
       "not be taken into account.\n"
    "@return True if the first characters in @a str match the complete contents of @a prefix; false otherwise.\n\n"
    "@tsexample\n"
-   "startsWith( \"TEST123\", \"test\" ) // Returns true.\n"
+   "startsWith( \"TEST123\", \"test\" ); // Returns true.\n"
    "@endtsexample\n"
    "@see endsWith\n"
    "@ingroup Strings" )
@@ -966,7 +966,7 @@ DefineEngineFunction( endsWith, bool, ( const char* str, const char* suffix, boo
       "not be taken into account.\n"
    "@return True if the last characters in @a str match the complete contents of @a suffix; false otherwise.\n\n"
    "@tsexample\n"
-   "startsWith( \"TEST123\", \"123\" ) // Returns true.\n"
+   "endsWith( \"TEST123\", \"123\" ); // Returns true.\n"
    "@endtsexample\n\n"
    "@see startsWith\n"
    "@ingroup Strings" )
@@ -1019,7 +1019,7 @@ DefineEngineFunction( strchrpos, S32, ( const char* str, const char* chr, S32 st
    "@param start The index into @a str at which to start searching for the given character.\n"
    "@return The index of the first occurrence of @a chr in @a str or -1 if @a str does not contain the given character.\n\n"
    "@tsexample\n"
-   "strchrpos( \"test\", \"s\" ) // Returns 2.\n"
+   "strchrpos( \"test\", \"s\" ); // Returns 2.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1039,7 +1039,7 @@ DefineEngineFunction( strrchrpos, S32, ( const char* str, const char* chr, S32 s
    "@param start The index into @a str at which to start searching for the given character.\n"
    "@return The index of the last occurrence of @a chr in @a str or -1 if @a str does not contain the given character.\n\n"
    "@tsexample\n"
-   "strrchrpos( \"test\", \"t\" ) // Returns 3.\n"
+   "strrchrpos( \"test\", \"t\" ); // Returns 3.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1064,7 +1064,7 @@ DefineEngineFunction(ColorFloatToInt, ColorI, (LinearColorF color), ,
    "@param color Float color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha.\n"
    "@return Converted color value (0 - 255)\n\n"
    "@tsexample\n"
-   "ColorFloatToInt( \"0 0 1 0.5\" ) // Returns \"0 0 255 128\".\n"
+   "ColorFloatToInt( \"0 0 1 0.5\" ); // Returns \"0 0 255 128\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1076,7 +1076,7 @@ DefineEngineFunction(ColorIntToFloat, LinearColorF, (ColorI color), ,
    "@param color Integer color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha.\n"
    "@return Converted color value (0.0 - 1.0)\n\n"
    "@tsexample\n"
-   "ColorIntToFloat( \"0 0 255 128\" ) // Returns \"0 0 1 0.5\".\n"
+   "ColorIntToFloat( \"0 0 255 128\" ); // Returns \"0 0 1 0.5\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1088,7 +1088,7 @@ DefineEngineFunction(ColorRGBToHEX, const char*, (ColorI color), ,
    "@param color Integer color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha. It excepts an alpha, but keep in mind this will not be converted.\n"
    "@return Hex color value (#000000 - #FFFFFF), alpha isn't handled/converted so it is only the RGB value\n\n"
    "@tsexample\n"
-   "ColorRBGToHEX( \"0 0 255 128\" ) // Returns \"#0000FF\".\n"
+   "ColorRGBToHEX( \"0 0 255 128\" ); // Returns \"#0000FF\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1100,7 +1100,7 @@ DefineEngineFunction(ColorRGBToHSB, const char*, (ColorI color), ,
    "@param color Integer color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha. It excepts an alpha, but keep in mind this will not be converted.\n"
    "@return HSB color value, alpha isn't handled/converted so it is only the RGB value\n\n"
    "@tsexample\n"
-   "ColorRBGToHSB( \"0 0 255 128\" ) // Returns \"240 100 100\".\n"
+   "ColorRGBToHSB( \"0 0 255 128\" ); // Returns \"240 100 100\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1114,7 +1114,7 @@ DefineEngineFunction(ColorLinearRGBToHSB, const char*, (LinearColorF color), ,
    "@param color Integer color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha. It excepts an alpha, but keep in mind this will not be converted.\n"
    "@return HSB color value, alpha isn't handled/converted so it is only the RGB value\n\n"
    "@tsexample\n"
-   "ColorRBGToHSB( \"0 0 255 128\" ) // Returns \"240 100 100\".\n"
+   "ColorLinearRGBToHSB( \"0 0 1 0.5\" ); // Returns \"240 100 100\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1128,7 +1128,7 @@ DefineEngineFunction(ColorHEXToRGB, ColorI, (const char* hex), ,
    "@param hex Hex color value (#000000 - #FFFFFF) to be converted to an RGB (red, green, blue) value.\n"
    "@return Integer color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha. Alpha isn't handled/converted so only pay attention to the RGB value\n\n"
    "@tsexample\n"
-   "ColorHEXToRGB( \"#0000FF\" ) // Returns \"0 0 255 0\".\n"
+   "ColorHEXToRGB( \"#0000FF\" ); // Returns \"0 0 255 0\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1142,7 +1142,7 @@ DefineEngineFunction(ColorHSBToRGB, ColorI, (Point3I hsb), ,
    "@param hsb HSB (hue, saturation, brightness) value to be converted.\n"
    "@return Integer color value to be converted in the form \"R G B A\", where R is red, G is green, B is blue, and A is alpha. Alpha isn't handled/converted so only pay attention to the RGB value\n\n"
    "@tsexample\n"
-   "ColorHSBToRGB( \"240 100 100\" ) // Returns \"0 0 255 0\".\n"
+   "ColorHSBToRGB( \"240 100 100\" ); // Returns \"0 0 255 0\".\n"
    "@endtsexample\n"
    "@ingroup Strings")
 {
@@ -1158,7 +1158,7 @@ DefineEngineFunction( strToggleCaseToWords, const char*, ( const char* str ),,
    "@param str The string to parse.\n"
    "@return new string space separated.\n\n"
    "@tsexample\n"
-   "strToggleCaseToWords( \"HelloWorld\" ) // Returns \"Hello World\".\n"
+   "strToggleCaseToWords( \"HelloWorld\" ); // Returns \"Hello World\".\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1183,7 +1183,7 @@ DefineEngineFunction( isInt, bool, ( const char* str),,
    "@param str The string to test.\n"
    "@return true if @a str is an integer and false if not\n\n"
    "@tsexample\n"
-   "isInt( \"13\" ) // Returns true.\n"
+   "isInt( \"13\" ); // Returns true.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1198,7 +1198,7 @@ DefineEngineFunction( isFloat, bool, ( const char* str, bool sciOk), (false),
    "@param sciOk Test for correct scientific notation and accept it (ex. 1.2e+14)"
    "@return true if @a str is a float and false if not\n\n"
    "@tsexample\n"
-   "isFloat( \"13.5\" ) // Returns true.\n"
+   "isFloat( \"13.5\" ); // Returns true.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1212,7 +1212,7 @@ DefineEngineFunction( isValidPort, bool, ( const char* str),,
    "@param str The string to test.\n"
    "@return true if @a str is a port and false if not\n\n"
    "@tsexample\n"
-   "isValidPort( \"8080\" ) // Returns true.\n"
+   "isValidPort( \"8080\" ); // Returns true.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1232,7 +1232,7 @@ DefineEngineFunction( isValidIP, bool, ( const char* str),,
    "@param str The string to test.\n"
    "@return true if @a str is a valid ip address and false if not\n\n"
    "@tsexample\n"
-   "isValidIP( \"localhost\" ) // Returns true.\n"
+   "isValidIP( \"localhost\" ); // Returns true.\n"
    "@endtsexample\n"
    "@ingroup Strings" )
 {
@@ -1269,7 +1269,7 @@ DefineEngineFunction( getWord, const char*, ( const char* text, S32 index ),,
    "@param index The zero-based index of the word to extract.\n"
    "@return The word at the given index or \"\" if the index is out of range.\n\n"
    "@tsexample\n"
-      "getWord( \"a b c\", 1 ) // Returns \"b\"\n"
+      "getWord( \"a b c\", 1 ); // Returns \"b\"\n"
    "@endtsexample\n\n"
    "@see getWords\n"
    "@see getWordCount\n"
@@ -1293,7 +1293,7 @@ DefineEngineFunction( getWords, const char*, ( const char* text, S32 startIndex,
    "@return A string containing the specified range of words from @a text or \"\" if @a startIndex "
       "is out of range or greater than @a endIndex.\n\n"
    "@tsexample\n"
-      "getWords( \"a b c d\", 1, 2, ) // Returns \"b c\"\n"
+      "getWords( \"a b c d\", 1, 2 ); // Returns \"b c\"\n"
    "@endtsexample\n\n"
    "@see getWord\n"
    "@see getWordCount\n"
@@ -1319,7 +1319,7 @@ DefineEngineFunction( setWord, const char*, ( const char* text, S32 index, const
    "@return A new string with the word at the given @a index replaced by @a replacement or the original "
       "string if @a index is out of range.\n\n"
    "@tsexample\n"
-      "setWord( \"a b c d\", 2, \"f\" ) // Returns \"a b f d\"\n"
+      "setWord( \"a b c d\", 2, \"f\" ); // Returns \"a b f d\"\n"
    "@endtsexample\n\n"
    "@see getWord\n"
    "@see setToken\n"
@@ -1340,7 +1340,7 @@ DefineEngineFunction( removeWord, const char*, ( const char* text, S32 index ),,
    "@return A new string with the word at the given index removed or the original string if @a index is "
       "out of range.\n\n"
    "@tsexample\n"
-      "removeWord( \"a b c d\", 2 ) // Returns \"a b d\"\n"
+      "removeWord( \"a b c d\", 2 ); // Returns \"a b d\"\n"
    "@endtsexample\n\n"
    "@see removeToken\n"
    "@see removeField\n"
@@ -1358,7 +1358,7 @@ DefineEngineFunction( getWordCount, S32, ( const char* text ),,
    "@param text A whitespace-separated list of words.\n"
    "@return The number of whitespace-separated words in @a text.\n\n"
    "@tsexample\n"
-      "getWordCount( \"a b c d e\" ) // Returns 5\n"
+      "getWordCount( \"a b c d e\" ); // Returns 5\n"
    "@endtsexample\n\n"
    "@see getTokenCount\n"
    "@see getFieldCount\n"
@@ -1420,7 +1420,7 @@ DefineEngineFunction( getField, const char*, ( const char* text, S32 index ),,
    "@param index The zero-based index of the field to extract.\n"
    "@return The field at the given index or \"\" if the index is out of range.\n\n"
    "@tsexample\n"
-      "getField( \"a b\" TAB \"c d\" TAB \"e f\", 1 ) // Returns \"c d\"\n"
+      "getField( \"a b\" TAB \"c d\" TAB \"e f\", 1 ); // Returns \"c d\"\n"
    "@endtsexample\n\n"
    "@see getFields\n"
    "@see getFieldCount\n"
@@ -1443,7 +1443,7 @@ DefineEngineFunction( getFields, const char*, ( const char* text, S32 startIndex
    "@return A string containing the specified range of fields from @a text or \"\" if @a startIndex "
       "is out of range or greater than @a endIndex.\n\n"
    "@tsexample\n"
-      "getFields( \"a b\" TAB \"c d\" TAB \"e f\", 1 ) // Returns \"c d\" TAB \"e f\"\n"
+      "getFields( \"a b\" TAB \"c d\" TAB \"e f\", 1 ); // Returns \"c d\" TAB \"e f\"\n"
    "@endtsexample\n\n"
    "@see getField\n"
    "@see getFieldCount\n"
@@ -1468,7 +1468,7 @@ DefineEngineFunction( setField, const char*, ( const char* text, S32 index, cons
    "@return A new string with the field at the given @a index replaced by @a replacement or the original "
       "string if @a index is out of range.\n\n"
    "@tsexample\n"
-      "setField( \"a b\" TAB \"c d\" TAB \"e f\", 1, \"g h\" ) // Returns \"a b\" TAB \"g h\" TAB \"e f\"\n"
+      "setField( \"a b\" TAB \"c d\" TAB \"e f\", 1, \"g h\" ); // Returns \"a b\" TAB \"g h\" TAB \"e f\"\n"
    "@endtsexample\n\n"
    "@see getField\n"
    "@see setWord\n"
@@ -1488,7 +1488,7 @@ DefineEngineFunction( removeField, const char*, ( const char* text, S32 index ),
    "@return A new string with the field at the given index removed or the original string if @a index is "
       "out of range.\n\n"
    "@tsexample\n"
-      "removeField( \"a b\" TAB \"c d\" TAB \"e f\", 1 ) // Returns \"a b\" TAB \"e f\"\n"
+      "removeField( \"a b\" TAB \"c d\" TAB \"e f\", 1 ); // Returns \"a b\" TAB \"e f\"\n"
    "@endtsexample\n\n"
    "@see removeWord\n"
    "@see removeRecord\n"
@@ -1504,7 +1504,7 @@ DefineEngineFunction( getFieldCount, S32, ( const char* text ),,
    "@param text A list of fields separated by newlines and/or tabs.\n"
    "@return The number of newline and/or tab sepearated elements in @a text.\n\n"
    "@tsexample\n"
-      "getFieldCount( \"a b\" TAB \"c d\" TAB \"e f\" ) // Returns 3\n"
+      "getFieldCount( \"a b\" TAB \"c d\" TAB \"e f\" ); // Returns 3\n"
    "@endtsexample\n\n"
    "@see getWordCount\n"
    "@see getRecordCount\n"
@@ -1522,7 +1522,7 @@ DefineEngineFunction( getRecord, const char*, ( const char* text, S32 index ),,
    "@param index The zero-based index of the record to extract.\n"
    "@return The record at the given index or \"\" if @a index is out of range.\n\n"
    "@tsexample\n"
-      "getRecord( \"a b\" NL \"c d\" NL \"e f\", 1 ) // Returns \"c d\"\n"
+      "getRecord( \"a b\" NL \"c d\" NL \"e f\", 1 ); // Returns \"c d\"\n"
    "@endtsexample\n\n"
    "@see getRecords\n"
    "@see getRecordCount\n"
@@ -1545,7 +1545,7 @@ DefineEngineFunction( getRecords, const char*, ( const char* text, S32 startInde
    "@return A string containing the specified range of records from @a text or \"\" if @a startIndex "
       "is out of range or greater than @a endIndex.\n\n"
    "@tsexample\n"
-      "getRecords( \"a b\" NL \"c d\" NL \"e f\", 1 ) // Returns \"c d\" NL \"e f\"\n"
+      "getRecords( \"a b\" NL \"c d\" NL \"e f\", 1 ); // Returns \"c d\" NL \"e f\"\n"
    "@endtsexample\n\n"
    "@see getRecord\n"
    "@see getRecordCount\n"
@@ -1570,7 +1570,7 @@ DefineEngineFunction( setRecord, const char*, ( const char* text, S32 index, con
    "@return A new string with the record at the given @a index replaced by @a replacement or the original "
       "string if @a index is out of range.\n\n"
    "@tsexample\n"
-      "setRecord( \"a b\" NL \"c d\" NL \"e f\", 1, \"g h\" ) // Returns \"a b\" NL \"g h\" NL \"e f\"\n"
+      "setRecord( \"a b\" NL \"c d\" NL \"e f\", 1, \"g h\" ); // Returns \"a b\" NL \"g h\" NL \"e f\"\n"
    "@endtsexample\n\n"
    "@see getRecord\n"
    "@see setWord\n"
@@ -1590,7 +1590,7 @@ DefineEngineFunction( removeRecord, const char*, ( const char* text, S32 index )
    "@return A new string with the record at the given @a index removed or the original string if @a index is "
       "out of range.\n\n"
    "@tsexample\n"
-      "removeRecord( \"a b\" NL \"c d\" NL \"e f\", 1 ) // Returns \"a b\" NL \"e f\"\n"
+      "removeRecord( \"a b\" NL \"c d\" NL \"e f\", 1 ); // Returns \"a b\" NL \"e f\"\n"
    "@endtsexample\n\n"
    "@see removeWord\n"
    "@see removeField\n"
@@ -1606,7 +1606,7 @@ DefineEngineFunction( getRecordCount, S32, ( const char* text ),,
    "@param text A list of records separated by newlines.\n"
    "@return The number of newline-sepearated elements in @a text.\n\n"
    "@tsexample\n"
-      "getRecordCount( \"a b\" NL \"c d\" NL \"e f\" ) // Returns 3\n"
+      "getRecordCount( \"a b\" NL \"c d\" NL \"e f\" ); // Returns 3\n"
    "@endtsexample\n\n"
    "@see getWordCount\n"
    "@see getFieldCount\n"
@@ -1623,7 +1623,7 @@ DefineEngineFunction( firstWord, const char*, ( const char* text ),,
    "@return The word at index 0 in @a text or \"\" if @a text is empty.\n\n"
    "@note This is equal to \n"
    "@tsexample_nopar\n"
-      "getWord( text, 0 )\n"
+      "getWord( %text, 0 );\n"
    "@endtsexample\n\n"
    "@see getWord\n"
    "@ingroup FieldManip" )
@@ -1639,7 +1639,7 @@ DefineEngineFunction( restWords, const char*, ( const char* text ),,
    "@return @a text with the first word removed.\n\n"
    "@note This is equal to \n"
    "@tsexample_nopar\n"
-      "getWords( text, 1 )\n"
+      "getWords( %text, 1 );\n"
    "@endtsexample\n\n"
    "@see getWords\n"
    "@ingroup FieldManip" )
@@ -1738,7 +1738,7 @@ DefineEngineFunction( getToken, const char*, ( const char* text, const char* del
    "@param index The zero-based index of the substring to extract.\n"
    "@return The substring at the given index or \"\" if the index is out of range.\n\n"
    "@tsexample\n"
-      "getToken( \"a b c d\", \" \", 2 ) // Returns \"c\"\n"
+      "getToken( \"a b c d\", \" \", 2 ); // Returns \"c\"\n"
    "@endtsexample\n\n"
    "@see getTokens\n"
    "@see getTokenCount\n"
@@ -1762,7 +1762,7 @@ DefineEngineFunction( getTokens, const char*, ( const char* text, const char* de
    "@return A string containing the specified range of substrings from @a text or \"\" if @a startIndex "
       "is out of range or greater than @a endIndex.\n\n"
    "@tsexample\n"
-      "getTokens( \"a b c d\", \" \", 1, 2, ) // Returns \"b c\"\n"
+      "getTokens( \"a b c d\", \" \", 1, 2 ); // Returns \"b c\"\n"
    "@endtsexample\n\n"
    "@see getToken\n"
    "@see getTokenCount\n"
@@ -1788,7 +1788,7 @@ DefineEngineFunction( setToken, const char*, ( const char* text, const char* del
    "@return A new string with the substring at the given @a index replaced by @a replacement or the original "
       "string if @a index is out of range.\n\n"
    "@tsexample\n"
-      "setToken( \"a b c d\", \" \", 2, \"f\" ) // Returns \"a b f d\"\n"
+      "setToken( \"a b c d\", \" \", 2, \"f\" ); // Returns \"a b f d\"\n"
    "@endtsexample\n\n"
    "@see getToken\n"
    "@see setWord\n"
@@ -1809,7 +1809,7 @@ DefineEngineFunction( removeToken, const char*, ( const char* text, const char* 
    "@return A new string with the substring at the given index removed or the original string if @a index is "
       "out of range.\n\n"
    "@tsexample\n"
-      "removeToken( \"a b c d\", \" \", 2 ) // Returns \"a b d\"\n"
+      "removeToken( \"a b c d\", \" \", 2 ); // Returns \"a b d\"\n"
    "@endtsexample\n\n"
    "@see removeWord\n"
    "@see removeField\n"
@@ -1827,7 +1827,7 @@ DefineEngineFunction( getTokenCount, S32, ( const char* text, const char* delimi
    "@param delimiters Character or characters that separate the list of substrings in @a text.\n"
    "@return The number of @a delimiters substrings in @a text.\n\n"
    "@tsexample\n"
-      "getTokenCount( \"a b c d e\", \" \" ) // Returns 5\n"
+      "getTokenCount( \"a b c d e\", \" \" ); // Returns 5\n"
    "@endtsexample\n\n"
    "@see getWordCount\n"
    "@see getFieldCount\n"
@@ -1852,10 +1852,10 @@ DefineEngineFunction( detag, const char*, ( const char* str ),,
    "to convert a tagged string ID back into a regular string at any time.\n\n"
 
    "@tsexample\n"
-      "// From scripts/client/message. " TORQUE_SCRIPT_EXTENSION "\n"
-      "function clientCmdChatMessage(%sender, %voice, %pitch, %msgString, %a1, %a2, %a3, %a4, %a5, %a6, %a7, %a8, %a9, %a10)\n"
+      "// From core/clientServer/scripts/client/message. " TORQUE_SCRIPT_EXTENSION "\n"
+      "function defaultMessageCallback(%msgType, %msgString, %a1, %a2, %a3, %a4, %a5, %a6, %a7, %a8, %a9, %a10)\n"
       "{\n"
-      "   onChatMessage(detag(%msgString), %voice, %pitch);\n"
+      "   onServerMessage(detag(%msgString));\n"
       "}\n"
    "@endtsexample\n\n"
 
@@ -2020,9 +2020,9 @@ DefineEngineFunction( expandEscape, const char*, ( const char* text ),,
    "@param text A string\n"
    "@return A duplicate of the text parameter with all unescaped characters that cannot appear in string literals replaced by their respective "
    "escape sequences.\n\n"
-   "@tsxample\n"
-   "expandEscape( \"str\" NL \"ing\" ) // Returns \"str\\ning\".\n"
-   "@endtsxample\n\n"
+   "@tsexample\n"
+   "expandEscape( \"str\" NL \"ing\" ); // Returns \"str\\ning\".\n"
+   "@endtsexample\n\n"
    "@see collapseEscape\n"
    "@ingroup Strings")
 {

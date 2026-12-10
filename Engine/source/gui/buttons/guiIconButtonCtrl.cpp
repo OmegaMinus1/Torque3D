@@ -71,7 +71,7 @@ ConsoleDocClass( GuiIconButtonCtrl,
     " bitmapMargin = \"0\";\n"
     " autoSize = \"0\";\n"
     " text = \"Lag Icon\";\n"
-    " textID = \"\"STR_LAG\"\";\n"
+    " textID = \"STR_LAG\";\n"
     " buttonType = \"PushButton\";\n"
     " profile = \"GuiIconButtonProfile\";\n"
    "};\n"

@@ -1692,7 +1692,7 @@ DefineEngineFunction( decalManagerRemoveDecal, bool, ( S32 decalID ),,
    "// Specify a decal ID to be removed\n"
    "%decalID = 1;\n\n"
    "// Tell the decal manager to remove the specified decal ID.\n"
-   "decalManagerRemoveDecal( %decalId )\n"
+   "decalManagerRemoveDecal( %decalId );\n"
    "@endtsexample\n"
    "@ingroup Decals" )
 {

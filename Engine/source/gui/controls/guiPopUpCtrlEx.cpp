@@ -479,15 +479,11 @@ DefineEngineMethod( GuiPopUpMenuCtrlEx, setText, void, ( const char* text),,
 }
 
 DefineEngineMethod( GuiPopUpMenuCtrlEx, getText, const char*, (),,
-               "@brief Get the.\n\n"
-
-               "Detailed description\n\n"
-
-               "@param param Description\n\n"
+               "@brief Get the text shown in the control, usually the selected entry.\n\n"
 
                "@tsexample\n"
-               "// Comment\n"
-               "code();\n"
+               "// Read the current choice\n"
+               "%text = %popup.getText();\n"
                "@endtsexample\n\n"
 
                "@return Returns current text in string format")

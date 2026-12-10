@@ -116,7 +116,7 @@ DefineEngineStaticMethod(RadialImpulseEvent, send, void, (const char* inPosition
                   "// Define the Radius\n"
                   "%radius = \"25.0\";\n\n"
                   "// Define the Magnitude\n"
-                  "%magnitude = \"30.0\"\n\n"
+                  "%magnitude = \"30.0\";\n\n"
                   "// Create a globalRadialImpulse physics effect.\n"
                   "RadialImpulseEvent::send(%position,%radius,%magnitude);\n"
                 "@endtsexample\n\n")

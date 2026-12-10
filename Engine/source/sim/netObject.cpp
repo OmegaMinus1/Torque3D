@@ -395,10 +395,10 @@ DefineEngineMethod( NetObject, getClientObject, S32, (),,
    "@returns the SimObject ID of the client object.\n"
 
    "@tsexample\n"
-      "// Psuedo-code, some values left out for this example\n"
+      "// Pseudo-code, some values left out for this example\n"
       "%node = new ParticleEmitterNode(){};\n"
       "%clientObject = %node.getClientObject();\n"
-      "if(isObject(%clientObject)\n"
+      "if(isObject(%clientObject))\n"
       "	%clientObject.setTransform(\"0 0 0\");\n\n"
    "@endtsexample\n\n"
    
@@ -427,10 +427,10 @@ DefineEngineMethod( NetObject, getServerObject, S32, (),,
    
    "@returns The SimObject ID of the server object.\n"
    "@tsexample\n"
-      "// Psuedo-code, some values left out for this example\n"
+      "// Pseudo-code, some values left out for this example\n"
       "%node = new ParticleEmitterNode(){};\n"
       "%serverObject = %node.getServerObject();\n"
-      "if(isObject(%serverObject)\n"
+      "if(isObject(%serverObject))\n"
       "	%serverObject.setTransform(\"0 0 0\");\n\n"
    "@endtsexample\n\n"
    

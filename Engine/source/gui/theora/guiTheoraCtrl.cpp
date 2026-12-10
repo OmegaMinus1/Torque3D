@@ -44,7 +44,7 @@ ConsoleDocClass( GuiTheoraCtrl,
    "   theoraFile = \"videos/intro.ogv\";\n"
    "   playOnWake = false;\n"
    "   stopOnSleep = true;\n"
-   "}\n"
+   "};\n"
    "\n"
    "Canvas.setContent( %video );\n"
    "%video.play();\n"

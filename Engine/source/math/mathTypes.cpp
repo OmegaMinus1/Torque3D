@@ -1155,7 +1155,7 @@ DefineEngineFunction( VectorLerp, VectorF, ( VectorF a, VectorF b, F32 t ),,
    "@tsexample\n"
 	"//-----------------------------------------------------------------------------\n"
 	"//\n"
-	"// VectorLerp( %a, %b );\n"
+	"// VectorLerp( %a, %b, %t );\n"
 	"//\n"
 	"// The point between vector a, (ax, ay, az), and vector b, (bx, by, bz), which is\n"
 	"// weighted by the interpolation factor, t, is\n"
@@ -1171,7 +1171,7 @@ DefineEngineFunction( VectorLerp, VectorF, ( VectorF a, VectorF b, F32 t ),,
 
 	"// %r = \"( 1 + 0.25 * ( 2 - 1 ), 1 + 0.25 * ( 0 - 1 ), 0 + 0.25 * ( 1 - 0 ) )\";\n"
 	"// %r = \"1.25 0.75 0.25\";\n"
-	"%r = VectorLerp( %a, %b );\n"
+	"%r = VectorLerp( %a, %b, %v );\n"
    "@endtsexample\n\n"
    "@ingroup Vectors" )
 {

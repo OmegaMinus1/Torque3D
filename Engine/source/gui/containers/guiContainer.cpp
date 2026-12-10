@@ -34,9 +34,8 @@ ConsoleDocClass( GuiContainer,
    "@brief Brief Desc.\n\n"
    
    "@tsexample\n"
-   "// Comment:\n"
-   "%okButton = new ClassObject()\n"
-   "instantiation\n"
+   "// Create a container:\n"
+   "%container = new GuiContainer();\n"
    "@endtsexample\n\n"
    
    "@ingroup GuiContainers"

@@ -30,9 +30,8 @@ ConsoleDocClass( GuiControlArrayControl,
    "@brief Brief Desc.\n\n"
    
    "@tsexample\n"
-   "// Comment:\n"
-   "%okButton = new ClassObject()\n"
-   "instantiation\n"
+   "// Create a control array:\n"
+   "%array = new GuiControlArrayControl();\n"
    "@endtsexample\n\n"
    
    "@ingroup GuiContainers"

@@ -213,7 +213,11 @@ void ParticleData::initPersistFields()
          "as forward (eg. 19-14). Frame numbers exceeding the number of tiles will "
          "wrap.\n"
          "@tsexample\n"
-         "animTexFrames = \"0-16 20 19 18 17 31-21\";\n"
+         "datablock ParticleData(MyParticleData)\n"
+         "{\n"
+         "   animateTexture = true;\n"
+         "   animTexFrames = \"0-16 20 19 18 17 31-21\";\n"
+         "};\n"
          "@endtsexample\n" );
    endGroup("Animation");
 
@@ -732,7 +736,7 @@ DefineEngineMethod(ParticleData, reload, void, (),,
    "Reloads this particle.\n"
    "@tsexample\n"
    "// Get the editor's current particle\n"
-   "%particle = PE_ParticleEditor.currParticle\n\n"
+   "%particle = PE_ParticleEditor.currParticle;\n\n"
    "// Change a particle value\n"
    "%particle.setFieldValue( %propertyField, %value );\n\n"
    "// Reload it\n"

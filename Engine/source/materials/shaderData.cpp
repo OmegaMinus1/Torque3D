@@ -143,8 +143,8 @@ void ShaderData::initPersistFields()
       "DXGeometryShaderFile   = $shaderGen::cachePath @ \"/postFx/flashG.hlsl\";\n\n"
       " //Define setting the color of WHITE_COLOR.\n"
       "defines = \"WHITE_COLOR=float4(1.0,1.0,1.0,0.0)\";\n\n"
-      "pixVersion = 2.0\n"
-      "}\n"
+      "pixVersion = 2.0;\n"
+      "};\n"
       "@endtsexample\n\n"
    );
 

@@ -460,7 +460,7 @@ DefineEngineMethod(TCPObject, send, void, (const char *data),,
       "// Set the command data\n"
       "%data = \"GET \" @ $RSSFeed::serverURL @ \" HTTP/1.0\\r\\n\";\n"
       "%data = %data @ \"Host: \" @ $RSSFeed::serverName @ \"\\r\\n\";\n"
-      "%data = %data @ \"User-Agent: \" @ $RSSFeed::userAgent @ \"\\r\\n\\r\\n\"\n\n"
+      "%data = %data @ \"User-Agent: \" @ $RSSFeed::userAgent @ \"\\r\\n\\r\\n\";\n\n"
 
       "// Send the command to the connected server.\n"
       "%thisTCPObj.send(%data);\n"

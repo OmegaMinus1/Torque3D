@@ -57,7 +57,7 @@ ConsoleDocClass( StreamObject,
    "@tsexample\n"
    "// You cannot actually declare a StreamObject\n"
    "// Instead, use the derived class \"FileStreamObject\"\n"
-   "%fsObject = FileStreamObject();\n"
+   "%fsObject = new FileStreamObject();\n"
    "@endtsexample\n\n"
 
    "@see FileStreamObject for the derived class usable in script.\n"

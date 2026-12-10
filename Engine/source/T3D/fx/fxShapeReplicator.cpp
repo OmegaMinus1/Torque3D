@@ -556,7 +556,7 @@ void fxShapeReplicator::inspectPostApply()
 DefineEngineFunction(StartClientReplication, void, (),, "Activates the shape replicator.\n"
 													"@tsexample\n"
 														"// Call the function\n"
-														"StartClientReplication()\n"
+														"StartClientReplication();\n"
 													"@endtsexample\n"
 													"@ingroup Foliage"
 					)

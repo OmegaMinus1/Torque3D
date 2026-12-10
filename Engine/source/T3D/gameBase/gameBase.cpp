@@ -79,7 +79,7 @@ IMPLEMENT_CALLBACK( GameBaseData, onAdd, void, ( GameBase* obj ), ( obj ),
       "}\n\n"
       "function MyObjectData::onNewDataBlock( %this, %obj )\n"
       "{\n"
-      "   echo( \"Assign \" @ %this.getName() @ \" datablock to \" %obj.getName() );\n"
+      "   echo( \"Assign \" @ %this.getName() @ \" datablock to \" @ %obj.getName() );\n"
       "}\n\n"
       "function MyObjectData::onRemove( %this, %obj )\n"
       "{\n"

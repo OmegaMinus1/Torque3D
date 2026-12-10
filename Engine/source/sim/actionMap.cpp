@@ -2206,7 +2206,7 @@ DefineEngineMethod( ActionMap, unbindObj, bool, ( const char* device, const char
    "@param obj The object to perform unbind against.\n"
    "@return True if the unbind was successful, false if the device was unknown or description failed.\n"
    "@tsexample\n"
-   "moveMap.unbindObj(\"keyboard\", \"numpad1\", \"rangeChange\", %player);"
+   "moveMap.unbindObj(\"keyboard\", \"numpad1\", %player);\n"
    "@endtsexample\n\n\n")
 {
     SimObject* simObject = Sim::findObject(obj);
@@ -2307,7 +2307,7 @@ DefineEngineMethod( ActionMap, getCommand, const char*, ( const char* device, co
    "// In this example, \"jump()\" was assigned to the space key in another script\n"
    "%command = moveMap.getCommand(\"keyboard\", \"space\");\n\n"
    "// Should print \"jump\" in the console\n"
-   "echo(%command)\n"
+   "echo(%command);\n"
    "@endtsexample\n\n")
 {
    return object->getCommand( device, action ); 
@@ -2320,8 +2320,8 @@ DefineEngineMethod( ActionMap, isInverted, bool, ( const char* device, const cha
    "@param action The device action that was bound.  The action is dependant upon the device. Specify a key for keyboards.\n"
    "@return True if the specified device and action is inverted.\n"
    "@tsexample\n"
-   "%if ( moveMap.isInverted( \"mouse\", \"xaxis\"))\n"
-   "   echo(\"Mouse's xAxis is inverted\");"
+   "if ( moveMap.isInverted( \"mouse\", \"xaxis\"))\n"
+   "   echo(\"Mouse's xAxis is inverted\");\n"
    "@endtsexample\n\n")
 {
    return object->isInverted( device, action ); 

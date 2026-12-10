@@ -52,7 +52,7 @@ ConsoleDocClass( GuiFadeinBitmapCtrl,
 IMPLEMENT_CALLBACK( GuiFadeinBitmapCtrl, click, void, (),(),
    "@brief Informs the script level that this object received a Click event from the cursor or keyboard.\n\n"
    "@tsexample\n"
-   "GuiFadeInBitmapCtrl::click(%this)\n"
+   "function GuiFadeInBitmapCtrl::click(%this)\n"
    "	{\n"
    "		// Code to run when click occurs\n"
    "	}\n"
@@ -63,7 +63,7 @@ IMPLEMENT_CALLBACK( GuiFadeinBitmapCtrl, click, void, (),(),
 IMPLEMENT_CALLBACK( GuiFadeinBitmapCtrl, onDone, void, (),(),
    "@brief Informs the script level that this object has completed is fade cycle.\n\n"
    "@tsexample\n"
-   "GuiFadeInBitmapCtrl::onDone(%this)\n"
+   "function GuiFadeInBitmapCtrl::onDone(%this)\n"
    "	{\n"
    "		// Code to run when the fade cycle completes\n"
    "	}\n"
