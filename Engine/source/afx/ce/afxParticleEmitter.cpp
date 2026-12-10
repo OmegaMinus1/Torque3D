@@ -1354,9 +1354,10 @@ void afxParticleEmitterPath::init_paths()
 
       epath_mults.push_back( pd->mult );
 
-      epath_points[i] = new Point3F[pd->num_points];
+      U32 path_idx = epaths.size() - 1;
+      epath_points[path_idx] = new Point3F[pd->num_points];
       for (U32 j=0; j<pd->num_points; j++)
-        epath_points[i][j] = pd->points[j];
+        epath_points[path_idx][j] = pd->points[j];
     }
     else
     {

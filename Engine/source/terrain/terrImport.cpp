@@ -161,6 +161,12 @@ DefineEngineStaticMethod( TerrainBlock, import, S32, (S32 terrainObjectId, Strin
          {
             // Load and push back the bitmap here.
             Resource<GBitmap> opacityMap = ResourceManager::get().load( fileName );
+            if ( !opacityMap )
+            {
+               Con::errorf( "The opacity map '%s' failed to load!", fileName.c_str() );
+               return 0;
+            }
+
             if ( terrSize != opacityMap->getWidth() || terrSize != opacityMap->getHeight() )
             {
                Con::errorf( "The opacity map '%s' doesn't match height map size!", fileName.c_str() );

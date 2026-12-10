@@ -448,6 +448,9 @@ bool Scene::saveScene(StringTableEntry fileName, const bool& saveSubScenes)
       return saveSuccess;
 
    LevelAsset* levelAssetDef = AssetDatabase.acquireAsset<LevelAsset>(levelAsset);
+   if (levelAssetDef == NULL)
+      return saveSuccess;
+
    levelAssetDef->clearAssetDependencyFields("staticObjectAssetDependency");
 
    //Next, lets build out our 

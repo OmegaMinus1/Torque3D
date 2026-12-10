@@ -1387,7 +1387,14 @@ DefineEngineFunction(mMulS32, const char *, (S32 v1, S32 v2), , "Multiply 2 larg
 
 DefineEngineFunction(mDivS32, const char *, (S32 v1, S32 v2), , "Divide 2 large numbers")
 {
-   S32 res = v1 / v2;
+   if (v2 == 0)
+   {
+      Con::errorf("mDivS32 - Division by zero.");
+      return "0";
+   }
+
+   // S32_MIN / -1 overflows; wrap to S32_MIN as mMulS32 would.
+   S32 res = (v1 == S32_MIN && v2 == -1) ? S32_MIN : v1 / v2;
    char *ret = Con::getReturnBuffer(64);
    dSprintf(ret, 64, "%i", res);
 

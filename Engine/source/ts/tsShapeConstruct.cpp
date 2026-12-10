@@ -902,6 +902,17 @@ DefineTSShapeConstructorMethod(setNodeParent, bool, (const char* name, const cha
    GET_NODE_INDEX_NO_ROOT(setNodeParent, node, name, false);
    GET_NODE_INDEX_ALLOW_ROOT(setNodeParent, parent, parentName, false);
 
+   // Refuse to make a node its own ancestor (would create a cycle)
+   for (S32 i = parentIndex, steps = 0; i >= 0 && steps < mShape->nodes.size(); i = mShape->nodes[i].parentIndex, steps++)
+   {
+      if (i == nodeIndex)
+      {
+         Con::errorf("TSShapeConstructor::setNodeParent: Cannot parent node '%s' "
+            "to itself or one of its descendants ('%s')", name, parentName);
+         return false;
+      }
+   }
+
    node->parentIndex = parentIndex;
    ADD_TO_CHANGE_SET();
 
@@ -1952,7 +1963,7 @@ DefineTSShapeConstructorMethod(getSequenceGroundSpeed, const char*, (const char*
    GET_SEQUENCE(getSequenceGroundSpeed, seq, name, "");
 
    Point3F trans(0, 0, 0), rot(0, 0, 0);
-   if (seq->numGroundFrames > 0)
+   if (seq->numGroundFrames > 1)
    {
       const Point3F& p1 = mShape->groundTranslations[seq->firstGroundFrame];
       const Point3F& p2 = mShape->groundTranslations[seq->firstGroundFrame + 1];
@@ -1964,6 +1975,15 @@ DefineTSShapeConstructorMethod(getSequenceGroundSpeed, const char*, (const char*
 
       MatrixF mat;
       r2.setMatrix(&mat);
+      rot = mat.toEuler();
+   }
+   else if (seq->numGroundFrames == 1)
+   {
+      // Ground frames are offsets from the start, so a single frame is itself the per-frame speed
+      trans = mShape->groundTranslations[seq->firstGroundFrame];
+
+      MatrixF mat;
+      mShape->groundRotations[seq->firstGroundFrame].getQuatF().setMatrix(&mat);
       rot = mat.toEuler();
    }
 

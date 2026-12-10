@@ -189,16 +189,25 @@ void ZipObject::closeFile(StreamObject *stream)
 
 bool ZipObject::addFile(const char *filename, const char *pathInZip, bool replace /* = true */)
 {
+   if(mZipArchive == NULL)
+      return false;
+
    return mZipArchive->addFile(filename, pathInZip, replace);
 }
 
 bool ZipObject::extractFile(const char *pathInZip, const char *filename)
 {
+   if(mZipArchive == NULL)
+      return false;
+
    return mZipArchive->extractFile(pathInZip, filename);
 }
 
 bool ZipObject::deleteFile(const char *filename)
 {
+   if(mZipArchive == NULL)
+      return false;
+
    return mZipArchive->deleteFile(filename);
 }
 

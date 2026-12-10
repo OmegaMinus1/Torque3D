@@ -737,7 +737,14 @@ DefineEngineMethod(Material, getMaterialInstances, void, (GuiTreeViewCtrl* matTr
 
 DefineEngineMethod(Material, getAnimFlags, const char*, (U32 id), , "")
 {
+   if (id >= Material::MAX_STAGES)
+   {
+      Con::errorf("Material::getAnimFlags - stage %u out of range (0-%d)", id, Material::MAX_STAGES - 1);
+      return "";
+   }
+
    char* animFlags = Con::getReturnBuffer(512);
+   animFlags[0] = '\0';
 
    if (object->mAnimFlags[id] & Material::Scroll)
    {
@@ -778,6 +785,12 @@ DefineEngineMethod(Material, getAnimFlags, const char*, (U32 id), , "")
 
 DefineEngineMethod(Material, setAnimFlags, void, (S32 id, const char *flags), (0, ""), "setAnimFlags")
 {
+   if (id < 0 || id >= Material::MAX_STAGES)
+   {
+      Con::errorf("Material::setAnimFlags - stage %d out of range (0-%d)", id, Material::MAX_STAGES - 1);
+      return;
+   }
+
    object->mAnimFlags[id] = 0;
 
    if (String(flags).find("$Scroll") != String::NPos)

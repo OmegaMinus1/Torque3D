@@ -608,6 +608,13 @@ void fxFoliageReplicator::CreateFoliage(void)
    // Set Seed.
    RandomGen.setSeed(mFieldData.mSeed);
 
+   // The primitive buffer uses 16-bit indices (4 vertices per foliage item).
+   if (mFieldData.mFoliageCount > 16384)
+   {
+      Con::warnf("fxFoliageReplicator::CreateFoliage - FoliageCount (%u) exceeds the maximum of 16384; clamping.", mFieldData.mFoliageCount);
+      mFieldData.mFoliageCount = 16384;
+   }
+
    // Add Foliage.
    for (U32 idx = 0; idx < mFieldData.mFoliageCount; idx++)
    {
@@ -615,7 +622,7 @@ void fxFoliageReplicator::CreateFoliage(void)
       Point3F			FoliageOffsetPos;
 
       // Reset Relocation Retry.
-      RelocationRetry = mFieldData.mFoliageRetries;
+      RelocationRetry = getMax((U32)1, mFieldData.mFoliageRetries);
 
       // Find it a home ...
       do
@@ -977,7 +984,7 @@ void fxFoliageReplicator::SetupBuffers()
    U32 indexSize = mFieldData.mFoliageCount * 6;
    U16* indices = new U16[indexSize];
    // Two triangles per particle
-   for (U16 i = 0; i < mFieldData.mFoliageCount; i++) {
+   for (U32 i = 0; i < mFieldData.mFoliageCount; i++) {
       U16* idx = &indices[i*6];		// hey, no offset math below, neat
       U16 vertOffset = i*4;
       idx[0] = vertOffset + 0;

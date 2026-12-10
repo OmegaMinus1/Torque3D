@@ -74,10 +74,10 @@ DefineEngineMethod(AssetQuery, getAsset, const char*, (S32 resultIndex), (-1),
    "@return (assetId)The asset Id at the specified index or NULL if not valid.\n")
 {
     // Is index within bounds?
-   if (resultIndex >= object->mAssetList.size())
+   if (resultIndex < 0 || resultIndex >= object->mAssetList.size())
     {
         // No, so warn.
-        Con::warnf("AssetQuery::getAsset() - Result index '%s' is out of bounds.", resultIndex);
+        Con::warnf("AssetQuery::getAsset() - Result index '%i' is out of bounds.", resultIndex);
         return StringTable->EmptyString();
     }
 

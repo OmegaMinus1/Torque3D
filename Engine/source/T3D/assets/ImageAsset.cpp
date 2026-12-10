@@ -107,7 +107,7 @@ ConsoleSetType(TypeImageAssetPtr)
       // Is the asset pointer the correct type?
       if (pAssetPtr == NULL)
       {
-         Con::warnf("(TypeImageAssetPtr) - Failed to set asset Id '%d'.", pFieldValue);
+         Con::warnf("(TypeImageAssetPtr) - Failed to set asset Id '%s'.", pFieldValue);
          return;
       }
 
@@ -177,7 +177,7 @@ ConsoleSetType(TypeImageAssetRef)
       // Is the asset pointer the correct type?
       if (pAssetRef == NULL)
       {
-         Con::warnf("(TypeImageAssetRef) - Failed to set asset Id '%d'.", pFieldValue);
+         Con::warnf("(TypeImageAssetRef) - Failed to set asset Id '%s'.", pFieldValue);
          return;
       }
 

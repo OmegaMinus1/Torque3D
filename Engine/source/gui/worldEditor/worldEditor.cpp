@@ -211,12 +211,12 @@ namespace {
             else if(!dStricmp(token, "name|internal"))
             {
                if( obj->getName() || !obj->getInternalName() )
-                  curPos += dSprintf(buf + curPos, remaining, "%s", obj->getName());
+                  curPos += dSprintf(buf + curPos, remaining, "%s", obj->getName() ? obj->getName() : "");
                else
                   curPos += dSprintf(buf + curPos, remaining, "[%s]", obj->getInternalName());
             }
             else if(!dStricmp(token, "name"))
-               curPos += dSprintf(buf + curPos, remaining, "%s", obj->getName());
+               curPos += dSprintf(buf + curPos, remaining, "%s", obj->getName() ? obj->getName() : "");
             else if(!dStricmp(token, "class"))
                curPos += dSprintf(buf + curPos, remaining, "%s", obj->getClassName());
             else if(!dStricmp(token, "namespace") && obj->getNamespace())
@@ -3491,7 +3491,7 @@ DefineEngineMethod( WorldEditor, alignByBounds, void, (S32 boundsAxis), ,
 	"@param boundsAxis Bounds axis to align all selected objects against.")
 {
 	if(!object->alignByBounds(boundsAxis))
-		Con::warnf(ConsoleLogEntry::General, avar("worldEditor.alignByBounds: invalid bounds axis '%s'", boundsAxis));
+		Con::warnf(ConsoleLogEntry::General, avar("worldEditor.alignByBounds: invalid bounds axis '%i'", boundsAxis));
 }
 
 //TODO: Put in the param possible options and what they mean (assuming x,y,z)
@@ -3500,7 +3500,7 @@ DefineEngineMethod( WorldEditor, alignByAxis, void, (S32 axis), ,
 	"@param axis Axis to align all selected objects along.")
 {
 	if(!object->alignByAxis(axis))
-		Con::warnf(ConsoleLogEntry::General, avar("worldEditor.alignByAxis: invalid axis '%s'", axis));
+		Con::warnf(ConsoleLogEntry::General, avar("worldEditor.alignByAxis: invalid axis '%i'", axis));
 }
 
 DefineEngineMethod( WorldEditor, resetSelectedRotation, void, (), ,

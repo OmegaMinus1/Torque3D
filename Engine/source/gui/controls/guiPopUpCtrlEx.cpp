@@ -736,6 +736,9 @@ void GuiPopUpMenuCtrlEx::clearEntry( S32 entry )
          break;
    }
 
+   if ( i == mEntries.size() )
+      return;
+
    mEntries.erase( i );
 
    if( mEntries.size() <= 0 )
@@ -882,30 +885,26 @@ void GuiPopUpMenuCtrlEx::addEntry(const char *buf, S32 id, U32 scheme, const boo
    e.ascii = cp ? cp[1] : 0;
 
    //  See if there is a colour box defined with the text
-   char *cb = dStrchr( e.buf, '|' );
-   if ( cb )
+   e.usesColorBox = false;
+   char *firstBar = dStrchr( e.buf, '|' );
+   char *secondBar = firstBar ? dStrchr( firstBar + 1, '|' ) : NULL;
+   char *thirdBar = secondBar ? dStrchr( secondBar + 1, '|' ) : NULL;
+   if ( thirdBar )
    {
       e.usesColorBox = true;
-      cb[0] = '\0';
 
-      char* red = &cb[1];
-      cb = dStrchr(red, '|');
-      cb[0] = '\0';
-      char* green = &cb[1];
-      cb = dStrchr(green, '|');
-      cb[0] = '\0';
-      char* blue = &cb[1];
+      char* red = firstBar + 1;
+      char* green = secondBar + 1;
+      char* blue = thirdBar + 1;
+      firstBar[0] = '\0';
+      secondBar[0] = '\0';
+      thirdBar[0] = '\0';
 
       U32 r = dAtoi(red);
       U32 g = dAtoi(green);
       U32 b = dAtoi(blue);
 
       e.colorbox = ColorI(r,g,b);
-
-   } 
-   else
-   {
-      e.usesColorBox = false;
    }
 
    mEntries.push_back(e);

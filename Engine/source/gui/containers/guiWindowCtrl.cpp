@@ -1666,7 +1666,7 @@ void GuiWindowCtrl::selectWindow(void)
 {
    // First make sure this window is the front most of its siblings
    GuiControl *parent = getParent();
-   if (parent && *parent->end() != this )
+   if (parent && !parent->empty() && ( parent->last() != this || ( mCanCollapse && mCollapseGroup >= 0 ) ) )
    {
       // Valid collapse groups have to be selected together
       if( mCanCollapse && mCollapseGroup >= 0 )
@@ -1963,6 +1963,12 @@ DefineEngineMethod( GuiWindowCtrl, toggleCollapseGroup, void, (),,
 DefineEngineMethod( GuiWindowCtrl, attachTo, void, ( GuiWindowCtrl* window ),,
    "" )
 {
+   if(window == NULL)
+   {
+      Con::warnf("GuiWindowCtrl::attachTo - could not find window");
+      return;
+   }
+
    object->moveToCollapseGroup( window, 1 );
 }
 

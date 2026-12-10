@@ -588,6 +588,12 @@ bool MountSystem::copyFile(const Path& source, const Path& destination, bool noO
    sourceFile->read(writeBuffer, sourceFileSize);
 
    FileRef destinationFile = openFile(destination, FS::File::AccessMode::Write);
+   if (!destinationFile)
+   {
+      dFree(writeBuffer);
+      return false;
+   }
+
    const bool success = destinationFile->write(writeBuffer, sourceFileSize) == sourceFileSize;
 
    dFree(writeBuffer);

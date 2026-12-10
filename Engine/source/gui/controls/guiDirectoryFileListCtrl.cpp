@@ -173,7 +173,7 @@ DefineEngineMethod( GuiDirectoryFileListCtrl, getSelectedFiles, const char*, (),
    static const U32 itemBufSize = 256;
    char itemBuffer[itemBufSize];
 
-   static const U32 bufSize = ItemVector.size() * 64;
+   const U32 bufSize = ItemVector.size() * itemBufSize;
    char* returnBuffer = Con::getReturnBuffer( bufSize );
    dMemset( returnBuffer, 0, bufSize );
 
@@ -196,7 +196,7 @@ DefineEngineMethod( GuiDirectoryFileListCtrl, getSelectedFiles, const char*, (),
 
       dMemset( itemBuffer, 0, itemBufSize );
       dSprintf( itemBuffer, itemBufSize, " %s", itemText );
-      dStrcat( returnBuffer, itemBuffer, itemBufSize );
+      dStrcat( returnBuffer, itemBuffer, bufSize );
    }
 
    return returnBuffer;

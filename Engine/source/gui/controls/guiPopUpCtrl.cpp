@@ -521,6 +521,9 @@ void GuiPopUpMenuCtrl::clearEntry( S32 entry )
          break;
    }
 
+   if ( i == mEntries.size() )
+      return;
+
    mEntries.erase( i );
 
    if( mEntries.size() <= 0 )

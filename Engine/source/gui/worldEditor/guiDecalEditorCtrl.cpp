@@ -819,6 +819,9 @@ DefineEngineMethod( GuiDecalEditorCtrl, getDecalCount, S32, (), , "getDecalCount
 
 DefineEngineMethod( GuiDecalEditorCtrl, getDecalTransform, const char*, ( U32 id ), , "getDecalTransform()" )
 {
+   if ( id >= gDecalManager->mDecalInstanceVec.size() )
+      return "";
+
    DecalInstance *decalInstance = gDecalManager->mDecalInstanceVec[id];
 
    if( decalInstance == NULL )
@@ -841,6 +844,9 @@ DefineEngineMethod( GuiDecalEditorCtrl, getDecalTransform, const char*, ( U32 id
 
 DefineEngineMethod( GuiDecalEditorCtrl, getDecalLookupName, const char*, ( U32 id ), , "getDecalLookupName( S32 )()" )
 {
+	if ( id >= gDecalManager->mDecalInstanceVec.size() )
+		return "invalid";
+
 	DecalInstance *decalInstance = gDecalManager->mDecalInstanceVec[id];
 	if( decalInstance == NULL )
 		return "invalid";
@@ -850,6 +856,9 @@ DefineEngineMethod( GuiDecalEditorCtrl, getDecalLookupName, const char*, ( U32 i
 
 DefineEngineMethod( GuiDecalEditorCtrl, selectDecal, void, ( U32 id ), , "selectDecal( S32 )()" )
 {
+	if ( id >= gDecalManager->mDecalInstanceVec.size() )
+		return;
+
 	DecalInstance *decalInstance = gDecalManager->mDecalInstanceVec[id];
 	if( decalInstance == NULL )
 		return;
@@ -859,6 +868,9 @@ DefineEngineMethod( GuiDecalEditorCtrl, selectDecal, void, ( U32 id ), , "select
 
 DefineEngineMethod( GuiDecalEditorCtrl, editDecalDetails, void, ( U32 id, Point3F pos, Point3F tan, F32 size, S32 uvID), , "editDecalDetails( S32,Point3F,Point3F,F32,S32 )()" )
 {
+	if ( id >= gDecalManager->mDecalInstanceVec.size() )
+		return;
+
 	DecalInstance *decalInstance = gDecalManager->mDecalInstanceVec[id];
 	if( decalInstance == NULL )
 		return;
@@ -879,7 +891,14 @@ DefineEngineMethod( GuiDecalEditorCtrl, editDecalDetails, void, ( U32 id, Point3
 
 DefineEngineMethod(GuiDecalEditorCtrl, getDecalFrame, S32, (U32 id), , "")
 {
-   return gDecalManager->mDecalInstanceVec[id]->mTextureRectIdx;
+   if ( id >= gDecalManager->mDecalInstanceVec.size() )
+      return -1;
+
+   DecalInstance *decalInstance = gDecalManager->mDecalInstanceVec[id];
+   if ( decalInstance == NULL )
+      return -1;
+
+   return decalInstance->mTextureRectIdx;
 }
 
 DefineEngineMethod( GuiDecalEditorCtrl, getSelectionCount, S32, (), , "" )

@@ -1086,6 +1086,12 @@ DefineEngineMethod(GuiInspector, getInspectedGroup, GuiInspectorGroup*, (S32 key
    "@param key nth group out of the list of groups."
    "@return id of the GuiInspectorGroup")
 {
+   if( key < 0 || key >= object->getGroups().size() )
+   {
+      Con::errorf( "GuiInspector::getInspectedGroup() - index out of range: %i", key );
+      return NULL;
+   }
+
    return object->getGroups()[key];
 }
 

@@ -83,6 +83,17 @@ bool afxSpellBookData::preload(bool server, String &errorStr)
   if (!Parent::preload(server, errorStr))
     return false;
 
+  if (spells_per_page > MAX_SPELLS_PER_PAGE)
+  {
+    Con::warnf("afxSpellBookData::preload() -- spellsPerPage (%d) exceeds maximum of %d; clamping.", spells_per_page, MAX_SPELLS_PER_PAGE);
+    spells_per_page = MAX_SPELLS_PER_PAGE;
+  }
+  if (pages_per_book > MAX_PAGES_PER_BOOK)
+  {
+    Con::warnf("afxSpellBookData::preload() -- pagesPerBook (%d) exceeds maximum of %d; clamping.", pages_per_book, MAX_PAGES_PER_BOOK);
+    pages_per_book = MAX_PAGES_PER_BOOK;
+  }
+
   // Resolve objects transmitted from server
   if (!server)
   {
@@ -126,6 +137,10 @@ void afxSpellBookData::unpackData(BitStream* stream)
 
   stream->read(&spells_per_page);
   stream->read(&pages_per_book);
+  if (spells_per_page > MAX_SPELLS_PER_PAGE)
+    spells_per_page = MAX_SPELLS_PER_PAGE;
+  if (pages_per_book > MAX_PAGES_PER_BOOK)
+    pages_per_book = MAX_PAGES_PER_BOOK;
 
   do_id_convert = true;
   for (S32 i = 0; i < pages_per_book*spells_per_page; i++)

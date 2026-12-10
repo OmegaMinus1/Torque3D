@@ -796,7 +796,8 @@ void GuiInspectorField::setEditControl(GuiControl* editCtrl)
       mEdit->deleteObject();
 
    mEdit = editCtrl; 
-   addObject(mEdit);
+   if (mEdit)
+      addObject(mEdit);
 }
 
 //-----------------------------------------------------------------------------

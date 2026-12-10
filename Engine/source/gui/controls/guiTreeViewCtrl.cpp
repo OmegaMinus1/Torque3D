@@ -1904,8 +1904,9 @@ bool GuiTreeViewCtrl::buildIconTable(const char * icons)
       const U32 len = pos - start;
       if( len )
       {
-         dStrncpy( buf, start, getMin( sizeof( buf ) / sizeof( buf[ 0 ] ) - 1, len ) );
-         buf[ len ] = '\0';
+         const U32 copyLen = getMin( (U32)( sizeof( buf ) / sizeof( buf[ 0 ] ) - 1 ), len );
+         dStrncpy( buf, start, copyLen );
+         buf[ copyLen ] = '\0';
                   
          mIconTable[ numIcons ] = GFXTexHandle( buf, &GFXDefaultGUIProfile, avar( "%s() - mIconTable[%d] (line %d)", __FUNCTION__, numIcons, __LINE__ ) );
       }
@@ -2065,7 +2066,7 @@ S32 GuiTreeViewCtrl::getInspectorItemIconsWidth(Item* & item)
    else
    {
       S32 icon = item->isExpanded() ? item->mScriptInfo.mExpandedImage : item->mScriptInfo.mNormalImage;
-      if ( ( icon != -1 ) && mIconTable[icon] )
+      if ( ( icon >= 0 ) && ( icon < MaxIcons ) && mIconTable[icon] )
       {
          width += mIconTable[icon].getWidth();
       }
@@ -2550,6 +2551,8 @@ const char * GuiTreeViewCtrl::getItemValue(S32 itemId)
    if(item->mState.test(Item::InspectorData))
    {
       // If it's InspectorData, we let people use this call to get an object reference.
+      if(item->mInspectorInfo.mObject.isNull())
+         return("");
       return item->mInspectorInfo.mObject->getIdString();
    }
    else
@@ -3882,7 +3885,7 @@ void GuiTreeViewCtrl::onRenderCell(Point2I offset, Point2I cell, bool, bool )
    else
    {
       S32 icon = item->isExpanded() ? item->mScriptInfo.mExpandedImage : item->mScriptInfo.mNormalImage;
-      if ( icon )
+      if ( ( icon > 0 ) && ( icon < MaxIcons ) )
       {
          if (mIconTable[icon])
          {
@@ -3970,6 +3973,7 @@ bool GuiTreeViewCtrl::renderTooltip( const Point2I &hoverPos, const Point2I& cur
 {
    Item* item;
    BitSet32 flags = 0;
+   char tooltipBuf[2048];
    if( _hitTest( cursorPos, item, flags ) && (!item->mTooltip.isEmpty() || mUseInspectorTooltips) )
    {
       bool render = true;
@@ -4014,9 +4018,8 @@ bool GuiTreeViewCtrl::renderTooltip( const Point2I &hoverPos, const Point2I& cur
       {
          if( mUseInspectorTooltips )
          {
-            char buf[2048];
-            item->getTooltipText( sizeof( buf ), buf );
-            tipText = buf;
+            item->getTooltipText( sizeof( tooltipBuf ), tooltipBuf );
+            tipText = tooltipBuf;
          }
          else
          {
@@ -5035,7 +5038,17 @@ DefineEngineMethod( GuiTreeViewCtrl, addChildSelectionByValue, void, ( S32 paren
    "@param value Value to search for.\n")
 {
    GuiTreeViewCtrl::Item* parentItem = object->getItem(parentId);
+   if(!parentItem)
+   {
+      Con::errorf("GuiTreeViewCtrl::addChildSelectionByValue - invalid parent item id %d", parentId);
+      return;
+   }
    GuiTreeViewCtrl::Item* child = parentItem->findChildByValue(value);
+   if(!child)
+   {
+      Con::errorf("GuiTreeViewCtrl::addChildSelectionByValue - no child of item %d has value '%s'", parentId, value);
+      return;
+   }
    object->addSelection(child->getID());
 }
 

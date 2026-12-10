@@ -134,8 +134,10 @@ void GuiDecoyCtrl::onMouseMove(const GuiEvent &event)
 
    //pass the event to the parent
    GuiControl *parent = getParent();
-   if ( parent )
-      parent->onMouseMove( event );
+   if ( !parent )
+      return;
+
+   parent->onMouseMove( event );
 
    Point2I localPoint = parent->globalToLocalCoord(event.mousePoint);
 

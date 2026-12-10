@@ -279,6 +279,8 @@ F32 GuiGraphCtrl::getDatum( S32 plotID, S32 sample)
 {
    AssertFatal(plotID > -1 && plotID < MaxPlots, "Invalid plot specified!");
    AssertFatal(sample > -1 && sample < MaxDataPoints, "Invalid sample specified!");
+   if( sample < 0 || sample >= mGraphData[ plotID ].size() )
+      return -1.f;
    return mGraphData[ plotID ][sample];
 }
 
@@ -320,7 +322,7 @@ DefineEngineMethod( GuiGraphCtrl, addDatum, void, ( S32 plotId, F32 value ),,
    "@note A maximum number of 200 data points can be added to any single plotting curve at any one time.  If "
       "this limit is exceeded, data points on the right end of the curve are culled." )
 {
-   if( plotId > object->MaxPlots )
+   if( plotId < 0 || plotId >= object->MaxPlots )
    {
 	   Con::errorf( "GuiGraphCtrl::addDatum - 'plotId' out of range: %i", plotId );
 	   return;
@@ -337,13 +339,13 @@ DefineEngineMethod( GuiGraphCtrl, getDatum, F32, ( S32 plotId, S32 index ),,
    "@param index Index of the data point on the curve.\n"
    "@return The value of the data point or -1 if @a plotId or @a index are out of range." )
 {
-   if( plotId > object->MaxPlots )
+   if( plotId < 0 || plotId >= object->MaxPlots )
    {
 	   Con::errorf( "GuiGraphCtrl::getDatum - 'plotId' out of range: %i", plotId );
 	   return -1.f;
    }
    
-   if( index > object->MaxDataPoints)
+   if( index < 0 || index >= object->MaxDataPoints)
    {
 	   Con::errorf( "GuiGraphCtrl::getDatum - Data point index out of range: %i", index );
 	   return -1.f;
@@ -365,7 +367,7 @@ DefineEngineMethod( GuiGraphCtrl, addAutoPlot, void, ( S32 plotId, const char* v
    "%graph.addAutoPlot( 0, \"fps::real\", 1000 );\n"
    "@endtsexample" )
 {
-   if( plotId > object->MaxPlots )
+   if( plotId < 0 || plotId >= object->MaxPlots )
    {
 	   Con::errorf( "GuiGraphCtrl::removeAutoPlot - 'plotId' out of range: %i", plotId );
 	   return;
@@ -380,7 +382,7 @@ DefineEngineMethod( GuiGraphCtrl, removeAutoPlot, void, ( S32 plotId ),,
    "Stop automatic variable plotting for the given curve.\n"
    "@param plotId Index of the plotting curve.  Must be 0<=plotId<6.\n" )
 {
-   if( plotId > object->MaxPlots )
+   if( plotId < 0 || plotId >= object->MaxPlots )
    {
 	   Con::errorf( "GuiGraphCtrl::removeAutoPlot - 'plotId' out of range: %i", plotId );
 	   return;
@@ -397,7 +399,7 @@ DefineEngineMethod( GuiGraphCtrl, setGraphType, void, ( S32 plotId, GuiGraphType
    "@param graphType Charting type to use for the curve.\n"
    "@note Instead of calling this method, you can directly assign to #plotType." )
 {
-	if( plotId > object->MaxPlots )
+	if( plotId < 0 || plotId >= object->MaxPlots )
 	{
 	   Con::errorf( "GuiGraphCtrl::setGraphType - 'plotId' out of range: %i", plotId );
 		return;
@@ -417,7 +419,7 @@ DefineEngineStringlyVariadicMethod( GuiGraphCtrl, matchScale, void, 3, GuiGraphC
 	for( S32 i = 0; i < ( argc - 2 ); ++ i )
 	{
       S32 plotID = dAtoi( argv[ 2 + i ] );
-		if( plotID > object->MaxPlots )
+		if( plotID < 0 || plotID >= object->MaxPlots )
 		{
          Con::errorf( "GuiGraphCtrl::matchScale - Plot ID out of range: %i", plotID );
 			return;

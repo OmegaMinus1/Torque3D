@@ -482,11 +482,11 @@ namespace Torque
             return true;
          }
 
-         AssertFatal(mSearchIndex > mDirectoryData->mDirectories.size(), "This should not happen!");
+         AssertFatal(mSearchIndex >= mDirectoryData->mDirectories.size(), "This should not happen!");
          U32 fileIndex = mSearchIndex - mDirectoryData->mDirectories.size();
          if (fileIndex < mDirectoryData->mFiles.size())
          {
-            mDirectoryData->mFiles[mSearchIndex]->getAttributes(entry);
+            mDirectoryData->mFiles[fileIndex]->getAttributes(entry);
             mSearchIndex++;
             return true;
          }

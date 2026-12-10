@@ -492,7 +492,7 @@ void GuiMLTextCtrl::onRender(Point2I offset, const RectI& updateRect)
 
                if (mTypeoutSound)
                {
-                  if((mTypeoutSoundRate <= 0 && mTypeOverTimeIndex == 1) || mTypeOverTimeIndex % mTypeoutSoundRate > 0)
+                  if((mTypeoutSoundRate <= 0 && mTypeOverTimeIndex == 1) || (mTypeoutSoundRate != 0 && mTypeOverTimeIndex % mTypeoutSoundRate > 0))
                      SFX->playOnce(mTypeoutSound);
                }
             }

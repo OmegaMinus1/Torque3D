@@ -2402,7 +2402,7 @@ DefineEngineMethod( PersistenceManager, getDirtyObject, S32, (S32 index), , "( i
 {
    if ( index < 0 || index >= object->getDirtyList().size() )
    {
-      Con::warnf( "PersistenceManager::getDirtyObject() - Index (%s) out of range.", index );
+      Con::warnf( "PersistenceManager::getDirtyObject() - Index (%i) out of range.", index );
       return 0;
    }
 

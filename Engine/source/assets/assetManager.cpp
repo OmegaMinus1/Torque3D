@@ -364,7 +364,7 @@ StringTableEntry AssetManager::addPrivateAsset( AssetBase* pAssetBase )
     if (pAssetBase->mpAssetDefinition->mAssetId != StringTable->EmptyString())
     {
         // Yes, so warn.
-        Con::warnf( "Cannot add private asset '%d' as it has already been assigned.", pAssetBase->mpAssetDefinition->mAssetId );
+        Con::warnf( "Cannot add private asset '%s' as it has already been assigned.", pAssetBase->mpAssetDefinition->mAssetId );
         return StringTable->EmptyString();
     }
 
@@ -518,11 +518,14 @@ bool AssetManager::removeDeclaredAsset( const char* pAssetId )
     mDeclaredAssets.erase( declaredAssetItr );
 
     typeAssetToNetIdMap::iterator netId = mAssetToNetId.find(pAssetId);
-    typeNetIdToAssetMap::iterator netChar = mNetIdToAsset.find(netId->value);
-    if (netId != mAssetToNetId.end() && netChar != mNetIdToAsset.end())
+    if (netId != mAssetToNetId.end())
     {
-       mNetIdToAsset.erase(netChar);
-       mAssetToNetId.erase(netId);
+       typeNetIdToAssetMap::iterator netChar = mNetIdToAsset.find(netId->value);
+       if (netChar != mNetIdToAsset.end())
+       {
+          mNetIdToAsset.erase(netChar);
+          mAssetToNetId.erase(netId);
+       }
     }
 
     // Info.
@@ -1016,9 +1019,10 @@ bool AssetManager::renameReferencedAsset( const char* pAssetIdFrom, const char* 
 
 void AssetManager::packDataAsset(BitStream* stream, const char* pAssetId)
 {
-   if(stream->writeFlag(isDeclaredAsset(pAssetId)))
+   typeAssetToNetIdMap::iterator netId = mAssetToNetId.find(pAssetId);
+   if (stream->writeFlag(isDeclaredAsset(pAssetId) && netId != mAssetToNetId.end()))
    {
-      stream->write(mAssetToNetId.find(pAssetId)->value);
+      stream->write(netId->value);
    }
 }
 
@@ -1041,9 +1045,10 @@ const char* AssetManager::unpackDataAsset(BitStream* stream)
 
 void AssetManager::packUpdateAsset(NetConnection* con, U32 mask, BitStream* stream, const char* pAssetId)
 {
-   if (stream->writeFlag(isDeclaredAsset(pAssetId)))
+   typeAssetToNetIdMap::iterator netId = mAssetToNetId.find(pAssetId);
+   if (stream->writeFlag(isDeclaredAsset(pAssetId) && netId != mAssetToNetId.end()))
    {
-      stream->write(mAssetToNetId.find(pAssetId)->value);
+      stream->write(netId->value);
    }
 }
 
@@ -1147,11 +1152,11 @@ bool AssetManager::compileModuleAssets(ModuleDefinition* pModuleDefinition)
    // Fetch module assets.
    ModuleDefinition::typeModuleAssetsVector& moduleAssets = pModuleDefinition->getModuleAssets();
 
-   // Remove all module assets.
-   while (moduleAssets.size() > 0)
+   // Compile all module assets.
+   for (U32 i = 0; i < moduleAssets.size(); i++)
    {
       // Fetch asset definition.
-      AssetDefinition* pAssetDefinition = *moduleAssets.begin();
+      AssetDefinition* pAssetDefinition = moduleAssets[i];
       bool success = compileAsset(pAssetDefinition->mAssetId);
       if (!success)
          return false;

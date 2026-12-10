@@ -81,7 +81,7 @@
   "NavMeshTestTool::setSpawnDatablock": "Sets the datablock for objects spawned with Ctrl+click. See `NavMeshTestTool::setSpawnClass`.",
   "Scene.EditPostEffects": "An editor button, not a stored value. Setting it calls the script function editScenePostEffects with this scene, to edit the scene's default post effects. Only works in builds with the tools.",
   "$ImposterStats::batches": "Number of batches the engine built from single imposters and drew so far in the current frame, across all render passes; each holds up to 999 imposters. Prebuilt batches, such as forest cell batches, are not counted. Reset at the start of each frame.",
-  "DbgFileView::setBreakPosition": "Marks a line (counting from 1) as one where a breakpoint can be set; it is drawn with a - and can then be clicked to add or remove a breakpoint. It doesn't set a breakpoint. Lines past the end of the file are ignored.",
+  "DbgFileView::setBreakPosition": "Marks a line (counting from 1) as one where a breakpoint can be set; it is drawn with a - and can then be clicked to add or remove a breakpoint. It doesn't set a breakpoint. Line 0 and lines past the end of the file are ignored.",
   "EditManager": "A legacy editor helper, no longer used as a GUI. `EditManager::editorEnabled` and `EditManager::editorDisabled` tell every object that the editor has opened or closed and set the flag `EditManager::isEditorEnabled` returns. It also keeps 10 camera bookmarks (`EditManager::setBookmark`).",
   "EditManager::isEditorEnabled": "True between calls to `EditManager::editorEnabled` and `EditManager::editorDisabled`. This is the engine's global \"editing the mission\" flag.",
   "GuiEaseViewCtrl.easeColor": "Color of the curve. Default white.",

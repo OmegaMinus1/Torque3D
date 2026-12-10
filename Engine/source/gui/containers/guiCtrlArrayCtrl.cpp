@@ -137,8 +137,8 @@ bool GuiControlArrayControl::updateArray()
       return false;
    }
 
-   S32 *sizes = new S32[mCols];
-   S32 *offsets = new S32[mCols];
+   S32 *sizes = new S32[mCols]();
+   S32 *offsets = new S32[mCols]();
    S32 totalSize = 0;
    Point2I extent = getExtent();
 

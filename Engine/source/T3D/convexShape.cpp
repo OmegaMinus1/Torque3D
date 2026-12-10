@@ -1407,6 +1407,13 @@ void ConvexShape::_updateGeometry( bool updateCollision )
 
 	// Get total vert and prim count.
 
+   // Any material index without a matching surface texture falls back to the default material.
+   for ( S32 i = 0; i < faceList.size(); i++ )
+   {
+      if ( mSurfaceUVs[i].matID < 0 || (U32)mSurfaceUVs[i].matID >= mSurfaceBuffers.size() )
+         mSurfaceUVs[i].matID = 0;
+   }
+
 	for ( S32 i = 0; i < faceList.size(); i++ )	
 	{
       U32 count = faceList[i].triangles.size();

@@ -672,6 +672,9 @@ bool NavMesh::build(bool background, bool saveIntermediates)
 
    ctx->startTimer(RC_TIMER_TOTAL);
 
+   // The query refers to the old navmesh; it is recreated once the new one is built.
+   dtFreeNavMeshQuery(mQuery);
+   mQuery = NULL;
    dtFreeNavMesh(nm);
    // Allocate a new navmesh.
    nm = dtAllocNavMesh();
@@ -1584,7 +1587,11 @@ void NavMesh::renderToDrawer()
          {
             if (m_drawMode == DRAWMODE_NAVMESH_TRANS)
                mDbgDraw.blend(true);
-            duDebugDrawNavMeshWithClosedList(&mDbgDraw, *n->nm, *n->mQuery, 0);
+            // The query is NULL while the mesh is being rebuilt.
+            if (n->mQuery)
+               duDebugDrawNavMeshWithClosedList(&mDbgDraw, *n->nm, *n->mQuery, 0);
+            else
+               duDebugDrawNavMesh(&mDbgDraw, *n->nm, 0);
             mDbgDraw.blend(false);
          }
          if(m_drawMode == DRAWMODE_NAVMESH_BVTREE)
@@ -1886,6 +1893,9 @@ bool NavMesh::load()
       return false;
    }
 
+   // The query refers to the old navmesh; free it along with the mesh.
+   dtFreeNavMeshQuery(mQuery);
+   mQuery = NULL;
    if(nm)
       dtFreeNavMesh(nm);
    nm = dtAllocNavMesh();
@@ -1920,6 +1930,13 @@ bool NavMesh::load()
       stream.read(tileHeader.dataSize, (char*)data);
 
       nm->addTile(data, tileHeader.dataSize, DT_TILE_FREE_DATA, tileHeader.tileRef, 0);
+   }
+
+   // Create a query for the loaded navmesh.
+   mQuery = dtAllocNavMeshQuery();
+   if (dtStatusFailed(mQuery->init(nm, 2048)))
+   {
+      Con::errorf("NavMesh - Failed to create navmesh query");
    }
 
    S32 s;

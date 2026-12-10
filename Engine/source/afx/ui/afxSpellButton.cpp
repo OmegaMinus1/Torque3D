@@ -361,7 +361,7 @@ DefineEngineMethod( afxSpellButton, onTurnPage, void, (U32 page ),,
 DefineEngineMethod( afxSpellButton, getSpellDescription, const char*, (),,
    "Get the text description of a spell.\n" )
 {
-  char buf[1024];
+  char* buf = Con::getReturnBuffer(1024);
   return object->formatDesc(buf, 1024);
 }
 

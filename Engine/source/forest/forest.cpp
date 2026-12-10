@@ -383,7 +383,8 @@ DefineEngineMethod(Forest, isDirty, bool, (), , "()")
 
 DefineEngineMethod(Forest, regenCells, void, (), , "()")
 {
-   object->getData()->regenCells();
+   if ( object->getData() )
+      object->getData()->regenCells();
 }
 
 DefineEngineMethod(Forest, clear, void, (), , "()" )

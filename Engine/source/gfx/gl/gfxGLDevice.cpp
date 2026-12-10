@@ -1243,6 +1243,12 @@ static GFXGLRegisterDevice pGLRegisterDevice;
 
 DefineEngineFunction(cycleResources, void, (),, "")
 {
+   if (!GFXDevice::devicePresent() || GFX->getAdapterType() != OpenGL)
+   {
+      Con::errorf("cycleResources - only supported on the OpenGL device");
+      return;
+   }
+
    static_cast<GFXGLDevice*>(GFX)->zombify();
    static_cast<GFXGLDevice*>(GFX)->resurrect();
 }

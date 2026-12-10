@@ -204,7 +204,7 @@ void GuiInspectorDynamicField::renameField( const char* newFieldName )
 
    if( mDeleteButton )
    {
-      dSprintf(szBuffer, sizeof( szBuffer ), "%d.apply("");%d.inspectGroup();", getId(), newFieldName, group->getId());
+      dSprintf(szBuffer, sizeof( szBuffer ), "%d.apply(\"\");%d.schedule(1,\"inspectGroup\");", getId(), group->getId());
       mDeleteButton->setField("Command", szBuffer);
    }
 }

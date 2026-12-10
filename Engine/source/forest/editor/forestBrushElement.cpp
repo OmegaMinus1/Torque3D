@@ -222,13 +222,13 @@ bool ForestBrushGroup::onAdd()
    if (!Parent::onAdd())
       return false;
 
-   SimSet* forestBrushSet;
+   SimSet* forestBrushSet = NULL;
    if (!Sim::findObject("ForestBrushSet", forestBrushSet))
    {
       Con::errorf("ForestBrushGroup::onAdd() - failed to find ForestBrushSet to add new ForestBrushGroup to!");
    }
-
-   forestBrushSet->addObject(this);
+   else
+      forestBrushSet->addObject(this);
 
    return true;
 }

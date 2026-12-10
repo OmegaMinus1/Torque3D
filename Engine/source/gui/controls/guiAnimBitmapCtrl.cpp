@@ -221,7 +221,7 @@ void guiAnimBitmapCtrl::onRender(Point2I offset, const RectI &updateRect)
 {
    if (getBitmap())
    {
-      if (mFrameTime->getElapsedMs() > 1000 / mFramesPerSec) //fps to msfp conversion
+      if (mFramesPerSec > 0 && mFrameTime->getElapsedMs() > 1000 / mFramesPerSec) //fps to msfp conversion
       {
          mFrameTime->reset();
 

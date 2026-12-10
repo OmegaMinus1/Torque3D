@@ -256,7 +256,7 @@ bool GuiShapeEdPreview::setFieldSunAngleZ( void *object, const char *index, cons
 bool GuiShapeEdPreview::setFieldThreadPos( void *object, const char *index, const char *data )
 {
    GuiShapeEdPreview* gui = static_cast<GuiShapeEdPreview*>( object );
-   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 ) && gui->mThreads[gui->mActiveThread].key )
+   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 && gui->mActiveThread < gui->mThreads.size() ) && gui->mThreads[gui->mActiveThread].key )
       gui->mModel->setPos( gui->mThreads[gui->mActiveThread].key, dAtof( data ) );
    return false;
 }
@@ -264,7 +264,7 @@ bool GuiShapeEdPreview::setFieldThreadPos( void *object, const char *index, cons
 const char *GuiShapeEdPreview::getFieldThreadPos( void *object, const char *data )
 {
    GuiShapeEdPreview* gui = static_cast<GuiShapeEdPreview*>( object );
-   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 ) && gui->mThreads[gui->mActiveThread].key )
+   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 && gui->mActiveThread < gui->mThreads.size() ) && gui->mThreads[gui->mActiveThread].key )
       return Con::getFloatArg( gui->mModel->getPos( gui->mThreads[gui->mActiveThread].key ) );
    else
       return "0";
@@ -273,7 +273,7 @@ const char *GuiShapeEdPreview::getFieldThreadPos( void *object, const char *data
 bool GuiShapeEdPreview::setFieldThreadDir( void *object, const char *index, const char *data )
 {
    GuiShapeEdPreview* gui = static_cast<GuiShapeEdPreview*>( object );
-   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 ) )
+   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 && gui->mActiveThread < gui->mThreads.size() ) )
    {
       Thread& thread = gui->mThreads[gui->mActiveThread];
       Con::setData( TypeS32, &(thread.direction), 0, 1, &data );
@@ -286,7 +286,7 @@ bool GuiShapeEdPreview::setFieldThreadDir( void *object, const char *index, cons
 const char *GuiShapeEdPreview::getFieldThreadDir( void *object, const char *data )
 {
    GuiShapeEdPreview* gui = static_cast<GuiShapeEdPreview*>( object );
-   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 ) )
+   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 && gui->mActiveThread < gui->mThreads.size() ) )
       return Con::getIntArg( gui->mThreads[gui->mActiveThread].direction );
    else
       return "0";
@@ -295,7 +295,7 @@ const char *GuiShapeEdPreview::getFieldThreadDir( void *object, const char *data
 bool GuiShapeEdPreview::setFieldThreadPingPong( void *object, const char *index, const char *data )
 {
    GuiShapeEdPreview* gui = static_cast<GuiShapeEdPreview*>( object );
-   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 ) )
+   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 && gui->mActiveThread < gui->mThreads.size() ) )
       Con::setData( TypeBool, &(gui->mThreads[gui->mActiveThread].pingpong), 0, 1, &data );
    return false;
 }
@@ -303,7 +303,7 @@ bool GuiShapeEdPreview::setFieldThreadPingPong( void *object, const char *index,
 const char *GuiShapeEdPreview::getFieldThreadPingPong( void *object, const char *data )
 {
    GuiShapeEdPreview* gui = static_cast<GuiShapeEdPreview*>( object );
-   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 ) )
+   if ( gui && (gui->mThreads.size() && gui->mActiveThread >= 0 && gui->mActiveThread < gui->mThreads.size() ) )
       return Con::getIntArg( gui->mThreads[gui->mActiveThread].pingpong );
    else
       return "0";
@@ -559,7 +559,7 @@ void GuiShapeEdPreview::addThread()
 
 void GuiShapeEdPreview::removeThread(S32 slot)
 {
-   if ( slot < mThreads.size() )
+   if ( slot >= 0 && slot < mThreads.size() )
    {
       if ( mThreads[slot].key )
          mModel->destroyThread( mThreads[slot].key );
@@ -583,7 +583,7 @@ void GuiShapeEdPreview::setTimeScale( F32 scale )
 
 void GuiShapeEdPreview::setActiveThreadSequence(const char* seqName, F32 duration, F32 pos, bool play)
 {
-   if ( mActiveThread == -1 || mThreads.empty())
+   if ( mActiveThread < 0 || mActiveThread >= mThreads.size() )
       return;
 
    setThreadSequence(mThreads[mActiveThread], mModel, seqName, duration, pos, play);
@@ -638,7 +638,7 @@ void GuiShapeEdPreview::setThreadSequence(GuiShapeEdPreview::Thread& thread, TSS
 
 const char* GuiShapeEdPreview::getThreadSequence() const
 {
-   return ( mActiveThread >= 0 && mThreads.size()) ? mThreads[mActiveThread].seqName.c_str() : "";
+   return ( mActiveThread >= 0 && mActiveThread < mThreads.size()) ? mThreads[mActiveThread].seqName.c_str() : "";
 }
 
 void GuiShapeEdPreview::refreshThreadSequences()
@@ -677,6 +677,12 @@ bool GuiShapeEdPreview::mountShape(const char* shapeAssetId, const char* nodeNam
 
    if (model == NULL || !model->getShapeResource())
       return false;
+
+   if ( slot != -1 && ( slot < 0 || slot >= mMounts.size() ) )
+   {
+      Con::errorf( "GuiShapeEdPreview::mountShape - mount slot %d is out of range", slot );
+      return false;
+   }
 
    TSShapeInstance* tsi = new TSShapeInstance(model->getShapeResource(), true );
 
@@ -719,7 +725,7 @@ bool GuiShapeEdPreview::mountShape(const char* shapeAssetId, const char* nodeNam
 
 void GuiShapeEdPreview::setMountNode(S32 mountSlot, const char* nodeName)
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
 
@@ -764,7 +770,7 @@ void GuiShapeEdPreview::setMountNode(S32 mountSlot, const char* nodeName)
 
 const char* GuiShapeEdPreview::getMountThreadSequence(S32 mountSlot) const
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
       return mount->mThread.seqName;
@@ -775,7 +781,7 @@ const char* GuiShapeEdPreview::getMountThreadSequence(S32 mountSlot) const
 
 void GuiShapeEdPreview::setMountThreadSequence(S32 mountSlot, const char* seqName)
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
       setThreadSequence( mount->mThread, mount->mShape, seqName );
@@ -784,7 +790,7 @@ void GuiShapeEdPreview::setMountThreadSequence(S32 mountSlot, const char* seqNam
 
 F32 GuiShapeEdPreview::getMountThreadPos(S32 mountSlot) const
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
       if ( mount->mThread.key )
@@ -795,7 +801,7 @@ F32 GuiShapeEdPreview::getMountThreadPos(S32 mountSlot) const
 
 void GuiShapeEdPreview::setMountThreadPos(S32 mountSlot, F32 pos)
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
       if ( mount->mThread.key )
@@ -805,7 +811,7 @@ void GuiShapeEdPreview::setMountThreadPos(S32 mountSlot, F32 pos)
 
 F32 GuiShapeEdPreview::getMountThreadDir(S32 mountSlot) const
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
       return mount->mThread.direction;
@@ -815,7 +821,7 @@ F32 GuiShapeEdPreview::getMountThreadDir(S32 mountSlot) const
 
 void GuiShapeEdPreview::setMountThreadDir(S32 mountSlot, F32 dir)
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       MountedShape* mount = mMounts[mountSlot];
       mount->mThread.direction = dir;
@@ -826,7 +832,7 @@ void GuiShapeEdPreview::setMountThreadDir(S32 mountSlot, F32 dir)
 
 void GuiShapeEdPreview::unmountShape(S32 mountSlot)
 {
-   if ( mountSlot < mMounts.size() )
+   if ( mountSlot >= 0 && mountSlot < mMounts.size() )
    {
       delete mMounts[mountSlot];
       mMounts.erase( mountSlot );

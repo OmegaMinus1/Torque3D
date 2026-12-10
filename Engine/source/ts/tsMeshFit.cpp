@@ -885,8 +885,8 @@ DefineTSShapeConstructorMethod( addPrimitive, bool, ( const char* meshName, cons
    else if ( !dStricmp( type, "capsule" ) )
    {
       // Parse capsule parameters
-      F32 radius, height;
-      if ( dSscanf( params, "%g %g", &radius, &height ) == 1)
+      F32 radius, height = 0.0f;
+      if ( dSscanf( params, "%g %g", &radius, &height ) >= 1 )
       {
          fit.addCapsule( radius, height, MatrixF::Identity );
          fit.setReady();

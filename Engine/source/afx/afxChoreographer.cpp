@@ -1029,7 +1029,7 @@ void afxChoreographer::remapTransformConstraint(MatrixF& xfm, const char* cons_n
   }
 
   // constraint-def must have matching name constraint-type
-  if (dyn_def->cons_type != POINT_CONSTRAINT)
+  if (dyn_def->cons_type != TRANSFORM_CONSTRAINT)
   {
     Con::errorf("afxChoreographer::remapTransformConstraint() -- remapped contraint type does not match existing constraint type.");
     return;

@@ -151,6 +151,8 @@ S32 PopupMenu::insertItem(S32 pos, const char *title, const char* accelerator, c
    newItem.mText = titleString;
    newItem.mCMD = cmd;
    newItem.mBitmapIndex = bitmapIndex;
+   newItem.mCheckGroup = -1;
+   newItem.mIsMenubarEntry = false;
 
    if (titleString.isEmpty() || titleString == String("-"))
       newItem.mIsSpacer = true;
@@ -179,10 +181,11 @@ S32 PopupMenu::insertItem(S32 pos, const char *title, const char* accelerator, c
 S32 PopupMenu::insertSubMenu(S32 pos, const char *title, PopupMenu *submenu)
 {
    S32 itemPos = insertItem(pos, title, "", "");
+   U32 itemIndex = mMenuItems.size() - 1;
 
-   mMenuItems[itemPos].mIsSubmenu = true;
-   mMenuItems[itemPos].mSubMenu = submenu;
-   mMenuItems[itemPos].mSubMenuParentMenu = this;
+   mMenuItems[itemIndex].mIsSubmenu = true;
+   mMenuItems[itemIndex].mSubMenu = submenu;
+   mMenuItems[itemIndex].mSubMenuParentMenu = this;
 
    submenu->mIsSubmenu = true;
 
@@ -213,7 +216,7 @@ bool PopupMenu::setItem(S32 pos, const char *title, const char* accelerator, con
 
 void PopupMenu::removeItem(S32 itemPos)
 {
-   if (mMenuItems.empty() || mMenuItems.size() < itemPos || itemPos < 0)
+   if (mMenuItems.empty() || mMenuItems.size() <= itemPos || itemPos < 0)
       return;
 
    mMenuItems.erase(itemPos);
@@ -222,7 +225,7 @@ void PopupMenu::removeItem(S32 itemPos)
 //////////////////////////////////////////////////////////////////////////
 void PopupMenu::enableItem(S32 pos, bool enable)
 {
-   if (mMenuItems.empty() || mMenuItems.size() < pos || pos < 0)
+   if (mMenuItems.empty() || mMenuItems.size() <= pos || pos < 0)
       return;
 
    mMenuItems[pos].mEnabled = enable;
@@ -257,7 +260,7 @@ void PopupMenu::checkRadioItem(S32 firstPos, S32 lastPos, S32 checkPos)
 
 bool PopupMenu::isItemChecked(S32 pos)
 {
-   if (mMenuItems.empty() || mMenuItems.size() < pos || pos < 0)
+   if (mMenuItems.empty() || mMenuItems.size() <= pos || pos < 0)
       return false;
 
    return mMenuItems[pos].mIsChecked;
@@ -275,7 +278,7 @@ void PopupMenu::clearItems()
 
 String PopupMenu::getItemText(S32 pos)
 {
-   if (mMenuItems.empty() || mMenuItems.size() < pos || pos < 0)
+   if (mMenuItems.empty() || mMenuItems.size() <= pos || pos < 0)
       return String::EmptyString;
 
    return mMenuItems[pos].mText;

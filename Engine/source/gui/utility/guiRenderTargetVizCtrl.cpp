@@ -101,7 +101,8 @@ void GuiRenderTargetVizCtrl::onRender(Point2I      offset,
    {
       Camera* camObject = dynamic_cast<Camera*>(mCameraObject);
 
-      camObject = dynamic_cast<Camera*>(camObject->getClientObject());
+      if (camObject)
+         camObject = dynamic_cast<Camera*>(camObject->getClientObject());
 
       if (camObject)
       {

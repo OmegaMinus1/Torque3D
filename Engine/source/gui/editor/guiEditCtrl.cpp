@@ -2693,7 +2693,7 @@ DefineEngineMethod( GuiEditCtrl, readGuides, void, ( GuiControl* ctrl, S32 axis 
    {
       if( axis < 0 || axis > 1 )
       {
-         Con::errorf( "GuiEditCtrl::readGuides - invalid axis '%s'", axis );
+         Con::errorf( "GuiEditCtrl::readGuides - invalid axis '%i'", axis );
          return;
       }
       
@@ -2723,7 +2723,7 @@ DefineEngineMethod( GuiEditCtrl, writeGuides, void, ( GuiControl* ctrl, S32 axis
    {
       if( axis < 0 || axis > 1 )
       {
-         Con::errorf( "GuiEditCtrl::writeGuides - invalid axis '%s'", axis );
+         Con::errorf( "GuiEditCtrl::writeGuides - invalid axis '%i'", axis );
          return;
       }
       

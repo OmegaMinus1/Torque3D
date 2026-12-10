@@ -210,6 +210,12 @@ void afxParticlePool::pool_renderObject_TwoPass(RenderPassManager *renderManager
     }
   }
 
+  // Only particles gathered into orderedVector get vertices written below,
+  // so copy and draw that many rather than n_parts.
+  S32 n_ordered = orderedVector.size();
+  if (n_ordered == 0)
+    return;
+
   static Vector<GFXVertexPCT> tempBuff(2048);
   tempBuff.reserve(n_parts*4 + 64); // make sure tempBuff is big enough
   GFXVertexPCT *buffPtr = tempBuff.address(); // use direct pointer (faster)
@@ -253,7 +259,7 @@ void afxParticlePool::pool_renderObject_TwoPass(RenderPassManager *renderManager
   }
   // lock and copy tempBuff to video RAM
   GFXVertexPCT *verts = mVertBuff.lock();
-  dMemcpy( verts, tempBuff.address(), n_parts * 4 * sizeof(GFXVertexPCT) );
+  dMemcpy( verts, tempBuff.address(), n_ordered * 4 * sizeof(GFXVertexPCT) );
   mVertBuff.unlock();
 
   ParticleRenderInst *ri = renderManager->allocInst<ParticleRenderInst>();
@@ -269,7 +275,7 @@ void afxParticlePool::pool_renderObject_TwoPass(RenderPassManager *renderManager
                                                         GFX->getViewMatrix() * 
                                                         GFX->getWorldMatrix() );
 
-  ri->count = n_parts;
+  ri->count = n_ordered;
 
   ri->blendStyle = ParticleRenderInst::BlendNormal;
 
@@ -457,7 +463,7 @@ void afxParticlePool::pool_renderObject_TwoPass(RenderPassManager *renderManager
 
   // lock and copy tempBuff to video RAM
   verts = mVertBuff2.lock();
-  dMemcpy( verts, tempBuff.address(), n_parts * 4 * sizeof(GFXVertexPCT) );
+  dMemcpy( verts, tempBuff.address(), n_ordered * 4 * sizeof(GFXVertexPCT) );
   mVertBuff2.unlock();
 
   ri = renderManager->allocInst<ParticleRenderInst>();
@@ -473,7 +479,7 @@ void afxParticlePool::pool_renderObject_TwoPass(RenderPassManager *renderManager
                                                         GFX->getViewMatrix() * 
                                                         GFX->getWorldMatrix() );
 
-  ri->count = n_parts;
+  ri->count = n_ordered;
 
   ri->blendStyle = ParticleRenderInst::BlendAdditive;
 

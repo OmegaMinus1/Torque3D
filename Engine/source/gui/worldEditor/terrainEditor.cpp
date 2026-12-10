@@ -379,7 +379,7 @@ void Brush::render()
    {
       for(S32 y = 0; y < mSize.y; y++)
       {
-         S32 id = mRenderList[x*mSize.x+y];
+         S32 id = mRenderList[x*mSize.y+y];
          if ( id == -1 )
             continue;
 
@@ -444,7 +444,7 @@ void BoxBrush::rebuild()
          if ( center.y > 0 )
             yFactor = mAbs( center.y - y ) / center.y * yFactorScale;
 
-         S32 &rl = mRenderList[x*mSize.x+y];
+         S32 &rl = mRenderList[x*mSize.y+y];
 
          posw.x = mousePos.x + (F32)x * squareSize - center.x;
          posw.y = mousePos.y + (F32)y * squareSize - center.y;
@@ -576,11 +576,11 @@ void EllipseBrush::rebuild()
          F32 factor = (a * a * xp * xp) + (b * b * yp * yp);
          if ( factor > 1 )
          {
-            mRenderList[x*mSize.x+y] = -1;
+            mRenderList[x*mSize.y+y] = -1;
             continue;
          }
 
-         S32 &rl = mRenderList[x*mSize.x+y];
+         S32 &rl = mRenderList[x*mSize.y+y];
 
          posw.x = mousePos.x + (F32)x * squareSize - center.x;
          posw.y = mousePos.y + (F32)y * squareSize - center.y;

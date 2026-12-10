@@ -270,11 +270,11 @@ bool SubScene::evaluateCondition()
       String command = resVar + "=" + mLoadIf + ";";
 
       StringTableEntry objectName = getName();
-      if (objectName != NULL)
+      if (objectName == NULL)
          objectName = getIdString();
 
-      StringTableEntry groupName = getGroup() ? getGroup()->getName() : NULL;
-      if (groupName != NULL)
+      StringTableEntry groupName = getGroup() ? getGroup()->getName() : StringTable->EmptyString();
+      if (groupName == NULL && getGroup())
          groupName = getGroup()->getIdString();
 
       String context = String::ToString("%s\nGroup: %s, Object: %s", getFilename(), groupName, objectName);

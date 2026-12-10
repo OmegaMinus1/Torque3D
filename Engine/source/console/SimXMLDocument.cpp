@@ -531,6 +531,8 @@ DefineEngineMethod( SimXMLDocument, elementValue, const char*, (),,
 // -----------------------------------------------------------------------------
 void SimXMLDocument::popElement(void)
 {
+   if(m_paNode.empty())
+      return;
    m_paNode.pop_back();
 }
 

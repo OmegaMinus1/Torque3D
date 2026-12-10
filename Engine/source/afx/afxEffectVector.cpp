@@ -175,7 +175,8 @@ void afxEffectVector::effects_init(afxChoreographer* chor, afxEffectList& effect
           }
           else
           {
-            Con::warnf("afxEffectVector::effects_init() -- %s::inheritGroupTiming is non-zero but wrapper is not in a group.");
+            Con::warnf("afxEffectVector::effects_init() -- %s::inheritGroupTiming is non-zero but wrapper is not in a group.",
+                       (ewd->getName()) ? ewd->getName() : "");
           }
         }
 

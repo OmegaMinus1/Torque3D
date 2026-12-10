@@ -1108,5 +1108,11 @@ DefineEngineMethod( GuiRoadEditorCtrl, getSelectedNode, S32, (), , "" )
 
 DefineEngineMethod( GuiRoadEditorCtrl, deleteRoad, void, (), , "" )
 {
+   if ( !object->getSelectedRoad() )
+   {
+      Con::warnf( "GuiRoadEditorCtrl::deleteRoad - no road is selected" );
+      return;
+   }
+
    object->deleteSelectedRoad();
 }

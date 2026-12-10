@@ -1573,7 +1573,10 @@ void GameConnection::play2D(StringTableEntry assetId)
 void GameConnection::play3D(StringTableEntry assetId, const MatrixF *transform)
 {
    if ( !transform )
+   {
       play2D(assetId);
+      return;
+   }
 
    if (AssetDatabase.isDeclaredAsset(assetId))
    {

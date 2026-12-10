@@ -20,6 +20,8 @@ GuiOffscreenCanvas::GuiOffscreenCanvas()
    mTargetDirty = true;
    mDynamicTarget = false;
    mUseDepth = false;
+   mCanInteract = false;
+   mMaxInteractDistance = 0.0f;
 }
 
 GuiOffscreenCanvas::~GuiOffscreenCanvas()

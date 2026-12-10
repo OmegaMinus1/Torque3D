@@ -188,15 +188,18 @@ void RenderShapeExample::createShape()
       return;
 
    Resource<TSShape> shape;
+   ShapeAsset* shapeAsset;
 
    if (mShapeAssetRef.assetPtr.notNull())
-      shape = mShapeAssetRef.assetPtr->getShapeResource();
+      shapeAsset = mShapeAssetRef.assetPtr;
    else
-      shape = ShapeAsset::smNoShapeAssetFallbackAssetPtr->getShapeResource();
+      shapeAsset = ShapeAsset::smNoShapeAssetFallbackAssetPtr;
+
+   shape = shapeAsset->getShapeResource();
 
    // Attempt to preload the Materials for this shape
    if ( isClientObject() && 
-        !mShapeAssetRef.assetPtr->preloadMaterialList() &&
+        !shapeAsset->preloadMaterialList() &&
         NetConnection::filesWereDownloaded() )
    {
       return;

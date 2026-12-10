@@ -268,6 +268,8 @@ F32 Filter::getValue(F32 x) const
 
    F32 p0,p1,p2,p3;
    S32 i1 = (S32)mFloor(x);
+   if (i1 > S32(size()-2))
+      i1 = S32(size()-2);
    S32 i2 = i1+1;
    F32 dt = x - F32(i1);
 

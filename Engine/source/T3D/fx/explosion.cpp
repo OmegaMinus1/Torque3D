@@ -1322,11 +1322,13 @@ void Explosion::launchDebris( Point3F &axis )
       return;
 
    bool hasDebris = false;
+   S32 debrisIdx = 0;
    for( S32 j=0; j<ExplosionData::EC_NUM_DEBRIS_TYPES; j++ )
    {
       if( mDataBlock->debrisList[j] )
       {
          hasDebris = true;
+         debrisIdx = j;
          break;
       }
    }
@@ -1346,7 +1348,9 @@ void Explosion::launchDebris( Point3F &axis )
    pos += getPosition();
 
 
-   U32 numDebris = mDataBlock->debrisNum + sgRandom.randI( -mDataBlock->debrisNumVariance, mDataBlock->debrisNumVariance );
+   S32 numDebris = mDataBlock->debrisNum + sgRandom.randI( -mDataBlock->debrisNumVariance, mDataBlock->debrisNumVariance );
+   if( numDebris < 0 )
+      numDebris = 0;
 
    for( S32 i=0; i<numDebris; i++ )
    {
@@ -1360,7 +1364,7 @@ void Explosion::launchDebris( Point3F &axis )
 
       Debris *debris = new Debris;
       debris->setSubstitutionData(ss_object, ss_index);
-      debris->setDataBlock(mDataBlock->debrisList[0]->cloneAndPerformSubstitutions(ss_object, ss_index));
+      debris->setDataBlock(mDataBlock->debrisList[debrisIdx]->cloneAndPerformSubstitutions(ss_object, ss_index));
       debris->setTransform( getTransform() );
       debris->init( pos, launchDir );
 

@@ -77,7 +77,7 @@ void MessageForwarder::initPersistFields()
 bool MessageForwarder::onMessageReceived(StringTableEntry queue, const char *event, const char *data)
 {
    if(*mToQueue)
-      Dispatcher::dispatchMessage(queue, event, data);
+      Dispatcher::dispatchMessage(mToQueue, event, data);
    return Parent::onMessageReceived(queue, event, data);
 }
 

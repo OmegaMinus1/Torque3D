@@ -221,7 +221,7 @@ void GuiGameSettingsCtrl::onRenderListOption(Point2I currentOffset)
 
    S32 arrowOffsetY = 0;
 
-   bool hasOptions = (mOptions.size() > 0) && mSelectedOption > -1;
+   bool hasOptions = (mOptions.size() > 0) && mSelectedOption > -1 && mSelectedOption < mOptions.size();
    if (hasOptions)
    {
       // do we render the left or right arrows?
@@ -506,7 +506,7 @@ void GuiGameSettingsCtrl::onSleep()
 
 void GuiGameSettingsCtrl::activate()
 {
-   if(isSelected() && isEnabled() && (mScriptCallback != StringTable->EmptyString()))
+   if(isSelected() && isEnabled() && (mScriptCallback != NULL) && (mScriptCallback != StringTable->EmptyString()))
    {
       setThisControl();
       if (Con::isFunction(mScriptCallback))
@@ -571,7 +571,7 @@ void GuiGameSettingsCtrl::clear()
 
 StringTableEntry GuiGameSettingsCtrl::getCurrentOption() const
 {
-   if (mSelectedOption != NO_OPTION && !mOptions.empty())
+   if (mSelectedOption != NO_OPTION && !mOptions.empty() && mSelectedOption < mOptions.size())
    {
       return mOptions[mSelectedOption].mDisplayText;
    }
@@ -581,7 +581,7 @@ StringTableEntry GuiGameSettingsCtrl::getCurrentOption() const
 
 StringTableEntry GuiGameSettingsCtrl::getCurrentOptionKey() const
 {
-   if (mSelectedOption != NO_OPTION)
+   if (mSelectedOption != NO_OPTION && !mOptions.empty() && mSelectedOption < mOptions.size())
    {
       return mOptions[mSelectedOption].mKeyString;
    }
@@ -797,7 +797,7 @@ void GuiGameSettingsCtrl::clickKeybind(S32 xPos)
 
    if (rect.pointInRect(Point2I(xPos, getHeight()/2)))
    {
-      if (mScriptCallback != StringTable->EmptyString())
+      if (mScriptCallback != NULL && mScriptCallback != StringTable->EmptyString())
       {
          Con::executef(mScriptCallback, this);
       }

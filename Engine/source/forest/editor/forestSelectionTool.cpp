@@ -199,7 +199,7 @@ void ForestSelectionTool::_selectItem( const ForestItem &item )
 
 void ForestSelectionTool::deleteSelection()
 {
-   if (!mEditor)
+   if (!mEditor || !mForest)
       return;
 
    ForestDeleteUndoAction *action = new ForestDeleteUndoAction( mForest->getData(), mEditor );

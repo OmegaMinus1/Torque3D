@@ -784,7 +784,7 @@ void AIControllerData::unpackData(BitStream* stream)
    mLinkTypes = LinkData(linkFlags);
    mFilter.setIncludeFlags(mLinkTypes.getFlags());
    mFilter.setExcludeFlags(mLinkTypes.getExcludeFlags());
-   for (U32 i = 0; i < PolyAreas::NumAreas; i++)
+   for (U32 i = 0; i < getMin(num, (U32)PolyAreas::NumAreas); i++)
    {
       mFilter.setAreaCost((PolyAreas)i, mAreaCosts[i]);
    }

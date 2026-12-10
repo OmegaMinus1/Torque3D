@@ -1392,7 +1392,7 @@ void GuiGameListMenuCtrl::clickKeybind(Row* row, S32 xPos)
 
    if (rect.pointInRect(Point2I(xPos, rowHeight / 2)))
    {
-      if (row->mScriptCallback != StringTable->EmptyString())
+      if (row->mScriptCallback != NULL && row->mScriptCallback != StringTable->EmptyString())
       {
          S32 rowId = getSelected();
          Con::executef(row->mScriptCallback, rowId);

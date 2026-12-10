@@ -267,7 +267,7 @@ void NavMeshTestTool::on3DMouseDown(const Gui3DMouseEvent& evt)
          else
          {
             ShapeBase* sbo = dynamic_cast<ShapeBase*>(mPlayer.getPointer());
-            if (sbo->getAIController())
+            if (sbo && sbo->getAIController())
             {
                if (sbo->getAIController()->mControllerData)
                {

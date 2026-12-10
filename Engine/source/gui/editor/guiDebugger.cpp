@@ -516,14 +516,14 @@ void DbgFileView::clearBreakPositions()
 
 void DbgFileView::setBreakPosition(U32 line)
 {
-   if(line > mFileView.size())
+   if(line == 0 || line > mFileView.size())
       return;
    mFileView[line-1].breakPosition = true;
 }
 
 void DbgFileView::setBreakPointStatus(U32 line, bool set)
 {
-   if(line > mFileView.size())
+   if(line == 0 || line > mFileView.size())
       return;
    mFileView[line-1].breakOnLine = set;
 }

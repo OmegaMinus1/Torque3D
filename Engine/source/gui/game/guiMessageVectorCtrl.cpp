@@ -87,7 +87,7 @@ DefineEngineMethod( GuiMessageVectorCtrl, attach, bool, ( MessageVector* item),,
 {
 	if (item == NULL)
 	{
-		Con::errorf(ConsoleLogEntry::General, "Could not find MessageVector: %s", item);
+		Con::errorf(ConsoleLogEntry::General, "Could not find MessageVector");
 		return false;
 	}
 	

@@ -564,6 +564,12 @@ DefineEngineMethod( AIClient, moveForward, void, (),, "ai.moveForward();" )
    
    AIClient *ai = static_cast<AIClient *>( object );
    ShapeBase *player = dynamic_cast<ShapeBase*>(ai->getControlObject());
+   if ( !player )
+   {
+      Con::errorf( "AIClient::moveForward - no control object" );
+      return;
+   }
+
    Point3F location;
    MatrixF const &myTransform = player->getTransform();
    myTransform.getColumn( 3, &location );

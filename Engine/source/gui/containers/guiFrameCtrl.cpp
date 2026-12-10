@@ -224,7 +224,7 @@ DefineEngineMethod( GuiFrameSetCtrl, getColumnOffset, S32, ( S32 index ),,
    "@param index Index of the column to query\n"
    "@return Column offset in pixels\n" )
 {
-   if(index < 0 || index > object->columnOffsets()->size())
+   if(index < 0 || index >= object->columnOffsets()->size())
    {
       Con::errorf(ConsoleLogEntry::General, "Column index out of range");
       return(0);
@@ -237,7 +237,7 @@ DefineEngineMethod( GuiFrameSetCtrl, getRowOffset, S32, ( S32 index ),,
    "@param index Index of the row to query\n"
    "@return Row offset in pixels\n" )
 {
-   if(index < 0 || index > object->rowOffsets()->size())
+   if(index < 0 || index >= object->rowOffsets()->size())
    {
       Con::errorf(ConsoleLogEntry::General, "Row index out of range");
       return(0);

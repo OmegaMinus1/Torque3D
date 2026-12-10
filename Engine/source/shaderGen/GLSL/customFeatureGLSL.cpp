@@ -45,6 +45,8 @@ void CustomFeatureGLSL::processVert(Vector<ShaderComponent*>& componentList,
       Con::executef(mOwner, "processVertGLSL");
 
    output = meta;
+   // The output now owns it; script calls made after this must not write to it.
+   meta = NULL;
 }
 
 void CustomFeatureGLSL::processPix(Vector<ShaderComponent*>& componentList,
@@ -61,6 +63,8 @@ void CustomFeatureGLSL::processPix(Vector<ShaderComponent*>& componentList,
       Con::executef(mOwner, "processPixelGLSL");
 
    output = meta;
+   // The output now owns it; script calls made after this must not write to it.
+   meta = NULL;
 }
 
 void CustomFeatureGLSL::setTexData(Material::StageData& stageDat,
@@ -165,6 +169,12 @@ void CustomFeatureGLSL::addVariable(String name, String type, String defaultValu
    {
       if (!defaultValue.isEmpty())
       {
+         if (!meta)
+         {
+            Con::errorf("CustomShaderFeature::addVariable: no shader output to write to; only call this from the feature's processVert/processPixel callbacks");
+            return;
+         }
+
          char declareStatement[128];
          dSprintf(declareStatement, 128, "   @ = %s;\n", defaultValue.c_str());
 
@@ -240,6 +250,12 @@ void CustomFeatureGLSL::addVertTexCoord(String name)
 
 void CustomFeatureGLSL::writeLine(String format, S32 argc, ConsoleValue * argv)
 {
+   if (!meta)
+   {
+      Con::errorf("CustomShaderFeature::writeLine: no shader output to write to; only call this from the feature's processVert/processPixel callbacks");
+      return;
+   }
+
    //do the var/arg fetching here
    Vector<Var*> varList;
    bool declarationStatement = false;

@@ -642,7 +642,13 @@ DefineEngineMethod(GuiMenuBar, getMenuCount, S32, (), , "()")
 
 DefineEngineMethod(GuiMenuBar, getMenu, S32, (S32 index), (0), "(Index)")
 {
-   return object->getMenu(index)->getId();
+   PopupMenu* menu = object->getMenu(index);
+   if (menu == NULL)
+   {
+      Con::errorf("GuiMenuBar::getMenu() - index %d out of range", index);
+      return 0;
+   }
+   return menu->getId();
 }
 
 //-----------------------------------------------------------------------------

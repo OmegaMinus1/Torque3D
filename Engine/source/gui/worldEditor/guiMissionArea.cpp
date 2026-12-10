@@ -142,6 +142,10 @@ bool GuiMissionAreaCtrl::onWake()
    if(!Parent::onWake())
       return(false);
 
+   // onSleep releases the render target; recreate it
+   if (mBitmap.isNull())
+      mBitmap.set(256, 256, GFXFormatR8G8B8, &GFXRenderTargetProfile, "MissionAreaRenderTarget");
+
    // make sure mission area is clamped
    setArea(getArea());
 
@@ -339,6 +343,9 @@ void GuiMissionAreaCtrl::updateLevelBitmap()
 {
    if (mLevelTexture.isNull())
       mLevelTexture = GFX->allocRenderToTextureTarget();
+
+   if (mBitmap.isNull())
+      mBitmap.set(256, 256, GFXFormatR8G8B8, &GFXRenderTargetProfile, "MissionAreaRenderTarget");
 
    mLevelTexture->attachTexture(GFXTextureTarget::DepthStencil, GFXTextureTarget::sDefaultDepthStencil);
    mLevelTexture->attachTexture(GFXTextureTarget::Color0, mBitmap);

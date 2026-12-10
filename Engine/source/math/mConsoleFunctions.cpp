@@ -471,7 +471,9 @@ DefineEngineFunction(mDecToBin, const char*, (S32 n), , "convert decimal to a bi
       n /= 2;//next power of 2
       ret = String::ToString("%i",r) + ret;//add to the front of the stack
    }
-   return ret.c_str();
+   char* retBuffer = Con::getReturnBuffer(ret.length() + 1);
+   dStrcpy(retBuffer, ret.c_str(), ret.length() + 1);
+   return retBuffer;
 }
 
 DefineEngineFunction(mEulDegToAng, AngAxisF, (EulerF euler), , "convert euler to degrees")

@@ -360,7 +360,7 @@ bool ScenePolyhedralObject< Base, P >::_setPoint( void* object, const char* inde
 
    Point3F point;
 
-   dSscanf( data, "%g %g %g %g",
+   dSscanf( data, "%g %g %g",
       &point[ 0 ],
       &point[ 1 ],
       &point[ 2 ]

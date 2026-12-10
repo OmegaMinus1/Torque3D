@@ -168,7 +168,7 @@ void afxEA_CollisionEvent::collisionNotify(SceneObject* obj0, SceneObject* obj1,
   if (script_data->method_name != ST_NULLSTRING)
   {
     char *arg_buf = Con::getArgBuffer(64);
-    dSprintf(arg_buf, 256, "%g %g %g", vel.x, vel.y, vel.z);
+    dSprintf(arg_buf, 64, "%g %g %g", vel.x, vel.y, vel.z);
 
     // CALL SCRIPT afxChoreographerData::method(%spell, %obj0, %obj1, %velocity)
     Con::executef(mChoreographer->getDataBlock(), script_data->method_name,

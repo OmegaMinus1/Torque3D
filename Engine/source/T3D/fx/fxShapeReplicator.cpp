@@ -280,7 +280,7 @@ void fxShapeReplicator::CreateShapes(void)
       pShape = fxStatic->getShape();
 
       // Reset Relocation Retry.
-      RelocationRetry = mFieldData.mShapeRetries;
+      RelocationRetry = (U32)getMax((S32)1, (S32)mFieldData.mShapeRetries);
 
       // Find it a home ...
       do

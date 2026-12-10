@@ -53,7 +53,7 @@
   "GuiCanvas::hideCursor": "Hides the mouse cursor over the canvas window. Mouse input to the GUI keeps working; that is controlled by `GuiCanvas::cursorOn` and `GuiCanvas::cursorOff`.",
   "GuiCanvas::popLayer": "Closes the top-most control on the given layer (default 0) the way `GuiCanvas::popDialog` does. The content control is on layer 0 too, so it is the one closed if no layer-0 dialog is open. If no control has that layer at all, the bottom control on the canvas (normally the content control) is closed.",
   "GuiCanvas::showCursor": "Makes the mouse cursor visible over the canvas window. Whether the GUI gets mouse input is set separately with `GuiCanvas::cursorOn` and `GuiCanvas::cursorOff`.",
-  "GuiMenuBar::getMenu": "ID of the `PopupMenu` at this index in the bar's list of menus. There is no range check: an index outside 0 to `GuiMenuBar::getMenuCount` minus 1 crashes the engine.",
+  "GuiMenuBar::getMenu": "ID of the `PopupMenu` at this index in the bar's list of menus. Logs an error and returns 0 for an index outside 0 to `GuiMenuBar::getMenuCount` minus 1.",
   "GuiMenuBar::getMenuCount": "Number of menus on the bar.",
   "GuiConsole::toggleErrorFilter": "Shows error lines if they are hidden, or hides them if shown, then refreshes the control as `GuiConsole::refresh` does. Errors are shown by default.",
   "GuiConsole::toggleNormalFilter": "Shows normal (non-warning, non-error) lines if they are hidden, or hides them if shown, then refreshes the control as `GuiConsole::refresh` does. Shown by default.",

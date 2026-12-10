@@ -87,7 +87,7 @@ public:
    MaterialFeatureData mFeatureData;
 
 protected:
-   MultiLine* meta;
+   MultiLine* meta = NULL;
 
 public:
 
