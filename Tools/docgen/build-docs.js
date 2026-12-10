@@ -23,13 +23,13 @@ const REPO = path.resolve(HERE, '..', '..');
 // ------------------------------------------------------------------------------------------------
 function parseArgs(argv) {
   const o = { in: path.join(HERE, 'scriptapi.json'), out: path.join(HERE, 'out'), scripts: path.join(REPO, 'Templates', 'BaseGame', 'game'),
-              descriptions: path.join(HERE, 'descriptions') };
+              descriptions: path.join(HERE, 'descriptions'), 'source-url': '', 'source-ref': '' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    const m = /^--(in|out|scripts|descriptions)(?:=(.*))?$/.exec(a);
+    const m = /^--(in|out|scripts|descriptions|source-url|source-ref)(?:=(.*))?$/.exec(a);
     if (m) { o[m[1]] = m[2] !== undefined ? m[2] : argv[++i]; continue; }
     if (a === '-h' || a === '--help') {
-      console.log('usage: node build-docs.js [--in scriptapi.json] [--out dir] [--scripts dir|none] [--descriptions dir|none]');
+      console.log('usage: node build-docs.js [--in scriptapi.json] [--out dir] [--scripts dir|none] [--descriptions dir|none] [--source-url url|none] [--source-ref commit]');
       process.exit(0);
     }
     console.error('unknown argument: ' + a); process.exit(2);
@@ -700,7 +700,7 @@ function page({ title, rel, body, side, crumbs, internal }) {
 <script src="${rel}search-index.js"></script><script src="${rel}docs.js" defer></script>
 </head><body${internal ? ' class="internal"' : ''}>
 <header class="top"><a class="brand" href="${rel}index.html">Torque3D<span>${internal ? 'internal' : 'script reference'}</span></a>
-<nav class="topnav"><a href="${rel}categories.html">Categories</a><a href="${rel}classes.html">Classes</a><a href="${rel}functions.html">Functions</a><a href="${rel}enums.html">Enums</a><a href="${rel}variables.html">Variables</a></nav>
+<nav class="topnav"><a href="${rel}categories.html">Categories</a><a href="${rel}classes.html">Classes</a><a href="${rel}functions.html">Functions</a><a href="${rel}enums.html">Enums</a><a href="${rel}variables.html">Variables</a>${SHIPPED ? `<a href="${rel}shipped.html">Shipped</a>` : ''}</nav>
 <input class="search" type="search" placeholder="Search (/)" aria-label="Search the reference" data-rel="${rel}"><div class="results" hidden></div></header>
 <div class="layout">${side ? `<aside class="side">${side}</aside>` : ''}<main class="content">${crumbs ? `<p class="crumbs">${crumbs}</p>` : ''}${body}</main></div>
 </body></html>
@@ -752,6 +752,69 @@ function write(rel, text) {
 }
 write('docs.css', fs.readFileSync(path.join(HERE, 'docs.css'), 'utf8'));
 write('docs.js', fs.readFileSync(path.join(HERE, 'docs.js'), 'utf8'));
+
+// ------------------------------------------------------------------------------------------------
+// source links: shipped files link to the repository at a fixed commit, so the links don't move
+// ------------------------------------------------------------------------------------------------
+const SOURCE = (() => {
+  const run = args => { try { return require('child_process').execFileSync('git', ['-C', REPO, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return ''; } };
+  let url = OPT['source-url'];
+  if (url === 'none') return null;
+  if (!url) {
+    url = run(['remote', 'get-url', 'origin']).replace(/^git@github\.com:/, 'https://github.com/').replace(/\.git$/, '');
+    if (!/^https:\/\//.test(url)) return null;
+  }
+  const ref = OPT['source-ref'] || run(['rev-parse', 'HEAD']);
+  if (!ref) return null;
+  const pushed = !!run(['branch', '-r', '--contains', ref]);
+  if (!pushed) console.warn(`source links point at ${ref.slice(0, 10)}, which no remote branch contains yet; push it before publishing`);
+  const scriptsInRepo = OPT.scripts && !path.relative(REPO, OPT.scripts).startsWith('..') ? path.relative(REPO, OPT.scripts).split(path.sep).join('/') : null;
+  return { url: url.replace(/\/$/, ''), ref, pushed, scriptsInRepo };
+})();
+// A link to a file under the script folder (and a line), or '' when there is no repository to link to.
+const srcUrl = (rel, line) => SOURCE && SOURCE.scriptsInRepo != null ?
+  `${SOURCE.url}/blob/${SOURCE.ref}/${(SOURCE.scriptsInRepo ? SOURCE.scriptsInRepo + '/' : '') + rel.split('/').map(encodeURIComponent).join('/')}${line ? '#L' + line : ''}` : '';
+const srcLink = (rel, line, text) => { const u = srcUrl(rel, line); return u ? `<a href="${esc(u)}"><code>${esc(text || rel + (line ? ':' + line : ''))}</code></a>` : `<code>${esc(text || rel + (line ? ':' + line : ''))}</code>`; };
+
+// ------------------------------------------------------------------------------------------------
+// shipped shaders and effects (shipped.js reads the declarations)
+// ------------------------------------------------------------------------------------------------
+const SHIPPED = OPT.scripts ? require('./shipped.js').parseShipped(OPT.scripts) : null;
+const SHIP_ORDER = ['PostEffect', 'ShaderData', 'CustomMaterial', 'Material'];
+const SHIP_INTRO = {
+  PostEffect: 'Full-screen passes: each draws with a ShaderData into a target, at a render time or bin. Child effects run after their parent.',
+  ShaderData: 'Shader programs: the HLSL files D3D11 and Vulkan compile and the GLSL files OpenGL compiles.',
+  CustomMaterial: 'Materials with their own shaders, for surfaces the standard Material can\'t describe (water, sky, editor overlays).',
+  Material: 'Standard materials declared in script (most come from asset files instead).'
+};
+const shipByClass = new Map(SHIP_ORDER.map(c => [c, []]));
+if (SHIPPED) {
+  const ids = new Set();
+  for (const o of SHIPPED.objects) {
+    let id = anchor('sh-' + lc(o.cls), o.name || (o.owner && o.owner.name ? o.owner.name + '-child' : path.posix.basename(o.file)) + (o.name ? '' : '-' + o.line));
+    while (ids.has(id)) id += '-2';
+    ids.add(id); o.id = id;
+    o.label = o.name || `(unnamed${o.owner && o.owner.name ? ' child of ' + o.owner.name : ''})`;
+    shipByClass.get(o.cls).push(o);
+  }
+  for (const list of shipByClass.values()) list.sort((a, b) => (!a.name - !b.name) || (lc(a.label) < lc(b.label) ? -1 : lc(a.label) > lc(b.label) ? 1 : 0));
+  // who uses each object by name (shader = X; parents)
+  for (const o of SHIPPED.objects) o.usedBy = [];
+  for (const o of SHIPPED.objects)
+    for (const [k, v] of o.fields) {
+      if (v.inherited || v.value == null) continue;
+      const t = SHIPPED.byName.get(lc(v.value));
+      if (t && t !== o) t.usedBy.push({ o, field: k });
+    }
+}
+const shipHref = (o, rel) => `${rel}shipped.html#${o.id}`;
+// a field value, linked when it names a shipped object or a class
+function shipValue(v, rel) {
+  if (v.value == null) return `<code>${esc(v.raw)}</code>`;
+  const t = SHIPPED.byName.get(lc(v.value));
+  if (t) return `<a href="${shipHref(t, rel)}"><code>${esc(v.value)}</code></a>`;
+  return `<code>${esc(v.value)}</code>`;
+}
 
 // ------------------------------------------------------------------------------------------------
 // class pages
@@ -823,12 +886,20 @@ function classPage(c) {
   if (c.children.length) body += `<p class="also"><b>Derived classes:</b> ${c.children.map(x => `<a href="${rel}${x.url}">${esc(x.name)}</a>`).join(' ')}</p>`;
   const inhCount = list => c.chain.slice(1).reduce((n, a) => n + a[list].length, 0);
   body += '<p class="toc">' + [['fields', 'Fields', c.fields.length], ['methods', 'Methods', c.methods.length], ['callbacks', 'Callbacks', c.callbacks.length]]
-    .filter(x => x[2] || inhCount(x[0])).map(x => `<a href="#${x[0]}">${x[1]} (${x[2]})</a>`).join('') + '</p>';
+    .filter(x => x[2] || inhCount(x[0])).map(x => `<a href="#${x[0]}">${x[1]} (${x[2]})</a>`).join('') +
+    ((shipByClass.get(c.name) || []).length ? `<a href="#shipped">Shipped examples (${shipByClass.get(c.name).length})</a>` : '') + '</p>';
   if (c.fields.length || inhCount('fields')) body += '<h2 id="fields">Fields</h2>' + fieldsHtml(c, rel) + inheritedHtml(c, 'fields', rel, 'field');
   if (c.methods.length || inhCount('methods')) body += '<h2 id="methods">Methods</h2>' + c.methods.map(m => memberHtml(c, m, 'method', rel)).join('') + inheritedHtml(c, 'methods', rel, 'method');
   if (c.callbacks.length || inhCount('callbacks')) body += '<h2 id="callbacks">Callbacks</h2>' +
     (c.callbacks.length ? '<p class="muted">The engine calls these on the object; define them in script (<code>function ' + esc(c.name) + '::' + esc(c.callbacks[0].name) + '(%this, ...)</code>).</p>' : '') +
     c.callbacks.map(m => memberHtml(c, m, 'callback', rel)).join('') + inheritedHtml(c, 'callbacks', rel, 'callback');
+  const shipped = shipByClass.get(c.name);
+  if (shipped && shipped.length) {
+    const named = shipped.filter(o => o.name);
+    body += `<h2 id="shipped">Shipped examples</h2><p>The template declares ${plural(shipped.length, c.name + ' object')} in script` +
+      `; <a href="${rel}shipped.html#sh-${lc(c.name)}">all of them, with their files, are listed on Shipped shaders and effects</a>.</p>` +
+      `<p class="also">${named.slice(0, 40).map(o => `<a href="${shipHref(o, rel)}"><code>${esc(o.name)}</code></a>`).join(' ')}${named.length > 40 ? ` and ${named.length - 40} more` : ''}</p>`;
+  }
   body += catNote(c.cat, rel);
   return page({ title: c.name, rel, body, side: catSideFor(c.cat, c.url, rel),
     crumbs: `<a href="${rel}classes.html">Classes</a> › <a href="${rel}${catHref(c.cat)}">${esc(c.cat)}</a>` });
@@ -942,9 +1013,51 @@ const N = {
   const body = `<h1>${TITLE}</h1><p class="lede">Every class, function, variable and enum that the engine gives TorqueScript, from the engine's own export${ver ? ` (${esc(ver)}` + (ENGINE.exportedAt ? `, exported ${esc(ENGINE.exportedAt)}` : '') + ')' : ''}. Press <kbd>/</kbd> to search.</p>
 <div class="cards">${card(N.classes, 'classes', 'classes.html')}${card(N.methods, 'methods', 'classes.html')}${card(N.fields, 'fields', 'classes.html')}${card(N.callbacks, 'callbacks', 'classes.html')}${card(N.functions, 'functions', 'functions.html')}${card(N.enums, 'enums', 'enums.html')}${card(N.variables, 'variables', 'variables.html')}</div>
 <h2>Categories</h2><div class="cards">${CAT_LIST.map(c => `<a class="card" href="cat/${c.slug}.html"><b>${esc(c.name)}</b><span>${plural(catCount(c), 'item')}</span></a>`).join('')}</div>
-<h2>Where to start</h2><p>The <a href="classes.html">class tree</a> shows how the classes derive from each other${ROOTS.length ? ` (the roots include ${ROOTS.slice(0, 3).map(c => `<a href="${c.url}"><code>${esc(c.name)}</code></a>`).join(', ')})` : ''}. A class page lists its own fields, methods and callbacks, and links to what it inherits.</p>
+<h2>Where to start</h2><p>The <a href="classes.html">class tree</a> shows how the classes derive from each other${ROOTS.length ? ` (the roots include ${ROOTS.slice(0, 3).map(c => `<a href="${c.url}"><code>${esc(c.name)}</code></a>`).join(', ')})` : ''}. A class page lists its own fields, methods and callbacks, and links to what it inherits.</p>${SHIPPED ? `<p>To write a post effect, shader or custom material, start from a working one: <a href="shipped.html">Shipped shaders and effects</a> lists the ${SHIPPED.objects.length} the template declares, with links to their scripts and shader files.</p>` : ''}
 <p class="muted">Examples come from the doc strings; ${N.examples} in all. Their checks: <a href="internal/checks.html">internal/checks.html</a>. A Markdown copy of this reference is in <code>claude/</code>.</p>`;
   write('index.html', page({ title: TITLE, rel: '', body }));
+}
+
+// ------------------------------------------------------------------------------------------------
+// shipped.html: every shipped ShaderData, PostEffect, CustomMaterial and Material, with links to its files
+// ------------------------------------------------------------------------------------------------
+if (SHIPPED) {
+  const rel = '';
+  const STATUS = { ok: '', case: '<span class="badge warn">case differs</span>', missing: '<span class="badge warn">missing</span>' };
+  const shaderRows = o => o.shaders.map(s => {
+    const file = s.path ? (s.status === 'missing' ? `<code>${esc(s.path)}</code>` : srcLink(s.actual, 0, s.path)) : `<code>${esc(s.raw)}</code>`;
+    const note = s.status === 'case' ? ` <span class="muted">(the file is <code>${esc(s.actual)}</code>; Torque matches either)</span>` : '';
+    return `<tr><td><code>${esc(s.field)}</code></td><td>${file} ${STATUS[s.status] || ''}${note}${s.inherited ? ` <span class="muted">from ${esc(s.inherited)}</span>` : ''}</td></tr>`;
+  }).join('');
+  const SKIP = new Set(require('./shipped.js').SHADER_FIELDS.map(lc));
+  const fieldRows = o => [...o.fields].filter(([k]) => !SKIP.has(lc(k))).map(([k, v]) =>
+    `<tr><td><code>${esc(k)}</code></td><td>${shipValue(v, rel)}${v.inherited ? ` <span class="muted">from ${esc(v.inherited)}</span>` : ''}</td></tr>`).join('');
+  const objHtml = o => {
+    const cls = classByL.get(lc(o.cls));
+    let h = `<div class="member" id="${o.id}"><h3><a class="self" href="#${o.id}">${esc(o.label)}</a> <span class="badge">${cls ? `<a href="${cls.url}">${esc(o.cls)}</a>` : esc(o.cls)}</span></h3>`;
+    const facts = [`Declared in ${srcLink(o.file, o.line)}`];
+    if (o.parent) { const p = SHIPPED.byName.get(lc(o.parent)); facts.push(`copies ${p ? `<a href="${shipHref(p, rel)}"><code>${esc(o.parent)}</code></a>` : `<code>${esc(o.parent)}</code>`}`); }
+    if (o.owner) facts.push(`runs after <a href="${shipHref(o.owner, rel)}"><code>${esc(o.owner.label)}</code></a>`);
+    h += `<p>${facts.join('; ')}.</p>`;
+    const rows = shaderRows(o) + fieldRows(o);
+    if (rows) h += `<div class="table-box"><table><tbody>${rows}</tbody></table></div>`;
+    if (o.children.length) h += `<p class="also"><b>Child effects:</b> ${o.children.map(x => `<a href="${shipHref(x, rel)}"><code>${esc(x.label)}</code></a>`).join(' ')}</p>`;
+    const users = [...new Map(o.usedBy.map(u => [u.o, u])).values()];
+    if (users.length) h += `<p class="also"><b>Used by:</b> ${users.map(u => `<a href="${shipHref(u.o, rel)}"><code>${esc(u.o.label)}</code></a>`).join(' ')}</p>`;
+    return h + '</div>';
+  };
+  const problems = SHIPPED.problems;
+  const nCase = problems.filter(x => x.status === 'case').length, nMissing = problems.length - nCase;
+  const counts = SHIP_ORDER.map(c => [c, shipByClass.get(c).length]).filter(x => x[1]);
+  let body = `<h1>Shipped shaders and effects</h1><p class="lede">The ${counts.map(([c, n]) => plural(n, c + ' object')).join(', ')} that the template's scripts declare, with the shader files each one names${SOURCE ? '' : ' (no repository to link to was found, so files are listed without links)'}. Read from ${plural(SHIPPED.files, 'script')} under <code>${esc(SOURCE && SOURCE.scriptsInRepo != null ? SOURCE.scriptsInRepo : path.basename(OPT.scripts))}</code>.</p>`;
+  if (SOURCE) body += `<p class="muted">Links go to <a href="${esc(SOURCE.url)}">${esc(SOURCE.url.replace(/^https:\/\//, ''))}</a> at commit <a href="${esc(SOURCE.url + '/tree/' + SOURCE.ref)}"><code>${esc(SOURCE.ref.slice(0, 10))}</code></a>, the commit these pages were built from. This is the unofficial fork with the Vulkan backend: its shaders also build for Vulkan, and the <code>RT*</code> effects exist only here.</p>`;
+  if (problems.length) body += `<div class="note"><p><b>File checks:</b> ${nMissing ? plural(nMissing, 'shader file') + ' named by shipped objects ' + (nMissing === 1 ? 'doesn\'t' : 'don\'t') + ' exist' : 'every named shader file exists'}${nCase ? `; ${plural(nCase, 'path')} ${nCase === 1 ? 'differs' : 'differ'} from the file only in capitalisation (Torque finds them anyway, on every platform)` : ''}.</p><ul>` +
+    problems.map(x => `<li><a href="#${x.obj.id}"><code>${esc(x.obj.label)}</code></a> <code>${esc(x.field)}</code>: <code>${esc(x.path)}</code> ${x.status === 'missing' ? 'is missing' : `is <code>${esc(x.actual)}</code>`}</li>`).join('') + '</ul></div>';
+  body += '<p class="toc">' + counts.map(([c, n]) => `<a href="#sh-${lc(c)}">${c} (${n})</a>`).join('') + '</p>';
+  for (const [c] of counts) body += `<h2 id="sh-${lc(c)}">${esc(c)}</h2><p class="muted">${esc(SHIP_INTRO[c])}</p>` + shipByClass.get(c).map(objHtml).join('');
+  const side = '<p class="side-title"><a href="shipped.html">Shipped</a></p>' + counts.map(([c]) =>
+    `<p class="side-sub"><a href="#sh-${lc(c)}">${esc(c)}</a></p><ul>` + shipByClass.get(c).filter(o => o.name).map(o => `<li><a href="#${o.id}">${esc(o.name)}</a></li>`).join('') + '</ul>').join('');
+  write('shipped.html', page({ title: 'Shipped shaders and effects', rel, body, side }));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -962,6 +1075,7 @@ const N = {
   for (const f of FUNCS) idx.push({ n: f.full, k: 'function', c: f.cat, u: f.url, s: s(f.d) });
   for (const e of ENUMS) idx.push({ n: e.name, k: e.bitfield ? 'bitfield' : 'enum', c: e.cat, u: e.url, s: s(e.d) });
   for (const v of VARS) idx.push({ n: v.name, k: 'variable', c: v.cat, u: v.url, s: s(v.d) });
+  if (SHIPPED) for (const o of SHIPPED.objects) if (o.name) idx.push({ n: o.name, k: 'shipped ' + o.cls, u: 'shipped.html#' + o.id, s: o.file });
   for (const x of idx) { if (!x.c) delete x.c; if (!x.s) delete x.s; }
   write('search-index.js', '// generated by Tools/docgen/build-docs.js\nwindow.T3D_DOCS_INDEX = ' + JSON.stringify(idx) + ';\n');
 }
@@ -988,7 +1102,8 @@ const descReport = { dir: descDirShown, files: DESCS.files, keys: DESCS.keys, ap
 write('checks.json', JSON.stringify({
   generated: new Date().toISOString(), input: path.basename(OPT.in), scripts: SCRIPTS ? { files: SCRIPTS.files, lines: SCRIPTS.lines } : null,
   summary: CHECKS.counts, issues: CHECKS.issues.map(({ url, ...rest }) => rest),
-  descriptions: descReport, coverage: COVER
+  descriptions: descReport, coverage: COVER,
+  shipped: SHIPPED ? { objects: SHIPPED.objects.length, problems: SHIPPED.problems.map(x => ({ object: x.obj.label, class: x.obj.cls, file: x.obj.file, line: x.obj.line, field: x.field, path: x.path, actual: x.actual, status: x.status })) } : null
 }, null, 1) + '\n');
 {
   const rel = '../', k = CHECKS.counts;
@@ -1077,12 +1192,18 @@ function mdVariable(v) {
       .filter(x => x[0].length).map(x => plural(x[0].length, x[1], x[2])).join(', ')}.\n\n` +
       cat.classes.map(mdClass).join('') + cat.functions.map(mdFunction).join('') + cat.enums.map(mdEnum).join('') + cat.variables.map(mdVariable).join(''));
   }
+  if (SHIPPED) write('claude/SHIPPED.md', GEN + `# Shipped shaders and effects\n\nThe ShaderData, PostEffect, CustomMaterial and Material objects the template's scripts declare. ` +
+    'Script paths are relative to the game folder (`Templates/BaseGame/game`). Each object is under `### Name (Class)`.\n\n' +
+    SHIP_ORDER.flatMap(c => shipByClass.get(c)).map(o => `### ${o.label} (${o.cls})\n\n${o.file}:${o.line}${o.parent ? `, copies ${o.parent}` : ''}${o.owner ? `, child of ${o.owner.label}` : ''}\n\n` +
+      [...o.shaders.map(x => `- ${x.field}: ${x.path || x.raw}${x.status === 'missing' ? ' (MISSING)' : x.status === 'case' ? ` (file is ${x.actual})` : ''}`),
+       ...[...o.fields].filter(([k]) => !/ShaderFile$/i.test(k)).map(([k, v]) => `- ${k} = ${v.value != null ? v.value : v.raw}`)].join('\n') + '\n\n').join(''));
   write('claude/INDEX.md', GEN + `# Torque3D TorqueScript API reference\n\n` +
     `Every class, function, enum and global variable has a heading \`### Name\` in its category file, so \`grep -n "^### Name$" claude/*.md\` finds it. ` +
     'Methods and callbacks are under `#### Class::name`. A class lists only its own members; follow its "inherits" line for the rest. ' +
     'TorqueScript names are case-insensitive.\n\n' +
     `## Categories (${N.classes} classes, ${N.functions} functions, ${N.enums} enums, ${N.variables} variables)\n\n` +
-    CAT_LIST.map(c => `- [${c.name}](${c.slug}.md) (${catCount(c)})`).join('\n') + '\n');
+    CAT_LIST.map(c => `- [${c.name}](${c.slug}.md) (${catCount(c)})`).join('\n') + '\n' +
+    (SHIPPED ? `\nShipped ShaderData, PostEffect, CustomMaterial and Material objects, with their shader files: [SHIPPED.md](SHIPPED.md).\n` : ''));
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1113,6 +1234,7 @@ if (DESCS.unmatched.length || DESCS.duplicates.length || DESCS.errors.length) {
 if (skipped) console.warn(`Skipped ${skipped} entries with no name (or a duplicate class name)`);
 console.log(`docgen: ${N.classes} classes (${N.fields} fields, ${N.methods} methods, ${N.callbacks} callbacks), ${N.functions} functions, ${N.enums} enums, ${N.variables} variables, ${CAT_LIST.length} categories`);
 console.log(`coverage: ${COVER.prose} of ${COVER.total} items have prose (${COVER.described} described, ${COVER.engine} from the engine doc), ${COVER.thin} thin -> internal/thin.json; descriptions: ${DESCS.applied} applied from ${DESCS.files.length} files`);
+if (SHIPPED) console.log(`shipped: ${SHIPPED.objects.length} objects (${SHIP_ORDER.map(c => shipByClass.get(c).length + ' ' + c).join(', ')}) in ${SHIPPED.ms} ms; shader files: ${SHIPPED.problems.filter(x => x.status === 'missing').length} missing, ${SHIPPED.problems.filter(x => x.status === 'case').length} differ only in case${SOURCE ? '; links to ' + SOURCE.url + ' @ ' + SOURCE.ref.slice(0, 10) : '; no source links'}`);
 if (SCRIPTS) console.log(`scripts: ${SCRIPTS.files} files, ${SCRIPTS.lines} lines, ${SCRIPTS.globalDefs.size + SCRIPTS.nsDefs.size} script functions indexed in ${SCRIPTS.ms} ms`);
 console.log(`checks: ${k.examples} examples, ${k.parseErrors} don't parse, ${k.unknownCalls} unknown calls, ${k.argCount} wrong argument counts (${k.callsChecked}/${k.callsSeen} calls checked) -> checks.json, internal/checks.html`);
 console.log(`wrote ${nPages} pages to ${OUT} in ${Date.now() - T0} ms; links: ${broken.length ? broken.length + ' broken' : 'all resolve'}`);

@@ -14,6 +14,8 @@ functions) takes a second or two.
 | `--out` | `Tools/docgen/out/` | the output folder; replaced on every run (it refuses to clear a non-empty folder it didn't write) |
 | `--scripts` | `Templates/BaseGame/game` | the script folder scanned for "Used in" and the example checks; `none` skips it |
 | `--descriptions` | `Tools/docgen/descriptions/` | the hand-written descriptions (`*.json`); `none` skips them |
+| `--source-url` | the `origin` remote, as `https://` | the repository that shipped-file links point to; `none` writes paths without links |
+| `--source-ref` | `git rev-parse HEAD` | the commit those links are pinned to (a warning says so if no remote branch has it yet) |
 
 To try it without an engine build: `node Tools/docgen/build-docs.js --in Tools/docgen/test/fixture.json --out /tmp/docgen-test --descriptions none`.
 
@@ -29,7 +31,9 @@ To try it without an engine build: `node Tools/docgen/build-docs.js --in Tools/d
 | `cat/<group>.html`, `categories.html` | one page per `@ingroup` category; items without one are in "Other" |
 | `classes.html`, `functions.html`, `enums.html` | the class tree and the full lists |
 | `search-index.js`, `docs.js`, `docs.css` | the search box (classes, `Class::member`, functions, variables, enums; press `/`) and the look |
+| `claude/SHIPPED.md` | the shipped objects as Markdown, each under `### Name (Class)` |
 | `claude/*.md`, `claude/INDEX.md` | the same reference as plain Markdown for Claude: one file per category, each item under `### Name`, members under `#### Class::member` |
+| `shipped.html` | every `ShaderData`, `PostEffect`, `CustomMaterial` and `Material` the template's scripts declare (`shipped.js` reads them): where each is declared, its shader files and fields, child effects, what uses it; links go to the repository at the pinned commit. Shader files that don't exist, or exist only under another capitalisation, are flagged at the top. The four class pages get a "Shipped examples" section pointing here |
 | `checks.json`, `internal/checks.html` | the example checks, description keys that match nothing, and coverage (below) |
 | `internal/thin.json` | every item still without prose (key, kind, category, current text), for planning descriptions |
 
