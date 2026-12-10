@@ -224,10 +224,10 @@ Fixed:
 - **RGB8 alpha.** `GFXFormatR8G8B8` / `_SRGB` are stored as RGBA8; alpha now reads as 1 after rendering or copying into them, as D3D11's B8G8R8X8 does.
 - **Volumetric fog scale.** `VolumetricFogRTManager` forced full resolution only on D3D11; Vulkan took GL's scaled path while pairing the fog target with full-size scene depth. Only GL scales now.
 - **Adapter order.** Vulkan adapters are listed discrete, integrated, virtual, other, CPU, so a software renderer (lavapipe) is never the first "Vulkan" adapter.
+- **`invertRoughness` without an ORM map** (`deferredShadingFeaturesHLSL.cpp`, GLSL too): ShaderGen wrote `1-roughness` to the roughness uniform after storing it, so the inversion never took effect on D3D11, and the shader didn't compile under DXC or GLSL. The line is gone, matching D3D11; with an ORM map the texture value is still inverted, as RT does. Checked by setting it on all 984 Pacific materials: no compile errors on Vulkan or GL.
 - **SDL** (found by the multi-window test): destroyed windows are removed from the event map.
 
 Open, for a decision:
-- **`invertRoughness` without an ORM map** (`deferredShadingFeaturesHLSL.cpp:220`): ShaderGen writes to the `roughness` uniform, which DXC rejects, so such a material doesn't compile on Vulkan. On D3D11 it compiles but the inversion comes after the value is stored, so it never takes effect (GLSL has the same line). No shipped material sets it. Either make the inversion work (changes D3D11's look for such materials) or drop the line (matches D3D11).
 - **Auto-selection** (`gfxInit.cpp:262-364`): a blank or unknown `$pref::Video::displayDevice` picks D3D11, then OpenGL off Windows; `getBestAdapterChoice` never ranks Vulkan. `defaults.tscript` sets Vulkan on Linux, so only `-autoVideo` and `-directX` reach this.
 - **OpenVR** (`openVRProvider.cpp:954-990`, `openVROverlay.cpp:482`): only D3D11 and GL submit eye textures; on Vulkan VR shows nothing. Needs a `VRVulkanTextureData_t` path if OpenVR is built.
 

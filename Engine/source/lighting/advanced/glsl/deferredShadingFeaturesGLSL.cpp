@@ -221,9 +221,10 @@ void ORMConfigVarsGLSL::processPix( Vector<ShaderComponent*> &componentList, con
 
    //matinfo.g slot reserved for AO later
    meta->addStatement(new GenOp("   @.g = 1.0;\r\n", ormConfig));
+   // No ORM map: invertRoughness doesn't apply to the roughness constant.
+   // (It used to write 1-roughness back to the uniform after storing it,
+   // which had no effect on D3D11 and doesn't compile under DXC or GLSL.)
    meta->addStatement(new GenOp("   @.b = @;\r\n", ormConfig, roughness));
-   if (fd.features[MFT_InvertRoughness])
-      meta->addStatement(new GenOp("   @ = 1.0-@;\r\n", roughness, roughness));
    meta->addStatement(new GenOp("   @.a = @;\r\n", ormConfig, metalness));
    output = meta;
 }
