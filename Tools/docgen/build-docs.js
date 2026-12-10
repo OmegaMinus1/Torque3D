@@ -982,7 +982,9 @@ for (const it of ITEMS) {
   THIN.push({ key: it.key, kind: it.kind, category: (it.cls || it.item).cat, text: proseOf(it.item.d) });
 }
 write('internal/thin.json', JSON.stringify({ generated: new Date().toISOString(), proseMin: PROSE_MIN, count: THIN.length, items: THIN }, null, 1) + '\n');
-const descReport = { dir: DESCS.dir, files: DESCS.files, keys: DESCS.keys, applied: DESCS.applied, unmatched: DESCS.unmatched, duplicates: DESCS.duplicates, errors: DESCS.errors };
+// The descriptions folder relative to the repository, so no local path reaches the published pages.
+const descDirShown = DESCS.dir ? path.relative(path.resolve(__dirname, '..', '..'), path.resolve(DESCS.dir)).split(path.sep).join('/') : DESCS.dir;
+const descReport = { dir: descDirShown, files: DESCS.files, keys: DESCS.keys, applied: DESCS.applied, unmatched: DESCS.unmatched, duplicates: DESCS.duplicates, errors: DESCS.errors };
 write('checks.json', JSON.stringify({
   generated: new Date().toISOString(), input: path.basename(OPT.in), scripts: SCRIPTS ? { files: SCRIPTS.files, lines: SCRIPTS.lines } : null,
   summary: CHECKS.counts, issues: CHECKS.issues.map(({ url, ...rest }) => rest),
@@ -1000,7 +1002,7 @@ write('checks.json', JSON.stringify({
   } else body += '<p>No problems found.</p>';
   // descriptions and coverage
   const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
-  body += `<h2 id="descriptions">Descriptions</h2><p>${plural(DESCS.keys, 'key')} in ${plural(DESCS.files.length, 'file')}${DESCS.dir ? ` (<code>${esc(DESCS.dir)}</code>)` : ''}; ${DESCS.applied} applied.</p>`;
+  body += `<h2 id="descriptions">Descriptions</h2><p>${plural(DESCS.keys, 'key')} in ${plural(DESCS.files.length, 'file')}${descDirShown ? ` (<code>${esc(descDirShown)}</code>)` : ''}; ${DESCS.applied} applied.</p>`;
   const probs = DESCS.unmatched.map(u => [u.file, u.key, u.why === 'no such item' ? 'Names no item in the export (a typo?)' : 'Empty text'])
     .concat(DESCS.duplicates.map(u => [u.file, u.key, 'Also in ' + u.first + '; that one is used'])).concat(DESCS.errors.map(e => [e.file, '', 'Not read: ' + e.error]));
   if (probs.length) body += '<div class="table-box"><table><thead><tr><th>File</th><th>Key</th><th>Problem</th></tr></thead><tbody>' +
