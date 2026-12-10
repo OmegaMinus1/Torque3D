@@ -55,6 +55,8 @@ struct GFXVulkanImage
    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
    U64 lastUsedFrame = 0;
    VkImageUsageFlags usage = 0;
+   /// More than 1 for a multisampled render image (never sampled or pooled).
+   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 
    /// Part of the image is an attachment of the open rendering scope. Shaders
    /// then read the dummy texture instead (D3D11 unbinds such resources).
@@ -69,8 +71,9 @@ struct GFXVulkanImage
    /// @param depth3D     >1 for a volume texture.
    /// @param layers      Array layers (6 per cube).
    /// @param extraUsage  Attachment usage for render and depth targets.
+   /// @param sampleCount More than 1: a multisampled 2D render image.
    bool create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U32 depth3D, U32 mips, U32 numLayers,
-               VkImageUsageFlags extraUsage = 0);
+               VkImageUsageFlags extraUsage = 0, VkSampleCountFlagBits sampleCount = VK_SAMPLE_COUNT_1_BIT);
 
    /// Destroys the image once the GPU is done with it. Render targets go
    /// to a pool instead, for create() to hand back when one of the same
@@ -119,12 +122,17 @@ struct GFXVulkanImage
    /// @name Rendering into the image
    /// @{
    bool isDepth() const { return (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0; }
+   bool is3D() const { return viewType == VK_IMAGE_VIEW_TYPE_3D; }
+   /// Highest layer an attachment can name: the last array layer, or for a
+   /// volume texture the last slice of @p mip (GL's zOffset).
+   U32 getLastAttachLayer(U32 mip) const { return is3D() ? getLevelDepth(mip) - 1 : layers - 1; }
    bool canAttach() const
    {
       return (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
    }
 
-   /// A single-level, single-layer view for an attachment (cached).
+   /// A single-level, single-layer view for an attachment (cached). For a
+   /// volume render target the layer is a slice, seen through a 2D view.
    VkImageView getAttachmentView(U32 mip, U32 layer);
 
    /// Moves one mip and layer between SHADER_READ_ONLY_OPTIMAL and the
@@ -181,14 +189,21 @@ public:
    void updateTextureSlot(const GFXTexHandle& texHandle, const U32 slot, const S32 face = -1) override;
    void copyTo(GFXTextureObject* dstTex) override;
    void generateMipMaps() override;
-   void zombify() override { mImage.release(); }   // the device is going away
+   void zombify() override { mImage.release(); mMsaaImage.release(); }   // the device is going away
    void resurrect() override {}
 
    GFXVulkanImage& getImage() { return mImage; }
-   void release() { mImage.release(); }
+   /// What render targets draw into: the multisampled image when the
+   /// texture was made with an antialias level (as D3D11's MSAA surface),
+   /// else the texture itself. GFXTextureTarget::resolve() copies it back.
+   GFXVulkanImage& getRenderImage() { return mMsaaImage.isValid() ? mMsaaImage : mImage; }
+   GFXVulkanImage* getMsaaImage() { return mMsaaImage.isValid() ? &mMsaaImage : NULL; }
+   void release() { mImage.release(); mMsaaImage.release(); }
 
 private:
+   friend class GFXVulkanTextureManager;
    GFXVulkanImage mImage;
+   GFXVulkanImage mMsaaImage;
 
    GFXLockedRect mLockRect;
    U8* mLockBuffer;

@@ -609,6 +609,29 @@ static VkFormat copyClass(VkFormat format)
    }
 }
 
+static bool isSrgb(VkFormat format)
+{
+   return copyClass(format) != format;
+}
+
+/// The scratch format for a byte-preserving copy between 8-bit formats that
+/// differ in channel order and sRGB encoding, or GFXFormat_COUNT if none is
+/// needed (or there is no GFX format for it).
+static GFXFormat scratchForCopy(VkFormat src, VkFormat dst)
+{
+   if (isSrgb(src) == isSrgb(dst))
+      return GFXFormat_COUNT;
+   const VkFormat srcClass = copyClass(src);
+   if (srcClass != VK_FORMAT_R8G8B8A8_UNORM && srcClass != VK_FORMAT_B8G8R8A8_UNORM)
+      return GFXFormat_COUNT;
+   switch (copyClass(dst))
+   {
+   case VK_FORMAT_R8G8B8A8_UNORM: return isSrgb(src) ? GFXFormatR8G8B8A8_SRGB : GFXFormatR8G8B8A8;
+   case VK_FORMAT_B8G8R8A8_UNORM: return isSrgb(src) ? GFXFormat_COUNT : GFXFormatB8G8R8A8;
+   default:                       return GFXFormat_COUNT;
+   }
+}
+
 void GFXVulkanCopyToTexture(VkCommandBuffer cmd, VkImage src, VkImageLayout srcLayout, VkFormat srcFormat,
                             VkImageAspectFlags srcAspect, U32 srcMip, U32 srcLayer, VkExtent2D srcExtent,
                             GFXVulkanImage& dst)
@@ -652,6 +675,50 @@ void GFXVulkanCopyToTexture(VkCommandBuffer cmd, VkImage src, VkImageLayout srcL
    blit.dstSubresource.aspectMask = dst.aspect;
    blit.dstSubresource.layerCount = 1;
    blit.dstOffsets[1] = { S32(width), S32(height), 1 };
+
+   // A blit decodes an sRGB source and encodes an sRGB destination, so
+   // between sRGB and UNORM it would change the bytes; D3D11's copy keeps
+   // them. Blit into a scratch image in the destination's channel order
+   // with the source's encoding (only the order changes), then copy that.
+   const GFXFormat scratchFormat = scratchForCopy(srcFormat, dst.format);
+   if (scratchFormat != GFXFormat_COUNT)
+   {
+      GFXVulkanImage scratch;
+      // Attachment usage, so release() pools it for the next copy.
+      if (scratch.create(scratchFormat, VK_IMAGE_VIEW_TYPE_2D, width, height, 1, 1, 1,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
+      {
+         imageBarrier(cmd, scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, scratch.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+         vkCmdBlitImage(cmd, src, srcLayout, scratch.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                        VK_FILTER_NEAREST);
+         imageBarrier(cmd, scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+
+         VkImageCopy region = {};
+         region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+         region.srcSubresource.layerCount = 1;
+         region.dstSubresource.aspectMask = dst.aspect;
+         region.dstSubresource.layerCount = 1;
+         region.extent = { width, height, 1 };
+         vkCmdCopyImage(cmd, scratch.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+         // Pooled images are kept shader-readable.
+         imageBarrier(cmd, scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
+                      VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_NONE);
+         scratch.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+         scratch.lastUsedFrame = VKDEVICE->getFrameNumber();
+         scratch.release();
+         return;
+      }
+   }
+
    vkCmdBlitImage(cmd, src, srcLayout, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                   VK_FILTER_NEAREST);
 }
@@ -749,9 +816,13 @@ void GFXVulkanTextureTarget::attachTexture(RenderSlot slot, GFXTextureObject* te
 
    s.texture = tex;
    s.mip = mipLevel;
-   // Cube textures render one face; D3D11 has no other layered targets.
+   // Cube textures render one face, volume textures one slice (zOffset,
+   // as GL does; D3D11 ignores it).
    GFXVulkanImage& image = static_cast<GFXVulkanTextureObject*>(tex)->getImage();
-   s.layer = image.layers > 1 ? getMin(faceIndex, image.layers - 1) : 0;
+   if (image.is3D())
+      s.layer = zOffset;
+   else
+      s.layer = image.layers > 1 ? getMin(faceIndex, image.layers - 1) : 0;
 }
 
 void GFXVulkanTextureTarget::attachTexture(RenderSlot slot, GFXCubemap* tex, U32 face, U32 mipLevel)
@@ -775,7 +846,7 @@ GFXVulkanImage* GFXVulkanTextureTarget::_getImage(U32 slot)
    if (s.defaultDepth)
       image = VKDEVICE->getDefaultDepthImage();
    else if (s.texture.isValid())
-      image = &static_cast<GFXVulkanTextureObject*>(s.texture.getPointer())->getImage();
+      image = &static_cast<GFXVulkanTextureObject*>(s.texture.getPointer())->getRenderImage();
    else if (s.cubemap.isValid())
       image = &static_cast<GFXVulkanCubemap*>(s.cubemap.getPointer())->getImage();
    return (image && image->isValid()) ? image : NULL;
@@ -799,10 +870,11 @@ bool GFXVulkanTextureTarget::_fillAttachment(U32 slot, GFXVulkanAttachment& out)
    const Slot& s = mSlots[slot];
    out.image = image;
    out.mip = getMin(s.mip, image->mipLevels - 1);
-   out.layer = getMin(s.layer, image->layers - 1);
+   out.layer = getMin(s.layer, image->getLastAttachLayer(out.mip));
    out.view = image->getAttachmentView(out.mip, out.layer);
    out.format = image->format;
    out.extent = { image->getLevelWidth(out.mip), image->getLevelHeight(out.mip) };
+   out.samples = image->samples;
    return out.view != VK_NULL_HANDLE;
 }
 
@@ -857,6 +929,12 @@ void GFXVulkanTextureTarget::resolveTo(GFXTextureObject* tex)
    GFXVulkanImage* src = _getImage(Color0);
    if (!src || !tex)
       return;
+   // A multisampled target: resolve it, then copy from its texture.
+   if (src->samples != VK_SAMPLE_COUNT_1_BIT)
+   {
+      resolve();
+      src = &static_cast<GFXVulkanTextureObject*>(mSlots[Color0].texture.getPointer())->getImage();
+   }
    GFXVulkanImage& dst = static_cast<GFXVulkanTextureObject*>(tex)->getImage();
    if (!dst.isValid() || &dst == src)
       return;
@@ -864,6 +942,14 @@ void GFXVulkanTextureTarget::resolveTo(GFXTextureObject* tex)
    const Slot& s = mSlots[Color0];
    const U32 mip = getMin(s.mip, src->mipLevels - 1);
    const U32 layer = getMin(s.layer, src->layers - 1);
+   if (src->is3D())
+   {
+      static bool warned = false;
+      if (!warned)
+         Con::warnf("GFXVulkanTextureTarget::resolveTo - resolving a volume texture slice isn't supported");
+      warned = true;
+      return;
+   }
 
    // Ends the rendering scope, which returns src to its resting layout.
    VkCommandBuffer cmd = VKDEVICE->getInlineTransferCommandBuffer();
@@ -880,4 +966,47 @@ void GFXVulkanTextureTarget::resolveTo(GFXTextureObject* tex)
    subresourceBarrier(cmd, *src, mip, layer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, src->layout,
                       VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
                       VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT);
+}
+
+void GFXVulkanTextureTarget::resolve()
+{
+   for (U32 slot = 0; slot < MaxRenderSlotId; slot++)
+   {
+      Slot& s = mSlots[slot];
+      if (!s.texture.isValid())
+         continue;
+      GFXVulkanTextureObject* tex = static_cast<GFXVulkanTextureObject*>(s.texture.getPointer());
+      GFXVulkanImage* msaa = tex->getMsaaImage();
+      GFXVulkanImage& dst = tex->getImage();
+      if (!msaa || !dst.isValid())
+         continue;
+      if (msaa->isDepth())
+      {
+         // vkCmdResolveImage is colour only; D3D11 can't resolve depth either.
+         static bool warned = false;
+         if (!warned)
+            Con::warnf("GFXVulkanTextureTarget::resolve - multisampled depth isn't resolved");
+         warned = true;
+         continue;
+      }
+
+      // Ends the rendering scope, which returns msaa to its resting layout.
+      VkCommandBuffer cmd = VKDEVICE->getInlineTransferCommandBuffer();
+      subresourceBarrier(cmd, *msaa, 0, 0, msaa->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_RESOLVE_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+      VkCommandBuffer dstCmd = dst.beginTransfer(true);
+      VkImageResolve region = {};
+      region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      region.srcSubresource.layerCount = 1;
+      region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+      region.dstSubresource.layerCount = 1;
+      region.extent = { getMin(msaa->width, dst.width), getMin(msaa->height, dst.height), 1 };
+      vkCmdResolveImage(dstCmd, msaa->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+      dst.endTransfer(dstCmd);
+      subresourceBarrier(cmd, *msaa, 0, 0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, msaa->layout,
+                         VK_PIPELINE_STAGE_2_RESOLVE_BIT, VK_ACCESS_2_NONE,
+                         VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT);
+   }
 }

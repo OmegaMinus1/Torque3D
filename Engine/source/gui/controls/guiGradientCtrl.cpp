@@ -21,6 +21,8 @@
 //-----------------------------------------------------------------------------
 #include "console/console.h"
 #include "gfx/gfxDevice.h"
+#include "gfx/screenshot.h"
+#include "gfx/bitmap/gBitmap.h"
 #include "console/consoleTypes.h"
 #include "gui/core/guiCanvas.h"
 #include "gui/buttons/guiButtonCtrl.h"
@@ -221,6 +223,8 @@ GuiGradientCtrl::GuiGradientCtrl()
    mBaseColor = LinearColorF(1.,.0,1.);
    mPickColor = LinearColorF(.0,.0,.0);
    mMouseDown = mMouseOver = false;
+   mPickPending = false;
+   mPickPoint.set(0, 0);
    mActive = true;
    mPositionChanged = false;
    mActionOnMove = false;
@@ -273,8 +277,25 @@ void GuiGradientCtrl::inspectPostApply()
    Parent::inspectPostApply();
 }
 
+bool GuiGradientCtrl::_pickColor()
+{
+   if (!gScreenShot)
+      return true; // nothing to read with; drop the pick
+   GBitmap* bmp = gScreenShot->_captureBackBuffer();
+   if (!bmp)
+      return false;
+   ColorI tmp;
+   bmp->getColor(mPickPoint.x, mPickPoint.y, tmp);
+   delete bmp;
+   addColorRange(globalToLocalCoord(mPickPoint), LinearColorF(tmp));
+   return true;
+}
+
 void GuiGradientCtrl::onRender(Point2I offset, const RectI& updateRect)
 {
+   if (mPickPending)
+      mPickPending = !_pickColor();
+
    if (mStateBlock.isNull())
    {
       GFXStateBlockDesc desc;
@@ -407,21 +428,12 @@ void GuiGradientCtrl::onMouseDown(const GuiEvent &event)
 	if (mActive) 
       onAction();
 
-	Point2I extent = getRoot()->getExtent();
-   Point2I resolution = getRoot()->getExtent();
-   GFXTexHandle bb( resolution.x, 
-                    resolution.y, 
-                    GFXFormatR8G8B8A8, &GFXRenderTargetSRGBProfile, avar("%s() - bb (line %d)", __FUNCTION__, __LINE__) );
-   
-   Point2I tmpPt( event.mousePoint.x, event.mousePoint.y );
-   GFXTarget *targ = GFX->getActiveRenderTarget();
-   targ->resolveTo( bb );
-   GBitmap bmp( bb.getWidth(), bb.getHeight() );
-   bb.copyToBmp( &bmp );
-   ColorI tmp;
-   bmp.getColor( event.mousePoint.x, event.mousePoint.y, tmp );
-	
-	addColorRange( globalToLocalCoord(event.mousePoint), LinearColorF(tmp) );
+   // Pick the colour on screen under the click. Mouse events arrive between
+   // frames, so read the back buffer through the screenshot capture, as the
+   // colour picker's eyedropper does: D3D11 and GL capture at once, Vulkan
+   // at the next present (onRender finishes the pick then).
+   mPickPoint = event.mousePoint;
+   mPickPending = !_pickColor();
    
    mMouseDown = true;
 }

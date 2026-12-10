@@ -101,6 +101,12 @@ private:
    bool mPositionChanged;	///< Current position has changed since last render?
    bool mMouseOver;		///< Mouse is over?
    bool mMouseDown;		///< Mouse button down?
+   bool mPickPending;	///< A click is waiting for a back buffer capture (Vulkan: next frame)
+   Point2I mPickPoint;	///< Where that click was, in root coordinates
+
+   /// Sample the back buffer at mPickPoint and add a colour range there.
+   /// False if no capture is available yet.
+   bool _pickColor();
    bool mActionOnMove;		///< Perform onAction() when position has changed?
 
    GFXStateBlockRef mStateBlock;

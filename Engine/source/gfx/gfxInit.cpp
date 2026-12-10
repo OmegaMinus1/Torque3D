@@ -282,10 +282,25 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
    const String   outputDevice = Con::getVariable("$pref::Video::displayOutputDevice");
    const String   adapterDevice = Con::getVariable("$Video::forceDisplayAdapter");
 
-   GFXAdapterType adapterType = getAdapterTypeFromName(renderer.c_str());;
+   // A blank or unknown name (-autoVideo) means pick the best available.
+   // "D3D" (-directX) means D3D11.
+   bool autoSelect = !renderer.equal("NullDevice", String::NoCase);
+   for (S32 i = 0; i < GFXAdapterType_Count && autoSelect; i++)
+      if (renderer.equal(getAdapterNameFromType((GFXAdapterType)i), String::NoCase))
+         autoSelect = false;
+   if (renderer.equal("D3D", String::NoCase))
+      autoSelect = false;
+
+   GFXAdapterType adapterType = renderer.equal("D3D", String::NoCase) ? Direct3D11 :
+                                autoSelect ? NullDevice : getAdapterTypeFromName(renderer.c_str());
    GFXAdapter     *adapter = NULL;
 
-   if (adapterDevice.isEmpty())
+   if (autoSelect)
+   {
+      if (!renderer.isEmpty())
+         Con::warnf("GFXInit: unknown renderer '%s'; choosing one", renderer.c_str());
+   }
+   else if (adapterDevice.isEmpty())
    {
       adapter = chooseAdapter(adapterType, outputDevice.c_str());
    }
@@ -302,20 +317,23 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
    if(adapter)
       return adapter;
 
-   // Didn't have one. So make it up. Find the highest SM available. Prefer
-   // D3D to GL because if we have a D3D device at all we're on windows,
-   // and in an unknown situation on Windows D3D is probably the safest bet.
-   //
-   // If D3D is unavailable, we're not on windows, so GL is de facto the
-   // best choice!
+   // Didn't have one. So make it up: a Vulkan GPU first (the backend
+   // lists discrete GPUs before integrated ones), then the highest shader
+   // model of D3D11, then of GL. Software renderers come last.
    F32 highestSMDX = 0.f, highestSMGL = 0.f;
-   GFXAdapter *foundAdapterGL = NULL, *foundAdapter11 = NULL;
+   GFXAdapter *foundAdapterGL = NULL, *foundAdapter11 = NULL, *foundAdapterVK = NULL;
 
    for (S32 i = 0; i<smAdapters.size(); i++)
    {
       GFXAdapter *currAdapter = smAdapters[i];
+      if (currAdapter->mSoftware)
+         continue;
       switch (currAdapter->mType)
       {
+      case Vulkan:
+         if (!foundAdapterVK)
+            foundAdapterVK = currAdapter;
+         break;
       case Direct3D11:
          if (currAdapter->mShaderModel > highestSMDX)
          {
@@ -338,7 +356,10 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
 
    if (renderer.equal("NullDevice", String::NoCase) == false)
    {
-      // Return best found in order DX11, GL
+      // Return best found in order Vulkan, DX11, GL
+      if (foundAdapterVK)
+         return foundAdapterVK;
+
       if (foundAdapter11)
          return foundAdapter11;
 

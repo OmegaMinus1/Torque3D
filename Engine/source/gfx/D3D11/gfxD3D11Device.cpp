@@ -277,6 +277,8 @@ void GFXD3D11Device::enumerateAdapters(Vector<GFXAdapter*> &adapterList)
       toAdd->mShaderModel = 5.0f;
       DXGI_ADAPTER_DESC1 desc;
       EnumAdapter->GetDesc1(&desc);
+      // The Microsoft Basic Render Driver (WARP): automatic selection takes it last.
+      toAdd->mSoftware = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
 
       // LUID identifies adapter for oculus rift
       dMemcpy(&toAdd->mLUID, &desc.AdapterLuid, sizeof(toAdd->mLUID));

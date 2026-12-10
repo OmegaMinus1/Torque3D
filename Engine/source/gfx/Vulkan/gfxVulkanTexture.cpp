@@ -45,7 +45,7 @@ bool GFXVulkanImage::canBlit(VkFormat fmt)
 }
 
 bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U32 depth3D, U32 mips,
-                            U32 numLayers, VkImageUsageFlags extraUsage)
+                            U32 numLayers, VkImageUsageFlags extraUsage, VkSampleCountFlagBits sampleCount)
 {
    release();
 
@@ -70,10 +70,16 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    layout = VK_IMAGE_LAYOUT_UNDEFINED;
    lastUsedFrame = 0;
    attached = false;
+   samples = sampleCount;
+   if (samples != VK_SAMPLE_COUNT_1_BIT)
+   {
+      viewType = type = VK_IMAGE_VIEW_TYPE_2D;
+      depth = mipLevels = layers = 1;
+   }
 
    const VkImageUsageFlags fullUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | extraUsage;
-   if (_takeFromPool(fullUsage))
+   if (samples == VK_SAMPLE_COUNT_1_BIT && _takeFromPool(fullUsage))
       return true;
 
    VkImageCreateInfo createInfo = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -82,7 +88,7 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    createInfo.extent = { width, height, depth };
    createInfo.mipLevels = mipLevels;
    createInfo.arrayLayers = layers;
-   createInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+   createInfo.samples = samples;
    createInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
    createInfo.usage = fullUsage;
    usage = createInfo.usage;
@@ -90,6 +96,9 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    createInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
    if (type == VK_IMAGE_VIEW_TYPE_CUBE || type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY)
       createInfo.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+   // Volume render targets are drawn one slice at a time through 2D views.
+   if (type == VK_IMAGE_VIEW_TYPE_3D && (extraUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
+      createInfo.flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
 
    VmaAllocationCreateInfo allocInfo = {};
    allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -123,7 +132,8 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
       return false;
    }
 
-   if ((type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_CUBE) && !info.isDepth)
+   if ((type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_CUBE) && !info.isDepth &&
+       samples == VK_SAMPLE_COUNT_1_BIT)
       bindlessIndex = device->registerBindless(view, type);
 
    // Start out zeroed and readable, as D3D11 textures are.
@@ -243,7 +253,7 @@ void GFXVulkanImage::release()
    if (!image && !view)
       return;
 
-   if (GFX && image && !attached && !sPoolClosed && (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
+   if (GFX && image && !attached && !sPoolClosed && samples == VK_SAMPLE_COUNT_1_BIT && (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
    {
       GFXVulkanDevice* device = VKDEVICE;
       Vector<Pooled*>& pool = getImagePool();
@@ -490,7 +500,7 @@ VkImageView GFXVulkanImage::getAttachmentView(U32 mip, U32 layer)
 
    VkImageViewCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
    info.image = image;
-   info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+   info.viewType = VK_IMAGE_VIEW_TYPE_2D; // of a volume: one slice (2D_ARRAY_COMPATIBLE)
    info.format = format;
    info.subresourceRange.aspectMask = aspect;
    info.subresourceRange.baseMipLevel = mip;
@@ -564,8 +574,10 @@ static void attachmentBarrier(VkCommandBuffer cmd, GFXVulkanImage& img, U32 mip,
    barrier.subresourceRange.aspectMask = img.aspect;
    barrier.subresourceRange.baseMipLevel = mip;
    barrier.subresourceRange.levelCount = 1;
-   barrier.subresourceRange.baseArrayLayer = layer;
-   barrier.subresourceRange.layerCount = 1;
+   // A volume texture has one layer; its slices change layout together.
+   // (VK_REMAINING_ARRAY_LAYERS: with maintenance9 a count of 1 would mean one slice.)
+   barrier.subresourceRange.baseArrayLayer = img.is3D() ? 0 : layer;
+   barrier.subresourceRange.layerCount = img.is3D() ? VK_REMAINING_ARRAY_LAYERS : 1;
 
    VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
    dep.imageMemoryBarrierCount = 1;
@@ -700,6 +712,7 @@ GFXVulkanTextureObject::~GFXVulkanTextureObject()
 {
    delete[] mLockBuffer;
    mImage.release();
+   mMsaaImage.release();
    kill();
 }
 
@@ -917,6 +930,24 @@ void GFXVulkanTextureManager::_createImage(GFXVulkanTextureObject* tex, U32 heig
 
    tex->mImage.create(format, viewType, width, height, depth, numMipLevels, layers, extraUsage);
 
+   // An antialias level on a 2D render target: render into a multisampled
+   // image of the nearest supported count, resolved into this one.
+   if (tex->mAntialiasLevel > 1 && viewType == VK_IMAGE_VIEW_TYPE_2D &&
+       (extraUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
+   {
+      const VkPhysicalDeviceLimits& limits = VKDEVICE->getDeviceProperties().limits;
+      const VkSampleCountFlags supported = (extraUsage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+                                              ? limits.framebufferDepthSampleCounts
+                                              : limits.framebufferColorSampleCounts;
+      U32 count = 1;
+      while ((count << 1) <= (U32)tex->mAntialiasLevel && (count << 1) <= 64 && (supported & (count << 1)))
+         count <<= 1;
+      if (count > 1)
+         tex->mMsaaImage.create(format, VK_IMAGE_VIEW_TYPE_2D, width, height, 1, 1, 1,
+                                extraUsage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT),
+                                (VkSampleCountFlagBits)count);
+   }
+
    tex->mTextureSize.set(width, height, depth);
    tex->mMipLevels = numMipLevels;
    tex->mFormat = format;
@@ -944,6 +975,7 @@ GFXTextureObject* GFXVulkanTextureManager::_createTextureObject(U32 height, U32 
 
    tex->mProfile = profile;
    tex->mAntialiasLevel = antialiasLevel;
+   tex->mMsaaImage.release();
    _createImage(tex, height, width, depth, format, numMipLevels, arraySize);
    return tex;
 }

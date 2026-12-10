@@ -13,9 +13,9 @@ In the D3D11 and GL columns: Yes = implemented, No = not implemented, Part = par
 
 | Status | Count |
 |---|---|
-| Done | 92 |
+| Done | 94 |
 | Partial | 0 |
-| Missing | 2 |
+| Missing | 0 |
 | N/A | 4 |
 | Unverified | 1 |
 | **Total parity rows** | **99** |
@@ -67,10 +67,10 @@ Comments in `Engine/source/gfx/Vulkan`: there are no `TODO`, `FIXME`, `XXX` or `
 | RT | Cubemap face targets | Yes | Yes | Done | `GFXVulkanTextureTarget::attachTexture(RenderSlot, GFXCubemap*, face, mip)`. |
 | RT | Texture-array / cube-texture slice (faceIndex) | Yes | Yes | Done | `attachTexture(..., faceIndex)` → `s.layer`. |
 | RT | Render to a mip level | Yes | Yes | Done | `_fillAttachment` → `getAttachmentView(mip, layer)`. |
-| RT | 3D texture slice targets (zOffset) | No | Yes | **Missing** | `zOffset` is ignored. `GFXVulkanImage::getAttachmentView` always makes 2D views, and 3D images are created without `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT`. Only GL has this. Nothing outside the GL backend attaches a 3D slice, so no shipped feature needs it. |
+| RT | 3D texture slice targets (zOffset) | No | Yes | Done | Volume render targets are created `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT`; `attachTexture` takes `zOffset` as the slice and renders through a 2D view of it (`getAttachmentView`). Layout changes cover the whole mip. `resolveTo` from a slice isn't supported (warning). Checked 2026-12-10 with a temporary hook: four slices of a 16×16×4 target cleared to four colours read back distinct, 0 validation messages. Nothing shipped attaches a slice; only GL had this. |
 | RT | Mip generation after rendering (genMips) | Yes | Yes | Done | `GFXVulkanTextureTarget::deactivate` → `generateMipMaps`. |
 | RT | Texture target resolveTo | Yes | Yes | Done | `GFXVulkanTextureTarget::resolveTo`. |
-| RT | MSAA textures / targets and `resolve()` | Part (MSAA textures via antialiasLevel; back buffer 1x) | No | **Missing** | Images are always created with `VK_SAMPLE_COUNT_1_BIT` (`gfxVulkanTexture.cpp:85`, pipelines at `gfxVulkanDevice.cpp:2019`). `mAntialiasLevel` is stored but never used (`gfxVulkanTexture.cpp:930`), and `resolve()` is empty (`gfxVulkanTarget.h:140`). The engine forces AA to 0 with Advanced Lighting (`guiCanvas.cpp`, `gameFunctions.cpp`). Nothing shipped needs it: `gameFunctions.cpp:476` sets AA to 0 under Advanced Lighting, the shipped light manager; anti-aliasing comes from the FXAA/SMAA post effects. |
+| RT | MSAA textures / targets and `resolve()` | Part (MSAA textures via antialiasLevel; back buffer 1x) | No | Done | A 2D render-target texture made with an antialias level gets a multisampled render image of the nearest supported count (`GFXVulkanTextureObject::getRenderImage`), as D3D11 gets an MSAA surface; targets draw into it and `resolve()` resolves it into the texture with `vkCmdResolveImage` (D3D11 copies with `CopySubresourceRegion`, which can't resolve). `resolveTo` resolves first. Pipelines key on the sample count; attachments of differing counts are left out with a warning. Depth isn't resolved (as on D3D11). Checked 2026-12-10 with a temporary hook: a triangle edge resolves to 128 at 4x and 96 at 8x, 0 validation messages. The engine never asks for it: nothing passes an antialias level and SDL makes the back buffer 1x. |
 | RT | clear (colour/depth/stencil, whole target) | Yes | Yes | Done | `GFXVulkanDevice::clear` (vkCmdClearAttachments over the scope extent). Stencil is cleared only when the format has stencil. |
 | RT | clearColorAttachment | Yes | Yes | Done | `GFXVulkanDevice::clearColorAttachment`. |
 | RT | copyResource (cube face → 2D) | Yes | Yes | Done | `GFXVulkanDevice::copyResource`. |
@@ -227,15 +227,16 @@ Fixed:
 - **`invertRoughness` without an ORM map** (`deferredShadingFeaturesHLSL.cpp`, GLSL too): ShaderGen wrote `1-roughness` to the roughness uniform after storing it, so the inversion never took effect on D3D11, and the shader didn't compile under DXC or GLSL. The line is gone, matching D3D11; with an ORM map the texture value is still inverted, as RT does. Checked by setting it on all 984 Pacific materials: no compile errors on Vulkan or GL.
 - **SDL** (found by the multi-window test): destroyed windows are removed from the event map.
 
-Open, for a decision:
-- **Auto-selection** (`gfxInit.cpp:262-364`): a blank or unknown `$pref::Video::displayDevice` picks D3D11, then OpenGL off Windows; `getBestAdapterChoice` never ranks Vulkan. `defaults.tscript` sets Vulkan on Linux, so only `-autoVideo` and `-directX` reach this.
-- **OpenVR** (`openVRProvider.cpp:954-990`, `openVROverlay.cpp:482`): only D3D11 and GL submit eye textures; on Vulkan VR shows nothing. Needs a `VRVulkanTextureData_t` path if OpenVR is built.
+Fixed in a second pass (2026-12-10):
+- **Automatic selection** (`gfxInit.cpp: getBestAdapterChoice`): a blank or unknown `$pref::Video::displayDevice` (`-autoVideo`) now chooses a hardware Vulkan adapter, then D3D11, then GL, with software renderers last (`GFXAdapter::mSoftware`, set by all three backends: lavapipe, llvmpipe/softpipe, WARP). "D3D" (`-directX`) means D3D11. Checked: `-autoVideo` picks the RX 7600S on Vulkan; with only lavapipe visible it picks GL on the GPU.
+- **Volatile buffers across a mid-frame submit**: the data is still in the previous frame slot's ring, so `getBinding` copies it into the current one instead of skipping the draw.
+- **Zero-size viewport**: an empty scissor, so nothing is drawn, as on D3D11.
+- **sRGB to UNORM copies** (`resolveTo` from the back buffer): blitted into a scratch image in the destination's channel order and the source's encoding, then copied, so the bytes are kept as D3D11's copy keeps them. Checked with a temporary hook: 200 99 50 in both a UNORM and an sRGB texture.
+- **Back buffer reads between frames**: `GuiGradientCtrl`'s pick called `resolveTo` from a mouse event, when Vulkan holds no back buffer image. It now reads through `ScreenShot::_captureBackBuffer` like the eyedropper (retrying at the next frame on Vulkan). Not click-tested: script clicks didn't reach the control on GL either.
+- **Texture `lock`** returns fresh memory, not earlier contents. D3D11 maps its own staging texture write-only, so it keeps what earlier locks wrote, not what the GPU rendered; every caller writes the whole locked area. Left as is.
 
-Open, to check at runtime:
-- Volatile vertex/index buffers are dropped if a mid-frame submit (`flushAndWait` from `copyToBmp`, another window's present) falls between lock and draw (`gfxVulkanBuffer.cpp:174`). D3D11 keeps them. The editor tour's thumbnail, imposter and bake readbacks showed nothing missing.
-- A zero-size viewport is clamped to 1 px (`gfxVulkanDevice.cpp:~2442`) instead of drawing nothing.
-- `resolveTo` from the sRGB back buffer into a UNORM texture copies raw bytes when the channel order matches and blits (decoding sRGB) when it doesn't, so the result depends on the swapchain's order. D3D11 always copies bytes. Callers mostly pass the target's own format.
-- Texture `lock` returns fresh memory, not the texture's contents; a partial write uploads garbage where D3D11 keeps old texels. Callers checked write every byte.
+Open:
+- **OpenVR** (`openVRProvider.cpp:954-990`, `openVROverlay.cpp:482`): only D3D11 and GL submit eye textures. OpenVR isn't wired into CMake upstream (unchanged since 2018) and includes D3D11 headers unconditionally, so it doesn't build on Linux at all. What a Vulkan path needs is listed in `PR_PREP.md`.
 
 Where this table overstated D3D11 (Vulkan's behaviour is the intended one):
 - **Anisotropy:** D3D11's filter selection ignores `maxAnisotropy` for materials' linear filtering; Vulkan and GL apply it, so Vulkan is sharper at grazing angles.
@@ -258,8 +259,8 @@ Not Vulkan: the Mission Area editor's level bitmap is black on GL too, and a sec
 8. **`getNumRenderTargets()`.** Done: reports `MaxColorAttachments` (6), capped by the device limit.
 9. **Border colour.** Done: `VK_EXT_custom_border_color` for colours other than the three core ones, with a one-time warning where it is missing.
 10. **`interpretDebugResult`.** Done: routed to `vkResultToString`.
-11. Lower priority, matching gaps in a reference backend: MSAA textures and `resolve()` (D3D11 partly has these, GL does not); 3D-slice render targets via `zOffset` (GL only).
-12. Reviewer-facing: the 21 new `GFXDevice` virtuals (compute, bindless, acceleration structures, GPU timers, storage buffers) change a shared header. Consider landing them as a separate, justified commit or PR, or behind a capability query.
+11. **MSAA and `zOffset`.** Done: see the table.
+12. **Reviewer-facing.** The new `GFXDevice` virtuals all have no-op defaults behind capability queries. `PR_PREP.md` proposes splitting the branch into five parts, with the shared GFX additions as their own.
 
 ## First run on new hardware (NVIDIA, Intel)
 

@@ -51,6 +51,7 @@ struct GFXVulkanAttachment
    U32 mip = 0;
    U32 layer = 0;
    VkExtent2D extent = { 0, 0 };
+   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 };
 
 //-----------------------------------------------------------------------------
@@ -595,6 +596,7 @@ private:
    U32 mScopeColorCount;
    GFXVulkanAttachment mScopeDepth;
    VkExtent2D mScopeExtent;
+   VkSampleCountFlagBits mScopeSamples;
    Vector<GFXVulkanOcclusionQuery*> mActiveQueries;
 
    /// What is bound in the current command buffer.

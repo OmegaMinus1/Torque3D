@@ -142,7 +142,9 @@ public:
    void attachTexture(RenderSlot slot, GFXCubemap* tex, U32 face, U32 mipLevel = 0) override;
    void activate() override { stateApplied(); }
    void deactivate() override;
-   void resolve() override {}
+   /// Resolves multisampled attachments into their textures (D3D11 copies
+   /// its MSAA surfaces the same way). Nothing to do for the others.
+   void resolve() override;
    void resolveTo(GFXTextureObject* tex) override;
    void zombify() override {}
    void resurrect() override {}

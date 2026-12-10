@@ -72,6 +72,7 @@ private:
    /// Volatile and dynamic: the current frame copy.
    GFXVulkanBufferAlloc mFrameAlloc;
    U64 mFrameAllocFrame;
+   U32 mFrameAllocSize; ///< Bytes written into mFrameAlloc (volatile)
 
    /// Static lock in progress.
    GFXVulkanBufferAlloc mStaging;

@@ -178,6 +178,8 @@ void GFXGLDevice::enumerateAdapters( Vector<GFXAdapter*> &adapterList )
       dStrcpy(toAdd->mName, "OpenGL", GFXAdapter::MaxAdapterNameLen);
 
    toAdd->mType = OpenGL;
+   // Mesa's CPU renderers: automatic selection takes them last.
+   toAdd->mSoftware = renderer && (dStrstr(renderer, "llvmpipe") || dStrstr(renderer, "softpipe"));
    F32 shaderModel = 3.3f;
    if (major == 4)
    {

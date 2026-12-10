@@ -71,6 +71,8 @@ public:
    const char * getOutputName() const { return mOutputName; }
    GFXAdapterType mType;
    U32            mIndex;
+   /// A CPU renderer (e.g. lavapipe): automatic selection takes it last.
+   bool           mSoftware;
    CreateDeviceInstanceDelegate mCreateDeviceInstanceDelegate;
 
    GFXAdapter()
@@ -81,6 +83,7 @@ public:
       mOutputName[0] = 0;
       mShaderModel = 0.f;
       mIndex = 0;
+      mSoftware = false;
 		dMemset(&mLUID, '\0', sizeof(mLUID));
       mType = GFXAdapterType::NullDevice;
    }

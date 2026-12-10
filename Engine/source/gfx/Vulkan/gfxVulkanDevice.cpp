@@ -371,6 +371,7 @@ void GFXVulkanDevice::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
       GFXAdapter* toAdd = new GFXAdapter();
       toAdd->mIndex = i; // index into vkEnumeratePhysicalDevices
       toAdd->mType = Vulkan;
+      toAdd->mSoftware = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
       toAdd->mShaderModel = 5.0f;
       toAdd->mCreateDeviceInstanceDelegate = mCreateDeviceInstance;
       dSprintf(toAdd->mName, GFXAdapter::MaxAdapterNameLen, "%s (Vulkan)", props.deviceName);
@@ -516,6 +517,7 @@ GFXVulkanDevice::GFXVulkanDevice(U32 adapterIndex)
      mRecording(false),
      mUploadUsed(false),
      mFrameNumber(0),
+     mScopeSamples(VK_SAMPLE_COUNT_1_BIT),
      mCompletedFrame(0),
      mPresentCount(0),
      mCurrentConstBuffer(NULL),
@@ -1736,6 +1738,26 @@ bool GFXVulkanDevice::_beginRendering()
    else if (!texTarget || !texTarget->getAttachments(colors, colorCount, depth))
       return false;
 
+   // All attachments of a scope share one sample count (D3D11 fails the
+   // bind otherwise): keep the first one's, drop the others.
+   VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+   bool haveSamples = false;
+   for (U32 i = 0; i < colorCount && !haveSamples; i++)
+      if (colors[i].view) { samples = colors[i].samples; haveSamples = true; }
+   if (!haveSamples && depth.view)
+      samples = depth.samples;
+   bool mismatch = false;
+   for (U32 i = 0; i < colorCount; i++)
+      if (colors[i].view && colors[i].samples != samples) { colors[i] = GFXVulkanAttachment(); mismatch = true; }
+   if (depth.view && depth.samples != samples) { depth = GFXVulkanAttachment(); mismatch = true; }
+   if (mismatch)
+   {
+      static bool warned = false;
+      if (!warned)
+         Con::warnf("Vulkan: render target attachments with different sample counts; the mismatched ones are left out");
+      warned = true;
+   }
+
    VkCommandBuffer cmd = getCommandBuffer();
    if (window)
       window->transitionForRendering(cmd);
@@ -1794,6 +1816,7 @@ bool GFXVulkanDevice::_beginRendering()
    mScopeColorCount = colorCount;
    mScopeDepth = depth;
    mScopeExtent = extent;
+   mScopeSamples = samples;
    // The scissor covers the attachments, so it changes with them.
    mViewportBound = false;
    return true;
@@ -2122,6 +2145,7 @@ VkPipeline GFXVulkanDevice::_getPipeline(GFXPrimitiveType primType, bool& outUse
       key = fnv1a(key, &colorFormat, sizeof(colorFormat));
    }
    key = fnv1a(key, &depthFormat, sizeof(depthFormat));
+   key = fnv1a(key, &mScopeSamples, sizeof(mScopeSamples));
    key = fnv1a(key, &topo, sizeof(topo));
 
    Map<U64, PipelineEntry>::Iterator it = mPipelines.find(key);
@@ -2271,7 +2295,7 @@ VkPipeline GFXVulkanDevice::_createPipeline(GFXPrimitiveType primType, bool& out
    raster.lineWidth = 1.0f;
 
    VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
-   multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+   multisample.rasterizationSamples = mScopeSamples;
 
    VkPipelineDepthStencilStateCreateInfo depthStencil = { VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };
    const bool hasDepth = mScopeDepth.view != VK_NULL_HANDLE;
@@ -2506,9 +2530,11 @@ bool GFXVulkanDevice::_prepareDraw(GFXPrimitiveType primType)
       vp.maxDepth = 1.0f;
       vkCmdSetViewport(cmd, 0, 1, &vp);
 
-      // D3D11 runs without a scissor test.
+      // D3D11 runs without a scissor test. A viewport must be at least
+      // 1 px; an empty one draws nothing there, so use an empty scissor.
       VkRect2D scissor = {};
-      scissor.extent = mScopeExtent;
+      if (mViewport.extent.x > 0 && mViewport.extent.y > 0)
+         scissor.extent = mScopeExtent;
       vkCmdSetScissor(cmd, 0, 1, &scissor);
 
       mBoundViewport = mViewport;

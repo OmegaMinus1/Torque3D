@@ -34,6 +34,7 @@ GFXVulkanBufferStorage::GFXVulkanBufferStorage()
      mShadow(NULL),
      mShadowDirty(false),
      mFrameAllocFrame(0),
+     mFrameAllocSize(0),
      mLockStart(0),
      mLockEnd(0),
      mLocked(false)
@@ -93,6 +94,7 @@ void* GFXVulkanBufferStorage::lock(U32 start, U32 end)
       // Fresh memory every lock, sized for the range asked for.
       mFrameAlloc = VKDEVICE->allocTransient(end, 16);
       mFrameAllocFrame = VKDEVICE->getFrameNumber();
+      mFrameAllocSize = end;
       return mFrameAlloc.ptr + start;
 
    case GFXBufferTypeDynamic:
@@ -166,8 +168,22 @@ bool GFXVulkanBufferStorage::getBinding(VkBuffer& outBuffer, VkDeviceSize& outOf
    switch (mType)
    {
    case GFXBufferTypeVolatile:
-      if (!mFrameAlloc.buffer || mFrameAllocFrame != frame)
-         return false; // not written this frame
+      if (!mFrameAlloc.buffer)
+         return false;
+      if (mFrameAllocFrame != frame)
+      {
+         // Written before a mid-frame submit (flushAndWait for a readback,
+         // another window's present): D3D11 keeps the contents until the
+         // next lock. The old ring is reset only when its frame slot comes
+         // round again, so the bytes are still there one frame on; copy
+         // them into this frame's ring.
+         if (frame - mFrameAllocFrame >= GFXVulkanDevice::FramesInFlight)
+            return false;
+         GFXVulkanBufferAlloc fresh = device->allocTransient(getMax(mFrameAllocSize, 4U), 16);
+         dMemcpy(fresh.ptr, mFrameAlloc.ptr, mFrameAllocSize);
+         mFrameAlloc = fresh;
+         mFrameAllocFrame = frame;
+      }
       outBuffer = mFrameAlloc.buffer;
       outOffset = mFrameAlloc.offset;
       return true;
