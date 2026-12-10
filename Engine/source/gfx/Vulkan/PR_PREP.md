@@ -164,7 +164,7 @@ Known limits:
   unwarped, from one more render of the ordinary view. That render covers
   only the weapon's screen area (bounded from its animated bones) and is
   only as deep as the weapon, and it leaves HDR eye adaptation alone. It
-  costs about 50 to 45 fps at panini 150 on the RX 9070 (the first version,
+  costs about 50 to 45 fps at panini 150 on the RX 7600S (the first version,
   a full ordinary view, cost 50 to 38).
 - `drawLine()` and anything else that reads `getLastProjectionMatrix()`
   gets the front view's projection, which is right only near the centre.
