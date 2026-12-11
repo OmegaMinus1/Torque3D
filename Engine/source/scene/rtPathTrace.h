@@ -77,8 +77,8 @@ public:
    static const char* smResolution;
    /// With half or quarter: once the view holds still, trace one pixel of
    /// each 2x2 or 4x4 block a frame in turn at full resolution, so a still
-   /// view reaches full detail; the upscaled picture shows until that one
-   /// has stillSamples a pixel.
+   /// view reaches full detail; the upscaled picture shows (still gathering,
+   /// one frame in four) until that one has stillSamples a pixel.
    static bool smRotate;
    /// "sobol" (Owen scrambled, the default) or "hash": the random numbers
    /// paths draw.

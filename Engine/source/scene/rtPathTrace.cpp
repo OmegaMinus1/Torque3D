@@ -97,7 +97,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::enabled", TypeBool, &RTPathTrace::smEnabled, "The path traced view (RTPathTracePostFX shows it).\n@ingroup Rendering" },
          { "$RTPathTrace::samplesPerFrame", TypeS32, &RTPathTrace::smSamplesPerFrame, "Paths traced per pixel each frame, added to the picture so far (1-64; 1 by default). More converges sooner but each frame costs more.\n@ingroup Rendering" },
          { "$RTPathTrace::resolution", TypeString, &RTPathTrace::smResolution, "The resolution traced: full, half (a quarter of the rays) or quarter (a sixteenth). Below full the picture is traced small and upscaled to the view along the raster's depth and normals, its texture detail taken from the raster's base colour where the two see the same surface: lighting a little softer, each sample far sooner.\n@ingroup Rendering" },
-         { "$RTPathTrace::rotate", TypeBool, &RTPathTrace::smRotate, "With resolution half or quarter: once the view has held still for stillFrames, trace one pixel of each 2x2 or 4x4 block a frame, in turn, at full resolution, so the still view gathers to full detail (each pixel a sample every 4 or 16 frames); the upscaled picture shows until that one has stillSamples a pixel. Frames cost the same (true by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::rotate", TypeBool, &RTPathTrace::smRotate, "With resolution half or quarter: once the view has held still for stillFrames, trace one pixel of each 2x2 or 4x4 block a frame, in turn, at full resolution, so the still view gathers to full detail (each pixel a sample every 4 or 16 frames); the upscaled picture shows (still gathering, one frame in four) until that one has stillSamples a pixel. Frames cost the same (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::stillFrames", TypeS32, &RTPathTrace::smStillFrames, "With rotate: frames the view holds still before rotating pixels start (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::stillSamples", TypeS32, &RTPathTrace::smStillSamples, "With rotate: samples a pixel the full resolution picture gathers before it takes over from the upscaled one (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
@@ -625,7 +625,11 @@ void RTPathTrace::_render(const SceneRenderState* state)
       mStillFrames = 0;
       mRotShown = false;
    }
-   const bool rotating = autoRotate && mStillFrames >= (U32)getMax(smStillFrames, 1) && _sizeRotate(size);
+   // Till the rotating picture takes over, one frame in four still traces
+   // the upscaled one shown, so it keeps gathering while the other catches
+   // up.
+   const bool rotating = autoRotate && mStillFrames >= (U32)getMax(smStillFrames, 1) &&
+                         (mRotShown || (mStillFrames & 3) != 0) && _sizeRotate(size);
    mStillFrames++;
    const S32 rotate = rotating ? scale : 0;
    const S32 shrink = rotating ? 1 : scale;
