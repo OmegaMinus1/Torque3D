@@ -91,13 +91,14 @@ AssetImportConfig::AssetImportConfig() :
    AlwaysAddImageSuffix(true),
    AddedImageSuffix("_image"),
    ImageType("GUI"),
-   DiffuseTypeSuffixes("_ALBEDO,_DIFFUSE,_ALB,_DIF,_COLOR,_COL,_A,_C,-ALBEDO,-DIFFUSE,-ALB,-DIF,-COLOR,-COL,-A,-C"),
+   DiffuseTypeSuffixes("_ALBEDO,_DIFFUSE,_BASECOLOR,_BASE_COLOR,_ALB,_DIF,_COLOR,_COL,_A,_C,-ALBEDO,-DIFFUSE,-BASECOLOR,-ALB,-DIF,-COLOR,-COL,-A,-C"),
    NormalTypeSuffixes("_NORMAL,_NORM,_N,-NORMAL,-NORM,-N"),
    MetalnessTypeSuffixes("_METAL,_MET,_METALNESS,_METALLIC,_M,-METAL,-MET,-METALNESS,-METALLIC,-M"),
    RoughnessTypeSuffixes("_ROUGH,_ROUGHNESS,_R,-ROUGH,-ROUGHNESS,-R"),
    SmoothnessTypeSuffixes("_SMOOTH,_SMOOTHNESS,_S,-SMOOTH,-SMOOTHNESS,-S"),
    AOTypeSuffixes("_AO,_AMBIENT,_AMBIENTOCCLUSION,-AO,-AMBIENT,-AMBIENTOCCLUSION"),
-   PBRTypeSuffixes("_COMP,_COMPOSITE,_PBR,-COMP,-COMPOSITE,-PBR,_ORM,-ORM"),
+   PBRTypeSuffixes("_COMP,_COMPOSITE,_PBR,-COMP,-COMPOSITE,-PBR,_ORM,-ORM,_OCCLUSIONROUGHNESSMETALLIC,-OCCLUSIONROUGHNESSMETALLIC"),
+   GlowTypeSuffixes("_EMISSIVE,_EMISSION,_GLOW,-EMISSIVE,-EMISSION,-GLOW"),
    TextureFilteringMode("Bilinear"),
    UseMips(true),
    IsHDR(false),
@@ -219,6 +220,7 @@ void AssetImportConfig::initPersistFields()
       addField("SmoothnessTypeSuffixes", TypeRealString, Offset(SmoothnessTypeSuffixes, AssetImportConfig), "What type of suffixes are scanned to detect if an importing image is a smoothness map. \n e.g. _smoothness or _smooth");
       addField("AOTypeSuffixes", TypeRealString, Offset(AOTypeSuffixes, AssetImportConfig), "What type of suffixes are scanned to detect if an importing image is a ambient occlusion map. \n e.g. _ambient or _ao");
       addField("PBRTypeSuffixes", TypeRealString, Offset(PBRTypeSuffixes, AssetImportConfig), "What type of suffixes are scanned to detect if an importing image is a ORMConfig map.\n e.g. _Composite or _PBR");
+      addField("GlowTypeSuffixes", TypeRealString, Offset(GlowTypeSuffixes, AssetImportConfig), "What type of suffixes are scanned to detect if an importing image is a glow (emissive) map.\n e.g. _Emissive or _Glow");
       addField("TextureFilteringMode", TypeRealString, Offset(TextureFilteringMode, AssetImportConfig), "Indicates what filter mode images imported with this configuration utilizes. Options are Linear, Bilinear, Trilinear");
       addField("UseMips", TypeBool, Offset(UseMips, AssetImportConfig), "Indicates if images imported with this configuration utilize mipmaps");
 
@@ -322,6 +324,13 @@ void AssetImportConfig::loadImportConfig(Settings* configSettings, String config
    SmoothnessTypeSuffixes = configSettings->value(String(configName + "/Images/SmoothnessTypeSuffixes").c_str());
    AOTypeSuffixes = configSettings->value(String(configName + "/Images/AOTypeSuffixes").c_str());
    PBRTypeSuffixes = configSettings->value(String(configName + "/Images/PBRTypeSuffixes").c_str());
+   // the editor's config files store this list as CompositeTypeSuffixes
+   if (PBRTypeSuffixes.isEmpty())
+      PBRTypeSuffixes = configSettings->value(String(configName + "/Images/CompositeTypeSuffixes").c_str());
+   // a config written before glow maps were looked up keeps the default list
+   const String glowSuffixes = configSettings->value(String(configName + "/Images/GlowTypeSuffixes").c_str());
+   if (glowSuffixes.isNotEmpty())
+      GlowTypeSuffixes = glowSuffixes;
    TextureFilteringMode = configSettings->value(String(configName + "/Images/TextureFilteringMode").c_str());
    UseMips = dAtob(configSettings->value(String(configName + "/Images/UseMips").c_str()));
    IsHDR = dAtob(configSettings->value(String(configName + "/Images/IsHDR").c_str()));
@@ -417,6 +426,7 @@ void AssetImportConfig::CopyTo(AssetImportConfig* target) const
    target->SmoothnessTypeSuffixes = SmoothnessTypeSuffixes;
    target->AOTypeSuffixes = AOTypeSuffixes;
    target->PBRTypeSuffixes = PBRTypeSuffixes;
+   target->GlowTypeSuffixes = GlowTypeSuffixes;
    target->TextureFilteringMode = TextureFilteringMode;
    target->UseMips = UseMips;
    target->IsHDR = IsHDR;
@@ -761,66 +771,38 @@ ModuleDefinition* AssetImporter::getModuleFromPath(Torque::Path filePath)
 
 String AssetImporter::parseImageSuffixes(String assetName, String* suffixType)
 {
-   //Here, we loop over our different suffix lists progressively.
-   //This lets us walk through a list of suffixes in the Import Config, such as DiffuseTypeSuffixes
-   //And then iterate over the delinated list of items within it to look for a match.
-   //If we don't find a match, we then increment our list switch index and scan through the next list.
-   U32 suffixTypeIdx = 0;
-   while (suffixTypeIdx < 6)
+   // Every list is checked and the longest matching suffix wins, so _OcclusionRoughnessMetallic is an ORM map, not a
+   // metalness map (_Metallic), and _BaseColor isn't taken for _Color.
+   static const char* typeNames[] = { "Albedo", "Normal", "Roughness", "AO", "Metalness", "ORMConfig", "Glow" };
+   const String* lists[] = { &activeImportConfig->DiffuseTypeSuffixes, &activeImportConfig->NormalTypeSuffixes,
+      &activeImportConfig->RoughnessTypeSuffixes, &activeImportConfig->AOTypeSuffixes,
+      &activeImportConfig->MetalnessTypeSuffixes, &activeImportConfig->PBRTypeSuffixes,
+      &activeImportConfig->GlowTypeSuffixes };
+
+   String best;
+   S32 bestType = -1;
+   for (U32 t = 0; t < sizeof(lists) / sizeof(lists[0]); t++)
    {
-      String suffixList;
-      suffixType->clear();
-      switch (suffixTypeIdx)
-      {
-         case 0:
-            suffixList = activeImportConfig->DiffuseTypeSuffixes;
-            suffixType->insert(0, "Albedo", 6);
-            break;
-         case 1:
-            suffixList = activeImportConfig->NormalTypeSuffixes;
-            suffixType->insert(0, "Normal", 6);
-            break;
-         case 2:
-            suffixList = activeImportConfig->RoughnessTypeSuffixes;
-            suffixType->insert(0, "Roughness", 9);
-            break;
-         case 3:
-            suffixList = activeImportConfig->AOTypeSuffixes;
-            suffixType->insert(0, "AO", 2);
-            break;
-         case 4:
-            suffixList = activeImportConfig->MetalnessTypeSuffixes;
-            suffixType->insert(0, "Metalness", 9);
-            break;
-         case 5:
-            suffixList = activeImportConfig->PBRTypeSuffixes;
-            suffixType->insert(0, "ORMConfig", 9);
-            break;
-         default:
-            suffixList = "";
-      }
-
-      suffixTypeIdx++;
-
+      const String& suffixList = *lists[t];
       U32 suffixCount = StringUnit::getUnitCount(suffixList, ",;\t");
       for (U32 i = 0; i < suffixCount; i++)
       {
          String suffix = StringUnit::getUnit(suffixList, i, ",;\t");
          String searchSuffix = String("*") + suffix;
 
-         if (FindMatch::isMatch(searchSuffix.c_str(), assetName.c_str(), false))
+         if (suffix.length() > best.length() && FindMatch::isMatch(searchSuffix.c_str(), assetName.c_str(), false))
          {
-            //We have a match, so indicate as such
-            S32 pos = assetName.length();
-            pos -= searchSuffix.length();
-            suffix = assetName.substr(pos+1);
-            return suffix;
+            // the suffix as the name spells it
+            best = assetName.substr(assetName.length() - suffix.length());
+            bestType = t;
          }
       }
    }
 
    suffixType->clear();
-   return "";
+   if (bestType >= 0)
+      *suffixType = typeNames[bestType];
+   return best;
 }
 
 String AssetImporter::getAssetTypeByFile(Torque::Path filePath)
@@ -1882,7 +1864,9 @@ void AssetImporter::processMaterialAsset(AssetImportObject* assetItem)
             case ImageAsset::Roughness:
                suffixList = activeImportConfig->RoughnessTypeSuffixes;
                break;
-               //TODO: Glow map lookup too
+            case ImageAsset::Glow:
+               suffixList = activeImportConfig->GlowTypeSuffixes;
+               break;
             }
 
             if (!matchedImageTypes[t])
@@ -3028,6 +3012,11 @@ Torque::Path AssetImporter::importMaterialAsset(AssetImportObject* assetItem)
          {
             newMat->setRoughMap(assetMapFillInStr, 0);
             hasRoughness = true;
+         }
+         else if (imageType == ImageAsset::ImageTypes::Glow)
+         {
+            newMat->setGlowMap(assetMapFillInStr, 0);
+            newMat->mGlowMul[0] = 1.0f;
          }
       }
 

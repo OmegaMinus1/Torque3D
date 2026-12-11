@@ -50,11 +50,13 @@
             <Setting
                 name="AOTypeSuffixes">_AO,_AMBIENT,_AMBIENTOCCLUSION</Setting>
             <Setting
-                name="CompositeTypeSuffixes">_COMP,_COMPOSITE,_PBR,-COMP,-COMPOSITE,-PBR,_ORM,-ORM,_C</Setting>
+                name="CompositeTypeSuffixes">_COMP,_COMPOSITE,_PBR,-COMP,-COMPOSITE,-PBR,_ORM,-ORM,_OCCLUSIONROUGHNESSMETALLIC,_C</Setting>
             <Setting
                 name="Compressed">1</Setting>
             <Setting
-                name="DiffuseTypeSuffixes">_ALBEDO,_DIFFUSE,_ALB,_DIF,_COLOR,_COL</Setting>
+                name="DiffuseTypeSuffixes">_ALBEDO,_DIFFUSE,_BASECOLOR,_ALB,_DIF,_COLOR,_COL</Setting>
+            <Setting
+                name="GlowTypeSuffixes">_EMISSIVE,_EMISSION,_GLOW</Setting>
             <Setting
                 name="GenerateMaterialOnImport">0</Setting>
             <Setting
@@ -208,11 +210,13 @@
             <Setting
                 name="AOTypeSuffixes">_AO,_AMBIENT,_AMBIENTOCCLUSION</Setting>
             <Setting
-                name="CompositeTypeSuffixes">_COMP,_COMPOSITE</Setting>
+                name="CompositeTypeSuffixes">_COMP,_COMPOSITE,_ORM,_OCCLUSIONROUGHNESSMETALLIC</Setting>
             <Setting
                 name="Compressed">1</Setting>
             <Setting
-                name="DiffuseTypeSuffixes">_ALBEDO,_DIFFUSE,_ALB,_DIF,_COLOR,_COL</Setting>
+                name="DiffuseTypeSuffixes">_ALBEDO,_DIFFUSE,_BASECOLOR,_ALB,_DIF,_COLOR,_COL</Setting>
+            <Setting
+                name="GlowTypeSuffixes">_EMISSIVE,_EMISSION,_GLOW</Setting>
             <Setting
                 name="GenerateMaterialOnImport">0</Setting>
             <Setting

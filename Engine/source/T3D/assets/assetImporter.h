@@ -373,6 +373,12 @@ public:
    String PBRTypeSuffixes;
 
    /// <summary>
+   /// What type of suffixes are scanned to detect if an importing image is a glow (emissive) map.
+   /// e.g. _Emissive or _Glow
+   /// </summary>
+   String GlowTypeSuffixes;
+
+   /// <summary>
    /// Indicates what filter mode images imported with this configuration utilizes. Options are Linear, Bilinear, Trilinear
    /// </summary>
    String TextureFilteringMode;
