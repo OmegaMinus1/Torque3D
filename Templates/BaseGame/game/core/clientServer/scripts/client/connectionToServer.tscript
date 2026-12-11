@@ -53,7 +53,37 @@ function GameConnection::initialControlSet(%this)
          
       //We allow the gamemodes to step in and override the canvas setting, or do any special input overrides here
       %hasGameMode = callGamemodeFunction("onInitialControlSet");
+
+      // The loading screen stays over the level, which draws under it, until
+      // what is near the camera is ready: no popping in.
+      if (isObject(LoadingGui))
+      {
+         Canvas.pushDialog(LoadingGui, 99);
+         if (isObject(LoadingProgressTxt))
+            LoadingProgressTxt.setValue("PREPARING THE VIEW");
+         $Client::viewReadyStart = getRealTime();
+         $Client::viewReadyCount = 0;
+         schedule(100, 0, "waitForViewReady");
+      }
    }
+}
+
+/// Takes the loading screen off the level once its view has been ready for
+/// a few checks in a row (ray tracing has the scene near the camera built,
+/// see isRTSceneSettled), and it has drawn for a moment (shaders made, the
+/// textures it uses loaded); or after $pref::Client::viewReadyTimeout ms.
+function waitForViewReady()
+{
+   if (!isObject(LoadingGui) || !LoadingGui.isAwake() || !isObject(ServerConnection))
+      return;
+   %ready = !isFunction("isRTSceneSettled") || isRTSceneSettled();
+   $Client::viewReadyCount = %ready ? $Client::viewReadyCount + 1 : 0;
+   %elapsed = getRealTime() - $Client::viewReadyStart;
+   %timeout = $pref::Client::viewReadyTimeout $= "" ? 30000 : $pref::Client::viewReadyTimeout;
+   if (($Client::viewReadyCount >= 5 && %elapsed >= 500) || %elapsed >= %timeout)
+      Canvas.popDialog(LoadingGui);
+   else
+      schedule(100, 0, "waitForViewReady");
 }
 
 function GameConnection::onControlObjectChange(%this)

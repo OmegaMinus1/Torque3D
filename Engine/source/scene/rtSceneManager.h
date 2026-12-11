@@ -138,6 +138,10 @@ public:
    /// getTop() and the hit tables are last frame's, which may name
    /// structures and frame storage that are gone.
    bool isBuiltThisFrame() const { return mBuiltThisFrame; }
+   /// Nothing traced the scene these last frames, or it has everything in
+   /// it: no structure waiting for the build budget, no alpha mask to bake.
+   /// Until then, what is near the camera may still pop in.
+   bool isSettled() const;
 
    /// Fires once a frame, just after the TLAS and hit tables are built,
    /// before the view that gathered them renders.
@@ -567,6 +571,7 @@ private:
 
 
    bool mBuiltThisFrame;
+   U32 mLastBuiltFrame = 0;
    UpdatedSignal mUpdatedSignal;
    Point3F mTracedCamera;   ///< Camera of the view gathered this frame.
    U32 mFrame;

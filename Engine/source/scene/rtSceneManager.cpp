@@ -264,6 +264,22 @@ bool RTSceneManager::_canBuild()
    return mBuildsThisFrame < (U32)getMax(budget, 1);
 }
 
+bool RTSceneManager::isSettled() const
+{
+   if (!isActive() || mFrame - mLastBuiltFrame > 2)
+      return true;
+   return mStats.pendingBuilds == 0 && mMasksToBake.empty() && !(mStatic.valid && mStatic.incomplete);
+}
+
+DefineEngineFunction( isRTSceneSettled, bool, (), ,
+   "True when ray tracing has the whole scene near the camera: nothing traced it these last frames, or "
+   "no acceleration structure waits for the build budget and no alpha mask for baking. The loading screen "
+   "waits for it, so what is near the camera doesn't pop in.\n"
+   "@ingroup Rendering" )
+{
+   return RTSceneManager::get()->isSettled();
+}
+
 SimObjectId RTSceneManager::getInstanceObject(U32 customIndex) const
 {
    return customIndex < (U32)mInstanceObjects.size() ? mInstanceObjects[customIndex] : 0;
@@ -331,6 +347,7 @@ void RTSceneManager::_onPreRender(SceneManager* scene, const SceneRenderState* s
       return;
    // Only the client scene renders.
    mBuiltThisFrame = true;
+   mLastBuiltFrame = mFrame;
    mTracedCamera = state->getCameraPosition();
    // The acceleration structure builds and hit table uploads.
    GFX->beginGpuTimer("RTScene");
