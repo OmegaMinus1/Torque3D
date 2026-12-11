@@ -796,510 +796,548 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix
    return sunColor * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 id : SV_DispatchThreadID)
+// A camera ray's path between its bounces: where it goes on from, what it
+// carries (thr) and has gathered (rad), and, from its first hit, what the
+// denoiser follows.
+struct PTPath
 {
-   // Rotating pixels: this frame's pixel of the thread's block, and the
-   // samples it has (a pixel's own: it has had a turn every scale^2 frames).
-   // Otherwise its own count (kept by reprojection as the camera moves), and
-   // sample indices from the frame's, so they move on even where a moved
-   // pixel's history stays capped.
-   float done = 0.0;
-   uint smpBase = (uint)sampleBase;
-   if (rotateScale > 1)
+   float3 o;
+   float tMin;
+   float3 d;
+   float coneStart;
+   float3 thr;
+   float spread;
+   float3 rad;
+   float w;               // the camera's weight for it (lens, vignetting)
+   float3 scatter;        // god rays: light the air scatters toward the camera
+   float fogClear;        // what the fog lets through to the camera
+   int inWater;           // the body the ray travels through, or -1
+   uint ndiff;
+   uint nglos;
+   bool alive;
+   bool primaryMiss;
+   float skyShade;        // over the raster's sky: how much of it the air's shadow dims
+   float3 albedo;         // the first hit's base colour (none: 0)
+   float albedoHits;      // 1 if it met something
+   float4 guide;          // its normal and distance
+};
+
+// The camera ray of a pixel's sample.
+PTPath ptCamera(uint2 id, uint pix, uint smp)
+{
+   // The moment in the shutter, then the camera at that moment, its basis
+   // made square again.
+   const float tm = lerp(shutter.x, shutter.y, rnd(pix, smp, 2));
+   const float3 eye = lerp(camEye0, camEye, tm);
+   const float3 fwd = normalize(lerp(camFwd0, camFwd, tm));
+   float3 rgt = normalize(lerp(camRight0, camRight, tm));
+   const float3 upv = normalize(cross(rgt, fwd));
+   rgt = normalize(cross(fwd, upv));
+
+   // Where in the pixel (anti-aliasing), -1..1 across the view, y up.
+   const float sx = ((id.x + rnd(pix, smp, 0)) / viewport.z) * 2.0 - 1.0;
+   const float sy = 1.0 - ((id.y + rnd(pix, smp, 1)) / viewport.w) * 2.0;
+
+   float3 o = eye;
+   float3 d;
+   float w = 1.0;
+   float tMin = 0.0;
+   if (proj.x == PT_VIEW)
    {
-      const uint area = (uint)(rotateScale * rotateScale);
-      id.xy = id.xy * (uint)rotateScale + rotateOffset((uint)rotateFrame % area, (uint)rotateScale);
-      done = float(((uint)rotateFrame / area) * samplesNow);
-      smpBase = (uint)done;
+      // The view's own projection (it may be off centre), turned with the
+      // camera.
+      float4 viewPos = mul(screenToCamera, float4(sx, sy, 0.5, 1.0));
+      viewPos.xyz /= viewPos.w;
+      const float3 c = normalize(viewPos.xyz);
+      d = normalize(rgt * c.x + fwd * c.y + upv * c.z);
+      tMin = nearFar.x / max(c.y, 1e-4);
    }
-   if (!inViewport(id.xy))
-      return;
-   const int2 tp = texel(id.xy);
-   if (rotateScale <= 1 && samplesDone > 0)
-      done = countTex[tp].x;
-   const uint pix = id.y * (uint)viewport.z + id.x;
-   const bool lensView = proj.x != PT_VIEW;
-
-   float3 sum = 0;
-   float weightSum = 0;
-   float4 guide = float4(0, 0, 0, -1);
-   float3 guideAlbedo = 1;
-   // The base colour the first hits meet, averaged like the light: the
-   // filter divides the average light by it and multiplies it back, so one
-   // sample's (a grass blade's, over ground) would leave its pixel off by
-   // their ratio, and the blur spreads that into blotches.
-   float3 albedoSum = 0;
-   float albedoHits = 0;
-   // So are the normal and distance the filter's edges follow: one sample's
-   // would match none of its neighbours where thin things (grass) cross.
-   float4 guideSum = 0;
-
-   for (int k = 0; k < samplesNow; k++)
+   else
    {
-      const uint smp = smpBase + (uint)k;
-
-      // The moment in the shutter, then the camera at that moment, its basis
-      // made square again.
-      const float tm = lerp(shutter.x, shutter.y, rnd(pix, smp, 2));
-      const float3 eye = lerp(camEye0, camEye, tm);
-      const float3 fwd = normalize(lerp(camFwd0, camFwd, tm));
-      float3 rgt = normalize(lerp(camRight0, camRight, tm));
-      const float3 upv = normalize(cross(rgt, fwd));
-      rgt = normalize(cross(fwd, upv));
-
-      // Where in the pixel (anti-aliasing), -1..1 across the view, y up.
-      const float sx = ((id.x + rnd(pix, smp, 0)) / viewport.z) * 2.0 - 1.0;
-      const float sy = 1.0 - ((id.y + rnd(pix, smp, 1)) / viewport.w) * 2.0;
-
-      float3 o = eye;
-      float3 d;
-      float w = 1.0;
-      float tMin = 0.0;
-      if (proj.x == PT_VIEW)
+      const float4 vd = viewDir(fwd, rgt, upv, sx, sy);
+      d = vd.xyz;
+      if (vd.w == 0.0)
+         w = 0.0;                                     // outside the fisheye's circle: black
+   }
+   if (proj.x == PT_ORTHOGRAPHIC)
+      o = eye + rgt * (sx * proj.w * 0.5) + upv * (sy * proj.w * 0.5 / lens.y);
+   else if ((proj.x == PT_VIEW || proj.x == PT_PERSPECTIVE) && lens.z > 0.0)
+   {
+      // A thin lens: start on the aperture, meet at the focus.
+      float focus = lens.w;
+      if (focus <= 0.0)
       {
-         // The view's own projection (it may be off centre), turned with the
-         // camera.
-         float4 viewPos = mul(screenToCamera, float4(sx, sy, 0.5, 1.0));
-         viewPos.xyz /= viewPos.w;
-         const float3 c = normalize(viewPos.xyz);
-         d = normalize(rgt * c.x + fwd * c.y + upv * c.z);
-         tMin = nearFar.x / max(c.y, 1e-4);
+         // Autofocus, on what the middle of the view sees.
+         RTHitInput fh;
+         float ft;
+         focus = traceClosest(eye, fwd, 0.0, PT_FAR, 0.0, 0.0, fh, ft) ? ft : 1000.0;
+      }
+      const float3 fp = eye + d * (focus / max(dot(d, fwd), 1e-4));
+      const float2 centre = float2(-sx, -sy) * bokeh.w;   // cat's eye: the barrel's opening slides with the view
+      float2 lp = 0;
+      for (uint tries = 0; tries < 4; tries++)
+      {
+         lp = aperture(rnd(pix, smp, 16 + tries * 4), rnd(pix, smp, 17 + tries * 4), rnd(pix, smp, 18 + tries * 4),
+                       bokeh.x, bokeh.y);
+         if (length(lp - centre) <= 1.0)
+            break;
+      }
+      if (length(lp - centre) > 1.0)
+         w = 0.0;                                     // clipped by the barrel: vignetting
+      w *= 1.0 + shutter.z * (2.0 * dot(lp, lp) - 1.0);  // the edge weight (averages to 1 over the disc)
+      o = eye + rgt * (lp.x * lens.z / bokeh.z) + upv * (lp.y * lens.z);
+      d = normalize(fp - o);
+   }
+
+
+   PTPath p = (PTPath)0;
+   p.o = o;
+   p.tMin = tMin;
+   p.d = d;
+   p.thr = w;
+   p.spread = pixelSpread;
+   p.w = w;
+   p.fogClear = 1.0;
+   p.inWater = waterAround(o);
+   p.alive = true;
+   return p;
+}
+
+// One bounce of a path: what the ray meets, lit, and where it goes on to;
+// false when the path ends.
+bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 d, inout float tMin,
+                  inout float coneStart, inout float spread, inout float3 thr, inout float3 rad, float w,
+                  inout uint ndiff, inout uint nglos, inout int inWater, inout bool primaryMiss,
+                  inout float fogClear, inout float3 scatter, inout float skyShade,
+                  inout float3 firstAlbedo, inout float firstHits, inout float4 firstGuide)
+{
+   const bool lensView = proj.x != PT_VIEW;
+   const uint maxBounces = (uint)tracing.x;
+   if (max(thr.x, max(thr.y, thr.z)) <= 0.0)
+      return false;
+   const uint dim = 32 + bounce * 16;
+   ptSkipCover = bounce >= 2;
+   const float3 V = -d;
+   RTHitInput hit;
+   float hitT;
+   RTSurface s = (RTSurface)0;
+   // Translucent things (glass, blended foliage): their alpha, the
+   // material's and its diffuse texture's .w at the hit's uv, is the
+   // chance the ray stops there; otherwise it goes on through. Over
+   // many samples a surface shows at its opacity, on every bounce.
+   // The ray and the ones on through trace from the same place.
+   bool found;
+   {
+      float3 ro = o;
+      float rMin = tMin, cone = coneStart, travelled = 0.0;
+      for (uint skip = 0; ; skip++)
+      {
+         found = traceClosest(ro, d, rMin, PT_FAR, cone, spread, hit, hitT);
+         if (!found)
+            break;
+         s = rtGetSurface(hit);
+         if (skip == 8 || (s.flags & RT_MAT_TRANSLUCENT) == 0 || rnd(pix, smp, 4096 + bounce * 8 + skip) < s.alpha)
+            break;
+         travelled += hitT + 0.001;
+         ro = hit.position + d * 0.001;
+         rMin = 0.0;
+         cone = hit.coneWidth;
+      }
+      hitT += travelled;
+   }
+
+   // Water on the way: its surface, met before what the ray hit.
+   float tw;
+   float3 wn;
+   const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw, wn);
+   // The camera ray's own stretch: light scattered toward the camera on
+   // it, or over the raster's sky, how much to dim it.
+   if (bounce == 0)
+   {
+      const bool sky = !found && water < 0 && !lensView;
+      const float3 g = godRayLight(o, d, water >= 0 ? tw : (found ? hitT : PT_FAR), inWater, sky, pix, smp);
+      if (sky)
+         skyShade = g.x;
+      else
+         scatter = w * g;
+   }
+   // Under water, the stretch travelled dims the light behind it and
+   // adds the water's own colour.
+   if (inWater >= 0)
+   {
+      const float seg = water >= 0 ? tw : (found ? hitT : PT_FAR);
+      const float clear = waterClear(inWater, seg);
+      rad += thr * (1.0 - clear) * clampLight(waterGlow(inWater, seg), bounce);
+      thr *= clear;
+      if (!found && water < 0)
+         return false;                                    // into the deep
+   }
+
+   // What the ray met, lit below in one place (each place that lights
+   // is inlined whole, shadow rays and all): water, foam on it, or a
+   // surface.
+   RTSurface sh;                  // the surface lit
+   bool lit = true;               // by the sun and the lights
+   float3 own = 0;                // its own light
+   bool foamHit = false;
+   int which = 0;                 // directLight's part (debug)
+   bool entering = false;
+   if (water >= 0)
+   {
+      // A mirror-smooth surface, a little rippled: the sun's glint, then
+      // reflect or refract by Fresnel (Schlick, water's 0.02), scaled by
+      // the body's reflectivity.
+      sh = (RTSurface)0;
+      sh.P = o + d * tw;
+      // Facing the ray: from above, entering; from below, leaving.
+      entering = dot(d, wn) < 0.0;
+      sh.Ng = entering ? wn : -wn;
+      const float3 rn = waterNormal(water, sh.P, wn, coneStart + tw * spread);
+      sh.N = entering ? rn : -rn;
+      // Never facing away from the ray.
+      if (dot(sh.N, d) > 0.0)
+         sh.N = normalize(sh.N - d * (dot(sh.N, d) + 1e-3));
+      sh.roughness = 0.08;
+      sh.ao = 1.0;
+      sh.valid = true;
+      lit = entering;
+      float3 albedo = waterColor[water].rgb;
+      // Foam near the shore, from above: a white diffuse film over the
+      // part of the surface it covers, lit by the sun and the sky.
+      if (entering)
+      {
+         const float under = found ? hitT - tw : 1.0e6;
+         const float4 foam = waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
+         if (foam.a > 0.0 && rnd(pix, smp, dim + 3) < foam.a)
+         {
+            foamHit = true;
+            sh.N = wn;
+            sh.Ng = wn;
+            sh.baseColor = foam.rgb;
+            sh.roughness = 1.0;
+            sh.metalness = 0.0;
+            sh.alpha = 1.0;
+            // No diffuse sunlight (its occlusion 0): the sky lights
+            // it, the sun adds a glint.
+            sh.ao = 0.0;
+            own = foam.rgb * skyRadiance(wn);
+            albedo = foam.rgb;
+         }
+      }
+      if (bounce == 0)
+      {
+         fogClear = sceneFog(o, sh.P);
+         firstAlbedo += albedo;
+         firstHits += 1.0;
+         firstGuide += float4(sh.N, tw);
+      }
+   }
+   else if (!found)
+   {
+      if (bounce == 0)
+      {
+         primaryMiss = true;
+         if (lensView)
+            rad += thr * skyRadiance(d);
+      }
+      else
+         rad += thr * clampLight(skyRadiance(d), bounce);
+      return false;
+   }
+   else
+   {
+      // Both sides (open meshes, planes from below).
+      if (dot(s.Ng, d) > 0.0)
+      {
+         s.Ng = -s.Ng;
+         s.N = -s.N;
+      }
+      if (dot(s.N, d) > 0.0)
+         s.N = normalize(s.N - d * (dot(s.N, d) + 1e-3));
+      if (bounce == 0)
+      {
+         fogClear = sceneFog(o, s.P);
+         firstAlbedo += s.baseColor;
+         firstHits += 1.0;
+         firstGuide += float4(s.N, hitT);
+      }
+      sh = s;
+      own = s.emission;
+      if (bounce == 0 && ptDebug > 0)
+      {
+         // One part of the shading alone, unfogged, no bounces: grey,
+         // plain, lit by one part; or what the surface is.
+         sh.baseColor = 0.5;
+         sh.metalness = 0.0;
+         sh.ao = 1.0;
+         own = 0;
+         lit = ptDebug <= 3;
+         which = ptDebug;
+      }
+   }
+
+   const float3 light = lit ? directLight(sh, V, pix, smp, dim + 8, which) : 0;
+   if (bounce == 0 && ptDebug > 0 && water < 0)
+   {
+      if (ptDebug <= 3)
+         rad = light;
+      else if (ptDebug == 4)
+         rad = rtToLinear(s.baseColor);
+      else if (ptDebug == 5)
+         rad = rtToLinear(s.N * 0.5 + 0.5);
+      else
+         rad = s.ao;
+      fogClear = 1.0;
+      scatter = 0;
+      return false;
+   }
+   if (lit)
+      rad += thr * clampLight(own + light, bounce);
+   if (foamHit)
+      return false;
+
+   if (water >= 0)
+   {
+      if (bounce == maxBounces)
+         return false;
+      // Ripples: the normal tipped a little by a GGX half-vector.
+      float3 t, b;
+      basis(sh.N, t, b);
+      const float a = 0.12;
+      const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
+      const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
+      const float st = sqrt(max(1.0 - ct * ct, 0.0));
+      const float phi = 2.0 * RT_PI * u2;
+      const float3 H = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + sh.N * ct);
+      const float cosI = saturate(dot(V, H));
+      const float eta = entering ? 1.0 / 1.33 : 1.33;
+      const float3 R = refract(d, H, eta);
+      const bool total = dot(R, R) < 1e-6;
+      // The raster's Fresnel: its bias and power, times reflectivity.
+      const float F = total ? 1.0 : saturate((waterOptics[water].x + (1.0 - waterOptics[water].x) *
+                                              pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w);
+      float3 next;
+      if (rnd(pix, smp, dim) < F)
+      {
+         next = reflect(d, H);
+         if (dot(next, sh.Ng) <= 0.0)
+            next = reflect(d, sh.N);
+         nglos++;
       }
       else
       {
-         const float4 vd = viewDir(fwd, rgt, upv, sx, sy);
-         d = vd.xyz;
-         if (vd.w == 0.0)
-            w = 0.0;                                     // outside the fisheye's circle: black
+         next = normalize(R);
+         if (dot(next, sh.Ng) >= 0.0)
+            next = normalize(refract(d, sh.N, eta));
+         // Through the surface: into the water, or out of it.
+         inWater = entering ? water : -1;
       }
-      if (proj.x == PT_ORTHOGRAPHIC)
-         o = eye + rgt * (sx * proj.w * 0.5) + upv * (sy * proj.w * 0.5 / lens.y);
-      else if ((proj.x == PT_VIEW || proj.x == PT_PERSPECTIVE) && lens.z > 0.0)
-      {
-         // A thin lens: start on the aperture, meet at the focus.
-         float focus = lens.w;
-         if (focus <= 0.0)
-         {
-            // Autofocus, on what the middle of the view sees.
-            RTHitInput fh;
-            float ft;
-            focus = traceClosest(eye, fwd, 0.0, PT_FAR, 0.0, 0.0, fh, ft) ? ft : 1000.0;
-         }
-         const float3 fp = eye + d * (focus / max(dot(d, fwd), 1e-4));
-         const float2 centre = float2(-sx, -sy) * bokeh.w;   // cat's eye: the barrel's opening slides with the view
-         float2 lp = 0;
-         for (uint tries = 0; tries < 4; tries++)
-         {
-            lp = aperture(rnd(pix, smp, 16 + tries * 4), rnd(pix, smp, 17 + tries * 4), rnd(pix, smp, 18 + tries * 4),
-                          bokeh.x, bokeh.y);
-            if (length(lp - centre) <= 1.0)
-               break;
-         }
-         if (length(lp - centre) > 1.0)
-            w = 0.0;                                     // clipped by the barrel: vignetting
-         w *= 1.0 + shutter.z * (2.0 * dot(lp, lp) - 1.0);  // the edge weight (averages to 1 over the disc)
-         o = eye + rgt * (lp.x * lens.z / bokeh.z) + upv * (lp.y * lens.z);
-         d = normalize(fp - o);
-      }
-
-      float3 thr = w;
-      float3 rad = 0;
-      uint ndiff = 0, nglos = 0;
-      float coneStart = 0.0, spread = pixelSpread;
-      bool primaryMiss = false;
-      float fogClear = 1.0;            // what the fog lets through to the camera
-      float3 scatter = 0;              // god rays: light the air scatters toward it
-      float skyShade = 0.0;            // over the raster's sky: how much of it the air's shadow dims
-      int inWater = waterAround(o);   // the body the ray travels through, or -1
-      const uint maxBounces = (uint)tracing.x;
-      for (uint bounce = 0; bounce <= maxBounces; bounce++)
-      {
-         if (max(thr.x, max(thr.y, thr.z)) <= 0.0)
-            break;
-         const uint dim = 32 + bounce * 16;
-         ptSkipCover = bounce >= 2;
-         const float3 V = -d;
-         RTHitInput hit;
-         float hitT;
-         RTSurface s = (RTSurface)0;
-         // Translucent things (glass, blended foliage): their alpha, the
-         // material's and its diffuse texture's .w at the hit's uv, is the
-         // chance the ray stops there; otherwise it goes on through. Over
-         // many samples a surface shows at its opacity, on every bounce.
-         // The ray and the ones on through trace from the same place.
-         bool found;
-         {
-            float3 ro = o;
-            float rMin = tMin, cone = coneStart, travelled = 0.0;
-            for (uint skip = 0; ; skip++)
-            {
-               found = traceClosest(ro, d, rMin, PT_FAR, cone, spread, hit, hitT);
-               if (!found)
-                  break;
-               s = rtGetSurface(hit);
-               if (skip == 8 || (s.flags & RT_MAT_TRANSLUCENT) == 0 || rnd(pix, smp, 4096 + bounce * 8 + skip) < s.alpha)
-                  break;
-               travelled += hitT + 0.001;
-               ro = hit.position + d * 0.001;
-               rMin = 0.0;
-               cone = hit.coneWidth;
-            }
-            hitT += travelled;
-         }
-
-         // Water on the way: its surface, met before what the ray hit.
-         float tw;
-         float3 wn;
-         const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw, wn);
-         // The camera ray's own stretch: light scattered toward the camera on
-         // it, or over the raster's sky, how much to dim it.
-         if (bounce == 0)
-         {
-            const bool sky = !found && water < 0 && !lensView;
-            const float3 g = godRayLight(o, d, water >= 0 ? tw : (found ? hitT : PT_FAR), inWater, sky, pix, smp);
-            if (sky)
-               skyShade = g.x;
-            else
-               scatter = w * g;
-         }
-         // Under water, the stretch travelled dims the light behind it and
-         // adds the water's own colour.
-         if (inWater >= 0)
-         {
-            const float seg = water >= 0 ? tw : (found ? hitT : PT_FAR);
-            const float clear = waterClear(inWater, seg);
-            rad += thr * (1.0 - clear) * clampLight(waterGlow(inWater, seg), bounce);
-            thr *= clear;
-            if (!found && water < 0)
-               break;                                    // into the deep
-         }
-
-         // What the ray met, lit below in one place (each place that lights
-         // is inlined whole, shadow rays and all): water, foam on it, or a
-         // surface.
-         RTSurface sh;                  // the surface lit
-         bool lit = true;               // by the sun and the lights
-         float3 own = 0;                // its own light
-         bool foamHit = false;
-         int which = 0;                 // directLight's part (debug)
-         bool entering = false;
-         if (water >= 0)
-         {
-            // A mirror-smooth surface, a little rippled: the sun's glint, then
-            // reflect or refract by Fresnel (Schlick, water's 0.02), scaled by
-            // the body's reflectivity.
-            sh = (RTSurface)0;
-            sh.P = o + d * tw;
-            // Facing the ray: from above, entering; from below, leaving.
-            entering = dot(d, wn) < 0.0;
-            sh.Ng = entering ? wn : -wn;
-            const float3 rn = waterNormal(water, sh.P, wn, coneStart + tw * spread);
-            sh.N = entering ? rn : -rn;
-            // Never facing away from the ray.
-            if (dot(sh.N, d) > 0.0)
-               sh.N = normalize(sh.N - d * (dot(sh.N, d) + 1e-3));
-            sh.roughness = 0.08;
-            sh.ao = 1.0;
-            sh.valid = true;
-            lit = entering;
-            float3 albedo = waterColor[water].rgb;
-            // Foam near the shore, from above: a white diffuse film over the
-            // part of the surface it covers, lit by the sun and the sky.
-            if (entering)
-            {
-               const float under = found ? hitT - tw : 1.0e6;
-               const float4 foam = waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
-               if (foam.a > 0.0 && rnd(pix, smp, dim + 3) < foam.a)
-               {
-                  foamHit = true;
-                  sh.N = wn;
-                  sh.Ng = wn;
-                  sh.baseColor = foam.rgb;
-                  sh.roughness = 1.0;
-                  sh.metalness = 0.0;
-                  sh.alpha = 1.0;
-                  // No diffuse sunlight (its occlusion 0): the sky lights
-                  // it, the sun adds a glint.
-                  sh.ao = 0.0;
-                  own = foam.rgb * skyRadiance(wn);
-                  albedo = foam.rgb;
-               }
-            }
-            if (bounce == 0)
-            {
-               fogClear = sceneFog(o, sh.P);
-               if (k == 0 && !foamHit)
-               {
-                  guide = float4(sh.N, tw);
-                  guideAlbedo = albedo;
-               }
-               albedoSum += albedo;
-               albedoHits += 1.0;
-               guideSum += float4(sh.N, tw);
-            }
-         }
-         else if (!found)
-         {
-            if (bounce == 0)
-            {
-               primaryMiss = true;
-               if (lensView)
-                  rad += thr * skyRadiance(d);
-            }
-            else
-               rad += thr * clampLight(skyRadiance(d), bounce);
-            break;
-         }
-         else
-         {
-            // Both sides (open meshes, planes from below).
-            if (dot(s.Ng, d) > 0.0)
-            {
-               s.Ng = -s.Ng;
-               s.N = -s.N;
-            }
-            if (dot(s.N, d) > 0.0)
-               s.N = normalize(s.N - d * (dot(s.N, d) + 1e-3));
-            if (bounce == 0)
-            {
-               fogClear = sceneFog(o, s.P);
-               if (k == 0)
-               {
-                  guide = float4(s.N, hitT);
-                  guideAlbedo = s.baseColor;
-               }
-               albedoSum += s.baseColor;
-               albedoHits += 1.0;
-               guideSum += float4(s.N, hitT);
-            }
-            sh = s;
-            own = s.emission;
-            if (bounce == 0 && ptDebug > 0)
-            {
-               // One part of the shading alone, unfogged, no bounces: grey,
-               // plain, lit by one part; or what the surface is.
-               sh.baseColor = 0.5;
-               sh.metalness = 0.0;
-               sh.ao = 1.0;
-               own = 0;
-               lit = ptDebug <= 3;
-               which = ptDebug;
-            }
-         }
-
-         const float3 light = lit ? directLight(sh, V, pix, smp, dim + 8, which) : 0;
-         if (bounce == 0 && ptDebug > 0 && water < 0)
-         {
-            if (ptDebug <= 3)
-               rad = light;
-            else if (ptDebug == 4)
-               rad = rtToLinear(s.baseColor);
-            else if (ptDebug == 5)
-               rad = rtToLinear(s.N * 0.5 + 0.5);
-            else
-               rad = s.ao;
-            fogClear = 1.0;
-            scatter = 0;
-            break;
-         }
-         if (lit)
-            rad += thr * clampLight(own + light, bounce);
-         if (foamHit)
-            break;
-
-         if (water >= 0)
-         {
-            if (bounce == maxBounces)
-               break;
-            // Ripples: the normal tipped a little by a GGX half-vector.
-            float3 t, b;
-            basis(sh.N, t, b);
-            const float a = 0.12;
-            const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
-            const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
-            const float st = sqrt(max(1.0 - ct * ct, 0.0));
-            const float phi = 2.0 * RT_PI * u2;
-            const float3 H = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + sh.N * ct);
-            const float cosI = saturate(dot(V, H));
-            const float eta = entering ? 1.0 / 1.33 : 1.33;
-            const float3 R = refract(d, H, eta);
-            const bool total = dot(R, R) < 1e-6;
-            // The raster's Fresnel: its bias and power, times reflectivity.
-            const float F = total ? 1.0 : saturate((waterOptics[water].x + (1.0 - waterOptics[water].x) *
-                                                    pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w);
-            float3 next;
-            if (rnd(pix, smp, dim) < F)
-            {
-               next = reflect(d, H);
-               if (dot(next, sh.Ng) <= 0.0)
-                  next = reflect(d, sh.N);
-               nglos++;
-            }
-            else
-            {
-               next = normalize(R);
-               if (dot(next, sh.Ng) >= 0.0)
-                  next = normalize(refract(d, sh.N, eta));
-               // Through the surface: into the water, or out of it.
-               inWater = entering ? water : -1;
-            }
-            if (nglos > (uint)tracing.z)
-               break;
-            coneStart = 0.0;
-            spread = 0.5 * spread + a;
-            o = sh.P + sh.Ng * (dot(next, sh.Ng) > 0.0 ? 0.002 : -0.002);
-            d = next;
-            tMin = 0.0;
-            continue;
-         }
-
-         if (bounce == maxBounces)
-            break;
-
-         // Past cacheBounce, the light this point's diffuse lobe would gather
-         // comes from the GI volume's probes, which hold it all (sky and
-         // bounces) already averaged; leaves add what they let through from
-         // behind. Where the volume covers the point only partly, as often.
-         bool cached = false;
-         if (giEnabled != 0 && cacheBounce > 0 && bounce >= (uint)cacheBounce && inWater < 0)
-         {
-            const float4 vol = giSampleVolume(s.P, s.N, V);
-            if (vol.a > 0.0 && rnd(pix, smp, dim + 5) < vol.a)
-            {
-               float3 e = vol.rgb;
-               if (foliage > 0.0 && isFoliage(s))
-                  e += foliage * giSampleVolume(s.P, -s.N, V).rgb;
-               const float3 f0c = lerp(0.04, max(rtToLinear(s.baseColor), 0.04), s.metalness);
-               rad += thr * clampLight(s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e, bounce);
-               cached = true;
-            }
-         }
-
-         // The next direction: the specular lobe (GGX, its half-vector) or the
-         // diffuse (cosine).
-         const float roughness = s.roughness * 0.92 + 0.04;
-         const float a = roughness * roughness;
-         const float3 albedo = max(rtToLinear(s.baseColor), 0.04);
-         const float3 f0 = lerp(0.04, albedo, s.metalness);
-         const float pSpec = clamp(lerp(0.15, 0.9, s.metalness) + (1.0 - roughness) * 0.3, 0.1, 0.95);
-         float3 t, b;
-         basis(s.N, t, b);
-         const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
-         const float phi = 2.0 * RT_PI * u2;
-         float3 L;
-         const bool spec = rnd(pix, smp, dim) < pSpec;
-         if (cached && !spec)
-            break;     // the diffuse lobe's light is in already
-         // Leaves: part of the diffuse lobe goes through, to the other side.
-         const float pThrough = foliage > 0.0 && isFoliage(s) ? 0.5 : 0.0;
-         const bool through = !spec && rnd(pix, smp, dim + 4) < pThrough;
-         if (spec)
-         {
-            const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
-            const float st = sqrt(max(1.0 - ct * ct, 0.0));
-            const float3 H = t * (st * cos(phi)) + b * (st * sin(phi)) + s.N * ct;
-            L = reflect(d, H);
-         }
-         else
-         {
-            const float st = sqrt(u1), ct = sqrt(max(1.0 - u1, 0.0));
-            L = t * (st * cos(phi)) + b * (st * sin(phi)) + s.N * (through ? -ct : ct);
-         }
-         if (through)
-         {
-            const float cosT = -dot(s.N, L);
-            if (cosT <= 0.0 || dot(s.Ng, L) >= 0.0)
-               break;
-            const float pdfT = (1.0 - pSpec) * pThrough * cosT / RT_PI;
-            thr *= foliage * s.baseColor * s.ao * (1.0 - s.metalness) / RT_PI * (cosT / pdfT);
-            ndiff++;
-            if (ndiff > (uint)tracing.y)
-               break;
-            if (bounce >= 2)
-            {
-               const float q = clamp(max(thr.x, max(thr.y, thr.z)), 0.05, 0.95);
-               if (rnd(pix, smp, dim + 3) > q)
-                  break;
-               thr /= q;
-            }
-            coneStart = hit.coneWidth;
-            spread = 0.5;
-            o = s.P - s.Ng * (0.002 + hitT * 1e-4);
-            d = normalize(L);
-            tMin = 0.0;
-            continue;
-         }
-         const float NdotL = dot(s.N, L);
-         if (NdotL <= 0.0 || dot(s.Ng, L) <= 0.0)
-            break;
-         const float3 H = normalize(V + L);
-         const float NdotV = clamp(dot(s.N, V), 1e-3, 1.0);
-         const float NdotH = saturate(dot(s.N, H));
-         const float HdotV = saturate(dot(H, V));
-         const float pdf = cached ? pSpec * pdfGGX(NdotH, HdotV, a)
-                                  : (1.0 - pSpec) * (1.0 - pThrough) * NdotL / RT_PI + pSpec * pdfGGX(NdotH, HdotV, a);
-         if (pdf <= 1e-6)
-            break;
-         // The surface's reflectance: Lambert (the raster's diffuse colour,
-         // its ambient occlusion) and GGX.
-         const float3 F = rtF_Schlick(f0, HdotV);
-         const float3 f = (cached ? 0.0 : s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - F) / RT_PI) +
-                          F * (rtD_GGX(NdotH, a) * rtV_SmithGGXCorrelated(NdotV, NdotL, a));
-         thr *= f * (NdotL / pdf);
-         if (spec)
-            nglos++;
-         else
-            ndiff++;
-         if (ndiff > (uint)tracing.y || nglos > (uint)tracing.z)
-            break;
-         if (bounce >= 2)
-         {
-            // Russian roulette: dim paths end early, the rest weigh more.
-            const float q = clamp(max(thr.x, max(thr.y, thr.z)), 0.05, 0.95);
-            if (rnd(pix, smp, dim + 3) > q)
-               break;
-            thr /= q;
-         }
-         // The cone widens with the lobe: texture detail fades on blurry
-         // bounces as it would in the raster's mips.
-         coneStart = hit.coneWidth;
-         spread = spec ? spread + a : 0.5;
-         o = s.P + s.Ng * (0.002 + hitT * 1e-4);
-         d = normalize(L);
-         tMin = 0.0;
-      }
-      if (any(isnan(rad)) || any(isinf(rad)))
-         rad = 0;                                        // a NaN would never wash out
-      if (primaryMiss && !lensView)
-      {
-         // The raster's sky shows there, dimmed where the air on the way
-         // is in shadow (coverage, no colour).
-         weightSum += skyShade;
-         continue;
-      }
-      rad = lerp(fogColor * w, rad, fogClear) + scatter;
-      sum += rad;
-      weightSum += 1.0;
+      if (nglos > (uint)tracing.z)
+         return false;
+      coneStart = 0.0;
+      spread = 0.5 * spread + a;
+      o = sh.P + sh.Ng * (dot(next, sh.Ng) > 0.0 ? 0.002 : -0.002);
+      d = next;
+      tMin = 0.0;
+      return true;
    }
 
+   if (bounce == maxBounces)
+      return false;
+
+   // Past cacheBounce, the light this point's diffuse lobe would gather
+   // comes from the GI volume's probes, which hold it all (sky and
+   // bounces) already averaged; leaves add what they let through from
+   // behind. Where the volume covers the point only partly, as often.
+   bool cached = false;
+   if (giEnabled != 0 && cacheBounce > 0 && bounce >= (uint)cacheBounce && inWater < 0)
+   {
+      const float4 vol = giSampleVolume(s.P, s.N, V);
+      if (vol.a > 0.0 && rnd(pix, smp, dim + 5) < vol.a)
+      {
+         float3 e = vol.rgb;
+         if (foliage > 0.0 && isFoliage(s))
+            e += foliage * giSampleVolume(s.P, -s.N, V).rgb;
+         const float3 f0c = lerp(0.04, max(rtToLinear(s.baseColor), 0.04), s.metalness);
+         rad += thr * clampLight(s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e, bounce);
+         cached = true;
+      }
+   }
+
+   // The next direction: the specular lobe (GGX, its half-vector) or the
+   // diffuse (cosine).
+   const float roughness = s.roughness * 0.92 + 0.04;
+   const float a = roughness * roughness;
+   const float3 albedo = max(rtToLinear(s.baseColor), 0.04);
+   const float3 f0 = lerp(0.04, albedo, s.metalness);
+   const float pSpec = clamp(lerp(0.15, 0.9, s.metalness) + (1.0 - roughness) * 0.3, 0.1, 0.95);
+   float3 t, b;
+   basis(s.N, t, b);
+   const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
+   const float phi = 2.0 * RT_PI * u2;
+   float3 L;
+   const bool spec = rnd(pix, smp, dim) < pSpec;
+   if (cached && !spec)
+      return false;     // the diffuse lobe's light is in already
+   // Leaves: part of the diffuse lobe goes through, to the other side.
+   const float pThrough = foliage > 0.0 && isFoliage(s) ? 0.5 : 0.0;
+   const bool through = !spec && rnd(pix, smp, dim + 4) < pThrough;
+   if (spec)
+   {
+      const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
+      const float st = sqrt(max(1.0 - ct * ct, 0.0));
+      const float3 H = t * (st * cos(phi)) + b * (st * sin(phi)) + s.N * ct;
+      L = reflect(d, H);
+   }
+   else
+   {
+      const float st = sqrt(u1), ct = sqrt(max(1.0 - u1, 0.0));
+      L = t * (st * cos(phi)) + b * (st * sin(phi)) + s.N * (through ? -ct : ct);
+   }
+   if (through)
+   {
+      const float cosT = -dot(s.N, L);
+      if (cosT <= 0.0 || dot(s.Ng, L) >= 0.0)
+         return false;
+      const float pdfT = (1.0 - pSpec) * pThrough * cosT / RT_PI;
+      thr *= foliage * s.baseColor * s.ao * (1.0 - s.metalness) / RT_PI * (cosT / pdfT);
+      ndiff++;
+      if (ndiff > (uint)tracing.y)
+         return false;
+      if (bounce >= 2)
+      {
+         const float q = clamp(max(thr.x, max(thr.y, thr.z)), 0.05, 0.95);
+         if (rnd(pix, smp, dim + 3) > q)
+            return false;
+         thr /= q;
+      }
+      coneStart = hit.coneWidth;
+      spread = 0.5;
+      o = s.P - s.Ng * (0.002 + hitT * 1e-4);
+      d = normalize(L);
+      tMin = 0.0;
+      return true;
+   }
+   const float NdotL = dot(s.N, L);
+   if (NdotL <= 0.0 || dot(s.Ng, L) <= 0.0)
+      return false;
+   const float3 H = normalize(V + L);
+   const float NdotV = clamp(dot(s.N, V), 1e-3, 1.0);
+   const float NdotH = saturate(dot(s.N, H));
+   const float HdotV = saturate(dot(H, V));
+   const float pdf = cached ? pSpec * pdfGGX(NdotH, HdotV, a)
+                            : (1.0 - pSpec) * (1.0 - pThrough) * NdotL / RT_PI + pSpec * pdfGGX(NdotH, HdotV, a);
+   if (pdf <= 1e-6)
+      return false;
+   // The surface's reflectance: Lambert (the raster's diffuse colour,
+   // its ambient occlusion) and GGX.
+   const float3 F = rtF_Schlick(f0, HdotV);
+   const float3 f = (cached ? 0.0 : s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - F) / RT_PI) +
+                    F * (rtD_GGX(NdotH, a) * rtV_SmithGGXCorrelated(NdotV, NdotL, a));
+   thr *= f * (NdotL / pdf);
+   if (spec)
+      nglos++;
+   else
+      ndiff++;
+   if (ndiff > (uint)tracing.y || nglos > (uint)tracing.z)
+      return false;
+   if (bounce >= 2)
+   {
+      // Russian roulette: dim paths end early, the rest weigh more.
+      const float q = clamp(max(thr.x, max(thr.y, thr.z)), 0.05, 0.95);
+      if (rnd(pix, smp, dim + 3) > q)
+         return false;
+      thr /= q;
+   }
+   // The cone widens with the lobe: texture detail fades on blurry
+   // bounces as it would in the raster's mips.
+   coneStart = hit.coneWidth;
+   spread = spec ? spread + a : 0.5;
+   o = s.P + s.Ng * (0.002 + hitT * 1e-4);
+   d = normalize(L);
+   tMin = 0.0;
+   return true;
+}
+
+bool ptBounce(inout PTPath p, uint bounce, uint pix, uint smp)
+{
+   return ptBounceBody(bounce, pix, smp, p.o, p.d, p.tMin, p.coneStart, p.spread, p.thr, p.rad, p.w,
+                       p.ndiff, p.nglos, p.inWater, p.primaryMiss, p.fogClear, p.scatter, p.skyShade,
+                       p.albedo, p.albedoHits, p.guide);
+}
+
+// A finished path's light into the sums of the pixel's samples.
+void ptFinish(PTPath p, inout float3 sum, inout float weightSum)
+{
+   float3 rad = p.rad;
+   if (any(isnan(rad)) || any(isinf(rad)))
+      rad = 0;                                        // a NaN would never wash out
+   if (p.primaryMiss && proj.x == PT_VIEW)
+   {
+      // The raster's sky shows there, dimmed where the air on the way
+      // is in shadow (coverage, no colour).
+      weightSum += p.skyShade;
+      return;
+   }
+   sum += lerp(fogColor * p.w, rad, p.fogClear) + p.scatter;
+   weightSum += 1.0;
+}
+
+// The pixel a thread traces, and its samples so far and the first sample
+// index this frame. Rotating pixels: this frame's pixel of the thread's
+// block, and the samples it has (a pixel's own: it has had a turn every
+// scale^2 frames). Otherwise its own count (kept by reprojection as the
+// camera moves; the caller reads it), and sample indices from the frame's,
+// so they move on even where a moved pixel's history stays capped.
+bool ptPixel(inout uint2 id, out int2 tp, out uint pix, out float done, out uint smpBase)
+{
+   done = 0.0;
+   smpBase = (uint)sampleBase;
+   tp = 0;
+   pix = 0;
+   if (rotateScale > 1)
+   {
+      const uint area = (uint)(rotateScale * rotateScale);
+      id = id * (uint)rotateScale + rotateOffset((uint)rotateFrame % area, (uint)rotateScale);
+      done = float(((uint)rotateFrame / area) * samplesNow);
+      smpBase = (uint)done;
+   }
+   if (!inViewport(id))
+      return false;
+   tp = texel(id);
+   pix = id.y * (uint)viewport.z + id.x;
+   return true;
+}
+
+// count more samples into a pixel's averages, which held done: their light
+// (sum) and coverage (weightSum), and their first hits' base colour, normal
+// and distance (albedoHits of them met something).
+void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weightSum,
+             float3 albedoSum, float albedoHits, float4 guideSum)
+{
    // The average over all samples (those that met nothing add only what the
    // air scattered, over the raster's sky), so premultiplied by how many met
    // something, which .a counts: the resolve's alpha.
    const float4 prev = done > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
    const float n = prev.a + weightSum;
-   accumTex[tp] = float4((prev.rgb * done + sum) / max(done + (float)samplesNow, 1.0), n);
+   accumTex[tp] = float4((prev.rgb * done + sum) / max(done + count, 1.0), n);
    if (rotateScale <= 1)
    {
       // The raster's linear depth (of the far plane) at this traced pixel's
       // centre: what the next reprojection checks its history by.
-      const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id.xy) + 0.5) * float(rasterScale)),
+      const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id) + 0.5) * float(rasterScale)),
                             int2(fullViewport.xy), int2(fullViewport.xy + fullViewport.zw) - 1);
       const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
-      countTex[tp] = float4(done + (float)samplesNow, isSky(depth) ? -1.0 : depth, 0, 0);
+      countTex[tp] = float4(done + count, isSky(depth) ? -1.0 : depth, 0, 0);
    }
-   // .a counts the hits averaged; the guide's average shares it (its
-   // normal renormalised), distance -1 where none has met anything yet.
+   // The base colour the first hits meet is averaged like the light: the
+   // filter divides the average light by it and multiplies it back, so one
+   // sample's (a grass blade's, over ground) would leave its pixel off by
+   // their ratio, and the blur spreads that into blotches. So are the
+   // normal and distance the filter's edges follow: one sample's would match
+   // none of its neighbours where thin things (grass) cross. .a counts the
+   // hits averaged; the guide's average shares it (its normal renormalised),
+   // distance -1 where none has met anything yet.
    const float4 prevAlbedo = done > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
    const float hits = prevAlbedo.a + albedoHits;
    if (hits > 0.0)
@@ -1307,9 +1345,46 @@ void main(uint3 id : SV_DispatchThreadID)
       const float4 prevGuide = prevAlbedo.a > 0.0 ? guideTex[tp] : float4(0, 0, 0, 0);
       const float4 g = (prevGuide * prevAlbedo.a + guideSum) / hits;
       guideTex[tp] = float4(normalize(g.xyz + float3(0, 0, 1e-6)), g.w);
+      albedoTex[tp] = float4((prevAlbedo.rgb * prevAlbedo.a + albedoSum) / hits, hits);
    }
    else
-      guideTex[tp] = guide;
-   albedoTex[tp] = hits > 0.0 ? float4((prevAlbedo.rgb * prevAlbedo.a + albedoSum) / hits, hits)
-                              : float4(guideAlbedo, 0.0);
+   {
+      guideTex[tp] = float4(0, 0, 0, -1);
+      albedoTex[tp] = float4(1, 1, 1, 0);
+   }
+}
+
+// The whole path tracer in one kernel: each thread its pixel's samples, each
+// path to its end.
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   int2 tp;
+   uint pix, smpBase;
+   float done;
+   if (!ptPixel(id.xy, tp, pix, done, smpBase))
+      return;
+   if (rotateScale <= 1 && samplesDone > 0)
+      done = countTex[tp].x;
+
+   float3 sum = 0;
+   float weightSum = 0;
+   float3 albedoSum = 0;
+   float albedoHits = 0;
+   float4 guideSum = 0;
+   for (int k = 0; k < samplesNow; k++)
+   {
+      const uint smp = smpBase + (uint)k;
+      PTPath p = ptCamera(id.xy, pix, smp);
+      for (uint bounce = 0; bounce <= (uint)tracing.x; bounce++)
+      {
+         if (!ptBounce(p, bounce, pix, smp))
+            break;
+      }
+      ptFinish(p, sum, weightSum);
+      albedoSum += p.albedo;
+      albedoHits += p.albedoHits;
+      guideSum += p.guide;
+   }
+   ptStore(id.xy, tp, done, (float)samplesNow, sum, weightSum, albedoSum, albedoHits, guideSum);
 }
