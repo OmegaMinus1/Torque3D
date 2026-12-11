@@ -56,6 +56,12 @@ singleton ShaderData( RTPathTraceShader )
    DXComputeShaderFile = "./rtPathTraceC.hlsl";
 };
 
+// The camera rays alone, for timing ($RTPathTrace::debug 9 and 10).
+singleton ShaderData( RTPathTraceBenchShader )
+{
+   DXComputeShaderFile = "./rtPathTraceBenchC.hlsl";
+};
+
 singleton ShaderData( RTPathTraceDemodShader )
 {
    DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";

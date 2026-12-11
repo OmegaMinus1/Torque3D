@@ -124,7 +124,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::godRaysEccentricity", TypeF32, &RTPathTrace::smGodRaysEccentricity, "How much of the air's scattering goes forward (Henyey-Greenstein g, -1 to 1; 0.7 by default): higher, the shafts brighten looking toward the sun.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysDensity", TypeF32, &RTPathTrace::smGodRaysDensity, "The air's scattering per metre for god rays; 0 (the default) takes the level's fog density.\n@ingroup Rendering" },
          { "$RTPathTrace::foliage", TypeF32, &RTPathTrace::smFoliage, "Light leaves and grass (alpha-tested and blended surfaces) let through to their other side, as a share of what they reflect diffusely (0-1; 0.5 by default): the glow under a canopy and of backlit leaves. 0 makes them opaque cards.\n@ingroup Rendering" },
-         { "$RTPathTrace::debug", TypeS32, &RTPathTrace::smDebug, "Show one part of the first hit's shading instead of the picture: 1 sun light on grey (light and shadow), 2 sun shadow alone, 3 local lights on grey, 4 albedo, 5 shading normal, 6 ambient occlusion. 0 (the default) off.\n@ingroup Rendering" },
+         { "$RTPathTrace::debug", TypeS32, &RTPathTrace::smDebug, "Show one part of the first hit's shading instead of the picture: 1 sun light on grey (light and shadow), 2 sun shadow alone, 3 local lights on grey, 4 albedo, 5 shading normal, 6 ambient occlusion; for timing, 9 the camera rays alone (a small kernel, cut-outs tested), 10 the same with every triangle opaque. 0 (the default) off.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysReach", TypeF32, &RTPathTrace::smGodRaysReach, "How far along a camera ray god rays gather, in metres (1000 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::lights", TypeS32, &RTPathTrace::smLights, "Point and spot lights, nearest the camera first (0-32).\n@ingroup Rendering" },
          { "$RTPathTrace::fov", TypeF32, &RTPathTrace::smFov, "Vertical field of view, degrees, for the \"perspective\" projection.\n@ingroup Rendering" },
@@ -192,7 +192,7 @@ void RTPathTrace::_release()
    mPrevAccum = mPrevGuide = mPrevAlbedo = mPrevCount = NULL;
    mFilter[0] = mFilter[1] = NULL;
    _releaseRotate();
-   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = Pass();
+   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
    mSamplers = NULL;
    mShadersFailed = false;
    mSamples = 0;
@@ -277,6 +277,9 @@ bool RTPathTrace::_initShaders()
        _initPass(mFill, "RTPathTraceFillShader") &&
        _initPass(mReproject, "RTPathTraceReprojectShader"))
    {
+      // Optional: the path tracer runs without it.
+      if (!_initPass(mBench, "RTPathTraceBenchShader"))
+         mBench = Pass();
       // s0 material textures, s2 the skylight's cubemap.
       GFXStateBlockDesc desc;
       desc.samplersDefined = true;
@@ -287,7 +290,7 @@ bool RTPathTrace::_initShaders()
       mSamplers = GFX->createStateBlock(desc);
       return true;
    }
-   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = Pass();
+   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -780,7 +783,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFXTextureObject* giDistance = RTGI::get()->getDistanceAtlas();
          GFXTextureObject* giOffsets = RTGI::get()->getOffsets();
          const bool gi = smCacheBounce > 0 && giIrradiance && giDistance && giOffsets;
-         Pass& p = mTrace;
+         Pass& p = RTPathTrace::smDebug >= 9 && mBench.shader ? mBench : mTrace;
          GFX->setShader(p.shader);
          GFXShaderConstBuffer* c = p.consts;
          setView(p.shader, c, traced, viewportParam);
@@ -801,6 +804,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
          c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
          c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
+         c->setSafe(p.shader->getShaderConstHandle("$benchOpaque"), (S32)(RTPathTrace::smDebug == 10));
          c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
          c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
          if (gi)

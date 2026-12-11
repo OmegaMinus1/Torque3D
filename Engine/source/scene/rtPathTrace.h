@@ -165,6 +165,7 @@ private:
    Pass mUpscale;
    Pass mFill;
    Pass mReproject;
+   Pass mBench;               ///< The camera rays alone, for timing (debug 9, 10).
    bool mShadersFailed;
    GFXStateBlockRef mSamplers;
 
