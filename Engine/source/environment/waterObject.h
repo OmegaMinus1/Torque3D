@@ -283,7 +283,15 @@ protected:
 
    // Other textures
    AssetRef<ImageAsset> mRippleTexAssetRef;
+public:
+   /// Ripple layer i (of MAX_WAVES): its direction, the size of one repeat
+   /// of the ripple map, its strength; and all of them together.
+   const Point2F& getRippleDir( U32 i ) const { return mRippleDir[i]; }
+   const Point2F& getRippleTexScale( U32 i ) const { return mRippleTexScale[i]; }
+   F32 getRippleMagnitude( U32 i ) const { return mRippleMagnitude[i]; }
+   F32 getOverallRippleMagnitude() const { return mOverallRippleMagnitude; }
    GFXTexHandle getRippleTex() { return mRippleTexAssetRef.notNull() ? mRippleTexAssetRef.assetPtr->getTexture(&GFXStaticTextureProfile) : NULL; }
+protected:
 
    AssetRef<ImageAsset> mFoamTexAssetRef;
    GFXTexHandle getFoamTex() { return mFoamTexAssetRef.notNull() ? mFoamTexAssetRef.assetPtr->getTexture(&GFXStaticTextureSRGBProfile) : NULL; }

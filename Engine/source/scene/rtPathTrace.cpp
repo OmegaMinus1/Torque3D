@@ -350,6 +350,11 @@ void RTPathTrace::_render(const SceneRenderState* state)
    AlignedArray<Point4F> riverRight(MaxRiverSlices, sizeof(Point4F));
    U32 riverSlices = 0;
    GFXTexHandle waterGradient[MaxWater];
+   // Ripples, as the raster's water shader lays its normal map (three
+   // layers), frozen at time 0: rotation, and texture scale and strength.
+   AlignedArray<Point4F> rippleMat(MaxWater * 3, sizeof(Point4F));
+   AlignedArray<Point4F> rippleScale(MaxWater * 3, sizeof(Point4F));
+   GFXTexHandle rippleTex[MaxWater];
    U32 waterCount = 0;
    if (smWater)
    {
@@ -392,6 +397,17 @@ void RTPathTrace::_render(const SceneRenderState* state)
          waterOptics[slot] = Point4F(w->getFresnelBias(), w->getFresnelPower(),
                                      getMax(w->getDepthGradientMax(), 0.01f), 0.0f);
          waterRiver[slot] = Point4F(0, 0, b.minExtents.z, b.maxExtents.z);
+         rippleTex[slot] = w->getRippleTex();
+         waterOptics[slot].w = rippleTex[slot].isValid() ? w->getOverallRippleMagnitude() : 0.0f;
+         for (U32 l = 0; l < 3; l++)
+         {
+            const Point2F dir = w->getRippleDir(l);
+            const F32 angle = mAtan2(dir.x, -dir.y);
+            rippleMat[slot * 3 + l] = Point4F(mCos(angle), mSin(angle), -mSin(angle), mCos(angle));
+            const Point2F size = w->getRippleTexScale(l);
+            rippleScale[slot * 3 + l] = Point4F(size.x > 0.0f ? 1.0f / size.x : 0.0f, size.y > 0.0f ? 1.0f / size.y : 0.0f,
+                                                w->getRippleMagnitude(l), 0.0f);
+         }
          if (River* river = dynamic_cast<River*>(w))
          {
             // Every slice that fits (every few on a long river, the last kept).
@@ -492,6 +508,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          sig.push_back(waterColor[i][k]);
          sig.push_back(waterOptics[i][k]);
          sig.push_back(waterRiver[i][k]);
+         for (U32 l = 0; l < 3; l++)
+            sig.push_back(rippleScale[i * 3 + l][k] + rippleMat[i * 3 + l][k]);
       }
    const RTSceneManager* rt = RTSceneManager::get();
    const RTSceneManager::Stats& stats = rt->getStats();
@@ -569,6 +587,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
             c->setSafe(p.shader->getShaderConstHandle("$waterColor"), waterColor);
             c->setSafe(p.shader->getShaderConstHandle("$waterOptics"), waterOptics);
             c->setSafe(p.shader->getShaderConstHandle("$waterRiver"), waterRiver);
+            c->setSafe(p.shader->getShaderConstHandle("$rippleMat"), rippleMat);
+            c->setSafe(p.shader->getShaderConstHandle("$rippleScale"), rippleScale);
             if (riverSlices > 0)
             {
                c->setSafe(p.shader->getShaderConstHandle("$riverLeft"), riverLeft);
@@ -579,7 +599,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setShaderConstBuffer(c);
          GFX->setTexture(2, skylightIdx >= 0 ? skySpecular : NULL);
          for (U32 i = 0; i < MaxWater; i++)
+         {
             GFX->setTexture(3 + i, i < waterCount ? waterGradient[i].getPointer() : NULL);
+            GFX->setTexture(7 + i, i < waterCount ? rippleTex[i].getPointer() : NULL);
+         }
          GFX->setStorageTexture(0, mAccum);
          GFX->setStorageTexture(1, mGuide);
          GFX->setStorageTexture(2, mAlbedo);
@@ -588,7 +611,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
             GFX->setStorageTexture(i, NULL);
          GFX->setTexture(2, NULL);
          for (U32 i = 0; i < MaxWater; i++)
+         {
             GFX->setTexture(3 + i, NULL);
+            GFX->setTexture(7 + i, NULL);
+         }
          GFX->endGpuTimer();
       }
       mSamples += samplesNow;

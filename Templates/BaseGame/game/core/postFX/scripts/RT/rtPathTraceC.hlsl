@@ -121,6 +121,14 @@ Texture2D waterGradient0 : register(t3);
 Texture2D waterGradient1 : register(t4);
 Texture2D waterGradient2 : register(t5);
 Texture2D waterGradient3 : register(t6);
+// Each body's ripple normal map (waterOptics.w its overall strength, 0 none),
+// its three layers' rotation and (texture scale, strength).
+Texture2D waterRipple0 : register(t7);
+Texture2D waterRipple1 : register(t8);
+Texture2D waterRipple2 : register(t9);
+Texture2D waterRipple3 : register(t10);
+uniform float4 rippleMat[PT_MAX_WATER * 3];
+uniform float4 rippleScale[PT_MAX_WATER * 3];
 
 #define PT_VIEW 0
 #define PT_FISHEYE 1
@@ -400,6 +408,57 @@ int traceWater(float3 o, float3 d, float tMin, float tMax, out float tw, out flo
       }
    }
    return found;
+}
+
+float3 sampleRipple(int w, float2 uv, float lod)
+{
+   if (w == 0)
+      return waterRipple0.SampleLevel(materialSampler, uv, lod).rgb;
+   if (w == 1)
+      return waterRipple1.SampleLevel(materialSampler, uv, lod).rgb;
+   if (w == 2)
+      return waterRipple2.SampleLevel(materialSampler, uv, lod).rgb;
+   return waterRipple3.SampleLevel(materialSampler, uv, lod).rgb;
+}
+
+// Body w's surface normal at p, rippled as the raster's water shader ripples
+// it (its normal map's three layers, still); footprint is the ray's width
+// there, for the map's level of detail. up is the unrippled normal.
+float3 waterNormal(int w, float3 p, float3 up, float footprint)
+{
+   const float overall = waterOptics[w].w;
+   if (overall <= 0.0)
+      return up;
+   float texSize = 256.0;
+   {
+      uint tw, th, levels;
+      if (w == 0)
+         waterRipple0.GetDimensions(0, tw, th, levels);
+      else if (w == 1)
+         waterRipple1.GetDimensions(0, tw, th, levels);
+      else if (w == 2)
+         waterRipple2.GetDimensions(0, tw, th, levels);
+      else
+         waterRipple3.GetDimensions(0, tw, th, levels);
+      texSize = (float)max(tw, 1u);
+   }
+   float3 n = 0;
+   [unroll]
+   for (int l = 0; l < 3; l++)
+   {
+      const float4 m = rippleMat[w * 3 + l];
+      const float4 sc = rippleScale[w * 3 + l];
+      float2 uv = p.xy * sc.xy;
+      uv = float2(m.x * uv.x + m.y * uv.y, m.z * uv.x + m.w * uv.y);
+      const float lod = log2(max(footprint * max(sc.x, sc.y) * texSize, 1.0));
+      n += (sampleRipple(w, uv, lod) * 2.0 - 1.0) * sc.z;
+   }
+   n = normalize(n + float3(0, 0, 1e-6));
+   n = lerp(n, float3(0, 0, 1), 1.0 - overall);
+   // Into the surface's frame (flat water: the world's).
+   float3 t, b;
+   basis(up, t, b);
+   return normalize(t * n.x + b * n.y + up * n.z);
 }
 
 // 2D barycentrics of p in triangle abc; false if outside.
@@ -722,7 +781,13 @@ void main(uint3 id : SV_DispatchThreadID)
             // Facing the ray: from above, entering; from below, leaving.
             const bool entering = dot(d, wn) < 0.0;
             ws.Ng = entering ? wn : -wn;
-            ws.N = ws.Ng;
+            {
+               float3 rn = waterNormal(water, ws.P, wn, coneStart + tw * spread);
+               ws.N = entering ? rn : -rn;
+               // Never facing away from the ray.
+               if (dot(ws.N, d) > 0.0)
+                  ws.N = normalize(ws.N - d * (dot(ws.N, d) + 1e-3));
+            }
             ws.roughness = 0.08;
             ws.ao = 1.0;
             ws.valid = true;
