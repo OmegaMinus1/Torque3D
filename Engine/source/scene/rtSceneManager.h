@@ -224,6 +224,7 @@ public:
       MatTranslucent = BIT(3),
       MatNormalBC3 = BIT(4),       ///< The normal map holds x, y in a, g (MFT_IsBC3nm).
       MatNormalBC5 = BIT(5),       ///< The normal map holds x, y in r, g (MFT_IsBC5nm).
+      MatTerrain = BIT(6),         ///< A terrain's base texture; maskAddress is its TerrainDetail.
    };
 
    struct HitTables
@@ -314,7 +315,14 @@ private:
       U32 cellSize = 0;         ///< Squares per tile side.
       U32 blockSize = 0;
       U32 lastSeenFrame = 0;
+      /// Its layers' detail maps, for hits to add as the raster terrain does:
+      /// a header, a record a layer, then the layer map, four squares a word.
+      GFXStorageBufferRef detail;
+      U32 detailHash = 0;       ///< Of what @a detail was built from.
+      bool layersDirty = true;
    };
+   /// The terrain's detail buffer, rebuilt when its layers or materials change.
+   void _updateTerrainDetail(TerrainBlock* terrain, TerrainEntry& entry);
 
    void _onPreRender(SceneManager* scene, const SceneRenderState* state);
    bool _onDeviceEvent(GFXDevice::GFXDeviceEventType evt);
@@ -455,7 +463,7 @@ private:
    /// Bakes the masks queued this frame, then drops those unused a while.
    void _bakeAlphaMasks();
    bool _initMaskShader();
-   U32 _addTextureMaterial(GFXTextureObject* diffuse);
+   U32 _addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDetail = 0);
    void _uploadHitTables();
    bool _canBuild() { return mBuildsThisFrame < (U32)getMax(smBuildBudget, 1); }
 

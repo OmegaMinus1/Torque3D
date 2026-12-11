@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "scene/rtSceneManager.h"
+#include "terrain/terrMaterial.h"
 
 #include <chrono>
 #include "ts/tsDualQuat.h"
@@ -260,12 +261,14 @@ void RTSceneManager::_onMeshDestroyed(TSMesh* mesh)
 
 void RTSceneManager::_onTerrainUpdate(U32 flags, TerrainBlock* terrain, const Point2I& min, const Point2I& max)
 {
-   if (!(flags & (TerrainBlock::HeightmapUpdate | TerrainBlock::EmptyUpdate)))
-      return;
    Map<SimObjectId, TerrainEntry>::Iterator it = mTerrains.find(terrain->getId());
    if (it == mTerrains.end())
       return;
    TerrainEntry& entry = it->value;
+   if (flags & TerrainBlock::LayersUpdate)
+      entry.layersDirty = true;
+   if (!(flags & (TerrainBlock::HeightmapUpdate | TerrainBlock::EmptyUpdate)))
+      return;
    if (entry.blockSize != terrain->getBlockSize())
    {
       mTerrains.erase(it);
@@ -1432,10 +1435,15 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, const Point3F& camera, U
    }
    entry.lastSeenFrame = mFrame;
 
-   // One material: the layers blended into the base texture.
+   // One material: the layers blended into the base texture, and their
+   // detail maps added near the camera.
    const U32 materialBase = mSlots.size();
    if (_wantsHitData())
-      mSlots.push_back(_addTextureMaterial(terrain->getBaseTexture()));
+   {
+      _updateTerrainDetail(terrain, entry);
+      mSlots.push_back(_addTextureMaterial(terrain->getBaseTexture(),
+                                           entry.detail ? entry.detail->getAddress() : 0));
+   }
 
    const MatrixF& xfm = terrain->getRenderTransform();
    const F32 uvPerMetre = 1.0f / getMax(terrain->getBlockSize() * terrain->getSquareSize() * xfm.getScale().x, 0.001f);
@@ -1528,6 +1536,68 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, const Point3F& camera, U
          _pushInstance(inst, &tile.hit, materialBase, KindMesh, Point2F(uvPerMetre, uvPerMetre));
       }
    }
+}
+
+void RTSceneManager::_updateTerrainDetail(TerrainBlock* terrain, TerrainEntry& entry)
+{
+   // What the detail depends on: the layers' materials and their settings.
+   const U32 count = getMin(terrain->getMaterialCount(), (U32)64);
+   U32 hash = count * 0x9E3779B9u ^ entry.blockSize;
+   for (U32 i = 0; i < count; i++)
+   {
+      TerrainMaterial* mat = terrain->getMaterial(i);
+      GFXTextureObject* tex = mat ? mat->getDetailMap().getPointer() : NULL;
+      const F32 vals[4] = { mat ? mat->getDetailSize() : 0.0f, mat ? mat->getDetailStrength() : 0.0f,
+                            mat ? mat->getDetailDistance() : 0.0f, TerrainBlock::getDetailScale() };
+      hash = hash * 31u + (U32)(uintptr_t)tex;
+      for (U32 k = 0; k < 4; k++)
+         hash = hash * 31u + *(const U32*)&vals[k];
+   }
+   if (entry.detail && !entry.layersDirty && hash == entry.detailHash)
+      return;
+   entry.layersDirty = false;
+   entry.detailHash = hash;
+   const Vector<U8>& layers = terrain->getLayerMap();
+   const U32 size = entry.blockSize;
+   if (layers.size() < size * size || count == 0)
+   {
+      entry.detail = NULL;
+      return;
+   }
+
+   // Header: block size, layers. Each layer: detail texture (U32_MAX none),
+   // detail repeats across the block, strength, fade distance (0 none).
+   const U32 header = 4, record = 4;
+   Vector<U32> words;
+   words.setSize(header + count * record + (size * size + 3) / 4);
+   dMemset(words.address(), 0, words.memSize());
+   words[0] = size;
+   words[1] = count;
+   bool any = false;
+   for (U32 i = 0; i < count; i++)
+   {
+      TerrainMaterial* mat = terrain->getMaterial(i);
+      U32* r = &words[header + i * record];
+      r[0] = U32_MAX;
+      if (!mat || !mat->getDetailMap() || mat->getDetailSize() <= 0.0f || mat->getDetailDistance() <= 0.0f)
+         continue;
+      r[0] = GFX->getBindlessIndex(mat->getDetailMap().getPointer());
+      const F32 scale = terrain->getWorldBlockSize() / mat->getDetailSize();
+      const F32 strength = mat->getDetailStrength();
+      const F32 distance = TerrainBlock::getDetailScale() * mat->getDetailDistance();
+      dMemcpy(&r[1], &scale, 4);
+      dMemcpy(&r[2], &strength, 4);
+      dMemcpy(&r[3], &distance, 4);
+      any |= r[0] != U32_MAX;
+   }
+   if (!any)
+   {
+      entry.detail = NULL;
+      return;
+   }
+   U8* layerBytes = (U8*)&words[header + count * record];
+   dMemcpy(layerBytes, layers.address(), size * size);
+   entry.detail = GFX->createStorageBuffer(words.address(), words.memSize());
 }
 
 void RTSceneManager::_buildTerrainTile(TerrainBlock* terrain, U32 tileX, U32 tileY, U32 cell, U32 step,
@@ -1994,14 +2064,30 @@ void RTSceneManager::_bakeAlphaMasks()
       GFX->storageBufferBarrier();
 }
 
-U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse)
+U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDetail)
 {
    Map<GFXTextureObject*, U32>::Iterator it = mTextureMaterialIndex.find(diffuse);
    if (it != mTextureMaterialIndex.end())
+   {
+      // A terrain's detail buffer may have been rebuilt since.
+      if (terrainDetail)
+      {
+         GPUMaterial& m = mGpuMaterials[it->value];
+         m.flags |= MatTerrain;
+         m.maskAddress[0] = (U32)terrainDetail;
+         m.maskAddress[1] = (U32)(terrainDetail >> 32);
+      }
       return it->value;
+   }
    GPUMaterial m;
    initGpuMaterial(m);
    m.diffuseTex = GFX->getBindlessIndex(diffuse);
+   if (terrainDetail)
+   {
+      m.flags |= MatTerrain;
+      m.maskAddress[0] = (U32)terrainDetail;
+      m.maskAddress[1] = (U32)(terrainDetail >> 32);
+   }
    const U32 index = mGpuMaterials.size();
    mGpuMaterials.push_back(m);
    mTextureMaterialIndex.insert(diffuse, index);

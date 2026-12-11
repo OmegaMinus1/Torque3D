@@ -49,6 +49,7 @@ SamplerState rtMaterialSampler : register(s0);
 
 #define RT_MAT_INVERT_ROUGHNESS 1
 #define RT_MAT_ALPHA_TEST 2
+#define RT_MAT_TERRAIN 64
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16
@@ -359,6 +360,46 @@ struct RTTraceHit
       } \
    }
 
+/// A terrain's detail maps at a hit, as the raster's terrain detail feature
+/// adds them to the base colour: (detail * 2 - 1) * strength, blended over
+/// the four layer samples around the point and faded out by the layer's
+/// distance from the camera. @a detail is RTSceneManager::TerrainEntry's
+/// buffer; uv runs over the block, at its vertices' centres.
+float3 rtTerrainDetail(uint64_t detail, float2 uv, float3 position, float coneWidth, float uvPerMetre)
+{
+   const uint size = vk::RawBufferLoad<uint>(detail, 4);
+   const uint count = vk::RawBufferLoad<uint>(detail + 4, 4);
+   const uint64_t layerBytes = detail + 16 + uint64_t(count) * 16;
+   const float2 g = uv * size - 0.5;
+   const int2 c0 = int2(floor(g));
+   const float2 f = g - c0;
+   const float camDist = distance(position, eyePosWorld);
+   float3 sum = 0;
+   [unroll]
+   for (uint k = 0; k < 4; k++)
+   {
+      const int2 c = clamp(c0 + int2(k & 1, k >> 1), 0, int(size) - 1);
+      const float w = ((k & 1) ? f.x : 1.0 - f.x) * ((k >> 1) ? f.y : 1.0 - f.y);
+      if (w <= 0.0)
+         continue;
+      const uint byteIndex = uint(c.y) * size + uint(c.x);
+      const uint layer = (vk::RawBufferLoad<uint>(layerBytes + (byteIndex & ~3u), 4) >> ((byteIndex & 3u) * 8)) & 0xFFu;
+      if (layer >= count)
+         continue;
+      const uint4 r = vk::RawBufferLoad<uint4>(detail + 16 + uint64_t(layer) * 16, 4);
+      if (r.x == RT_NO_TEXTURE)
+         continue;
+      const float scale = asfloat(r.y), strength = asfloat(r.z), fadeDist = asfloat(r.w);
+      const float fade = saturate((fadeDist - camDist) / fadeDist);
+      if (fade <= 0.0)
+         continue;
+      // The raster's detail coordinate flips v.
+      const float3 d = rtSample(r.x, uv * float2(scale, -scale), coneWidth, uvPerMetre * scale).rgb * 2.0 - 1.0;
+      sum += d * (strength * fade * w);
+   }
+   return sum;
+}
+
 RTSurface rtGetSurface(RTHitInput hit)
 {
    RTSurface s;
@@ -427,6 +468,8 @@ RTSurface rtGetSurface(RTHitInput hit)
    float4 base = mat.baseColor;
    if (mat.diffuseTex != RT_NO_TEXTURE)
       base *= rtSample(mat.diffuseTex, uv, hit.coneWidth, uvPerMetre);
+   if ((mat.flags & RT_MAT_TERRAIN) && mat.maskAddress != 0)
+      base.rgb += rtTerrainDetail(mat.maskAddress, uv, hit.position, hit.coneWidth, uvPerMetre);
    s.baseColor = base.rgb;
    s.alpha = saturate(base.a);
    s.roughness = mat.roughness;

@@ -454,6 +454,7 @@ public:
 
    /// Returns the dimensions of the terrain in world space.
    F32 getWorldBlockSize() const { return mSquareSize * (F32)mFile->mSize; }
+   static F32 getDetailScale() { return smDetailScale; }
 
    /// The layers blended into one texture over the whole block, as
    /// distant terrain is drawn with (ray traced reflections use it).
