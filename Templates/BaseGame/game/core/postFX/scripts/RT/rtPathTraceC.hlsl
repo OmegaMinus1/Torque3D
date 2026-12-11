@@ -95,6 +95,10 @@ uniform float4 tracing;   // bounces in all, diffuse, glossy; the clamp (0 none)
 // y); its surface height, fog density and offset, reflectivity; its colour
 // (linear) and whether it has a colour by depth; its Fresnel bias and power,
 // and the depth the colour ramp spans.
+// The scene's fog: density (0 none), its offset, 1 / atmosphere height; colour.
+uniform float4 fogParams;
+uniform float3 fogColor;
+
 #define PT_MAX_WATER 4
 uniform int waterCount;
 uniform float4 waterBox[PT_MAX_WATER];
@@ -339,6 +343,17 @@ float3 waterGlow(int w, float depth)
    return c * (ambientColor + sunColor * saturate(sunDir.z) / RT_PI);
 }
 
+// What the scene's fog lets through from p to the eye, as the raster's fog
+// pass (computeSceneFog): thinner with height.
+float sceneFog(float3 eye, float3 p)
+{
+   if (fogParams.x <= 0.0)
+      return 1.0;
+   const float f = length(p - eye) - fogParams.y;
+   const float h = 1.0 - p.z * fogParams.z;
+   return saturate(exp(-fogParams.x * f * h));
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -426,6 +441,7 @@ void main(uint3 id : SV_DispatchThreadID)
       uint ndiff = 0, nglos = 0;
       float coneStart = 0.0, spread = pixelSpread;
       bool primaryMiss = false;
+      float fogClear = 1.0;            // what the fog lets through to the camera
       int inWater = waterAround(o);   // the body the ray travels through, or -1
       const uint maxBounces = (uint)tracing.x;
       for (uint bounce = 0; bounce <= maxBounces; bounce++)
@@ -478,6 +494,8 @@ void main(uint3 id : SV_DispatchThreadID)
             ws.ao = 1.0;
             ws.valid = true;
             const float3 V = -d;
+            if (bounce == 0)
+               fogClear = sceneFog(o, ws.P);
             if (bounce == 0 && k == 0)
             {
                guide = float4(ws.N, tw);
@@ -551,6 +569,8 @@ void main(uint3 id : SV_DispatchThreadID)
          if (dot(s.N, d) > 0.0)
             s.N = normalize(s.N - d * (dot(s.N, d) + 1e-3));
          const float3 V = -d;
+         if (bounce == 0)
+            fogClear = sceneFog(o, s.P);
          if (bounce == 0 && k == 0)
          {
             guide = float4(s.N, hitT);
@@ -626,6 +646,7 @@ void main(uint3 id : SV_DispatchThreadID)
       }
       if (any(isnan(rad)) || any(isinf(rad)))
          rad = 0;                                        // a NaN would never wash out
+      rad = lerp(fogColor * w, rad, fogClear);
       if (primaryMiss && !lensView)
          continue;                                       // the raster's sky shows there
       sum += rad;

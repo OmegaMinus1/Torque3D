@@ -79,6 +79,7 @@ public:
    static bool smDenoise;
    static F32 smSunRadius;      ///< degrees
    static bool smWater;         ///< Trace water surfaces.
+   static bool smFog;           ///< The scene's fog over what camera rays meet.
    static S32 smLights;
    static F32 smFov;            ///< "perspective", vertical degrees
    static F32 smFisheyeFov;     ///< degrees
