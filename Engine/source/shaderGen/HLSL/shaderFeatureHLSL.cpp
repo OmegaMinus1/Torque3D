@@ -3008,6 +3008,38 @@ void HardwareSkinningFeatureHLSL::processVert(   Vector<ShaderComponent*> &compo
    }
    
    U32 numIndices = mVertexFormat->getNumBlendIndices();
+
+   // Dual quaternion skinning (ts/tsDualQuat.h): each bone's float4x3 holds, by column (MatrixF's rows as
+   // uploaded), the rotation quaternion, the dual part and (scale, 0, 0, 0). The bones are blended per vertex,
+   // each one turned to the first one's side, then normalized.
+   if (mVertexFormat->hasDualQuatSkinning())
+   {
+      LangElement* firstIndices = (Var*)LangElement::find("blendIndices0");
+      AssertFatal(firstIndices && inPosition && inNormal, "HardwareSkinningFeatureHLSL - no blend indices");
+      meta->addStatement(new GenOp("   float4 dqReal = 0.0;\r\n   float4 dqDual = 0.0;\r\n   float dqScale = 0.0;\r\n   int i;\r\n"));
+      meta->addStatement(new GenOp("   float4 dqFirst = transpose(@[int(@[0])])[0];\r\n", nodeTransforms, firstIndices));
+      for (U32 i = 0; i < numIndices; i++)
+      {
+         LangElement* inIndices = (Var*)LangElement::find(String::ToString("blendIndices%d", i));
+         LangElement* inWeights = (Var*)LangElement::find(String::ToString("blendWeight%d", i));
+         AssertFatal(inIndices && inWeights, "Something went wrong here");
+         meta->addStatement(new GenOp("   for (i=0; i<4; i++) {\r\n"));
+         meta->addStatement(new GenOp("      float poseWeight = @[i];\r\n", inWeights));
+         meta->addStatement(new GenOp("      float3x4 dq = transpose(@[int(@[i])]);\r\n", nodeTransforms, inIndices));
+         meta->addStatement(new GenOp("      float dqSide = dot(dq[0], dqFirst) < 0.0 ? -poseWeight : poseWeight;\r\n"));
+         meta->addStatement(new GenOp("      dqReal += dq[0] * dqSide;\r\n      dqDual += dq[1] * dqSide;\r\n      dqScale += dq[2].x * poseWeight;\r\n"));
+         meta->addStatement(new GenOp("   }\r\n"));
+      }
+      meta->addStatement(new GenOp("   float dqLen = max(length(dqReal), 1e-8);\r\n   dqReal /= dqLen;\r\n   dqDual /= dqLen;\r\n"));
+      meta->addStatement(new GenOp("   float3 dqT = 2.0 * (dqReal.w * dqDual.xyz - dqDual.w * dqReal.xyz + cross(dqReal.xyz, dqDual.xyz));\r\n"));
+      meta->addStatement(new GenOp("   float3 dqP = @ * dqScale;\r\n", inPosition));
+      meta->addStatement(new GenOp("   @ = dqP + 2.0 * cross(dqReal.xyz, cross(dqReal.xyz, dqP) + dqReal.w * dqP) + dqT;\r\n", inPosition));
+      meta->addStatement(new GenOp("   @ = normalize(@ + 2.0 * cross(dqReal.xyz, cross(dqReal.xyz, @) + dqReal.w * @)) * (dqScale < 0.0 ? -1.0 : 1.0);\r\n",
+         inNormal, inNormal, inNormal, inNormal));
+      output = meta;
+      return;
+   }
+
    meta->addStatement( new GenOp( "   @ = 0.0;\r\n", new DecOp( posePos ) ) );  
    meta->addStatement( new GenOp( "   @ = 0.0;\r\n", new DecOp( poseNormal ) ) );
    meta->addStatement( new GenOp( "   @;\r\n", new DecOp( poseMat ) ) );

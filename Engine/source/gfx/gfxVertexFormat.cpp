@@ -77,6 +77,7 @@ GFXVertexFormat::GFXVertexFormat()
       mHasColor( false ),
       mHasTangent( false ),
       mHasInstancing( false ),
+      mDualQuatSkinning( false ),
       mHasBlendIndices(false),
       mTexCoordCount( 0 ),
       mSizeInBytes( 0 ),
@@ -92,6 +93,7 @@ void GFXVertexFormat::copy( const GFXVertexFormat &format )
    mHasTangent = format.mHasTangent;
    mHasColor = format.mHasColor;
    mHasInstancing = format.mHasInstancing;
+   mDualQuatSkinning = format.mDualQuatSkinning;
    mHasBlendIndices = format.mHasBlendIndices;
    mTexCoordCount = format.mTexCoordCount;
    mSizeInBytes = format.mSizeInBytes;
@@ -110,6 +112,14 @@ void GFXVertexFormat::append( const GFXVertexFormat &format, U32 streamIndex )
          mElements.last().mStreamIndex = streamIndex;
    }
 
+   mDirty = true;
+}
+
+void GFXVertexFormat::setDualQuatSkinning( bool dualQuat )
+{
+   if ( mDualQuatSkinning == dualQuat )
+      return;
+   mDualQuatSkinning = dualQuat;
    mDirty = true;
 }
 
@@ -265,6 +275,9 @@ void GFXVertexFormat::_updateDirty()
 
       mSizeInBytes += element.getSizeInBytes();
    }
+
+   if ( mDualQuatSkinning )
+      desc += "dualquat\n";
 
    // Intern the string for fast compares later.
    mDescription = desc.intern();

@@ -30,6 +30,7 @@
 #include "ts/tsShapeInstance.h"
 #include "ts/tsLastDetail.h"
 #include "ts/tsMaterialList.h"
+#include "materials/materialManager.h"
 #include "core/stream/fileStream.h"
 #include "core/volume.h"
 #include "assets/assetManager.h"
@@ -2273,6 +2274,17 @@ bool TSShape::setNodeTwist(const String& name, const String& driverName, F32 amo
       twistRules.push_back(w);
    }
    return true;
+}
+
+void TSShape::setDualQuatSkinning(bool dualQuat)
+{
+   if (mVertexFormat.hasDualQuatSkinning() == dualQuat)
+      return;
+   mVertexFormat.setDualQuatSkinning(dualQuat);
+
+   // materials made for the old format have its shaders
+   if (materialList && materialList->size() && materialList->getMaterialInst(0))
+      MATMGR->flushAndReInitInstances();
 }
 
 // The usual rules, from Unreal Mannequin style names (upperarm_twist_01_l, lowerarm_twist_01_l, thigh_twist_01_l,

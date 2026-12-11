@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "ts/tsMesh.h"
+#include "ts/tsDualQuat.h"
 
 #include "ts/tsMeshIntrinsics.h"
 #include "ts/tsDecal.h"
@@ -1289,6 +1290,30 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
    Point3F skinnedVert;
    Point3F skinnedNorm;
 
+   if (usesDualQuatSkinning())
+   {
+      static Vector<TSDualQuat> sDualQuats;
+      sDualQuats.setSize(sBoneTransforms.size());
+      for (S32 i = 0; i < sBoneTransforms.size(); i++)
+         sDualQuats[i].set(sBoneTransforms[i]);
+
+      for (Vector<BatchData::BatchedVertex>::const_iterator itr = batchData.vertexBatchOperations.begin();
+         itr != batchData.vertexBatchOperations.end(); itr++)
+      {
+         const BatchData::BatchedVertex &curVert = *itr;
+         TSDualQuatBlend blend;
+         for (S32 tOp = 0; tOp < curVert.transformCount; tOp++)
+            blend.add(sDualQuats[curVert.transform[tOp].transformIndex], curVert.transform[tOp].weight);
+         if (!blend.finish())
+            continue;
+
+         __TSMeshVertexBase *dvert = (__TSMeshVertexBase*)(dest + (mVertSize * curVert.vertexIndex));
+         dvert->vert(blend.mulP(inVerts[curVert.vertexIndex]));
+         dvert->normal(blend.mulV(inNorms[curVert.vertexIndex]));
+      }
+      return;
+   }
+
    for (Vector<BatchData::BatchedVertex>::const_iterator itr = batchData.vertexBatchOperations.begin();
       itr != batchData.vertexBatchOperations.end(); itr++)
    {
@@ -1394,6 +1419,16 @@ void TSSkinMesh::updateSkinBones( const Vector<MatrixF> &transforms, Vector<Matr
       if (node >= transforms.size())
          continue; // jamesu - ignore obviously invalid data
       destTransforms[i].mul(transforms[node], batchData.initialTransforms[i]);
+   }
+
+   if (usesDualQuatSkinning())
+   {
+      TSDualQuat dq;
+      for (S32 i = 0; i < destTransforms.size(); i++)
+      {
+         dq.set(destTransforms[i]);
+         dq.pack(destTransforms[i]);
+      }
    }
 }
 

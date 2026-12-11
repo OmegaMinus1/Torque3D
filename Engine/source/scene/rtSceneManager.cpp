@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "scene/rtSceneManager.h"
+#include "ts/tsDualQuat.h"
 
 #include "scene/sceneManager.h"
 #include "scene/sceneRenderState.h"
@@ -877,7 +878,36 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
          skinnedTangents[v].zero();
       }
       Point3F p, n, tan;
-      for (U32 i = 0; i < batch.vertexBatchOperations.size(); i++)
+      // dual quaternion skinning, as the renderer does it for this shape (TSShape::setDualQuatSkinning)
+      static Vector<TSDualQuat> dualQuats;
+      const bool dualQuat = mesh->usesDualQuatSkinning();
+      if (dualQuat)
+      {
+         dualQuats.setSize(bones.size());
+         for (U32 b = 0; b < bones.size(); b++)
+            dualQuats[b].set(bones[b]);
+      }
+      for (U32 i = 0; dualQuat && i < batch.vertexBatchOperations.size(); i++)
+      {
+         const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
+         const U32 v = bv.vertexIndex;
+         if (v >= vertCount)
+            continue;
+         TSDualQuatBlend blend;
+         for (S32 t = 0; t < bv.transformCount; t++)
+         {
+            const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
+            if (op.transformIndex >= 0 && op.transformIndex < dualQuats.size())
+               blend.add(dualQuats[op.transformIndex], op.weight);
+         }
+         if (!blend.finish())
+            continue;
+         entry.positions[v] = blend.mulP(batch.initialVerts[v]);
+         entry.normals[v] = blend.mulV(batch.initialNorms[v]);
+         if (hitData)
+            skinnedTangents[v] = blend.mulV(entry.restTangents[v].asPoint3F());
+      }
+      for (U32 i = 0; !dualQuat && i < batch.vertexBatchOperations.size(); i++)
       {
          const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
          const U32 v = bv.vertexIndex;

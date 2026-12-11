@@ -194,6 +194,12 @@ public:
    /// Return true if instancing is used with this vertex format.
    bool hasInstancing() const;
 
+   /// Skinned with dual quaternions: the bone array holds one dual quaternion
+   /// and a scale per bone, not a matrix (see ts/tsDualQuat.h). It is part of
+   /// the description, so these shapes get their own shaders. clear() keeps it.
+   void setDualQuatSkinning( bool dualQuat );
+   bool hasDualQuatSkinning() const { return mDualQuatSkinning; }
+
    /// Returns number of blend indices
    U32 getNumBlendIndices() const;
 
@@ -245,6 +251,9 @@ protected:
 
    /// Is instaning used with this vertex format.
    bool mHasInstancing;
+
+   /// Bones are dual quaternions (setDualQuatSkinning).
+   bool mDualQuatSkinning;
 
    /// The texture coordinate count by counting the 
    /// number of "TEXCOORD" semantics.

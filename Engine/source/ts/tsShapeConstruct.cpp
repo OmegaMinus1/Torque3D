@@ -1137,6 +1137,43 @@ DefineTSShapeConstructorMethod(autoTwist, S32, (), ,
    return made;
 }}
 
+DefineTSShapeConstructorMethod(setSkinMethod, bool, (const char* method), ,
+   (method), false,
+   "Choose how the shape's skinned meshes blend their bones. \"linear\" (the default) blends the bone matrices; "
+   "\"dualquat\" blends them as dual quaternions, so a joint that twists or bends a long way keeps its volume "
+   "(a wrist turned half round, a shoulder raised) instead of collapsing. Dual quaternions hold a uniform scale "
+   "only: a bone scaled unevenly is given its mean scale.\n"
+   "@param method \"linear\" or \"dualquat\"\n"
+   "@return true if successful, false otherwise\n\n"
+   "@tsexample\n"
+   "%this.setSkinMethod( \"dualquat\" );\n"
+   "@endtsexample\n")
+{
+   bool dualQuat;
+   if (!dStricmp(method, "dualquat"))
+      dualQuat = true;
+   else if (!dStricmp(method, "linear"))
+      dualQuat = false;
+   else
+   {
+      Con::errorf("TSShapeConstructor::setSkinMethod: '%s' isn't a skin method (linear or dualquat)", method);
+      return false;
+   }
+
+   mShape->setDualQuatSkinning(dualQuat);
+
+   ADD_TO_CHANGE_SET();
+   return true;
+}}
+
+DefineTSShapeConstructorMethod(getSkinMethod, const char*, (), ,
+   (), "linear",
+   "Get how the shape's skinned meshes blend their bones (see setSkinMethod).\n"
+   "@return \"linear\" or \"dualquat\"\n\n")
+{
+   return mShape->getDualQuatSkinning() ? "dualquat" : "linear";
+}}
+
 DefineTSShapeConstructorMethod(generateLODs, S32, (S32 levels, F32 ratio, F32 maxError, const char* sizes), (3, 0.5f, 0.05f, ""),
    (levels, ratio, maxError, sizes), 0,
    "Make lower detail levels by simplifying the shape's only visible detail level (meshoptimizer). Each level keeps "
@@ -2399,6 +2436,7 @@ else RETURN_IF_MATCH(SetNodeTransform);
 else RETURN_IF_MATCH(SetNodeParent);
 else RETURN_IF_MATCH(SetNodeTwist);
 else RETURN_IF_MATCH(AutoTwist);
+else RETURN_IF_MATCH(SetSkinMethod);
 else RETURN_IF_MATCH(GenerateLODs);
 
 else RETURN_IF_MATCH(AddMesh);

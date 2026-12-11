@@ -624,6 +624,12 @@ public:
    bool setNodeTwist(const String& name, const String& driverName, F32 amount);
    /// Make the usual twist rules from twist joint names; how many it made.
    S32 autoTwist();
+
+   /// Skin with dual quaternions instead of blended matrices (ts/tsDualQuat.h): a twisted or bent joint keeps
+   /// its volume. Kept in the vertex format, so the shape's materials get their own shaders; materials already
+   /// made are made again. Not saved in the shape: TSShapeConstructor::setSkinMethod sets it on each load.
+   void setDualQuatSkinning(bool dualQuat);
+   bool getDualQuatSkinning() const { return mVertexFormat.hasDualQuatSkinning(); }
    void getNodeChildren(S32 nodeIndex, Vector<S32>& nodeChildren);
 
    void getObjectDetails(S32 objIndex, Vector<S32>& objDetails);

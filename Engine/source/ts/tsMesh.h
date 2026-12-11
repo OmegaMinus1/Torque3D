@@ -291,6 +291,9 @@ public:
 
    bool hasMorphs() const { return !mMorphTargets.empty(); }
 
+   /// Skinned with dual quaternions (TSShape::setDualQuatSkinning).
+   bool usesDualQuatSkinning() const { return mVertexFormat && mVertexFormat->hasDualQuatSkinning(); }
+
    /// Add the weighted offsets into this mesh's vertices in a copy of the shape's vertex data (positions and
    /// normals). weights is indexed by the shape's morph index. False if every weight it uses is 0.
    bool applyMorphs(const F32* weights, U32 numWeights, U8* buffer) const;
@@ -611,6 +614,8 @@ public:
    void updateSkinBuffer( const Vector<MatrixF> &transforms, U8 *buffer, const F32* morphWeights = NULL, U32 numMorphWeights = 0 );
 
    /// update bone transforms for this mesh
+   /// The bones for hardware skinning: matrices, or packed dual quaternions (TSDualQuat::pack) when
+   /// usesDualQuatSkinning().
    void updateSkinBones( const Vector<MatrixF> &transforms, Vector<MatrixF>& destTransforms );
 
    // render methods..
