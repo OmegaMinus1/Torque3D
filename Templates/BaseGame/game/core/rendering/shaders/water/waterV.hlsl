@@ -58,6 +58,12 @@ struct ConnectData
    float4 foamTexCoords    : TEXCOORD5;
    
    float3x3 tangentMat     : TEXCOORD6;
+
+#ifdef WATER_FFT
+   // xy the world position the FFT ocean's cascades are read at, z how much
+   // of its displacement shows here (none at the grid's edge)
+   float4 fftCoord         : TEXCOORD9;
+#endif
 };
 
 //-----------------------------------------------------------------------------
@@ -79,6 +85,25 @@ uniform float3   inLightVec;
 uniform float    gridElementSize;
 uniform float    elapsedTime;
 uniform float    undulateMaxDist;
+
+#ifdef WATER_FFT
+// The FFT ocean's displacement, a texture a cascade (WaterFFT), each tiling
+// at its own size.
+TORQUE_UNIFORM_SAMPLER2D(fftDisp0, 7);
+TORQUE_UNIFORM_SAMPLER2D(fftDisp1, 8);
+TORQUE_UNIFORM_SAMPLER2D(fftDisp2, 9);
+TORQUE_UNIFORM_SAMPLER2D(fftDisp3, 10);
+uniform float4   fftPatchSizes;
+
+float3 fftDisplacement( float2 p )
+{
+   float3 d = TORQUE_TEX2DLOD( fftDisp0, float4( p / fftPatchSizes.x, 0, 0 ) ).xyz;
+   d += TORQUE_TEX2DLOD( fftDisp1, float4( p / fftPatchSizes.y, 0, 0 ) ).xyz;
+   d += TORQUE_TEX2DLOD( fftDisp2, float4( p / fftPatchSizes.z, 0, 0 ) ).xyz;
+   d += TORQUE_TEX2DLOD( fftDisp3, float4( p / fftPatchSizes.w, 0, 0 ) ).xyz;
+   return d;
+}
+#endif
 
 //-----------------------------------------------------------------------------
 // Main                                                                        
@@ -106,6 +131,7 @@ ConnectData main( VertData IN )
    float2 undulatePos = mul( modelMat, float4( IN.undulateData.xy, 0, 1 ) ).xy;
    float undulateAmt = 0.0;
 
+#ifndef WATER_FFT
    undulateAmt += waveData[0].y * sin( elapsedTime * waveData[0].x + 
                                        undulatePos.x * waveDir[0].x +
                                        undulatePos.y * waveDir[0].y );
@@ -115,6 +141,7 @@ ConnectData main( VertData IN )
    undulateAmt += waveData[2].y * sin( elapsedTime * waveData[2].x + 
                                        undulatePos.x * waveDir[2].x +
                                        undulatePos.y * waveDir[2].y ); 								   
+#endif
    
    float undulateFade = 1;
    
@@ -123,6 +150,14 @@ ConnectData main( VertData IN )
    dist = clamp( dist, 1.0, undulateMaxDist );          
    undulateFade *= ( 1 - dist / undulateMaxDist ); 
    
+#ifdef WATER_FFT
+   // The ocean's displacement (world space) turned into the grid's frame,
+   // fading out towards the grid's edge.
+   OUT.fftCoord = float4( undulatePos, undulateFade, 0 );
+   OUT.rippleTexCoord2.w = 0;
+   OUT.posPostWave = inPos;
+   OUT.posPostWave.xyz += mul( fftDisplacement( undulatePos ), (float3x3)modelMat ) * undulateFade;
+#else
    // Also scale down wave magnitude if the camera is very very close.
    undulateFade *= saturate( ( distance( IN.position.xyz, eyePos ) - 0.5 ) / 10.0 );
    
@@ -134,6 +169,7 @@ ConnectData main( VertData IN )
    // Apply wave undulation to the vertex.
    OUT.posPostWave = inPos;
    OUT.posPostWave.xyz += IN.normal.xyz * undulateAmt;         
+#endif
    
    // Convert to screen 
    OUT.posPostWave = mul( modelview, OUT.posPostWave );
@@ -194,11 +230,13 @@ ConnectData main( VertData IN )
    float3 binormal = float3( 1, 0, 0 );
    float3 tangent = float3( 0, 1, 0 );
    float3 normal;
+#ifndef WATER_FFT      // the pixel shader builds the ocean's frame from its slopes
    for ( int i = 0; i < 3; i++ )
    {
       binormal.z += undulateFade * waveDir[i].x * waveData[i].y * cos( waveDir[i].x * undulatePos.x + waveDir[i].y * undulatePos.y + elapsedTime * waveData[i].x );
       tangent.z += undulateFade * waveDir[i].y * waveData[i].y * cos( waveDir[i].x * undulatePos.x + waveDir[i].y * undulatePos.y + elapsedTime * waveData[i].x );
    } 
+#endif
       
    binormal = binormal;
    tangent = tangent;

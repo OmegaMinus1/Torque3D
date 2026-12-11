@@ -92,6 +92,10 @@ struct ConnectData
    float4 foamTexCoords    : TEXCOORD5;
    
    float3x3 tangentMat     : TEXCOORD6;
+
+#ifdef WATER_FFT
+   float4 fftCoord         : TEXCOORD9;
+#endif
 };
 
 //-----------------------------------------------------------------------------
@@ -135,11 +139,46 @@ uniform float4	     sunColor;
 uniform float        sunBrightness;
 uniform float        reflectivity;
 
+#ifdef WATER_FFT
+// The FFT ocean's slopes (xy) and Jacobian (z), a texture a cascade
+// (WaterFFT); fftParams: foam bias, foam scale.
+TORQUE_UNIFORM_SAMPLER2D(fftSlope0, 11);
+TORQUE_UNIFORM_SAMPLER2D(fftSlope1, 12);
+TORQUE_UNIFORM_SAMPLER2D(fftSlope2, 13);
+TORQUE_UNIFORM_SAMPLER2D(fftSlope3, 14);
+uniform float4       fftPatchSizes;
+uniform float4       fftParams;
+
+float3 fftSlopes( float2 p, float dist )
+{
+   // Each cascade fades as its waves shrink below a pixel or so.
+   float4 lod = saturate( fftPatchSizes * 2.0 / max( dist, 1.0 ) );
+   float3 sj = 0;
+   sj += ( TORQUE_TEX2D( fftSlope0, p / fftPatchSizes.x ).xyz - float3( 0, 0, 1 ) ) * lod.x;
+   sj += ( TORQUE_TEX2D( fftSlope1, p / fftPatchSizes.y ).xyz - float3( 0, 0, 1 ) ) * lod.y;
+   sj += ( TORQUE_TEX2D( fftSlope2, p / fftPatchSizes.z ).xyz - float3( 0, 0, 1 ) ) * lod.z;
+   sj += ( TORQUE_TEX2D( fftSlope3, p / fftPatchSizes.w ).xyz - float3( 0, 0, 1 ) ) * lod.w;
+   return sj + float3( 0, 0, 1 );
+}
+#endif
+
 //-----------------------------------------------------------------------------
 // Main                                                                        
 //-----------------------------------------------------------------------------
 float4 main( ConnectData IN ) : TORQUE_TARGET0
 {    
+#ifdef WATER_FFT
+   // The ocean's surface frame from its slopes (normal (sx, sy, 1)), in
+   // place of the vertex shader's; the Jacobian below 1 where it folds.
+   // They go on past the grid's edge, where the displacement has faded.
+   float3 fftSJ = fftSlopes( IN.fftCoord.xy, PIXEL_DIST );
+   IN.tangentMat[0] = float3( 1, 0, -fftSJ.x );
+   IN.tangentMat[1] = float3( 0, 1, -fftSJ.y );
+   IN.tangentMat[2] = normalize( float3( fftSJ.xy, 1 ) );
+   float fftFoam = smoothstep( 0.35, 0.85, saturate( ( fftParams.x - fftSJ.z ) * fftParams.y ) );
+   fftFoam *= saturate( 250.0 / max( PIXEL_DIST, 1.0 ) );
+#endif
+
    // Get the bumpNorm...
    float3 bumpNorm = ( TORQUE_TEX2D( bumpMap, IN.rippleTexCoord01.xy ).rgb * 2.0 - 1.0 ) * rippleMagnitude.x;
    bumpNorm       += ( TORQUE_TEX2D( bumpMap, IN.rippleTexCoord01.zw ).rgb * 2.0 - 1.0 ) * rippleMagnitude.y;      
@@ -361,6 +400,11 @@ float4 main( ConnectData IN ) : TORQUE_TARGET0
 #ifndef UNDERWATER
 
    OUT.rgb = OUT.rgb + foamColor.rgb;
+#ifdef WATER_FFT
+   // Whitecaps where the waves fold, lit as the shore foam is.
+   float3 capColor = lerp( float3( 0.8, 0.8, 0.8 ), ambientColor.rgb, FOAM_AMBIENT_LERP );
+   OUT.rgb = lerp( OUT.rgb, capColor, fftFoam * 0.75 );
+#endif
 
    float factor = computeSceneFog( eyePos, 
                                    IN.objPos.xyz, 

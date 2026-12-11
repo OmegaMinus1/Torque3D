@@ -126,6 +126,87 @@ singleton CustomMaterial( UnderwaterMat )
 };
 
 //-----------------------------------------------------------------------------
+// FFT ocean: a WaterPlane with fftOcean on, where compute shaders run
+// (WaterFFT). Textures 7-10 are the cascades' displacement, 11-14 their
+// slopes, set in code.
+//-----------------------------------------------------------------------------
+
+singleton ShaderData( WaterFFTSpectrumShader )
+{
+   DXComputeShaderFile = $Core::CommonShaderPath @ "/water/waterFFTC.hlsl";
+   defines = "FFT_SPECTRUM";
+};
+
+singleton ShaderData( WaterFFTLinesShader )
+{
+   DXComputeShaderFile = $Core::CommonShaderPath @ "/water/waterFFTC.hlsl";
+   defines = "FFT_LINES";
+};
+
+singleton ShaderData( WaterFFTUnpackShader )
+{
+   DXComputeShaderFile = $Core::CommonShaderPath @ "/water/waterFFTC.hlsl";
+   defines = "FFT_UNPACK";
+};
+
+singleton ShaderData( WaterFFTShader : WaterShader )
+{
+   defines = "WATER_FFT";
+   samplerNames[7] = "$fftDisp0";
+   samplerNames[8] = "$fftDisp1";
+   samplerNames[9] = "$fftDisp2";
+   samplerNames[10] = "$fftDisp3";
+   samplerNames[11] = "$fftSlope0";
+   samplerNames[12] = "$fftSlope1";
+   samplerNames[13] = "$fftSlope2";
+   samplerNames[14] = "$fftSlope3";
+};
+
+singleton ShaderData( UnderWaterFFTShader : WaterFFTShader )
+{
+   defines = "WATER_FFT;UNDERWATER";
+};
+
+singleton GFXStateBlockData( WaterFFTStateBlock : WaterStateBlock )
+{
+   samplerStates[7] = SamplerWrapLinear;
+   samplerStates[8] = SamplerWrapLinear;
+   samplerStates[9] = SamplerWrapLinear;
+   samplerStates[10] = SamplerWrapLinear;
+   samplerStates[11] = SamplerWrapLinear;
+   samplerStates[12] = SamplerWrapLinear;
+   samplerStates[13] = SamplerWrapLinear;
+   samplerStates[14] = SamplerWrapLinear;
+};
+
+singleton GFXStateBlockData( UnderWaterFFTStateBlock : WaterFFTStateBlock )
+{
+   cullMode = "GFXCullCW";
+};
+
+singleton CustomMaterial( WaterFFTMat )
+{
+   sampler["deferredTex"] = "#deferred";
+   sampler["reflectMap"] = "$reflectbuff";
+   sampler["refractBuff"] = "$backbuff";
+   shader = WaterFFTShader;
+   stateBlock = WaterFFTStateBlock;
+   version = 3.0;
+   useAnisotropic[0] = true;
+};
+
+singleton CustomMaterial( UnderWaterFFTMat )
+{
+   sampler["deferredTex"] = "#deferred";
+   sampler["refractBuff"] = "$backbuff";
+   shader = UnderWaterFFTShader;
+   stateBlock = UnderWaterFFTStateBlock;
+   specular = "0.75 0.75 0.75 1.0";
+   specularPower = 48.0;
+   version = 3.0;
+};
+
+//-----------------------------------------------------------------------------
 // Basic Water
 //-----------------------------------------------------------------------------
 

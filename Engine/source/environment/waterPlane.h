@@ -47,6 +47,9 @@
 #ifndef _WATEROBJECT_H_
 #include "environment/waterObject.h"
 #endif
+#ifndef _WATERFFT_H_
+#include "environment/waterFFT.h"
+#endif
 
 
 //*****************************************************************************
@@ -75,7 +78,8 @@ private:
 
    enum MaskBits {
       UpdateMask =   Parent::NextFreeMask,
-      NextFreeMask = Parent::NextFreeMask << 1
+      FFTMask =      Parent::NextFreeMask << 1,
+      NextFreeMask = Parent::NextFreeMask << 2
    };
    
    // vertex / index buffers
@@ -90,6 +94,25 @@ private:
    U32            mIndxCount;
    U32            mPrimCount;   
    Frustum        mFrustum;
+
+   // The FFT ocean (WaterFFT): drawn with WaterFFTMat / UnderWaterFFTMat in
+   // place of the advanced lighting materials where compute shaders run.
+   enum { FFTAbove, FFTBelow, FFTMatCount };
+   bool               mFFTOcean;
+   WaterFFT::Settings mFFTSettings;
+   WaterFFT*          mFFT;
+   bool               mFFTReady;          ///< Updated for this frame.
+   BaseMatInstance*   mFFTMat[FFTMatCount];
+   WaterMatParams     mFFTMatParams[FFTMatCount];
+   MaterialParameterHandle* mFFTDispSC[FFTMatCount][WaterFFT::Cascades];
+   MaterialParameterHandle* mFFTSlopeSC[FFTMatCount][WaterFFT::Cascades];
+   MaterialParameterHandle* mFFTPatchSizesSC[FFTMatCount];
+   MaterialParameterHandle* mFFTParamsSC[FFTMatCount];
+
+   /// The FFT material for @a matIdx (WaterMat or UnderWaterMat), made if
+   /// need be; -1 for none.
+   S32 _initFFTMaterial( S32 matIdx );
+   void cleanupMaterials() override;
    
    SceneData setupSceneGraphInfo( SceneRenderState *state );
    void setShaderParams( SceneRenderState *state, BaseMatInstance* mat, const WaterMatParams& paramHandles ) override;

@@ -44,6 +44,10 @@
 #include "postFx/postEffect.h"
 #include "math/util/matrixSet.h"
 #include "console/typeValidators.h"
+#include "materials/customMaterialDefinition.h"
+#include "materials/materialManager.h"
+#include "materials/materialParameters.h"
+#include "gfx/gfxVertexTypes.h"
 
 extern ColorI gCanvasClearColor;
 
@@ -90,10 +94,24 @@ WaterPlane::WaterPlane()
    mVertCount = 0;
    mIndxCount = 0;
    mPrimCount = 0;   
+
+   mFFTOcean = false;
+   mFFT = NULL;
+   mFFTReady = false;
+   for ( U32 i = 0; i < FFTMatCount; i++ )
+   {
+      mFFTMat[i] = NULL;
+      mFFTPatchSizesSC[i] = mFFTParamsSC[i] = NULL;
+      for ( U32 j = 0; j < WaterFFT::Cascades; j++ )
+         mFFTDispSC[i][j] = mFFTSlopeSC[i][j] = NULL;
+   }
 }
 
 WaterPlane::~WaterPlane()
 {
+   for ( U32 i = 0; i < FFTMatCount; i++ )
+      SAFE_DELETE( mFFTMat[i] );
+   SAFE_DELETE( mFFT );
 }
 
 bool WaterPlane::onAdd()
@@ -128,6 +146,37 @@ void WaterPlane::initPersistFields()
 
    endGroup( "WaterPlane" );
 
+   addGroup( "FFT ocean" );
+
+      addField( "fftOcean", TypeBool, Offset( mFFTOcean, WaterPlane ),
+         "Waves from a wind's spectrum through an FFT on the GPU (where compute shaders run, with advanced "
+         "lighting) in place of the three undulation waves. Their foam is where the crests fold. Collision, "
+         "buoyancy and the reflection still see a flat plane." );
+      addField( "fftSize", TypeS32, Offset( mFFTSettings.size, WaterPlane ),
+         "Texels a side of each cascade, a power of 2 from 16 to 512." );
+      addField( "fftWindSpeed", TypeF32, Offset( mFFTSettings.windSpeed, WaterPlane ),
+         "The wind's speed, m/s: higher, longer and taller waves." );
+      addField( "fftWindAngle", TypeF32, Offset( mFFTSettings.windAngle, WaterPlane ),
+         "Which way the waves travel: degrees round from +x towards +y." );
+      addField( "fftFetch", TypeF32, Offset( mFFTSettings.fetch, WaterPlane ),
+         "How far the wind has blown over open water, m: shorter, a younger sea." );
+      addField( "fftGamma", TypeF32, Offset( mFFTSettings.gamma, WaterPlane ),
+         "The JONSWAP spectrum's peak enhancement (3.3 typical, 1 a fully developed sea)." );
+      addField( "fftChoppiness", TypeF32, Offset( mFFTSettings.choppiness, WaterPlane ),
+         "Sideways movement of the surface: sharper crests and flatter troughs." );
+      addField( "fftHeightScale", TypeF32, Offset( mFFTSettings.heightScale, WaterPlane ),
+         "Scales the waves' amplitude." );
+      addField( "fftPatchSizes", TypePoint4F, Offset( mFFTSettings.patchSizes, WaterPlane ),
+         "The four cascades' tile sizes, metres, large to small; each holds the wavelengths between it and the last." );
+      addField( "fftFoamBias", TypeF32, Offset( mFFTSettings.foamBias, WaterPlane ),
+         "Foam where the surface's Jacobian falls below this (1 is flat; lower, less foam)." );
+      addField( "fftFoamScale", TypeF32, Offset( mFFTSettings.foamScale, WaterPlane ),
+         "How quickly the foam thickens below fftFoamBias." );
+      addField( "fftSeed", TypeS32, Offset( mFFTSettings.seed, WaterPlane ),
+         "The random sea: another seed, another arrangement of the same waves." );
+
+   endGroup( "FFT ocean" );
+
    Parent::initPersistFields();
 
    removeField( "rotation" );
@@ -144,6 +193,26 @@ U32 WaterPlane::packUpdate(NetConnection* con, U32 mask, BitStream* stream)
    if ( stream->writeFlag( mask & UpdateMask ) )
    {
       stream->write( getPosition().z );        
+   }
+
+   if ( stream->writeFlag( mask & FFTMask ) )
+   {
+      const WaterFFT::Settings& s = mFFTSettings;
+      stream->writeFlag( mFFTOcean );
+      stream->write( s.size );
+      stream->write( s.windSpeed );
+      stream->write( s.windAngle );
+      stream->write( s.fetch );
+      stream->write( s.gamma );
+      stream->write( s.choppiness );
+      stream->write( s.heightScale );
+      stream->write( s.patchSizes.x );
+      stream->write( s.patchSizes.y );
+      stream->write( s.patchSizes.z );
+      stream->write( s.patchSizes.w );
+      stream->write( s.foamBias );
+      stream->write( s.foamScale );
+      stream->write( s.seed );
    }
 
    return retMask;
@@ -169,6 +238,26 @@ void WaterPlane::unpackUpdate(NetConnection* con, BitStream* stream)
       newPos.z = posZ;
       setPosition( newPos );
    }  
+
+   if ( stream->readFlag() ) // FFTMask
+   {
+      WaterFFT::Settings& s = mFFTSettings;
+      mFFTOcean = stream->readFlag();
+      stream->read( &s.size );
+      stream->read( &s.windSpeed );
+      stream->read( &s.windAngle );
+      stream->read( &s.fetch );
+      stream->read( &s.gamma );
+      stream->read( &s.choppiness );
+      stream->read( &s.heightScale );
+      stream->read( &s.patchSizes.x );
+      stream->read( &s.patchSizes.y );
+      stream->read( &s.patchSizes.z );
+      stream->read( &s.patchSizes.w );
+      stream->read( &s.foamBias );
+      stream->read( &s.foamScale );
+      stream->read( &s.seed );
+   }
 }
 
 void WaterPlane::setupVBIB( SceneRenderState *state )
@@ -724,6 +813,15 @@ void WaterPlane::prepRenderImage( SceneRenderState *state )
    mPlaneReflector.refplane = mWaterPlane;
    updateUnderwaterEffect( state );
 
+   // The ocean's cascades for this frame, before anything draws.
+   mFFTReady = false;
+   if ( mFFTOcean && !mBasicLighting && WaterFFT::isSupported() )
+   {
+      if ( !mFFT )
+         mFFT = new WaterFFT;
+      mFFTReady = mFFT->update( mFFTSettings, (F32)Sim::getRenderTime() / 1000.0f );
+   }
+
    ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
    ri->renderDelegate.bind( this, &WaterObject::renderObject );
    ri->type = RenderPassManager::RIT_Water;
@@ -776,6 +874,12 @@ void WaterPlane::innerRender( SceneRenderState *state )
 
    BaseMatInstance *mat = mMatInstances[matIdx];
    WaterMatParams matParams = mMatParamHandles[matIdx];
+   const S32 fftIdx = mFFTReady ? _initFFTMaterial( matIdx ) : -1;
+   if ( fftIdx >= 0 )
+   {
+      mat = mFFTMat[fftIdx];
+      matParams = mFFTMatParams[fftIdx];
+   }
 
    // render the geometry
    if ( mat )
@@ -785,12 +889,29 @@ void WaterPlane::innerRender( SceneRenderState *state )
       mMatrixSet->setWorld(getRenderTransform());
 
       setShaderParams( state, mat, matParams );     
+      if ( fftIdx >= 0 )
+      {
+         MaterialParameters* params = mat->getMaterialParameters();
+         params->setSafe( mFFTPatchSizesSC[fftIdx], mFFTSettings.patchSizes );
+         params->setSafe( mFFTParamsSC[fftIdx], Point4F( mFFTSettings.foamBias, mFFTSettings.foamScale, 0, 0 ) );
+      }
 
       while( mat->setupPass( state, sgData ) )
       {    
          mat->setSceneInfo(state, sgData);
          mat->setTransforms(*mMatrixSet, state);
          setCustomTextures( matIdx, mat->getCurPass(), matParams );
+         if ( fftIdx >= 0 )
+         {
+            const U32 pass = mat->getCurPass();
+            for ( U32 i = 0; i < WaterFFT::Cascades; i++ )
+            {
+               if ( mFFTDispSC[fftIdx][i]->getSamplerRegister( pass ) >= 0 )
+                  GFX->setTexture( mFFTDispSC[fftIdx][i]->getSamplerRegister( pass ), mFFT->getDisplacement( i ) );
+               if ( mFFTSlopeSC[fftIdx][i]->getSamplerRegister( pass ) >= 0 )
+                  GFX->setTexture( mFFTSlopeSC[fftIdx][i]->getSamplerRegister( pass ), mFFT->getSlopes( i ) );
+            }
+         }
 
          // set vert/prim buffer
          GFX->setVertexBuffer( mVertBuff );
@@ -798,6 +919,44 @@ void WaterPlane::innerRender( SceneRenderState *state )
          GFX->drawIndexedPrimitive( GFXTriangleList, 0, 0, mVertCount, 0, mPrimCount );
       }
    }
+}
+
+S32 WaterPlane::_initFFTMaterial( S32 matIdx )
+{
+   const S32 idx = matIdx == WaterMat ? FFTAbove : matIdx == UnderWaterMat ? FFTBelow : -1;
+   if ( idx < 0 )
+      return -1;
+   if ( mFFTMat[idx] && mFFTMat[idx]->isValid() )
+      return idx;
+   SAFE_DELETE( mFFTMat[idx] );
+
+   const char* name = idx == FFTAbove ? "WaterFFTMat" : "UnderWaterFFTMat";
+   CustomMaterial* custMat = NULL;
+   if ( !Sim::findObject( name, custMat ) || !custMat->mShaderData )
+      return -1;
+   BaseMatInstance* mat = custMat->createMatInstance();
+   if ( !mat || !mat->init( MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexPCT>() ) )
+   {
+      SAFE_DELETE( mat );
+      return -1;
+   }
+   mFFTMat[idx] = mat;
+   mFFTMatParams[idx].init( mat );
+   for ( U32 i = 0; i < WaterFFT::Cascades; i++ )
+   {
+      mFFTDispSC[idx][i] = mat->getMaterialParameterHandle( String::ToString( "$fftDisp%d", i ) );
+      mFFTSlopeSC[idx][i] = mat->getMaterialParameterHandle( String::ToString( "$fftSlope%d", i ) );
+   }
+   mFFTPatchSizesSC[idx] = mat->getMaterialParameterHandle( "$fftPatchSizes" );
+   mFFTParamsSC[idx] = mat->getMaterialParameterHandle( "$fftParams" );
+   return idx;
+}
+
+void WaterPlane::cleanupMaterials()
+{
+   Parent::cleanupMaterials();
+   for ( U32 i = 0; i < FFTMatCount; i++ )
+      SAFE_DELETE( mFFTMat[i] );
 }
 
 bool WaterPlane::isUnderwater( const Point3F &pnt ) const
@@ -863,7 +1022,7 @@ void WaterPlane::inspectPostApply()
 {
    Parent::inspectPostApply();
 
-   setMaskBits( UpdateMask );
+   setMaskBits( UpdateMask | FFTMask );
 }
 
 void WaterPlane::setTransform( const MatrixF &mat )

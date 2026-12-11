@@ -193,7 +193,7 @@ protected:
    PostEffect* getUnderwaterEffect();
 
    bool initMaterial( S32 idx );   
-   void cleanupMaterials();
+   virtual void cleanupMaterials();
    /// Drops the materials when the light manager goes: those of the other
    /// lighting mode don't build under the next one (Basic Lighting has no
    /// deferred target). They are made again when next drawn.
