@@ -155,6 +155,18 @@ static const float PT_FAR = 1.0e5;
 
 // A random number in [0, 1) for a pixel, a sample and a dimension: a hash, so
 // any dimension in any order.
+// The GI volume (RTGI), last frame's: past cacheBounce, a path's diffuse
+// light comes from its probes and only the glossy lobe goes on.
+#define GI_SAMPLE_VOLUME
+#define GI_IRRADIANCE_REGISTER t0
+#define GI_DISTANCE_REGISTER t1
+#define GI_OFFSETS_REGISTER u4     // the trace's texture stages are all taken
+#define GI_OFFSETS_STORAGE
+#define GI_SAMPLER_REGISTER s3
+#include "rtGIVolume.hlsl"
+uniform int giEnabled;
+uniform int cacheBounce;   // $RTPathTrace::cacheBounce: 0 off
+
 uniform int ptSampler;   // $RTPathTrace::sampler: 0 hashed, 1 Sobol (Owen scrambled)
 
 // Sobol's first four dimensions' direction numbers (Joe and Kuo's).
@@ -1069,6 +1081,25 @@ void main(uint3 id : SV_DispatchThreadID)
          if (bounce == maxBounces)
             break;
 
+         // Past cacheBounce, the light this point's diffuse lobe would gather
+         // comes from the GI volume's probes, which hold it all (sky and
+         // bounces) already averaged; leaves add what they let through from
+         // behind. Where the volume covers the point only partly, as often.
+         bool cached = false;
+         if (giEnabled != 0 && cacheBounce > 0 && bounce >= (uint)cacheBounce && inWater < 0)
+         {
+            const float4 vol = giSampleVolume(s.P, s.N, V);
+            if (vol.a > 0.0 && rnd(pix, smp, dim + 5) < vol.a)
+            {
+               float3 e = vol.rgb;
+               if (foliage > 0.0 && isFoliage(s))
+                  e += foliage * giSampleVolume(s.P, -s.N, V).rgb;
+               const float3 f0c = lerp(0.04, max(rtToLinear(s.baseColor), 0.04), s.metalness);
+               rad += thr * clampLight(s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e, bounce);
+               cached = true;
+            }
+         }
+
          // The next direction: the specular lobe (GGX, its half-vector) or the
          // diffuse (cosine).
          const float roughness = s.roughness * 0.92 + 0.04;
@@ -1082,6 +1113,8 @@ void main(uint3 id : SV_DispatchThreadID)
          const float phi = 2.0 * RT_PI * u2;
          float3 L;
          const bool spec = rnd(pix, smp, dim) < pSpec;
+         if (cached && !spec)
+            break;     // the diffuse lobe's light is in already
          // Leaves: part of the diffuse lobe goes through, to the other side.
          const float pThrough = foliage > 0.0 && isFoliage(s) ? 0.5 : 0.0;
          const bool through = !spec && rnd(pix, smp, dim + 4) < pThrough;
@@ -1128,13 +1161,14 @@ void main(uint3 id : SV_DispatchThreadID)
          const float NdotV = clamp(dot(s.N, V), 1e-3, 1.0);
          const float NdotH = saturate(dot(s.N, H));
          const float HdotV = saturate(dot(H, V));
-         const float pdf = (1.0 - pSpec) * (1.0 - pThrough) * NdotL / RT_PI + pSpec * pdfGGX(NdotH, HdotV, a);
+         const float pdf = cached ? pSpec * pdfGGX(NdotH, HdotV, a)
+                                  : (1.0 - pSpec) * (1.0 - pThrough) * NdotL / RT_PI + pSpec * pdfGGX(NdotH, HdotV, a);
          if (pdf <= 1e-6)
             break;
          // The surface's reflectance: Lambert (the raster's diffuse colour,
          // its ambient occlusion) and GGX.
          const float3 F = rtF_Schlick(f0, HdotV);
-         const float3 f = s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - F) / RT_PI +
+         const float3 f = (cached ? 0.0 : s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - F) / RT_PI) +
                           F * (rtD_GGX(NdotH, a) * rtV_SmithGGXCorrelated(NdotV, NdotL, a));
          thr *= f * (NdotL / pdf);
          if (spec)

@@ -88,6 +88,7 @@ public:
    static bool smReproject;
    static S32 smMoveHistory;
    static S32 smObjectHistory;
+   static S32 smCacheBounce;
    static S32 smStillFrames;    ///< Frames unchanged before rotating starts.
    static S32 smStillSamples;   ///< Samples a pixel the rotating picture has before it shows.
    static S32 smBounces;

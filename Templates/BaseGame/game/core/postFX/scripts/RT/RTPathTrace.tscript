@@ -16,6 +16,9 @@
 //                                    keep theirs too, carried along by their motion,
 //                                    with at most objectHistory (default 8) near them
 //                                    and in their sun shadow ($RTPathTrace::objectHistory)
+//    $RTPathTrace::cacheBounce       from this bounce on (1: where the first bounce lands), a path's
+//                                    diffuse light comes from the GI volume's probes and only its
+//                                    glossy lobe goes on (default 0: every bounce traced)
 //    $RTPathTrace::resolution        full, half or quarter: traced smaller, upscaled along the raster's depth
 //    $RTPathTrace::rotate            with half or quarter, once still: one pixel of each block a frame at full
 //                                    resolution, shown from stillSamples a pixel (default true)
@@ -126,6 +129,7 @@ $RTPathTrace::sampler = "sobol";
 $RTPathTrace::reproject = true;
 $RTPathTrace::moveHistory = 32;
 $RTPathTrace::objectHistory = 8;
+$RTPathTrace::cacheBounce = 0;
 $RTPathTrace::stillFrames = 8;
 $RTPathTrace::stillSamples = 8;
 $RTPathTrace::bounces = 6;

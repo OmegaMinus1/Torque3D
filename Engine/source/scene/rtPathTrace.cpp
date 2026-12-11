@@ -26,6 +26,7 @@
 
 #include "scene/rtSceneManager.h"
 #include "scene/rtMotion.h"
+#include "scene/rtGI.h"
 #include "scene/sceneRenderState.h"
 #include "scene/sceneManager.h"
 #include "environment/waterObject.h"
@@ -52,6 +53,7 @@ const char* RTPathTrace::smSampler = "sobol";
 bool RTPathTrace::smReproject = true;
 S32 RTPathTrace::smMoveHistory = 32;
 S32 RTPathTrace::smObjectHistory = 8;
+S32 RTPathTrace::smCacheBounce = 0;
 S32 RTPathTrace::smStillFrames = 8;
 S32 RTPathTrace::smStillSamples = 8;
 S32 RTPathTrace::smBounces = 6;
@@ -107,6 +109,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
          { "$RTPathTrace::objectHistory", TypeS32, &RTPathTrace::smObjectHistory, "With reproject: the most samples a pixel keeps near something else that moved, or in its shadow from the sun, so its shadow and light catch up soon (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
@@ -589,7 +592,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         (F32)(sun && sun->getCastShadows()), (F32)waterCount,
                         fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
                         godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale, (F32)autoRotate,
-                        (F32)(dStricmp(smSampler, "hash") != 0) };
+                        (F32)(dStricmp(smSampler, "hash") != 0),
+                     (F32)smCacheBounce};
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -771,6 +775,11 @@ void RTPathTrace::_render(const SceneRenderState* state)
       // Paths.
       {
          GFX->beginGpuTimer("RTPathTrace/Trace");
+         // The GI volume, if it runs, for the path cache.
+         GFXTextureObject* giIrradiance = RTGI::get()->getIrradianceAtlas();
+         GFXTextureObject* giDistance = RTGI::get()->getDistanceAtlas();
+         GFXTextureObject* giOffsets = RTGI::get()->getOffsets();
+         const bool gi = smCacheBounce > 0 && giIrradiance && giDistance && giOffsets;
          Pass& p = mTrace;
          GFX->setShader(p.shader);
          GFXShaderConstBuffer* c = p.consts;
@@ -792,6 +801,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
          c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
          c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
+         c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
+         c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
+         if (gi)
+            RTGI::get()->setVolumeConsts(p.shader, c);
          c->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
          c->setSafe(p.shader->getShaderConstHandle("$rasterScale"), shrink);
          // The camera's columns: right, forward, up.
@@ -847,8 +860,14 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(2, albedo);
          GFX->setStorageTexture(3, mCount);
          GFX->setTexture(15, deferred);
+         GFX->setTexture(0, gi ? giIrradiance : NULL);
+         GFX->setTexture(1, gi ? giDistance : NULL);
+         GFX->setStorageTexture(4, gi ? giOffsets : NULL);
          GFX->dispatch(traceGroups.x, traceGroups.y, 1);
          GFX->setTexture(15, NULL);
+         GFX->setTexture(0, NULL);
+         GFX->setTexture(1, NULL);
+         GFX->setStorageTexture(4, NULL);
          for (U32 i = 0; i < 4; i++)
             GFX->setStorageTexture(i, NULL);
          GFX->setTexture(2, NULL);

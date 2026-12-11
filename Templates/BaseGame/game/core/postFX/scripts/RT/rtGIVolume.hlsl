@@ -150,7 +150,15 @@ float2 giTileUV(int3 s, uint c, float3 dir)
 #ifdef GI_SAMPLE_VOLUME
 Texture2D giIrradiance : register(GI_IRRADIANCE_REGISTER);
 Texture2D giDistance : register(GI_DISTANCE_REGISTER);
+#ifdef GI_OFFSETS_STORAGE
+// Through a storage slot, where a pass has no texture stage left (it is
+// only ever loaded).
+RWTexture2D<float4> giOffsets : register(GI_OFFSETS_REGISTER);
+#define GI_LOAD_OFFSET(t) giOffsets[t]
+#else
 Texture2D giOffsets : register(GI_OFFSETS_REGISTER);
+#define GI_LOAD_OFFSET(t) giOffsets.Load(int3(t, 0))
+#endif
 SamplerState giSampler : register(GI_SAMPLER_REGISTER);
 
 // Irradiance (linear) at P on a surface facing N, seen from V (toward the
@@ -183,7 +191,7 @@ float4 giSampleCascade(float3 P, float3 N, float3 V, uint c)
       const int3 offset = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
       const int3 cell = base + offset;
       const int3 s = giStorageOf(cell);
-      const float3 probe = giProbePosition(cell, spacing) + giOffsets.Load(int3(giProbeTexel(s, c), 0)).xyz;
+      const float3 probe = giProbePosition(cell, spacing) + GI_LOAD_OFFSET(giProbeTexel(s, c)).xyz;
 
       const float3 trilinear = lerp(1.0 - f, f, float3(offset));
       float weight = trilinear.x * trilinear.y * trilinear.z;
