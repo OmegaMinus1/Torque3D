@@ -82,5 +82,6 @@
   "GuiSeparatorCtrl.leftMargin": "Length in pixels of the piece of line drawn before the caption, on Horizontal separators with a caption. Default 0, which starts the caption at `GuiSeparatorCtrl.borderMargin`.",
   "GuiTextEditCtrl::setText": "Replaces the text and puts the cursor at the end. No callbacks or commands run.",
   "BitmapDrawMode": "How a `GuiBitmapCtrl` fits its image into the control, set with `GuiBitmapCtrl.drawMode`. Setting `GuiBitmapCtrl.wrap` forces Tile.",
-  "GuiSeparatorType": "Which way a `GuiSeparatorCtrl` line runs, set with `GuiSeparatorCtrl.type`."
+  "GuiSeparatorType": "Which way a `GuiSeparatorCtrl` line runs, set with `GuiSeparatorCtrl.type`.",
+  "GuiShapeEdPreview::getMorphWeight": "The weight of a morph target on the previewed model, as last set with `GuiShapeEdPreview::setMorphWeight`, by index (0 to `GuiShapeEdPreview::getMorphCount` minus 1). 0 for an index out of range or when no model is loaded. Only the preview changes; the shape file doesn't."
 }
