@@ -65,6 +65,7 @@ bool RTSceneManager::smEnabled = false;
 F32 RTSceneManager::smRadius = 500.0f;
 S32 RTSceneManager::smLodDrop = 0;
 S32 RTSceneManager::smBuildBudget = 32;
+S32 RTSceneManager::smPathTraceBuildBudget = 512;
 S32 RTSceneManager::smSkinRebuildInterval = 30;
 S32 RTSceneManager::smTerrainStep = 1;
 bool RTSceneManager::smTerrainSlopeCull = true;
@@ -103,6 +104,10 @@ MODULE_BEGIN( RTSceneManager )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::buildBudget", TypeS32, &RTSceneManager::smBuildBudget,
          "Bottom-level acceleration structures built per frame at most.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::pathTraceBuildBudget", TypeS32, &RTSceneManager::smPathTraceBuildBudget,
+         "buildBudget while path tracing (if more): its frames are long, and its average starts over each "
+         "frame until the scene is built, so a thousand terrain cells at 32 a frame would take it half a minute.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::skinRebuildInterval", TypeS32, &RTSceneManager::smSkinRebuildInterval,
          "Refits of a skinned mesh's acceleration structure between full rebuilds; refits get slower "
@@ -249,6 +254,14 @@ void RTSceneManager::clear()
    mMaskConsts = NULL;
    mMaskState = NULL;
    mMaskShaderFailed = false;
+}
+
+bool RTSceneManager::_canBuild()
+{
+   S32 budget = smBuildBudget;
+   if (RTPathTrace::smEnabled)
+      budget = getMax(budget, smPathTraceBuildBudget);
+   return mBuildsThisFrame < (U32)getMax(budget, 1);
 }
 
 SimObjectId RTSceneManager::getInstanceObject(U32 customIndex) const

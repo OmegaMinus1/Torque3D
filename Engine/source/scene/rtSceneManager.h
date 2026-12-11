@@ -97,6 +97,9 @@ public:
    static F32 smRadius;         ///< Objects within this distance are traced.
    static S32 smLodDrop;        ///< Detail levels below the highest to trace.
    static S32 smBuildBudget;    ///< BLAS builds per frame; the rest wait.
+   /// While path tracing: its frames are long, and its average starts over
+   /// each frame until nothing waits, so it builds more of them per frame.
+   static S32 smPathTraceBuildBudget;
    static S32 smTerrainStep;    ///< Terrain squares per triangle edge (1 = full).
    static bool smTerrainSlopeCull; ///< Lets shadow and AO rays skip terrain they outclimb.
    static S32 smTerrainCell;       ///< Terrain squares per cell side.
@@ -522,7 +525,7 @@ private:
    bool _initMaskShader();
    U32 _addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDetail = 0);
    void _uploadHitTables();
-   bool _canBuild() { return mBuildsThisFrame < (U32)getMax(smBuildBudget, 1); }
+   bool _canBuild();
 
    Map<TSMesh*, MeshEntry> mMeshes;
    Map<SimObjectId, TerrainEntry> mTerrains;
