@@ -261,7 +261,14 @@ void main(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint3 
       return;
    }
 
-   const float2 previous = clamp(history.xy, lo, hi);
+   // Keep history near what this frame's neighbours saw, so a shadow that
+   // moves doesn't trail. At a ray or so a pixel those samples are nearly
+   // all lit or all shadowed, and in a soft shadow (leaves, a penumbra) a
+   // few of them often agree by chance: clamped to them, the average snapped
+   // and the blur spread it into blotches that flickered. The range widens
+   // by the uncertainty so few samples leave, about 1 / sqrt(n).
+   const float margin = rsqrt(max(spread.count, 1.0));
+   const float2 previous = clamp(history.xy, lo - margin, hi + margin);
 
    const float frames = min(history.w + 1.0, maxHistory);
    const float2 blended = lerp(previous, raw.xy, 1.0 / frames);
