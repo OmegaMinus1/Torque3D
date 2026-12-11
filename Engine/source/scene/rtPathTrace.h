@@ -154,6 +154,9 @@ private:
 
    U32 mRenderedFrame;
    U32 mSamples;              ///< In the average.
+   /// The picture is shown once the scene had nothing left to build; till
+   /// then the raster's view stays, so nothing near the camera pops in.
+   bool mShowing = false;
    S32 mLastReset;
    Vector<F32> mSignature;    ///< What the average saw; a change restarts it.
    MatrixF mPrevCamera;       ///< Last frame's, for motion blur.

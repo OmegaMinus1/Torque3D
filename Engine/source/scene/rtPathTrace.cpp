@@ -195,7 +195,7 @@ bool RTPathTrace::wantsPathTrace(const SceneRenderState* state) const
 bool RTPathTrace::coversTranslucentBin(const SceneRenderState* state, bool& viewLens)
 {
    viewLens = true;
-   if (!smEnabled || !state->isDiffusePass() || !get()->wantsPathTrace(state))
+   if (!smEnabled || !state->isDiffusePass() || !get()->wantsPathTrace(state) || !get()->mShowing)
       return false;
    viewLens = dStricmp(Con::getVariable("$RTPathTrace::projection"), "view") == 0 ||
               !Con::getVariable("$RTPathTrace::projection")[0];
@@ -214,6 +214,7 @@ void RTPathTrace::_onBin(RenderBinManager* bin, const SceneRenderState* state, b
    if (!wantsPathTrace(state))
    {
       mTarget.setTexture(NULL);
+      mShowing = false;
       mSamples = 0;
       mPrevCameraValid = false;
       return;
@@ -704,7 +705,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
       GFX->endGpuTimer();
    }
 
-   mTarget.setTexture(mOut);
+   mShowing = mShowing || RTSceneManager::get()->isSettled();
+   mTarget.setTexture(mShowing ? mOut : GFXTexHandle());
    mTarget.setViewport(deferredTarget->getViewport());
    mRenderedFrame = RTSceneManager::get()->getFrame();
    mPrevCamera = cameraToWorld;
