@@ -74,6 +74,7 @@
 // Need full definition visible for SimObjectPtr<ParticleEmitter>
 #include "T3D/fx/particleEmitter.h"
 #include "T3D/assets/SoundAsset.h"
+#include "T3D/shapeMorphs.h"
 
 class GFXCubemap;
 class TSShapeInstance;
@@ -912,6 +913,9 @@ protected:
    TSShapeInstance*  mShapeInstance;
    Convex *          mConvexList;
    NetStringHandle   mSkinNameHandle;
+
+   /// morph target weights set on this object (sent with the skin, under SkinMask)
+   ShapeMorphs       mMorphs;
    String            mAppliedSkinName;
 
    NetStringHandle mShapeNameHandle;   ///< Name sent to client
@@ -1175,6 +1179,9 @@ public:
    ~ShapeBase();
 
    TSShapeInstance* getShapeInstance() { return mShapeInstance; }
+
+   /// Set a morph target's weight here (and on the ghosts, from the server)
+   bool setMorph(S32 morph, F32 weight);
 
    static void initPersistFields();
    static bool _setFieldSkin( void *object, const char *index, const char *data );

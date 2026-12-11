@@ -173,6 +173,32 @@ TSMesh* AppMesh::constructTSMesh()
    return tsmesh;
 }
 
+void AppMesh::attachMorphs(TSShape* shape, TSMesh* mesh) const
+{
+   if (!shape || !mesh)
+      return;
+   const U32 numVerts = points.size();
+   for (const Morph& m : morphs)
+   {
+      if ((U32)m.dPos.size() != numVerts)
+         continue;
+      TSMesh::MorphTarget t;
+      t.morph = shape->addMorph(m.name, m.weight);
+      for (U32 v = 0; v < numVerts; v++)
+      {
+         const Point3F dn = ((U32)m.dNorm.size() == numVerts) ? m.dNorm[v] : Point3F::Zero;
+         if (m.dPos[v].lenSquared() <= 1e-12f && dn.lenSquared() <= 1e-10f)
+            continue;   // a vertex this target doesn't move
+         t.verts.push_back(v);
+         t.dPos.push_back(m.dPos[v]);
+         t.dNorm.push_back(dn);
+      }
+      // a target that moves nothing still gets its name (a sequence may key it), but no list
+      if (!t.verts.empty())
+         mesh->mMorphTargets.push_back(t);
+   }
+}
+
 bool AppMesh::isBillboard()
 {
    return !dStrnicmp(getName(),"BB::",4) || !dStrnicmp(getName(),"BB_",3) || isBillboardZAxis();
@@ -224,6 +250,11 @@ bool AppMesh::optimizeMeshOrder()
       vertsPerFrame = newCount;
    if (isSkin())
       TSMeshOptimize::remapInfluences(vertexIndex, boneIndex, weight, remap, numVerts);
+   for (Morph& m : morphs)
+   {
+      TSMeshOptimize::remapArray(m.dPos, remap, numVerts, newCount);
+      TSMeshOptimize::remapArray(m.dNorm, remap, numVerts, newCount);
+   }
 
    const F32 acmrAfter = TSMeshOptimize::fifoAcmr(indices.address(), indices.size(), newCount);
    Con::printf("[meshopt] %s: %d triangles, vertex cache misses per triangle %.2f -> %.2f, vertices %d -> %d",

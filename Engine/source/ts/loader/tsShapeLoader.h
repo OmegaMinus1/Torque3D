@@ -176,6 +176,7 @@ protected:
    void generateObjectAnimation(TSShape::Sequence& seq, const AppSequence* appSeq);
    void generateGroundAnimation(TSShape::Sequence& seq, const AppSequence* appSeq);
    void generateFrameTriggers(TSShape::Sequence& seq, const AppSequence* appSeq);
+   void generateMorphAnimation(const AppSequence* appSeq);
 
    // Shape construction
    void sortDetails();

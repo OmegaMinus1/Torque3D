@@ -1259,6 +1259,7 @@ bool ShapeBase::onNewDataBlock( GameBaseData *dptr, bool reload )
          }
       }
       mShapeInstance = new TSShapeInstance(shape, isClientObject());
+      mMorphs.apply(mShapeInstance);
       if (isClientObject())
       {
          mShapeInstance->cloneMaterialList();
@@ -3432,7 +3433,10 @@ U32 ShapeBase::packUpdate(NetConnection *con, U32 mask, BitStream *stream)
          stream->writeBits( mMeshHidden );
 
       if (stream->writeFlag(mask & SkinMask))
+      {
          con->packNetStringHandleU(stream, mSkinNameHandle);
+         mMorphs.pack(stream);
+      }
    }
 
    return retMask;
@@ -3658,6 +3662,8 @@ void ShapeBase::unpackUpdate(NetConnection *con, BitStream *stream)
             mSkinNameHandle = skinDesiredNameHandle;
             reSkin();
          }
+         mMorphs.unpack(stream);
+         mMorphs.apply(mShapeInstance);
       }
    }
 }
@@ -5116,6 +5122,17 @@ DefineEngineMethod( ShapeBase, getShapeName, const char*, (),,
 {
    return object->getShapeName();
 }
+
+bool ShapeBase::setMorph(S32 morph, F32 weight)
+{
+   if (!mMorphs.set(mShapeInstance, morph, weight))
+      return false;
+   if (isServerObject())
+      setMaskBits(SkinMask);
+   return true;
+}
+
+DEFINE_SHAPE_MORPH_METHODS(ShapeBase)
 
 DefineEngineMethod( ShapeBase, setSkinName, void, ( const char* name, bool add ), (false),
    "@brief Apply a new skin to this shape.\n\n"

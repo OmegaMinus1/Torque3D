@@ -47,6 +47,8 @@
 
 #include "core/util/safeDelete.h"
 
+#include <vector>
+
 namespace Opcode { class Model; class MeshInterface; }
 namespace IceMaths { class IndexedTriangle; class Point; }
 
@@ -275,6 +277,26 @@ public:
    Box3F mBounds;
    U32 mVertOffset;
    U32 mVertSize;
+
+   /// A morph target (blend shape): how far it moves each vertex it touches at weight 1. Only the vertices it
+   /// moves are kept, in this mesh's vertex order; morph is the shape's morph index (TSShape::morphNames).
+   struct MorphTarget
+   {
+      S32 morph;
+      std::vector<U32> verts;
+      std::vector<Point3F> dPos;
+      std::vector<Point3F> dNorm;
+   };
+   std::vector<MorphTarget> mMorphTargets;
+
+   bool hasMorphs() const { return !mMorphTargets.empty(); }
+
+   /// Add the weighted offsets into this mesh's vertices in a copy of the shape's vertex data (positions and
+   /// normals). weights is indexed by the shape's morph index. False if every weight it uses is 0.
+   bool applyMorphs(const F32* weights, U32 numWeights, U8* buffer) const;
+
+   /// Move a per-vertex morph list through a remap (old -> new, ~0 for a dropped vertex)
+   void remapMorphs(const Vector<U32>& remap);
 
 protected:
 
@@ -585,7 +607,8 @@ public:
    BatchData batchData;
 
    /// set verts and normals...
-   void updateSkinBuffer( const Vector<MatrixF> &transforms, U8 *buffer );
+   /// morphWeights (by the shape's morph index), if given, move the bind pose before it's skinned
+   void updateSkinBuffer( const Vector<MatrixF> &transforms, U8 *buffer, const F32* morphWeights = NULL, U32 numMorphWeights = 0 );
 
    /// update bone transforms for this mesh
    void updateSkinBones( const Vector<MatrixF> &transforms, Vector<MatrixF>& destTransforms );

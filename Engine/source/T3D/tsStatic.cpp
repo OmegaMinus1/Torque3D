@@ -428,6 +428,7 @@ bool TSStatic::_createShape()
       mShapeInstance = new TSShapeInstance(shape, true);
       mShapeInstance->resetMaterialList();
       mShapeInstance->cloneMaterialList();
+      mMorphs.apply(mShapeInstance);
 
       if (isGhost())
       {
@@ -948,6 +949,9 @@ U32 TSStatic::packUpdate(NetConnection* con, U32 mask, BitStream* stream)
    if (stream->writeFlag(mask & SkinMask))
       con->packNetStringHandleU(stream, mSkinNameHandle);
 
+   if (stream->writeFlag(mask & MorphMask))
+      mMorphs.pack(stream);
+
    if (stream->writeFlag(mask & AdvancedStaticOptionsMask))
    {
       AssetDatabase.packUpdateAsset(con, mask, stream, mShapeAssetRef.assetId);
@@ -1065,6 +1069,12 @@ void TSStatic::unpackUpdate(NetConnection* con, BitStream* stream)
          mSkinNameHandle = skinDesiredNameHandle;
          reSkin();
       }
+   }
+
+   if (stream->readFlag())    // MorphMask
+   {
+      mMorphs.unpack(stream);
+      mMorphs.apply(mShapeInstance);
    }
 
    if (stream->readFlag()) // AdvancedStaticOptionsMask
@@ -1948,6 +1958,17 @@ DefineEngineMethod(TSStatic, setSkinName, void, (const char* name, bool add), (f
    else
       object->setSkinName(name);
 }
+
+bool TSStatic::setMorph(S32 morph, F32 weight)
+{
+   if (!mMorphs.set(mShapeInstance, morph, weight))
+      return false;
+   if (isServerObject())
+      setMaskBits(MorphMask);
+   return true;
+}
+
+DEFINE_SHAPE_MORPH_METHODS(TSStatic)
 
 DefineEngineMethod(TSStatic, getSkinName, const char*, (), ,
    "@brief Get the name of the skin applied to this shape.\n\n"

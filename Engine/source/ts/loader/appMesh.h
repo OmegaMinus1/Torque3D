@@ -36,6 +36,10 @@
 #include "ts/loader/appSequence.h"
 #endif
 
+#include <vector>
+
+class TSShape;
+
 class AppNode;
 
 class AppMesh
@@ -58,6 +62,16 @@ public:
    Vector<MatrixF> initialTransforms;
    Vector<Point3F> initialVerts;
    Vector<Point3F> initialNorms;
+
+   // Morph targets (blend shapes): each one's offset for every vertex at weight 1, in the points' space
+   struct Morph
+   {
+      String name;
+      F32 weight;                  ///< the file's weight before any animation
+      Vector<Point3F> dPos;
+      Vector<Point3F> dNorm;
+   };
+   std::vector<Morph> morphs;
 
    U32 flags;
    U32 vertsPerFrame;
@@ -92,6 +106,12 @@ public:
    virtual bool getFloat(const char* propName, F32& defaultVal) = 0;
    virtual bool   getInt(const char* propName, S32& defaultVal) = 0;
    virtual bool  getBool(const char* propName, bool& defaultVal) = 0;
+
+   /// The weight a sequence keys for each of this mesh's morphs at time t; false if it keys none of them
+   virtual bool getMorphWeights(const AppSequence* appSeq, F32 t, Vector<F32>& weights) { return false; }
+
+   /// Put the morphs on the TSMesh made from this mesh (only the vertices each moves), named in the shape
+   void attachMorphs(TSShape* shape, TSMesh* mesh) const;
 
    virtual bool animatesVis(const AppSequence* appSeq) { return false; }
    virtual bool animatesMatFrame(const AppSequence* appSeq) { return false; }

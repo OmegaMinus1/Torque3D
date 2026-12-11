@@ -200,6 +200,7 @@ bool TSMeshOptimize::simplify(TSMesh* mesh, F32 ratio, F32 maxError, U32* triang
       remapArray(skin->batchData.initialNorms, remap, numVerts, newCount);
       remapInfluences(skin->vertexIndex, skin->boneIndex, skin->weight, remap, numVerts);
    }
+   mesh->remapMorphs(remap);
    mesh->mNumVerts = newCount;
    mesh->vertsPerFrame = newCount;
    mesh->mTangents.clear();

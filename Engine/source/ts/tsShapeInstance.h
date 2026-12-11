@@ -173,6 +173,12 @@ class TSShapeInstance
 
       Vector<MatrixF> mActiveTransforms;
 
+      /// The instance's morph weights and their change count (NULL when the shape has no morph targets), and the
+      /// count this mesh's part of the vertex buffer was last made with
+      const Vector<F32>* mMorphWeights;
+      const U32* mMorphVersion;
+      U32 mMorphBufferVersion;
+
       MeshObjectInstance();
       virtual ~MeshObjectInstance() {}
 
@@ -285,6 +291,13 @@ protected:
 
    bool            mOwnMaterialList; ///< Does this own the material list pointer?
    bool            mUseOwnBuffer; ///< Force using our own copy of the vertex buffer
+
+   /// @name Morph targets
+   /// @{
+   Vector<F32> mMorphSet;        ///< the weights set on this instance (the shape's defaults to start)
+   Vector<F32> mMorphWeights;    ///< what's drawn: the set weights, with what playing sequences key over them
+   U32 mMorphVersion;            ///< counts changes to mMorphWeights
+   /// @}
 
    bool           mAlphaAlways;
    F32            mAlphaAlwaysValue;
@@ -441,6 +454,22 @@ protected:
    void updateTransitions();
    void handleDefaultScale(S32 a, S32 b, TSIntegerSet & scaleBeenSet);
    void handleTwistRules(S32 a, S32 b);
+
+   /// Work out the morph weights drawn: the set ones, then each playing sequence's morph tracks over them
+   void animateMorphs();
+
+public:
+   /// @name Morph targets (blend shapes)
+   /// @{
+   S32 getMorphCount() const { return mMorphSet.size(); }
+   S32 findMorph(const String& name) const { return mShape->findMorph(name); }
+   /// Set a morph's weight (0 is the base shape, 1 the whole target; others are allowed)
+   void setMorphWeight(S32 morph, F32 weight);
+   /// The weight set on it (getMorphDrawn: with what sequences key)
+   F32 getMorphWeight(S32 morph) const { return (morph >= 0 && morph < mMorphSet.size()) ? mMorphSet[morph] : 0.0f; }
+   F32 getMorphDrawn(S32 morph) const { return (morph >= 0 && morph < mMorphWeights.size()) ? mMorphWeights[morph] : 0.0f; }
+   /// @}
+protected:
    void updateTransitionNodeTransforms(TSIntegerSet& transitionNodes);
    void handleTransitionNodes(S32 a, S32 b);
    void handleNodeScale(S32 a, S32 b);

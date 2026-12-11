@@ -345,6 +345,31 @@ public:
    };
    Vector<TwistRule> twistRules;
 
+   /// Morph targets (blend shapes): one weight each per instance. A mesh's targets (TSMesh::mMorphTargets) name
+   /// one of these; targets of different meshes with the same name share it (a face and its eyelashes blinking).
+   Vector<S32> morphNames;       ///< name index of each morph
+   Vector<F32> morphDefaults;    ///< its weight before anything sets it
+
+   /// One morph's weight at each keyframe of one sequence (sampled as the nodes are)
+   struct MorphTrack
+   {
+      S32 sequence;
+      S32 morph;
+      Vector<F32> weights;
+   };
+   Vector<MorphTrack> morphTracks;
+
+   S32 findMorph(const String& name) const;
+   S32 addMorph(const String& name, F32 defaultWeight);
+   bool hasMorphs() const { return !morphNames.empty(); }
+
+   /// The morph data after the material list in a DTS file: an older build stops reading before it
+   void writeMorphs(Stream* s) const;
+   bool readMorphs(Stream* s);
+   /// mesh targets read before the meshes are assembled: attached to them after
+   std::vector< std::pair<S32, TSMesh::MorphTarget> > mPendingMorphTargets;
+   Vector<String> mPendingMorphNames;   ///< and the names, before the shape's names are read
+
    /// @}
 
    /// These are set up at load time, but memory is allocated along with loaded data

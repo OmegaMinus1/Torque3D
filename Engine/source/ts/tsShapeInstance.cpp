@@ -190,6 +190,19 @@ void TSShapeInstance::buildInstanceData(TSShape * _shape, bool loadMaterials)
    // add objects to trees
    initMeshObjects();
 
+   // morph targets: weights per instance, drawn from this instance's own copy of the vertex buffer
+   mMorphSet = mShape->morphDefaults;
+   mMorphWeights = mShape->morphDefaults;
+   mMorphVersion = 1;
+   for (S32 i = 0; i < mMeshObjects.size(); i++)
+   {
+      mMeshObjects[i].mMorphWeights = mShape->hasMorphs() ? &mMorphWeights : NULL;
+      mMeshObjects[i].mMorphVersion = mShape->hasMorphs() ? &mMorphVersion : NULL;
+      mMeshObjects[i].mMorphBufferVersion = 0;
+   }
+   if (mShape->hasMorphs())
+      mUseOwnBuffer = true;
+
    // set up subtree data
    S32 ss = mShape->subShapeFirstNode.size(); // we have this many subtrees
    mDirtyFlags = new U32[ss];
@@ -857,11 +870,25 @@ void TSShapeInstance::MeshObjectInstance::updateVertexBuffer(S32 objectDetail, U
    if (!mesh)
       return;
 
+   const F32* morphs = (mMorphWeights && mesh->hasMorphs()) ? mMorphWeights->address() : NULL;
+   const U32 numMorphs = mMorphWeights ? mMorphWeights->size() : 0;
+
    // Update the buffer here
    if (mesh->getMeshType() == TSMesh::SkinMeshType)
    {
-      static_cast<TSSkinMesh*>(mesh)->updateSkinBuffer(*mTransforms, buffer);
+      // (software skinning moves the bind pose by the morphs before skinning it)
+      static_cast<TSSkinMesh*>(mesh)->updateSkinBuffer(*mTransforms, buffer, morphs, numMorphs);
    }
+
+   // morph targets on the bind pose (hardware skinning skins it on the GPU) or on a mesh that isn't skinned
+   if (morphs && (mesh->getMeshType() != TSMesh::SkinMeshType || TSShape::smUseHardwareSkinning))
+      mesh->applyMorphs(morphs, numMorphs, buffer);
+   if (mMorphVersion)
+      mMorphBufferVersion = *mMorphVersion;
+
+   // (with hardware skinning, render() keeps the time: it works out the bones when the time has moved on)
+   if (TSShape::smUseHardwareSkinning)
+      return;
 
    mLastTime = Sim::getCurrentTime();
 }
@@ -870,12 +897,19 @@ bool TSShapeInstance::MeshObjectInstance::bufferNeedsUpdate( S32 objectDetail )
 {
    TSMesh *mesh = getMesh(objectDetail);
    const U32 currTime = Sim::getCurrentTime();
-   return mesh && mesh->getMeshType() == TSMesh::SkinMeshType && currTime != mLastTime;
+   if (!mesh)
+      return false;
+   // software skinning writes the skin into the buffer; hardware skinning skins it on the GPU, so the buffer only
+   // changes with the morphs
+   if (mesh->getMeshType() == TSMesh::SkinMeshType && !TSShape::smUseHardwareSkinning && currTime != mLastTime)
+      return true;
+   return mesh->hasMorphs() && mMorphVersion && *mMorphVersion != mMorphBufferVersion;
 }
 
 TSShapeInstance::MeshObjectInstance::MeshObjectInstance()
 	: meshList(0), object(0), frame(0), matFrame(0),
-	visible(1.0f), forceHidden(false), mLastTime(0), mLastObjectDetail(0)
+	visible(1.0f), forceHidden(false), mLastTime(0), mLastObjectDetail(0),
+	mMorphWeights(NULL), mMorphVersion(NULL), mMorphBufferVersion(0)
 {
 }
 

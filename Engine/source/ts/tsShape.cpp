@@ -283,6 +283,167 @@ S32 TSShape::getTargetCount() const
 	return materialList->getMaterialNameList().size();
 }
 
+//-----------------------------------------------------------------------------
+// Morph targets
+
+S32 TSShape::findMorph(const String& name) const
+{
+   for (S32 i = 0; i < morphNames.size(); i++)
+      if (names[morphNames[i]].equal(name, String::NoCase))
+         return i;
+   return -1;
+}
+
+S32 TSShape::addMorph(const String& name, F32 defaultWeight)
+{
+   S32 i = findMorph(name);
+   if (i >= 0)
+      return i;
+   morphNames.push_back(addName(name));
+   morphDefaults.push_back(defaultWeight);
+   return morphNames.size() - 1;
+}
+
+static const U32 sMorphMagic = 0x4850524D;   // "MRPH"
+static const U32 sMorphFormat = 1;
+
+void TSShape::writeMorphs(Stream* s) const
+{
+   U32 targets = 0;
+   for (S32 m = 0; m < meshes.size(); m++)
+      if (meshes[m])
+         targets += (U32)meshes[m]->mMorphTargets.size();
+   if (morphNames.empty() && targets == 0 && morphTracks.empty())
+      return;
+
+   s->write(sMorphMagic);
+   s->write(sMorphFormat);
+
+   s->write((U32)morphNames.size());
+   for (S32 i = 0; i < morphNames.size(); i++)
+   {
+      const String& name = names[morphNames[i]];
+      s->write((U32)name.length());
+      s->write(name.length(), name.c_str());
+      s->write(morphDefaults[i]);
+   }
+
+   s->write(targets);
+   for (S32 m = 0; m < meshes.size(); m++)
+   {
+      if (!meshes[m])
+         continue;
+      for (const TSMesh::MorphTarget& t : meshes[m]->mMorphTargets)
+      {
+         s->write((S32)m);
+         s->write((S32)t.morph);
+         s->write((U32)t.verts.size());
+         for (size_t k = 0; k < t.verts.size(); k++)
+            s->write(t.verts[k]);
+         for (size_t k = 0; k < t.dPos.size(); k++)
+            mathWrite(*s, t.dPos[k]);
+         for (size_t k = 0; k < t.dNorm.size(); k++)
+            mathWrite(*s, t.dNorm[k]);
+      }
+   }
+
+   s->write((U32)morphTracks.size());
+   for (S32 i = 0; i < morphTracks.size(); i++)
+   {
+      const MorphTrack& tr = morphTracks[i];
+      s->write(tr.sequence);
+      s->write(tr.morph);
+      s->write((U32)tr.weights.size());
+      for (S32 k = 0; k < tr.weights.size(); k++)
+         s->write(tr.weights[k]);
+   }
+}
+
+bool TSShape::readMorphs(Stream* s)
+{
+   morphNames.clear();
+   morphDefaults.clear();
+   morphTracks.clear();
+   mPendingMorphTargets.clear();
+   mPendingMorphNames.clear();
+
+   // nothing after the material list: a shape without morph targets, or one from before them
+   if (s->getStatus() != Stream::Ok || s->getStreamSize() < s->getPosition() + 8)
+      return true;
+   U32 magic = 0, format = 0;
+   s->read(&magic);
+   s->read(&format);
+   if (magic != sMorphMagic || format != sMorphFormat)
+   {
+      Con::warnf("TSShape::read: unknown data after the material list, ignored");
+      return true;
+   }
+
+   const U32 sanity = 1u << 24;
+   U32 count = 0;
+   s->read(&count);
+   if (count > 65536)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      U32 len = 0;
+      s->read(&len);
+      if (len > 4096)
+         return false;
+      Vector<char> buf;
+      buf.setSize(len + 1);
+      s->read(len, buf.address());
+      buf[len] = 0;
+      F32 def = 0;
+      s->read(&def);
+      mPendingMorphNames.push_back(String(buf.address()));
+      morphDefaults.push_back(def);
+   }
+
+   s->read(&count);
+   if (count > sanity)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      std::pair<S32, TSMesh::MorphTarget> p;
+      U32 n = 0;
+      s->read(&p.first);
+      s->read(&p.second.morph);
+      s->read(&n);
+      if (n > sanity)
+         return false;
+      p.second.verts.resize(n);
+      p.second.dPos.resize(n);
+      p.second.dNorm.resize(n);
+      for (U32 k = 0; k < n; k++)
+         s->read(&p.second.verts[k]);
+      for (U32 k = 0; k < n; k++)
+         mathRead(*s, &p.second.dPos[k]);
+      for (U32 k = 0; k < n; k++)
+         mathRead(*s, &p.second.dNorm[k]);
+      mPendingMorphTargets.push_back(std::move(p));
+   }
+
+   s->read(&count);
+   if (count > sanity)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      MorphTrack tr;
+      U32 n = 0;
+      s->read(&tr.sequence);
+      s->read(&tr.morph);
+      s->read(&n);
+      if (n > sanity)
+         return false;
+      tr.weights.setSize(n);
+      for (U32 k = 0; k < n; k++)
+         s->read(&tr.weights[k]);
+      morphTracks.push_back(tr);
+   }
+   return s->getStatus() != Stream::IOError;
+}
+
 S32 TSShape::findNode(S32 nameIndex) const
 {
    for (S32 i=0; i<nodes.size(); i++)
@@ -1988,6 +2149,9 @@ void TSShape::write(Stream * s, bool saveOldFormat)
    // write material list - write will properly endian-flip.
    materialList->write(*s);
 
+   // morph targets, if any, after everything an older build reads
+   writeMorphs(s);
+
    delete [] buffer32;
    delete [] buffer16;
    delete [] buffer8;
@@ -2078,6 +2242,16 @@ bool TSShape::read(Stream * s)
       delete materialList; // just in case...
       materialList = new TSMaterialList;
       materialList->read(*s);
+
+      if (!readMorphs(s))
+      {
+         Con::errorf("TSShape::read: the morph target data is damaged; the shape loads without it");
+         morphNames.clear();
+         morphDefaults.clear();
+         morphTracks.clear();
+         mPendingMorphTargets.clear();
+         mPendingMorphNames.clear();
+      }
    }
 
 	// since we read in the buffers, we need to endian-flip their entire contents...
@@ -2103,6 +2277,17 @@ bool TSShape::read(Stream * s)
    AssertFatal(tsalloc.getSize()==mShapeDataSize,"TSShape::read: shape data buffer size mis-calculated");
 
    delete [] memBuffer32;
+
+   // the morph targets read with the file, onto their meshes
+   for (S32 i = 0; i < mPendingMorphNames.size(); i++)
+      morphNames.push_back(addName(mPendingMorphNames[i]));
+   mPendingMorphNames.clear();
+   for (auto& p : mPendingMorphTargets)
+   {
+      if (p.first >= 0 && p.first < meshes.size() && meshes[p.first] && p.second.morph >= 0 && p.second.morph < morphNames.size())
+         meshes[p.first]->mMorphTargets.push_back(std::move(p.second));
+   }
+   mPendingMorphTargets.clear();
 
    if (smInitOnRead)
    {

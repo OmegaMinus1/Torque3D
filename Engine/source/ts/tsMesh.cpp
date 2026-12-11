@@ -1213,7 +1213,7 @@ TSMesh::~TSMesh()
 // TSSkinMesh methods
 //-----------------------------------------------------
 
-void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer )
+void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer, const F32* morphWeights, U32 numMorphWeights )
 {
    PROFILE_SCOPE(TSSkinMesh_UpdateSkinBuffer);
 
@@ -1242,6 +1242,41 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
    const Point3F *inNorms = batchData.initialNorms.address();
 
    AssertFatal(inVerts, "Something went wrong, verts should be valid");
+
+   // morph targets move the bind pose first
+   if (morphWeights && hasMorphs() && inNorms && batchData.initialNorms.size() == batchData.initialVerts.size())
+   {
+      static Vector<Point3F> sMorphVerts, sMorphNorms;
+      bool any = false;
+      for (const MorphTarget& t : mMorphTargets)
+      {
+         const F32 w = ((U32)t.morph < numMorphWeights) ? morphWeights[t.morph] : 0.0f;
+         if (w == 0.0f)
+            continue;
+         if (!any)
+         {
+            sMorphVerts = batchData.initialVerts;
+            sMorphNorms = batchData.initialNorms;
+            any = true;
+         }
+         for (size_t k = 0; k < t.verts.size(); k++)
+         {
+            const U32 v = t.verts[k];
+            if (v >= (U32)sMorphVerts.size())
+               continue;
+            sMorphVerts[v] += t.dPos[k] * w;
+            sMorphNorms[v] += t.dNorm[k] * w;
+         }
+      }
+      if (any)
+      {
+         for (S32 v = 0; v < sMorphNorms.size(); v++)
+            if (sMorphNorms[v].lenSquared() > 0.0f)
+               sMorphNorms[v].normalize();
+         inVerts = sMorphVerts.address();
+         inNorms = sMorphNorms.address();
+      }
+   }
 
    U8 *dest = buffer + mVertOffset;
    if (!dest)
@@ -1279,6 +1314,71 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
       __TSMeshVertexBase *dvert = (__TSMeshVertexBase*)(dest + (mVertSize * curVert.vertexIndex));
       dvert->vert(skinnedVert);
       dvert->normal(skinnedNorm);
+   }
+}
+
+bool TSMesh::applyMorphs(const F32* weights, U32 numWeights, U8* buffer) const
+{
+   if (!weights || !buffer || mMorphTargets.empty())
+      return false;
+   U8* dest = buffer + mVertOffset;
+   bool any = false;
+   for (const MorphTarget& t : mMorphTargets)
+   {
+      const F32 w = ((U32)t.morph < numWeights) ? weights[t.morph] : 0.0f;
+      if (w == 0.0f)
+         continue;
+      any = true;
+      for (size_t k = 0; k < t.verts.size(); k++)
+      {
+         if (t.verts[k] >= mNumVerts)
+            continue;
+         __TSMeshVertexBase* v = (__TSMeshVertexBase*)(dest + mVertSize * t.verts[k]);
+         v->vert(v->vert() + t.dPos[k] * w);
+         v->normal(v->normal() + t.dNorm[k] * w);
+      }
+   }
+   if (!any)
+      return false;
+   // normals back to unit length, once each moved vertex has all its offsets
+   for (const MorphTarget& t : mMorphTargets)
+   {
+      const F32 w = ((U32)t.morph < numWeights) ? weights[t.morph] : 0.0f;
+      if (w == 0.0f)
+         continue;
+      for (size_t k = 0; k < t.verts.size(); k++)
+      {
+         if (t.verts[k] >= mNumVerts)
+            continue;
+         __TSMeshVertexBase* v = (__TSMeshVertexBase*)(dest + mVertSize * t.verts[k]);
+         Point3F n = v->normal();
+         if (n.lenSquared() > 0.0f)
+         {
+            n.normalize();
+            v->normal(n);
+         }
+      }
+   }
+   return true;
+}
+
+void TSMesh::remapMorphs(const Vector<U32>& remap)
+{
+   for (MorphTarget& t : mMorphTargets)
+   {
+      size_t out = 0;
+      for (size_t k = 0; k < t.verts.size(); k++)
+      {
+         if (t.verts[k] >= (U32)remap.size() || remap[t.verts[k]] == ~0u)
+            continue;
+         t.verts[out] = remap[t.verts[k]];
+         t.dPos[out] = t.dPos[k];
+         t.dNorm[out] = t.dNorm[k];
+         out++;
+      }
+      t.verts.resize(out);
+      t.dPos.resize(out);
+      t.dNorm.resize(out);
    }
 }
 
@@ -1526,7 +1626,7 @@ void TSSkinMesh::render(   TSMaterialList *materials,
 
    // verify stuff first
    AssertFatal(mVertexData.size() == mNumVerts, "Vert # mismatch");
-   AssertFatal((TSShape::smUseHardwareSkinning && vertexBuffer == mVB) || (!TSShape::smUseHardwareSkinning), "Vertex buffer mismatch");
+   // (with hardware skinning the buffer is the shape's, or an instance's own copy when it has morph targets)
 
    // render...
    innerRender(materials, rdata, vertexBuffer, mPB, meshName);

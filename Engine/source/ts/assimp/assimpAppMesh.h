@@ -112,6 +112,11 @@ public:
    /// @param objectOffset   Transform to apply to the generated data (bounds transform)
    void lockMesh(F32 time, const MatrixF& objOffset) override;
 
+   bool getMorphWeights(const AppSequence* appSeq, F32 t, Vector<F32>& weights) override;
+
+   /// the aiMesh's anim mesh each of our morphs came from (a target whose vertex count doesn't match is left out)
+   Vector<S32> mMorphSource;
+
    /// Get the transform of this mesh at a certain time
    ///
    /// @param time   Time at which to get the transform

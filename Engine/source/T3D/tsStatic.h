@@ -57,6 +57,9 @@
 #endif 
 #ifndef SHAPEASSET_H
 #include "T3D/assets/ShapeAsset.h"
+#endif
+#ifndef _SHAPEMORPHS_H_
+#include "T3D/shapeMorphs.h"
 #endif 
 
 class TSShapeInstance;
@@ -114,7 +117,8 @@ class TSStatic : public SceneObject, protected AssetPtrCallback
       UpdateCollisionMask = Parent::NextFreeMask << 2,
       SkinMask = Parent::NextFreeMask << 3,
       MaterialMask = Parent::NextFreeMask << 4,
-      NextFreeMask = Parent::NextFreeMask << 5
+      MorphMask = Parent::NextFreeMask << 5,
+      NextFreeMask = Parent::NextFreeMask << 6
    };
 
 public:
@@ -205,6 +209,9 @@ protected:
    TSShapeInstance* mShapeInstance;
 
    NetStringHandle   mSkinNameHandle;
+
+   /// morph target weights set on this object
+   ShapeMorphs       mMorphs;
    String            mAppliedSkinName;
 
    bool              mPlayAmbient;
@@ -273,6 +280,9 @@ public:
    bool allowPlayerStep() const { return mAllowPlayerStep; }
 
    TSShapeInstance* getShapeInstance() const { return mShapeInstance; }
+
+   /// Set a morph target's weight here (and on the ghosts, from the server)
+   bool setMorph(S32 morph, F32 weight);
 
    U32 getNumDetails();
 

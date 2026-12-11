@@ -40,6 +40,29 @@ static aiNodeAnim* cloneNodeAnim(const aiNodeAnim* src)
    return dst;
 }
 
+static aiMeshMorphAnim* cloneMorphAnim(const aiMeshMorphAnim* src)
+{
+   aiMeshMorphAnim* dst = new aiMeshMorphAnim();
+   dst->mName = src->mName;
+   dst->mNumKeys = src->mNumKeys;
+   dst->mKeys = src->mNumKeys ? new aiMeshMorphKey[src->mNumKeys] : nullptr;
+   for (U32 i = 0; i < src->mNumKeys; i++)
+   {
+      const aiMeshMorphKey& s = src->mKeys[i];
+      aiMeshMorphKey& d = dst->mKeys[i];
+      d.mTime = s.mTime;
+      d.mNumValuesAndWeights = s.mNumValuesAndWeights;
+      d.mValues = s.mNumValuesAndWeights ? new unsigned int[s.mNumValuesAndWeights] : nullptr;
+      d.mWeights = s.mNumValuesAndWeights ? new double[s.mNumValuesAndWeights] : nullptr;
+      for (U32 j = 0; j < s.mNumValuesAndWeights; j++)
+      {
+         d.mValues[j] = s.mValues[j];
+         d.mWeights[j] = s.mWeights[j];
+      }
+   }
+   return dst;
+}
+
 static aiMeshAnim* cloneMeshAnim(const aiMeshAnim* src)
 {
    aiMeshAnim* dst = new aiMeshAnim();
@@ -58,9 +81,11 @@ AssimpAppSequence::AssimpAppSequence(aiAnimation* a)
    // Deep copy animation structure
    mAnim = new aiAnimation(*a);
 
-   //We don't currently support morphs, so just init to blank for now.
-   mAnim->mMorphMeshChannels = nullptr;
-   mAnim->mNumMorphMeshChannels = 0;
+   // morph target weights by node (aiAnimation's destructor deletes these copies)
+   mAnim->mNumMorphMeshChannels = a->mNumMorphMeshChannels;
+   mAnim->mMorphMeshChannels = a->mNumMorphMeshChannels ? new aiMeshMorphAnim * [a->mNumMorphMeshChannels] : nullptr;
+   for (U32 i = 0; i < a->mNumMorphMeshChannels; ++i)
+      mAnim->mMorphMeshChannels[i] = cloneMorphAnim(a->mMorphMeshChannels[i]);
 
    mAnim->mChannels = new aiNodeAnim * [a->mNumChannels];
    for (U32 i = 0; i < a->mNumChannels; ++i) {

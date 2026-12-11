@@ -752,6 +752,7 @@ void TSShapeLoader::generateSequences()
       generateObjectAnimation(seq, appSequences[iSeq]);
       generateGroundAnimation(seq, appSequences[iSeq]);
       generateFrameTriggers(seq, appSequences[iSeq]);
+      generateMorphAnimation(appSequences[iSeq]);
 
       // Set sequence flags
       seq.dirtyFlags = 0;
@@ -1068,6 +1069,47 @@ void TSShapeLoader::generateGroundAnimation(TSShape::Sequence& seq, const AppSeq
    }
 }
 
+void TSShapeLoader::generateMorphAnimation(const AppSequence* appSeq)
+{
+   // the morph weights a sequence keys, sampled at its keyframes as the nodes are
+   const S32 seqIndex = shape->sequences.size() - 1;
+   const TSShape::Sequence& seq = shape->sequences[seqIndex];
+   for (S32 m = 0; m < appMeshes.size(); m++)
+   {
+      AppMesh* mesh = appMeshes[m];
+      if (!mesh || mesh->morphs.empty())
+         continue;
+
+      Vector<Vector<F32> > samples;
+      samples.setSize(seq.numKeyframes);
+      bool keyed = true;
+      for (S32 iFrame = 0; iFrame < seq.numKeyframes && keyed; iFrame++)
+      {
+         F32 time = appSeq->getStart() + seq.duration * iFrame / getMax(1, seq.numKeyframes - 1);
+         keyed = mesh->getMorphWeights(appSeq, time, samples[iFrame]) && samples[iFrame].size() == (S32)mesh->morphs.size();
+      }
+      if (!keyed)
+         continue;
+
+      for (S32 k = 0; k < (S32)mesh->morphs.size(); k++)
+      {
+         const S32 morph = shape->addMorph(mesh->morphs[k].name, mesh->morphs[k].weight);
+         bool have = false;
+         for (S32 t = 0; t < shape->morphTracks.size() && !have; t++)
+            have = shape->morphTracks[t].sequence == seqIndex && shape->morphTracks[t].morph == morph;
+         if (have)
+            continue;   // another mesh with a target of the same name already keys it
+         shape->morphTracks.increment();
+         TSShape::MorphTrack& tr = shape->morphTracks.last();
+         tr.sequence = seqIndex;
+         tr.morph = morph;
+         tr.weights.setSize(seq.numKeyframes);
+         for (S32 iFrame = 0; iFrame < seq.numKeyframes; iFrame++)
+            tr.weights[iFrame] = samples[iFrame][k];
+      }
+   }
+}
+
 void TSShapeLoader::generateFrameTriggers(TSShape::Sequence& seq, const AppSequence* appSeq)
 {
    // Initialize triggers
@@ -1171,6 +1213,20 @@ void TSShapeLoader::install()
    shape->meshes.setSize(appMeshes.size());
    for (U32 m = 0; m < appMeshes.size(); m++)
       shape->meshes[m] = appMeshes[m] ? appMeshes[m]->constructTSMesh() : NULL;
+
+   // and their morph targets
+   for (U32 m = 0; m < appMeshes.size(); m++)
+      if (appMeshes[m] && shape->meshes[m])
+         appMeshes[m]->attachMorphs(shape, shape->meshes[m]);
+   if (shape->hasMorphs())
+   {
+      U32 targets = 0;
+      for (S32 m = 0; m < shape->meshes.size(); m++)
+         if (shape->meshes[m])
+            targets += (U32)shape->meshes[m]->mMorphTargets.size();
+      Con::printf("[morph] %d morph targets (%d on meshes), %d weight tracks", shape->morphNames.size(), targets,
+         shape->morphTracks.size());
+   }
 
    // Remove empty meshes and objects
    for (S32 iObj = shape->objects.size()-1; iObj >= 0; iObj--)

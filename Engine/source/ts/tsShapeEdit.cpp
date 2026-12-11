@@ -974,6 +974,7 @@ TSMesh* TSShape::copyMesh( const TSMesh* srcMesh ) const
 
    // Copy vertex data in an *unpacked* form
    mesh->copySourceVertexDataFrom(srcMesh);
+   mesh->mMorphTargets = srcMesh->mMorphTargets;
 
    mesh->createTangents(mesh->mVerts, mesh->mNorms);
    mesh->mEncodedNorms.set(NULL, 0);
@@ -1880,6 +1881,15 @@ bool TSShape::removeSequence(const String& name)
    objMatters.overlap(seq.matFrameMatters);
    objMatters.overlap(seq.visMatters);
    S32 objCount = eraseStates(objectStates, objMatters, seq.baseObjectState, seq.numKeyframes);
+
+   // Remove its morph tracks; the later sequences' move down one
+   for (S32 i = morphTracks.size() - 1; i >= 0; i--)
+   {
+      if (morphTracks[i].sequence == seqIndex)
+         morphTracks.erase(i);
+      else if (morphTracks[i].sequence > seqIndex)
+         morphTracks[i].sequence--;
+   }
 
    // Remove groundframes and triggers
    TSIntegerSet dummy;

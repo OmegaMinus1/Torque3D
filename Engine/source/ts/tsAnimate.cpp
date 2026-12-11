@@ -990,7 +990,52 @@ void TSShapeInstance::animate(S32 dl)
    if (dirtyFlags & MatFrameDirty)
       animateMatFrame(ss);
 
+   // morph weights (sequences that key only morphs set none of the dirty flags)
+   animateMorphs();
+
    mDirtyFlags[ss] = 0;
+}
+
+void TSShapeInstance::setMorphWeight(S32 morph, F32 weight)
+{
+   if (morph < 0 || morph >= mMorphSet.size())
+      return;
+   mMorphSet[morph] = weight;
+   animateMorphs();
+}
+
+void TSShapeInstance::animateMorphs()
+{
+   if (mMorphSet.empty())
+      return;
+
+   static Vector<F32> sDrawn;
+   sDrawn = mMorphSet;
+
+   // each playing sequence's tracks over the set weights, the higher priority last (mThreadList is in that order)
+   if (!mShape->morphTracks.empty())
+   {
+      for (S32 i = 0; i < mThreadList.size(); i++)
+      {
+         const TSThread* th = mThreadList[i];
+         for (S32 t = 0; t < mShape->morphTracks.size(); t++)
+         {
+            const TSShape::MorphTrack& tr = mShape->morphTracks[t];
+            if (tr.sequence != th->sequence || tr.morph < 0 || tr.morph >= sDrawn.size() || tr.weights.empty())
+               continue;
+            const S32 last = tr.weights.size() - 1;
+            const F32 w1 = tr.weights[mClamp(th->keyNum1, 0, last)];
+            const F32 w2 = tr.weights[mClamp(th->keyNum2, 0, last)];
+            sDrawn[tr.morph] = w1 + (w2 - w1) * th->keyPos;
+         }
+      }
+   }
+
+   if (sDrawn.size() != mMorphWeights.size() || dMemcmp(sDrawn.address(), mMorphWeights.address(), sDrawn.size() * sizeof(F32)) != 0)
+   {
+      mMorphWeights = sDrawn;
+      mMorphVersion++;
+   }
 }
 
 void TSShapeInstance::animateNodeSubtrees(bool forceFull)

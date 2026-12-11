@@ -82,6 +82,55 @@ MatrixF AssimpAppMesh::getMeshTransform(F32 time)
    return appNode->getNodeTransform(time);
 }
 
+bool AssimpAppMesh::getMorphWeights(const AppSequence* appSeq, F32 t, Vector<F32>& weights)
+{
+   const aiAnimation* anim = AssimpAppNode::sActiveSequence;
+   if (!anim || morphs.empty())
+      return false;
+
+   // the channel that keys this mesh's node (glTF names morph channels by node)
+   const aiMeshMorphAnim* ch = NULL;
+   for (U32 c = 0; c < anim->mNumMorphMeshChannels && !ch; c++)
+      if (dStrcmp(anim->mMorphMeshChannels[c]->mName.C_Str(), appNode->getName()) == 0)
+         ch = anim->mMorphMeshChannels[c];
+   if (!ch || ch->mNumKeys == 0)
+      return false;
+
+   // the time in ticks, as the nodes are sampled (AssimpAppNode::getAnimatedTransform)
+   const F64 frameTime = (t * anim->mTicksPerSecond + 0.5f) + 1.0f;
+   U32 k1 = 0, k2 = 0;
+   F32 a = 0.0f;
+   if (frameTime <= ch->mKeys[0].mTime)
+      k1 = k2 = 0;
+   else if (frameTime >= ch->mKeys[ch->mNumKeys - 1].mTime)
+      k1 = k2 = ch->mNumKeys - 1;
+   else
+   {
+      while (k1 + 1 < ch->mNumKeys && ch->mKeys[k1 + 1].mTime <= frameTime)
+         k1++;
+      k2 = k1 + 1;
+      const F64 span = ch->mKeys[k2].mTime - ch->mKeys[k1].mTime;
+      a = span > 0.0 ? F32((frameTime - ch->mKeys[k1].mTime) / span) : 0.0f;
+   }
+
+   // a key lists (target, weight) pairs; a target it doesn't list is at 0
+   auto keyWeight = [&](const aiMeshMorphKey& key, S32 target) -> F32
+   {
+      for (U32 j = 0; j < key.mNumValuesAndWeights; j++)
+         if ((S32)key.mValues[j] == target)
+            return F32(key.mWeights[j]);
+      return 0.0f;
+   };
+   weights.setSize(morphs.size());
+   for (S32 m = 0; m < (S32)morphs.size(); m++)
+   {
+      const F32 w1 = keyWeight(ch->mKeys[k1], mMorphSource[m]);
+      const F32 w2 = keyWeight(ch->mKeys[k2], mMorphSource[m]);
+      weights[m] = w1 + (w2 - w1) * a;
+   }
+   return true;
+}
+
 void AssimpAppMesh::lockMesh(F32 t, const MatrixF& objOffset)
 {
    // After this function, the following are expected to be populated:
@@ -155,6 +204,43 @@ void AssimpAppMesh::lockMesh(F32 t, const MatrixF& objOffset)
       //uvs.push_back(mModel->mVerts[i].texcoord);
       normals.push_back(tmpNormal);
       //edgeVerts.push_back(mModel->mVerts[i].edge);
+   }
+
+   // Morph targets: Assimp keeps each as whole replacement vertices; Torque keeps the offsets from the base, in
+   // the points' space (the object offset's linear part, and the normals' matrix)
+   morphs.clear();
+   mMorphSource.clear();
+   for (U32 t = 0; t < mMeshData->mNumAnimMeshes; t++)
+   {
+      const aiAnimMesh* am = mMeshData->mAnimMeshes[t];
+      if (!am || am->mNumVertices != mMeshData->mNumVertices)
+         continue;
+      Morph m;
+      m.name = am->mName.C_Str();
+      // unnamed (no glTF extras.targetNames): "<node> N", shared by the meshes of one node and apart from others'
+      if (m.name.isEmpty())
+         m.name = String::ToString("%s %d", appNode->getName(), t);
+      m.weight = am->mWeight;
+      m.dPos.setSize(mMeshData->mNumVertices);
+      m.dNorm.setSize(mMeshData->mNumVertices);
+      for (U32 i = 0; i < mMeshData->mNumVertices; i++)
+      {
+         Point3F dp(0, 0, 0), dn(0, 0, 0);
+         if (am->mVertices)
+            dp.set(am->mVertices[i].x - mMeshData->mVertices[i].x, am->mVertices[i].y - mMeshData->mVertices[i].y,
+                   am->mVertices[i].z - mMeshData->mVertices[i].z);
+         if (am->mNormals && mMeshData->HasNormals())
+            dn.set(am->mNormals[i].x - mMeshData->mNormals[i].x, am->mNormals[i].y - mMeshData->mNormals[i].y,
+                   am->mNormals[i].z - mMeshData->mNormals[i].z);
+         if (flipNormals)
+            dn *= -1.0f;
+         objOffset.mulV(dp);
+         normalMat.mulV(dn);
+         m.dPos[i] = dp;
+         m.dNorm[i] = dn;
+      }
+      morphs.push_back(m);
+      mMorphSource.push_back(t);
    }
 
    U32 numFaces = mMeshData->mNumFaces;

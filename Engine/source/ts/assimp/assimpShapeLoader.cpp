@@ -727,6 +727,7 @@ void AssimpShapeLoader::processAnimations()
       ambientSeq->mName = "ambient";
 
       Vector<aiNodeAnim*> ambientChannels;
+      Vector<aiMeshMorphAnim*> ambientMorphs;
       F32 maxKeyTime = 0.0f;
       F32 maxSourceDuration = 0.0f;
 
@@ -747,11 +748,22 @@ void AssimpShapeLoader::processAnimations()
                maxKeyTime = getMax(maxKeyTime, (F32)nodeAnim->mScalingKeys[k].mTime);
             ambientChannels.push_back(nodeAnim);
          }
+         for (U32 j = 0; j < anim->mNumMorphMeshChannels; j++)
+         {
+            aiMeshMorphAnim* morphAnim = anim->mMorphMeshChannels[j];
+            for (U32 k = 0; k < morphAnim->mNumKeys; k++)
+               maxKeyTime = getMax(maxKeyTime, (F32)morphAnim->mKeys[k].mTime);
+            ambientMorphs.push_back(morphAnim);
+         }
       }
 
       // no point in creating a NULL anim sequence...
-      if (ambientChannels.size() > 0)
+      if (ambientChannels.size() > 0 || ambientMorphs.size() > 0)
       {
+         ambientSeq->mNumMorphMeshChannels = ambientMorphs.size();
+         ambientSeq->mMorphMeshChannels = ambientMorphs.size() ? new aiMeshMorphAnim* [ambientMorphs.size()] : nullptr;
+         for (S32 j = 0; j < ambientMorphs.size(); j++)
+            ambientSeq->mMorphMeshChannels[j] = ambientMorphs[j];
          ambientSeq->mNumChannels = ambientChannels.size();
          ambientSeq->mChannels = new aiNodeAnim* [ambientChannels.size()];
          dMemcpy(ambientSeq->mChannels, ambientChannels.address(), ambientChannels.size() * sizeof(aiNodeAnim*));
@@ -794,6 +806,7 @@ void AssimpShapeLoader::processAnimations()
    Vector<String>                actionNames;
    Vector<F64>                   actionDurations;
    Vector< Vector<aiNodeAnim*> > actionChannels;
+   Vector< Vector<aiMeshMorphAnim*> > actionMorphs;   // morph weights by node, for the same actions
 
    F64 ticksPerSecond = mScene->mAnimations[0]->mTicksPerSecond;
    if (ticksPerSecond <= 0.0) ticksPerSecond = ColladaUtils::getOptions().animFPS;
@@ -818,6 +831,11 @@ void AssimpShapeLoader::processAnimations()
             for (U32 k = 0; k < ch->mNumPositionKeys; ++k) ch->mPositionKeys[k].mTime *= timeScale;
             for (U32 k = 0; k < ch->mNumRotationKeys; ++k) ch->mRotationKeys[k].mTime *= timeScale;
             for (U32 k = 0; k < ch->mNumScalingKeys; ++k) ch->mScalingKeys[k].mTime *= timeScale;
+         }
+         for (U32 j = 0; j < anim->mNumMorphMeshChannels; ++j)
+         {
+            aiMeshMorphAnim* ch = anim->mMorphMeshChannels[j];
+            for (U32 k = 0; k < ch->mNumKeys; ++k) ch->mKeys[k].mTime *= timeScale;
          }
       }
    }
@@ -845,6 +863,7 @@ void AssimpShapeLoader::processAnimations()
          actionNames.push_back(actionName);
          actionDurations.push_back(0.0);
          actionChannels.push_back(Vector<aiNodeAnim*>());
+         actionMorphs.push_back(Vector<aiMeshMorphAnim*>());
       }
 
       // Track maximum duration for this action
@@ -868,6 +887,17 @@ void AssimpShapeLoader::processAnimations()
          if (!alreadyAdded)
             actionChannels[slot].push_back(chan);
       }
+
+      // and its morph weight channels, deduplicated by node the same way
+      for (U32 j = 0; j < anim->mNumMorphMeshChannels; ++j)
+      {
+         aiMeshMorphAnim* chan = anim->mMorphMeshChannels[j];
+         bool alreadyAdded = false;
+         for (U32 n = 0; n < actionMorphs[slot].size() && !alreadyAdded; ++n)
+            alreadyAdded = dStrcmp(actionMorphs[slot][n]->mName.C_Str(), chan->mName.C_Str()) == 0;
+         if (!alreadyAdded)
+            actionMorphs[slot].push_back(chan);
+      }
    }
 
    // -----------------------------------------------------------------------
@@ -881,7 +911,7 @@ void AssimpShapeLoader::processAnimations()
    for (U32 i = 0; i < actionNames.size(); ++i)
    {
       // Skip actions with no channels or no duration
-      if (actionChannels[i].empty() || actionDurations[i] <= 0.0)
+      if ((actionChannels[i].empty() && actionMorphs[i].empty()) || actionDurations[i] <= 0.0)
       {
          Con::printf("[ASSIMP] Skipping action '%s' (empty or zero duration)",
             actionNames[i].c_str());
@@ -909,6 +939,10 @@ void AssimpShapeLoader::processAnimations()
       seq->mName = aiString(actionNames[i].c_str());
       seq->mTicksPerSecond = ticksPerSecond;
       seq->mDuration = actionDurations[i];
+      seq->mNumMorphMeshChannels = actionMorphs[i].size();
+      seq->mMorphMeshChannels = actionMorphs[i].size() ? new aiMeshMorphAnim * [actionMorphs[i].size()] : nullptr;
+      for (U32 k = 0; k < actionMorphs[i].size(); ++k)
+         seq->mMorphMeshChannels[k] = actionMorphs[i][k];
 
       if (ownerChan)
       {
