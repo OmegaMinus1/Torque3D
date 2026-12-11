@@ -126,6 +126,10 @@ public:
    /// @name Ray tracing: each cell's billboards as two crossed quads
    /// @{
    U32 getRTCellCount() const { return mCellGrid.size(); }
+   /// Ray tracing gathers this: fill the cells out of view too, for a while.
+   void setRTWanted() { mRTWantedTime = Platform::getVirtualMilliseconds(); }
+   bool isRTWanted() const { return mRTWantedTime != 0 && Platform::getVirtualMilliseconds() - mRTWantedTime < 1000; }
+   U32 mRTWantedTime = 0;
    /// The cell at @a i, if any: a key while it lives, and a generation that
    /// changes when it is filled anew (cells are reused).
    bool getRTCell(U32 i, const void*& key, U32& generation) const;

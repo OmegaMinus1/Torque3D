@@ -1539,7 +1539,9 @@ void GroundCover::_updateCoverGrid( const Frustum &culler )
          bounds.minExtents.set( newIndex.x * cellSize, newIndex.y * cellSize, terrainMinHeight );
          bounds.maxExtents.set( bounds.minExtents.x + cellSize, bounds.minExtents.y + cellSize, terrainMaxHeight );
 
-         if ( mCuller.isCulled( bounds ) )
+         // Ray tracing sees out of view (shadows, reflections, bounces):
+         // then every cell in the grid is filled, and drawing culls them.
+         if ( !isRTWanted() && mCuller.isCulled( bounds ) )
          {
             mCellGrid[ i ] = NULL;
             continue;

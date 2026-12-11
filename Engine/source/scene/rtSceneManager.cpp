@@ -39,6 +39,7 @@
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
 #include "T3D/fx/groundCover.h"
+#include "scene/rtPathTrace.h"
 #include "forest/forest.h"
 #include "forest/forestDataFile.h"
 #include "forest/ts/tsForestItemData.h"
@@ -66,6 +67,7 @@ bool RTSceneManager::smStaticScene = true;
 F32 RTSceneManager::smStaticRecenter = 0.25f;
 F32 RTSceneManager::smFarRadius = 2000.0f;
 bool RTSceneManager::smGroundCover = true;
+bool RTSceneManager::smGroundCoverUnseen = false;
 F32 RTSceneManager::smFarMinSize = 0.01f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
@@ -115,6 +117,11 @@ MODULE_BEGIN( RTSceneManager )
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::groundCover", TypeBool, &RTSceneManager::smGroundCover,
          "Trace GroundCover billboards (grass): each as two crossed quads, built per cell as the cells fill.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::groundCoverUnseen", TypeBool, &RTSceneManager::smGroundCoverUnseen,
+         "Fill and trace GroundCover cells out of view too (behind the camera), for their shadows, reflections "
+         "and bounced light, at some cost to every ray near the ground (about 1.5 ms of local light shadows "
+         "on Pacific). The path tracer does this whatever this says. Default off.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::farRadius", TypeF32, &RTSceneManager::smFarRadius,
          "The far ring: still objects (TSStatics, forest items) out to this distance join the static TLAS at "
@@ -1889,6 +1896,10 @@ void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
 {
    if (!cover->getMaterialInst())
       return;
+   // Cells out of view too, for the path tracer (its bounces and reflections
+   // see them): in the TLAS they slow every ray near the ground a little.
+   if (smGroundCoverUnseen || RTPathTrace::smEnabled)
+      cover->setRTWanted();
    const bool hitData = _wantsHitData();
    U32 materialBase = U32_MAX;
    for (U32 i = 0; i < cover->getRTCellCount(); i++)

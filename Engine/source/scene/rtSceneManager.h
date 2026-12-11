@@ -105,6 +105,7 @@ public:
    static F32 smStaticRecenter;      ///< Camera travel, in radii, that rebuilds the static TLAS around it.
    static F32 smFarRadius;           ///< Static objects out to here, at their lowest detail (the far ring).
    static bool smGroundCover;        ///< Trace GroundCover billboards.
+   static bool smGroundCoverUnseen;  ///< And their cells out of view (the path tracer always).
    static F32 smFarMinSize;          ///< Far objects whose radius over distance is less are left out.
    /// @}
 
