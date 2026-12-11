@@ -61,8 +61,8 @@ RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> accumTex : register(u0);
 RWTexture2D<float4> guideTex : register(u1);
 RWTexture2D<float4> albedoTex : register(u2);
-RWTexture2D<float4> countTex : register(u3);  // each pixel's samples in its average (reprojection keeps some), and the raster's distance there (-1 sky)
-Texture2D deferredTex : register(t15);        // the raster's G-buffer, for that distance
+RWTexture2D<float4> countTex : register(u3);  // each pixel's samples in its average (reprojection keeps some), and the raster's linear depth there (-1 sky)
+Texture2D deferredTex : register(t15);        // the raster's G-buffer, for that depth
 uniform float4 fullViewport;                   // the view's rect at full size
 uniform int rasterScale;                       // traced pixels to the view's (1, 2 or 4)
 
@@ -1183,14 +1183,12 @@ void main(uint3 id : SV_DispatchThreadID)
    accumTex[tp] = float4((prev.rgb * done + sum) / max(done + (float)samplesNow, 1.0), n);
    if (rotateScale <= 1)
    {
-      // The raster's distance at this traced pixel's centre: what the next
-      // reprojection checks its history by.
+      // The raster's linear depth (of the far plane) at this traced pixel's
+      // centre: what the next reprojection checks its history by.
       const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id.xy) + 0.5) * float(rasterScale)),
                             int2(fullViewport.xy), int2(fullViewport.xy + fullViewport.zw) - 1);
       const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
-      float along;
-      pixelRay(id.xy, along);
-      countTex[tp] = float4(done + (float)samplesNow, isSky(depth) ? -1.0 : depth * nearFar.y / along, 0, 0);
+      countTex[tp] = float4(done + (float)samplesNow, isSky(depth) ? -1.0 : depth, 0, 0);
    }
    // .a counts the hits averaged; the guide's average shares it (its
    // normal renormalised), distance -1 where none has met anything yet.

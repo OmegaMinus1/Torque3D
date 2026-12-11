@@ -12,6 +12,10 @@
 //    $RTPathTrace::sampler           sobol (default) or hash: the random numbers paths draw
 //    $RTPathTrace::reproject         keep the picture as the camera moves (default true), each pixel
 //                                    keeping at most moveHistory samples (default 32)
+//                                    ($RTPathTrace::moveHistory); other things moving
+//                                    keep theirs too, carried along by their motion,
+//                                    with at most objectHistory (default 8) near them
+//                                    and in their sun shadow ($RTPathTrace::objectHistory)
 //    $RTPathTrace::resolution        full, half or quarter: traced smaller, upscaled along the raster's depth
 //    $RTPathTrace::rotate            with half or quarter, once still: one pixel of each block a frame at full
 //                                    resolution, shown from stillSamples a pixel (default true)
@@ -121,6 +125,7 @@ $RTPathTrace::rotate = true;
 $RTPathTrace::sampler = "sobol";
 $RTPathTrace::reproject = true;
 $RTPathTrace::moveHistory = 32;
+$RTPathTrace::objectHistory = 8;
 $RTPathTrace::stillFrames = 8;
 $RTPathTrace::stillSamples = 8;
 $RTPathTrace::bounces = 6;

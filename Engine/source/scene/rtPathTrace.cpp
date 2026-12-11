@@ -25,6 +25,7 @@
 #include "environment/river.h"
 
 #include "scene/rtSceneManager.h"
+#include "scene/rtMotion.h"
 #include "scene/sceneRenderState.h"
 #include "scene/sceneManager.h"
 #include "environment/waterObject.h"
@@ -50,6 +51,7 @@ bool RTPathTrace::smRotate = true;
 const char* RTPathTrace::smSampler = "sobol";
 bool RTPathTrace::smReproject = true;
 S32 RTPathTrace::smMoveHistory = 32;
+S32 RTPathTrace::smObjectHistory = 8;
 S32 RTPathTrace::smStillFrames = 8;
 S32 RTPathTrace::smStillSamples = 8;
 S32 RTPathTrace::smBounces = 6;
@@ -105,6 +107,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::objectHistory", TypeS32, &RTPathTrace::smObjectHistory, "With reproject: the most samples a pixel keeps near something else that moved, or in its shadow from the sun, so its shadow and light catch up soon (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
          { "$RTPathTrace::diffuseBounces", TypeS32, &RTPathTrace::smDiffuseBounces, "The most diffuse (matte) bounces a path makes, within $RTPathTrace::bounces (0-32; 4 by default).\n@ingroup Rendering" },
@@ -637,17 +640,22 @@ void RTPathTrace::_render(const SceneRenderState* state)
       }
    }
    const bool viewChanged = cameraChanged || contentChanged || otherChanged;
-   // Only the camera moved, or what the scene holds as it does (new ground
-   // cover cells and terrain levels, their structures building), and there
-   // is a picture: keep it, reprojected. The settings, the sun, the lights
-   // or anything moving in the scene still start it over.
-   const bool reproject = smReproject && (cameraChanged || contentChanged || stats.pendingBuilds > 0 ||
-                                          stats.movingSelf > 0) &&
-                          !otherChanged && !othersMoved && mSamples > 0 && mPrevCameraValid &&
+   // The camera moved, or what the scene holds as it does (new ground cover
+   // cells and terrain levels, their structures building), or other things
+   // moved, and there is a picture: keep it, reprojected (things that moved
+   // carry theirs along, by RTMotion's velocity, where it is). The settings,
+   // the sun and the lights still start it over.
+   GFXTextureObject* velocity = smReproject ? RTMotion::get()->update(state) : NULL;
+   const bool cameraMoved = cameraChanged || stats.movingSelf > 0;
+   const bool reproject = smReproject && (cameraMoved || contentChanged || stats.pendingBuilds > 0 || othersMoved) &&
+                          !otherChanged && (!othersMoved || velocity) && mSamples > 0 && mPrevCameraValid &&
                           !RTPathTrace::smDebug;
    if (reproject)
    {
-      mSamples = getMin(mSamples, (U32)getMax(smMoveHistory, 1));
+      // Pixels keep up to moveHistory samples when the camera moved; when
+      // only other things did, all of theirs away from them.
+      if (cameraMoved)
+         mSamples = getMin(mSamples, (U32)getMax(smMoveHistory, 1));
       mLastReset = 3;
       // The rotating picture starts over once still again.
       mRotateFrames = mRotSamples = 0;
@@ -717,7 +725,19 @@ void RTPathTrace::_render(const SceneRenderState* state)
       setView(p.shader, p.consts, traced, viewportParam);
       p.consts->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
       p.consts->setSafe(p.shader->getShaderConstHandle("$upScale"), shrink);
-      p.consts->setSafe(p.shader->getShaderConstHandle("$historyCap"), (F32)getMax(smMoveHistory, 1));
+      p.consts->setSafe(p.shader->getShaderConstHandle("$historyCap"), cameraMoved ? (F32)getMax(smMoveHistory, 1) : 1e9f);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$objectCap"), (F32)getMax(smObjectHistory, 1));
+      p.consts->setSafe(p.shader->getShaderConstHandle("$toSun"), toSun);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$haveVelocity"), (S32)(velocity != NULL));
+      // Where other things moved: their boxes (or everywhere, skinned
+      // animation counting or too many to list).
+      rt->setHitTableConsts(p.shader, p.consts);
+      S32 movingCount = 0;
+      if (smResetOnAnimation && stats.skinUpdates > 0)
+         movingCount = -1;
+      else if (stats.movingOthers > 0)
+         movingCount = tables.movingBoxes || tables.movingCount < 0 ? tables.movingCount : -1;
+      p.consts->setSafe(p.shader->getShaderConstHandle("$rtMovingCount"), movingCount);
       p.consts->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
       p.consts->setSafe(p.shader->getShaderConstHandle("$prevEye"), mPrevCamera.getPosition());
       p.consts->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
@@ -731,6 +751,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
       GFX->setTexture(2, mPrevAlbedo);
       GFX->setTexture(3, mPrevCount);
       GFX->setTexture(4, deferred);
+      GFX->setTexture(5, velocity);
       GFX->setStorageTexture(0, mAccum);
       GFX->setStorageTexture(1, mGuide);
       GFX->setStorageTexture(2, mAlbedo);
@@ -738,7 +759,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
       GFX->dispatch(groups.x, groups.y, 1);
       for (U32 i = 0; i < 4; i++)
          GFX->setStorageTexture(i, NULL);
-      for (U32 i = 0; i < 5; i++)
+      for (U32 i = 0; i < 6; i++)
          GFX->setTexture(i, NULL);
       GFX->endGpuTimer();
    }

@@ -70,17 +70,23 @@ Texture2D<float4> deferredTex : register(t4);
 Texture2D<float4> prevAccumTex : register(t0);
 Texture2D<float4> prevGuideTex : register(t1);
 Texture2D<float4> prevAlbedoTex : register(t2);
-Texture2D<float4> prevCountTex : register(t3);     // samples, the raster's distance then
+Texture2D<float4> prevCountTex : register(t3);     // samples, the raster's linear depth then (-1 sky)
 Texture2D<float4> deferredTex : register(t4);
 RWTexture2D<float4> accumOut : register(u0);
 RWTexture2D<float4> guideOut : register(u1);
 RWTexture2D<float4> albedoOut : register(u2);
 RWTexture2D<float4> countOut : register(u3);
+Texture2D<float4> velocityTex : register(t5);      // RTMotion: where each view pixel was, moving objects too
+uniform int haveVelocity;
 uniform float4x4 prevWorldToScreen;
 uniform float3 prevEye;
 uniform float4 fullViewport;
 uniform int upScale;
 uniform float historyCap;
+uniform float objectCap;       // the cap near what moved (other than the camera), in its sun shadow too
+uniform float3 toSun;
+uniform uint2 rtMovingBoxes;
+uniform int rtMovingCount;     // 0 nothing else moved; -1 too many to list: the object cap everywhere
 #else
 Texture2D<float4> colorTex : register(t0);    // demod/resolve: the average; a-trous: the last step
 Texture2D<float4> guideTex : register(t1);    // normal, distance (w -1 for the sky)
@@ -339,32 +345,71 @@ void main(uint3 id : SV_DispatchThreadID)
 #elif defined(PT_REPROJECT)
    float along;
    const float3 dir = pixelRay(id.xy, along);
-   // The raster's surface at this traced pixel's centre, looked up in last
-   // frame's view; history there is kept where the raster saw the same
-   // surface then (its distance from that eye matches). Raster against
-   // raster: the traced first hits average cards and the ground behind
-   // them in grass, and see water over its bed, where they'd never match.
+   // The raster's surface at this traced pixel's centre, looked up where it
+   // was in last frame's view (RTMotion's velocity: moving objects carry
+   // their history along); history there is kept where the raster saw the
+   // same surface then (its linear depth matches). Raster against raster:
+   // the traced first hits average cards and the ground behind them in
+   // grass, and see water over its bed, where they'd never match.
    const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id.xy) + 0.5) * float(upScale)),
                          int2(fullViewport.xy), int2(fullViewport.xy + fullViewport.zw) - 1);
    const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
    const bool sky = isSky(depth);
    const float dist = depth * nearFar.y / along;
-   float4 clip;
-   float expect = 0.0;
-   if (sky)
-      clip = mul(prevWorldToScreen, float4(dir, 0.0));
+   const float3 P = eyePosWorld + dir * dist;
+   bool havePrev = false;
+   float2 pp = 0;
+   float expect = 0.0;     // linear depth then, of the far plane
+   if (haveVelocity != 0)
+   {
+      const float4 v = velocityTex.Load(int3(fp, 0));
+      havePrev = v.w > 0.0;
+      pp = (float2(fp - int2(fullViewport.xy)) + 0.5 + v.xy) / float(upScale) - 0.5;
+      expect = v.z;
+   }
    else
    {
-      const float3 P = eyePosWorld + dir * dist;
-      clip = mul(prevWorldToScreen, float4(P, 1.0));
-      expect = length(P - prevEye);
+      const float4 clip = mul(prevWorldToScreen, sky ? float4(dir, 0.0) : float4(P, 1.0));
+      havePrev = clip.w > 1e-6;
+      const float2 ndc = clip.xy / max(clip.w, 1e-6);
+      pp = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * viewport.zw - 0.5;
+      expect = clip.w / nearFar.y;
+   }
+   // Near something else that moved, or in its shadow from the sun: a short
+   // history, so the change shows soon. A pixel on it gets its history from
+   // where it was (above); its shadow and light around it from here.
+   // Its distance from last frame's eye, about (along the ray it's on now).
+   const float prevDist = expect * nearFar.y / along;
+   float cap = historyCap;
+   bool nearMoving = rtMovingCount < 0;
+   if (rtMovingCount < 0)
+      cap = min(cap, objectCap);
+   else if (rtMovingCount > 0 && !sky)
+   {
+      const uint64_t boxes = (uint64_t(rtMovingBoxes.y) << 32) | uint64_t(rtMovingBoxes.x);
+      for (int i = 0; i < rtMovingCount && cap > objectCap; i++)
+      {
+         float3 lo = vk::RawBufferLoad<float4>(boxes + uint64_t(i) * 32, 16).xyz;
+         float3 hi = vk::RawBufferLoad<float4>(boxes + uint64_t(i) * 32 + 16, 16).xyz;
+         const float pad = 0.5 * length(hi - lo) + 0.5;
+         lo -= pad;
+         hi += pad;
+         // From P toward the sun, through the grown box?
+         const float3 inv = 1.0 / (abs(toSun) > 1e-6 ? toSun : 1e-6);
+         const float3 t0 = (lo - P) * inv, t1 = (hi - P) * inv;
+         const float tNear = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
+         const float tFar = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
+         if (tFar >= max(tNear, 0.0))
+         {
+            cap = objectCap;
+            nearMoving = true;
+         }
+      }
    }
    float4 acc = 0, alb = 0, gd = 0;
    float cnt = 0, wsum = 0;
-   if (clip.w > 1e-6)
+   if (havePrev)
    {
-      const float2 ndc = clip.xy / clip.w;
-      const float2 pp = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * viewport.zw - 0.5;
       const int2 p0 = int2(floor(pp));
       const float2 f = pp - float2(p0);
       // Catmull-Rom over the 4x4 around it where all of them saw this
@@ -393,7 +438,16 @@ void main(uint3 id : SV_DispatchThreadID)
                lq = int3(q + int2(viewport.xy), 0);
                then = prevCountTex.Load(lq);
                ok = then.x > 0.0 &&
-                    (sky ? then.y < 0.0 : then.y >= 0.0 && abs(then.y - expect) < 0.03 * expect + 0.05);
+                    (sky ? then.y < 0.0 : then.y >= 0.0 && abs(then.y - expect) < 0.03 * expect + 0.05 / nearFar.y);
+               // Near something that moved, the traced first hits must have
+               // seen this surface too: the raster can be a frame apart from
+               // the traced scene there, and what the traces saw in front of
+               // it (a part sticking out) would linger.
+               if (ok && nearMoving && !sky)
+               {
+                  const float w = prevGuideTex.Load(lq).w;
+                  ok = w >= 0.0 && abs(w - prevDist) < 0.15 * prevDist + 0.05;
+               }
             }
             const bool inner = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             if (!ok)
@@ -429,13 +483,13 @@ void main(uint3 id : SV_DispatchThreadID)
          alb.rgb = clamp(cubicAlb / cubicW, loAlb, hiAlb) * wsum;
       }
    }
-   const float here = sky ? -1.0 : dist;
+   const float here = sky ? -1.0 : depth;
    if (wsum > 0.0)
    {
       acc /= wsum;
       alb /= wsum;
       gd /= wsum;
-      const float n = min(cnt / wsum, historyCap);
+      const float n = min(cnt / wsum, cap);
       accumOut[tp] = float4(acc.rgb, acc.a * n);
       albedoOut[tp] = float4(alb.rgb, alb.a * n);
       guideOut[tp] = gd.w < 0.0 ? float4(0, 0, 0, -1) : float4(normalize(gd.xyz + float3(0, 0, 1e-6)), gd.w);
