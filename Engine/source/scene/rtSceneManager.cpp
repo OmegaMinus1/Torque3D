@@ -1868,7 +1868,7 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
             Vector<U32> triMaterials;
             triMaterials.setSize(geo.indices.size() / 3);
             dMemset(triMaterials.address(), 0, triMaterials.memSize());
-            entry.hit = _makeHitData(geo.indices, triMaterials, geo.normals, geo.uvs, geo.tangents);
+            entry.hit = _makeHitData(geo.indices, triMaterials, geo.normals, geo.uvs, geo.tangents, &geo.fades);
             entry.hit.uvPerMetre = _uvPerMetre(geo.positions, geo.indices, geo.uvs);
             if (!entry.hit.buffer)
                entry.blas = NULL;
@@ -1985,12 +1985,15 @@ void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
 // Hit shading tables
 //-----------------------------------------------------------------------------
 
-void RTSceneManager::packHitVertex(U8* out, const Point3F& normal, const Point2F& uv, const Point4F& tangent)
+void RTSceneManager::packHitVertex(U8* out, const Point3F& normal, const Point2F& uv, const Point4F& tangent,
+                                   F32 fade)
 {
    const F32 attrs[5] = { normal.x, normal.y, normal.z, uv.x, uv.y };
    dMemcpy(out, attrs, sizeof(attrs));
-   // snorm8: -127..127 for -1..1.
-   const F32 t[4] = { tangent.x, tangent.y, tangent.z, tangent.w < 0.0f ? -1.0f : 1.0f };
+   // snorm8: -127..127 for -1..1. w's size is the fade, at least one step
+   // so its sign stays.
+   const F32 size = mClampF(fade, 1.0f / 127.0f, 1.0f);
+   const F32 t[4] = { tangent.x, tangent.y, tangent.z, tangent.w < 0.0f ? -size : size };
    const bool none = tangent.x == 0.0f && tangent.y == 0.0f && tangent.z == 0.0f;
    for (U32 i = 0; i < 4; i++)
       out[20 + i] = none ? 0 : (U8)(S8)mRound(mClampF(t[i], -1.0f, 1.0f) * 127.0f);
@@ -2015,7 +2018,7 @@ F32 RTSceneManager::_uvPerMetre(const Vector<Point3F>& positions, const Vector<U
 
 RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
                                                      const Vector<Point3F>& normals, const Vector<Point2F>& uvs,
-                                                     const Vector<Point4F>& tangents)
+                                                     const Vector<Point4F>& tangents, const Vector<F32>* fades)
 {
    HitData hit;
    const U32 tris = indices.size() / 3;
@@ -2036,9 +2039,10 @@ RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices,
       tri[t * 4 + 3] = triMaterials[t];
    }
    const bool hasTangents = tangents.size() == normals.size();
+   const bool hasFades = hasTangents && fades && fades->size() == normals.size();
    for (U32 v = 0; v < normals.size(); v++)
       packHitVertex(data.address() + triBytes + v * VertexStride, normals[v], uvs[v],
-                    hasTangents ? tangents[v] : Point4F(0, 0, 0, 0));
+                    hasTangents ? tangents[v] : Point4F(0, 0, 0, 0), hasFades ? (*fades)[v] : 1.0f);
    hit.buffer = GFX->createStorageBuffer(data.address(), data.size());
    hit.vertexOffset = triBytes;
    return hit;

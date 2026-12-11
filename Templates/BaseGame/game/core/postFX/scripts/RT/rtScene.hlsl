@@ -55,8 +55,15 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_NORMAL_BC3 16
 #define RT_MAT_NORMAL_BC5 32
 
-// RTSceneManager::packHitVertex: float3 normal, float2 uv, snorm8x4 tangent.
+// RTSceneManager::packHitVertex: float3 normal, float2 uv, snorm8x4 tangent
+// (w's size an opacity the vertex fades its surface by: decal roads' ends).
 #define RT_VERTEX_STRIDE 24
+
+/// A packed tangent's fade: its w's size, 1 with no tangent.
+float rtPackedFade(uint packed)
+{
+   return packed == 0 ? 1.0 : abs(float(int(packed) >> 24)) / 127.0;
+}
 
 #define RT_NO_TEXTURE 0xFFFFFFFFu
 
@@ -212,6 +219,16 @@ static bool rtAcceptTranslucent = false;
 static uint rtTranslucentShadowSeed = 0;
 #endif
 
+/// The fade at barycentrics w of a triangle's vertices.
+float rtTriangleFade(uint64_t vertices, uint4 tri, float3 w)
+{
+   float fade = 0.0;
+   [unroll]
+   for (uint k = 0; k < 3; k++)
+      fade += w[k] * rtPackedFade(vk::RawBufferLoad<uint>(vertices + uint64_t(tri[k]) * RT_VERTEX_STRIDE + 20, 4));
+   return fade;
+}
+
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
 /// test keeps the surface there (or it has no alpha test). Blended
 /// translucent surfaces (glass, decals) are passed through, unless the
@@ -236,10 +253,10 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
       {
          if (rtTranslucentShadowSeed == 0)
             return false;
-         float a = mat.baseColor.a;
+         const float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
+         float a = mat.baseColor.a * rtTriangleFade(inst.vertices, tri, w);
          if (mat.diffuseTex != RT_NO_TEXTURE)
          {
-            const float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
             float2 uv = 0;
             [unroll]
             for (uint k = 0; k < 3; k++)
@@ -460,6 +477,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    float2 uv = 0;
    uint slot = 0xFFFFFFFFu;
    float uvPerMetre = 1.0;
+   float fade = 1.0;
    if (inst.kind == RT_KIND_PLANE)
    {
       uv = hit.position.xy * inst.uvScale;
@@ -484,6 +502,7 @@ RTSurface rtGetSurface(RTHitInput hit)
          const int4 b = int4(packed << 24, packed << 16, packed << 8, packed) >> 24;
          t += w[k] * float4(b) / 127.0;
       }
+      fade = rtTriangleFade(inst.vertices, tri, w);
       slot = tri.w;
       // Meshes are taken as a uv a metre; others (terrain) say theirs.
       if (inst.uvScale.x > 0.0)
@@ -508,7 +527,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    if ((mat.flags & RT_MAT_TERRAIN) && mat.maskAddress != 0)
       base.rgb += rtTerrainDetail(mat.maskAddress, uv, hit.position, hit.coneWidth, uvPerMetre);
    s.baseColor = base.rgb;
-   s.alpha = saturate(base.a);
+   s.alpha = saturate(base.a) * fade;
    s.roughness = mat.roughness;
    s.metalness = mat.metalness;
    if (mat.ormTex != RT_NO_TEXTURE)

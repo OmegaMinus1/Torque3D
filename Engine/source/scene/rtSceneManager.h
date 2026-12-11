@@ -196,7 +196,10 @@ public:
    /// tangent packed as four snorm8 (xyz, and w the bitangent's sign; all
    /// zero for none).
    enum { VertexStride = 24 };
-   static void packHitVertex(U8* out, const Point3F& normal, const Point2F& uv, const Point4F& tangent);
+   /// fade: an opacity the vertex multiplies its surface's by (decal roads'
+   /// ends), in the tangent's w (its size; the sign is the bitangent's).
+   static void packHitVertex(U8* out, const Point3F& normal, const Point2F& uv, const Point4F& tangent,
+                             F32 fade = 1.0f);
 
    enum InstanceKind
    {
@@ -465,7 +468,7 @@ private:
    /// Uploads triangles (indices and material) and vertex attributes.
    static HitData _makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
                                const Vector<Point3F>& normals, const Vector<Point2F>& uvs,
-                               const Vector<Point4F>& tangents);
+                               const Vector<Point4F>& tangents, const Vector<F32>* fades = NULL);
    bool _wantsHitData() const { return mHitDataSupported; }
    /// @a vertexAddress, when not 0, replaces the hit data's vertex attributes.
    void _pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,

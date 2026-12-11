@@ -1517,6 +1517,7 @@ void DecalRoad::_captureVerts()
    mRTGeometry.normals.clear();
    mRTGeometry.uvs.clear();
    mRTGeometry.tangents.clear();
+   mRTGeometry.fades.clear();
    mRTGeometry.indices.clear();
    mRTGeometry.version++;
    if ( numClippers == 0 )
@@ -1612,6 +1613,7 @@ void DecalRoad::_captureVerts()
          const Point3F t = vertPtr[vertIdx].tangent;
          const F32 side = mDot( mCross( t, clipper->mNormalList[j] ), segFvec ) < 0.0f ? -1.0f : 1.0f;
          mRTGeometry.tangents.push_back( Point4F( t.x, t.y, t.z, side ) );
+         mRTGeometry.fades.push_back( fade );
 
          vertIdx++;
 

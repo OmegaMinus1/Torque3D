@@ -175,6 +175,7 @@ public:
       Vector<Point3F> normals;
       Vector<Point2F> uvs;
       Vector<Point4F> tangents;
+      Vector<F32> fades;          ///< Each vertex's end fade (its colour's alpha)
       Vector<U32> indices;
       U32 version = 0;
    };
