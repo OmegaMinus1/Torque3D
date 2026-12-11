@@ -206,6 +206,10 @@ bool rtIsAlphaTested(uint instanceIndex, uint primitiveIndex)
 /// Shaders that shade blended translucent surfaces themselves (the path
 /// tracer, by their alpha) set this for the rays that should stop at them.
 static bool rtAcceptTranslucent = false;
+/// Nonzero: rays not accepting translucent surfaces (shadow rays) stop at
+/// one with the chance of its alpha, a random per triangle from this seed,
+/// so many of them average to the light it lets through. 0 passes them.
+static uint rtTranslucentShadowSeed = 0;
 #endif
 
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
@@ -229,7 +233,23 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
    {
 #ifdef RT_TRANSLUCENT_HITS
       if (!rtAcceptTranslucent)
-         return false;
+      {
+         if (rtTranslucentShadowSeed == 0)
+            return false;
+         float a = mat.baseColor.a;
+         if (mat.diffuseTex != RT_NO_TEXTURE)
+         {
+            const float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
+            float2 uv = 0;
+            [unroll]
+            for (uint k = 0; k < 3; k++)
+               uv += w[k] * vk::RawBufferLoad<float2>(inst.vertices + uint64_t(tri[k]) * RT_VERTEX_STRIDE + 12, 4);
+            a *= rtTextures[NonUniformResourceIndex(mat.diffuseTex)].SampleLevel(RT_SAMPLER, uv, 0).a;
+         }
+         uint x = rtTranslucentShadowSeed ^ (instanceIndex * 0x9E3779B9u + primitiveIndex * 0x85EBCA6Bu);
+         x ^= x >> 16; x *= 0x7FEB352Du; x ^= x >> 15; x *= 0x846CA68Bu; x ^= x >> 16;
+         return float(x >> 8) * (1.0 / 16777216.0) < a;
+      }
 #else
       return false;
 #endif

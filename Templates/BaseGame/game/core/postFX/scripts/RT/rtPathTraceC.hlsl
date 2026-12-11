@@ -236,7 +236,12 @@ bool visible(float3 origin, float3 dir, float dist)
    ray.TMin = 0.0;
    ray.TMax = dist;
    RTTraceHit h;
+   // Blended surfaces shade by their alpha: a seed from the ray's start,
+   // which differs every sample.
+   rtTranslucentShadowSeed = (asuint(origin.x) * 73856093u ^ asuint(origin.y) * 19349663u ^
+                              asuint(origin.z) * 83492791u ^ asuint(dir.x) * 2654435761u) | 1u;
    RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(dir), ray, h);
+   rtTranslucentShadowSeed = 0;
    return !h.hit;
 }
 
