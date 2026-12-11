@@ -1120,6 +1120,42 @@ DefineTSShapeConstructorMethod(setNodeTwist, bool, (const char* name, const char
    return true;
 }}
 
+DefineEngineMethod(TSShapeConstructor, getNodeTwist, const char*, (const char* name), ,
+   "Get a twist joint's rule (see setNodeTwist).\n"
+   "@param name name of the node\n"
+   "@return \"driver amount\": the joint it follows and its share of that joint's twist, or \"\" if it has no rule\n\n"
+   "@tsexample\n"
+   "%rule = %this.getNodeTwist( \"lowerarm_twist_01_l\" );   // \"hand_l 0.5\"\n"
+   "@endtsexample\n")
+{
+   TSShape* shape = object->getShape();
+   if (!shape)
+      return "";
+   const S32 node = shape->findNode(name);
+   for (const TSShape::TwistRule& rule : shape->twistRules)
+      if (rule.node == node)
+         return Con::getReturnBuffer(String::ToString("%s %g", shape->getName(shape->nodes[rule.driver].nameIndex).c_str(), rule.amount));
+   return "";
+}
+
+DefineEngineMethod(TSShapeConstructor, getTwistRules, const char*, (), ,
+   "Get every twist rule in the shape, one a line, as \"node driver amount\" (see setNodeTwist).\n"
+   "@return the rules separated by newlines; \"\" if there are none\n\n")
+{
+   TSShape* shape = object->getShape();
+   if (!shape)
+      return "";
+   String out;
+   for (const TSShape::TwistRule& rule : shape->twistRules)
+   {
+      if (!out.isEmpty())
+         out += "\n";
+      out += String::ToString("%s %s %g", shape->getName(shape->nodes[rule.node].nameIndex).c_str(),
+         shape->getName(shape->nodes[rule.driver].nameIndex).c_str(), rule.amount);
+   }
+   return Con::getReturnBuffer(out);
+}
+
 DefineTSShapeConstructorMethod(autoTwist, S32, (), ,
    (), 0,
    "Make the usual twist rules from Unreal Mannequin style joint names (upperarm_twist_01_l, lowerarm_twist_01_l, "

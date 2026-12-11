@@ -1883,6 +1883,36 @@ DefineEngineMethod( GuiShapeEdPreview, fitToShape, void, (),,
    object->fitToShape();
 }
 
+DefineEngineMethod( GuiShapeEdPreview, getMorphCount, S32, (),,
+   "How many morph targets (blend shapes) the shape in the preview has.\n\n" )
+{
+   return object->getModel() ? object->getModel()->getMorphCount() : 0;
+}
+
+DefineEngineMethod( GuiShapeEdPreview, getMorphName, const char*, ( S32 index ),,
+   "A morph target's name by its number; \"\" past the last.\n\n" )
+{
+   TSShapeInstance* si = object->getModel();
+   if ( !si || index < 0 || index >= si->getMorphCount() )
+      return "";
+   return si->getShape()->getName( si->getShape()->morphNames[index] ).c_str();
+}
+
+DefineEngineMethod( GuiShapeEdPreview, setMorphWeight, void, ( S32 index, F32 weight ),,
+   "Sets a morph target's weight in the preview only (0 the base shape, 1 the whole target); "
+   "it isn't saved with the shape.\n\n" )
+{
+   TSShapeInstance* si = object->getModel();
+   if ( si && index >= 0 && index < si->getMorphCount() )
+      si->setMorphWeight( index, weight );
+}
+
+DefineEngineMethod( GuiShapeEdPreview, getMorphWeight, F32, ( S32 index ),,
+   "A morph target's weight in the preview.\n\n" )
+{
+   return object->getModel() ? object->getModel()->getMorphWeight( index ) : 0.0f;
+}
+
 DefineEngineMethod( GuiShapeEdPreview, refreshShape, void, (),,
    "Refresh the shape (used when the shape meshes or nodes have been added or removed)\n\n" )
 {

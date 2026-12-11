@@ -44,6 +44,7 @@ function initializeShapeEditor()
    exec("./scripts/shapeEditor.ed." @ $TorqueScriptFileExtension);
    exec("./scripts/shapeEditorHints.ed." @ $TorqueScriptFileExtension);
    exec("./scripts/shapeEditorActions.ed." @ $TorqueScriptFileExtension);
+   exec("./scripts/shapeEditorRig.ed." @ $TorqueScriptFileExtension);
 
    // Add windows to editor gui
    ShapeEdPreviewGui.setVisible(false);

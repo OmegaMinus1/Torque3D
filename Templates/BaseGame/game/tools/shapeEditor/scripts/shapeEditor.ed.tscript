@@ -454,6 +454,10 @@ function ShapeEdPropWindow::update_onShapeSelectionChanged( %this )
 
    // --- MATERIALS TAB ---
    ShapeEdMaterials.updateMaterialList();
+
+   // --- RIG TAB (advanced window) ---
+   if ( isObject( ShapeEdRigPage ) )
+      ShapeEdRigPage.refresh();
 }
 
 //------------------------------------------------------------------------------

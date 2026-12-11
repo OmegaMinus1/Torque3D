@@ -1,0 +1,363 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// The Shape Editor's Rig tab (in the advanced window): how skinned meshes
+// blend their bones, twist joints, generated detail levels, and a preview of
+// the shape's morph targets. Skinning, twist and LOD changes are shape edits
+// like the others: undone with Ctrl Z and saved to the shape's
+// TSShapeConstructor script. Morph weights only pose the preview.
+//-----------------------------------------------------------------------------
+
+function ShapeEdRig::label( %page, %text, %x, %y, %w )
+{
+   %page.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiTextProfile";
+      text = %text;
+      position = %x SPC ( %y + 2 );
+      extent = %w SPC 18;
+   } );
+}
+
+function ShapeEdRig::edit( %page, %name, %value, %x, %y, %w )
+{
+   %e = new GuiTextEditCtrl()
+   {
+      profile = "ToolsGuiTextEditProfile";
+      internalName = %name;
+      text = %value;
+      position = %x SPC %y;
+      extent = %w SPC 20;
+   };
+   %page.add( %e );
+   return %e;
+}
+
+function ShapeEdRig::button( %page, %text, %command, %x, %y, %w, %tip )
+{
+   %page.add( new GuiButtonCtrl()
+   {
+      profile = "ToolsGuiButtonProfile";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = %tip;
+      text = %text;
+      command = %command;
+      position = %x SPC %y;
+      extent = %w SPC 22;
+   } );
+}
+
+function ShapeEdRig::build()
+{
+   %book = ShapeEdAdvancedWindow-->tabBook;
+   if ( !isObject( %book ) || isObject( ShapeEdRigPage ) )
+      return;
+
+   %page = new GuiTabPageCtrl( ShapeEdRigPage )
+   {
+      text = "Rig";
+      position = "0 19";
+      extent = "342 243";
+      horizSizing = "width";
+      vertSizing = "height";
+      profile = "ToolsGuiTabPageProfile";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+   };
+   %book.add( %page );
+
+   ShapeEdRig::label( %page, "Skinning", 6, 4, 80 );
+   %skin = new GuiPopUpMenuCtrl()
+   {
+      profile = "ToolsGuiPopUpMenuProfile";
+      internalName = "skinMethod";
+      position = "90 4";
+      extent = "140 20";
+      command = "ShapeEdRigPage.onSkinMethod();";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = "Linear blends the bone matrices. Dual quaternion keeps a twisted or bent joint's volume.";
+   };
+   %skin.add( "linear", 0 );
+   %skin.add( "dualquat", 1 );
+   %page.add( %skin );
+
+   ShapeEdRig::label( %page, "Twist joint", 6, 32, 80 );
+   ShapeEdRig::edit( %page, "twistNode", "", 90, 32, 140 );
+   ShapeEdRig::button( %page, "Selected", "ShapeEdRigPage.useSelectedNode();", 236, 31, 70,
+      "Use the node selected in the Nodes tab, and show its rule." );
+   ShapeEdRig::label( %page, "Follows", 6, 56, 80 );
+   ShapeEdRig::edit( %page, "twistDriver", "", 90, 56, 140 );
+   ShapeEdRig::label( %page, "Share", 238, 56, 34 );
+   ShapeEdRig::edit( %page, "twistAmount", "0.5", 276, 56, 30 );
+   ShapeEdRig::button( %page, "Set Twist", "ShapeEdRigPage.setTwist();", 90, 80, 70,
+      "The joint takes this share of the twist of the joint it follows (its parent, or a sibling such as the hand). 0 clears it." );
+   ShapeEdRig::button( %page, "Auto Twist", "ShapeEdRigPage.autoTwist();", 166, 80, 70,
+      "Make the usual rules for joints named like twist joints." );
+
+   ShapeEdRig::label( %page, "LODs", 6, 112, 80 );
+   ShapeEdRig::edit( %page, "lodLevels", "3", 90, 112, 28 );
+   ShapeEdRig::label( %page, "keep", 122, 112, 30 );
+   ShapeEdRig::edit( %page, "lodRatio", "0.5", 152, 112, 34 );
+   ShapeEdRig::label( %page, "error", 192, 112, 30 );
+   ShapeEdRig::edit( %page, "lodError", "0.05", 224, 112, 40 );
+   ShapeEdRig::button( %page, "Generate LODs", "ShapeEdRigPage.generateLODs();", 90, 136, 100,
+      "Simplify the top detail level into this many more levels, each keeping this share of the triangles above it." );
+
+   ShapeEdRig::label( %page, "Morph", 6, 170, 80 );
+   %page.add( new GuiPopUpMenuCtrl()
+   {
+      profile = "ToolsGuiPopUpMenuProfile";
+      internalName = "morphList";
+      position = "90 170";
+      extent = "216 20";
+      command = "ShapeEdRigPage.onMorphPicked();";
+   } );
+   ShapeEdRig::label( %page, "Weight", 6, 194, 80 );
+   %page.add( new GuiSliderCtrl()
+   {
+      profile = "ToolsGuiSliderProfile";
+      internalName = "morphWeight";
+      position = "90 196";
+      extent = "170 18";
+      range = "0 1";
+      ticks = "0";
+      value = "0";
+      command = "ShapeEdRigPage.onMorphWeight();";
+      altCommand = "ShapeEdRigPage.onMorphWeight();";
+   } );
+   ShapeEdRig::label( %page, "", 266, 194, 40 );
+   ShapeEdRigPage.weightText = %page.getObject( %page.getCount() - 1 );
+
+   %page.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiTextProfile";
+      internalName = "status";
+      text = "";
+      position = "6 222";
+      extent = "330 18";
+      horizSizing = "width";
+   } );
+}
+
+/// Shows the loaded shape's skinning and morphs.
+function ShapeEdRigPage::refresh( %this )
+{
+   %shape = ShapeEditor.shape;
+   if ( !isObject( %shape ) )
+      return;
+   %this-->skinMethod.setSelected( %shape.getSkinMethod() $= "dualquat" ? 1 : 0, false );
+
+   %list = %this-->morphList;
+   %list.clear();
+   %count = ShapeEdShapeView.getMorphCount();
+   for ( %i = 0; %i < %count; %i++ )
+      %list.add( ShapeEdShapeView.getMorphName( %i ), %i );
+   if ( %count > 0 )
+      %list.setSelected( 0 );
+   else
+   {
+      %list.setText( "(no morph targets)" );
+      %this-->morphWeight.setValue( 0 );
+      %this.weightText.setText( "" );
+   }
+   %this-->status.setText( "" );
+}
+
+function ShapeEdRigPage::onSkinMethod( %this )
+{
+   %method = %this-->skinMethod.getText();
+   if ( %method $= ShapeEditor.shape.getSkinMethod() )
+      return;
+   %action = ShapeEditor.createAction( ActionSetSkinMethod, "Set skinning" );
+   %action.newMethod = %method;
+   %action.oldMethod = ShapeEditor.shape.getSkinMethod();
+   ShapeEditor.doAction( %action );
+}
+
+function ActionSetSkinMethod::doit( %this )
+{
+   if ( !ShapeEditor.shape.setSkinMethod( %this.newMethod ) )
+      return false;
+   ShapeEdShapeView.refreshShape();
+   ShapeEdRigPage.refresh();
+   return true;
+}
+
+function ActionSetSkinMethod::undo( %this )
+{
+   Parent::undo( %this );
+   ShapeEditor.shape.setSkinMethod( %this.oldMethod );
+   ShapeEdShapeView.refreshShape();
+   ShapeEdRigPage.refresh();
+}
+
+function ShapeEdRigPage::useSelectedNode( %this )
+{
+   %node = ShapeEdShapeView.selectedNode >= 0 ? ShapeEditor.shape.getNodeName( ShapeEdShapeView.selectedNode ) : "";
+   if ( %node $= "" )
+   {
+      %this-->status.setText( "Select a node in the Nodes tab first." );
+      return;
+   }
+   %this-->twistNode.setText( %node );
+   %rule = ShapeEditor.shape.getNodeTwist( %node );
+   if ( %rule !$= "" )
+   {
+      %this-->twistDriver.setText( getWord( %rule, 0 ) );
+      %this-->twistAmount.setText( getWord( %rule, 1 ) );
+      %this-->status.setText( %node @ " follows " @ getWord( %rule, 0 ) @ " by " @ getWord( %rule, 1 ) @ "." );
+   }
+   else
+   {
+      %this-->twistDriver.setText( ShapeEditor.shape.getNodeParentName( %node ) );
+      %this-->status.setText( %node @ " has no twist rule." );
+   }
+}
+
+function ShapeEdRigPage::setTwist( %this )
+{
+   %node = %this-->twistNode.getText();
+   %driver = %this-->twistDriver.getText();
+   if ( %node $= "" || %driver $= "" )
+   {
+      %this-->status.setText( "Name the twist joint and the joint it follows." );
+      return;
+   }
+   %action = ShapeEditor.createAction( ActionSetTwist, "Set twist" );
+   %action.oldRules = ShapeEditor.shape.getTwistRules();
+   %action.node = %node;
+   %action.driver = %driver;
+   %action.amount = %this-->twistAmount.getText();
+   ShapeEditor.doAction( %action );
+}
+
+function ActionSetTwist::doit( %this )
+{
+   if ( !ShapeEditor.shape.setNodeTwist( %this.node, %this.driver, %this.amount ) )
+      return false;
+   ShapeEdRigPage-->status.setText( %this.amount == 0 ? %this.node @ " no longer twists." :
+      %this.node @ " follows " @ %this.driver @ " by " @ %this.amount @ "." );
+   return true;
+}
+
+function ActionSetTwist::undo( %this )
+{
+   Parent::undo( %this );
+   ShapeEdRig::restoreTwist( %this.oldRules );
+}
+
+function ShapeEdRigPage::autoTwist( %this )
+{
+   %action = ShapeEditor.createAction( ActionAutoTwist, "Auto twist" );
+   %action.oldRules = ShapeEditor.shape.getTwistRules();
+   ShapeEditor.doAction( %action );
+}
+
+function ActionAutoTwist::doit( %this )
+{
+   %made = ShapeEditor.shape.autoTwist();
+   ShapeEdRigPage-->status.setText( "Made " @ %made @ " twist rules." );
+   return true;
+}
+
+function ActionAutoTwist::undo( %this )
+{
+   Parent::undo( %this );
+   ShapeEdRig::restoreTwist( %this.oldRules );
+}
+
+/// Puts the twist rules back as getTwistRules() listed them.
+function ShapeEdRig::restoreTwist( %rules )
+{
+   %shape = ShapeEditor.shape;
+   %now = %shape.getTwistRules();
+   %count = getRecordCount( %now );
+   for ( %i = 0; %i < %count; %i++ )
+   {
+      %r = getRecord( %now, %i );
+      %shape.setNodeTwist( getWord( %r, 0 ), getWord( %r, 1 ), 0 );
+   }
+   %count = getRecordCount( %rules );
+   for ( %i = 0; %i < %count; %i++ )
+   {
+      %r = getRecord( %rules, %i );
+      %shape.setNodeTwist( getWord( %r, 0 ), getWord( %r, 1 ), getWord( %r, 2 ) );
+   }
+   ShapeEdRigPage-->status.setText( "Twist rules restored." );
+}
+
+function ShapeEdRigPage::generateLODs( %this )
+{
+   %action = ShapeEditor.createAction( ActionGenerateLODs, "Generate LODs" );
+   %action.levels = %this-->lodLevels.getText();
+   %action.ratio = %this-->lodRatio.getText();
+   %action.maxError = %this-->lodError.getText();
+   ShapeEditor.doAction( %action );
+}
+
+/// The shape's detail sizes, one a word.
+function ShapeEdRig::detailSizes()
+{
+   %sizes = "";
+   %count = ShapeEditor.shape.getDetailLevelCount();
+   for ( %i = 0; %i < %count; %i++ )
+      %sizes = %sizes SPC ShapeEditor.shape.getDetailLevelSize( %i );
+   return trim( %sizes );
+}
+
+function ActionGenerateLODs::doit( %this )
+{
+   %before = ShapeEdRig::detailSizes();
+   %made = ShapeEditor.shape.generateLODs( %this.levels, %this.ratio, %this.maxError );
+   if ( %made <= 0 )
+   {
+      ShapeEdRigPage-->status.setText( "No levels made (see the console): it may have detail levels already, or simplifying saved too little." );
+      return false;
+   }
+   // The sizes that are new, for undo. A small top level is raised so the
+   // new ones get used: that one isn't new, and undo lowers it again.
+   %after = ShapeEdRig::detailSizes();
+   %this.topBefore = getWord( %before, 0 );
+   %this.topAfter = getWord( %after, 0 );
+   %this.added = "";
+   for ( %i = 1; %i < getWordCount( %after ); %i++ )
+      if ( strstr( " " @ %before @ " ", " " @ getWord( %after, %i ) @ " " ) < 0 )
+         %this.added = %this.added SPC getWord( %after, %i );
+   %this.added = trim( %this.added );
+
+   ShapeEdShapeView.refreshShape();
+   ShapeEdPropWindow.update_onShapeSelectionChanged();
+   ShapeEdDetails.update_onDetailsChanged();
+   ShapeEdRigPage-->status.setText( "Made " @ %made @ " detail levels: " @ %this.added @ " px." );
+   return true;
+}
+
+function ActionGenerateLODs::undo( %this )
+{
+   Parent::undo( %this );
+   for ( %i = 0; %i < getWordCount( %this.added ); %i++ )
+      ShapeEditor.shape.removeDetailLevel( getWord( %this.added, %i ) );
+   if ( %this.topBefore != %this.topAfter )
+      ShapeEditor.shape.setDetailLevelSize( %this.topAfter, %this.topBefore );
+   ShapeEdShapeView.refreshShape();
+   ShapeEdPropWindow.update_onShapeSelectionChanged();
+   ShapeEdDetails.update_onDetailsChanged();
+}
+
+function ShapeEdRigPage::onMorphPicked( %this )
+{
+   %i = %this-->morphList.getSelected();
+   %w = ShapeEdShapeView.getMorphWeight( %i );
+   %this-->morphWeight.setValue( %w );
+   %this.weightText.setText( mFloatLength( %w, 2 ) );
+}
+
+function ShapeEdRigPage::onMorphWeight( %this )
+{
+   if ( ShapeEdShapeView.getMorphCount() == 0 )
+      return;
+   %w = %this-->morphWeight.getValue();
+   ShapeEdShapeView.setMorphWeight( %this-->morphList.getSelected(), %w );
+   %this.weightText.setText( mFloatLength( %w, 2 ) );
+}
+
+ShapeEdRig::build();
