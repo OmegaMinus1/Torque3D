@@ -25,6 +25,8 @@
 #include "console/consoleTypes.h"
 #include "core/resourceManager.h"
 #include "ts/tsShape.h"
+#include "ts/tsMeshOptimize.h"
+#include "core/strings/stringUnit.h"
 #include "ts/tsShapeInstance.h"
 #include "ts/tsLastDetail.h"
 #include "ts/tsMaterialList.h"
@@ -998,6 +1000,15 @@ bool TSShape::addMesh(TSMesh* mesh, const String& meshName)
    if (objIndex < 0)
       objIndex = addObject(objName, 0);
    AssertFatal(objIndex >= 0 && objIndex < objects.size(), "Invalid object index!");
+
+   return addMeshToDetail(mesh, objIndex, detailSize);
+}
+
+bool TSShape::addMeshToDetail(TSMesh* mesh, S32 objIndex, S32 detailSize)
+{
+   mesh->makeEditable();
+   makeEditable();
+   const String objName = getName(objects[objIndex].nameIndex);
 
    // Determine the subshape this object belongs to
    S32 subShapeIndex = getSubShapeForObject(objIndex);
@@ -2320,6 +2331,141 @@ S32 TSShape::autoTwist()
          continue;
       if (setNodeTwist(name, getName(nodes[driver].nameIndex), amount))
          made++;
+   }
+   return made;
+}
+
+//-----------------------------------------------------------------------------
+// Generated detail levels (meshoptimizer's simplifier, ts/tsMeshOptimize.cpp)
+
+S32 TSShape::generateLODs(S32 levels, F32 ratio, F32 maxError, const String& sizes)
+{
+   if (levels < 1 || ratio <= 0.0f || ratio >= 1.0f)
+   {
+      Con::errorf("TSShape::generateLODs: needs at least one level and a ratio between 0 and 1");
+      return 0;
+   }
+   for (S32 i = 0; i < details.size(); i++)
+   {
+      if (details[i].subShapeNum < 0)
+      {
+         Con::errorf("TSShape::generateLODs: the shape has an imposter detail level: left as it is");
+         return 0;
+      }
+   }
+
+   S32 made = 0;
+   for (S32 ss = 0; ss < subShapeFirstObject.size(); ss++)
+   {
+      // the subshape's visible detail levels: generated only from a single one
+      S32 top = -1, visible = 0;
+      for (S32 i = 0; i < details.size(); i++)
+      {
+         if (details[i].subShapeNum == ss && details[i].size >= 0)
+         {
+            visible++;
+            if (top < 0)
+               top = i;
+         }
+      }
+      if (visible == 0)
+         continue;
+      if (visible > 1)
+      {
+         Con::warnf("TSShape::generateLODs: subshape %d already has %d detail levels: left as it is", ss, visible);
+         continue;
+      }
+
+      // the sizes: given, or halving from the top one. A top level under 64 pixels (a file's usual detail2) is
+      // raised to 256 first, or the lower levels would never be chosen; the smallest level still draws the shape
+      // however small it gets, so nothing vanishes sooner.
+      Vector<S32> levelSizes;
+      if (sizes.isNotEmpty())
+      {
+         for (U32 w = 0; w < StringUnit::getUnitCount(sizes, " \t"); w++)
+            levelSizes.push_back(dAtoi(StringUnit::getUnit(sizes, w, " \t")));
+      }
+      else
+      {
+         S32 topSize = (S32)details[top].size;
+         if (topSize < 64)
+         {
+            setDetailSize(topSize, 256);
+            Con::printf("TSShape::generateLODs: the top detail level was %d pixels: now 256", topSize);
+            topSize = 256;
+         }
+         for (S32 l = 1; l <= levels; l++)
+            levelSizes.push_back(getMax(1, topSize >> l));
+      }
+      levels = levelSizes.size();
+      for (S32 l = 0; l < levels; l++)
+      {
+         if (levelSizes[l] <= 0 || levelSizes[l] >= details[top].size || (l > 0 && levelSizes[l] >= levelSizes[l - 1]))
+         {
+            Con::errorf("TSShape::generateLODs: the sizes must fall, all under the top level's %d pixels", (S32)details[top].size);
+            return made;
+         }
+      }
+
+      // the subshape's meshes at the top level (the pointers stay valid while meshes are added)
+      const S32 objectDetail = details[top].objectDetailNum;
+      Vector<S32> objIndices;
+      Vector<TSMesh*> srcMeshes;
+      for (S32 i = 0; i < subShapeNumObjects[ss]; i++)
+      {
+         const S32 objIndex = subShapeFirstObject[ss] + i;
+         const Object& obj = objects[objIndex];
+         if (objectDetail < obj.numMeshes && meshes[obj.startMeshIndex + objectDetail])
+         {
+            objIndices.push_back(objIndex);
+            srcMeshes.push_back(meshes[obj.startMeshIndex + objectDetail]);
+         }
+      }
+
+      U32 topTris = 0;
+      for (S32 m = 0; m < srcMeshes.size(); m++)
+         for (S32 p = 0; p < srcMeshes[m]->mPrimitives.size(); p++)
+            topTris += srcMeshes[m]->mPrimitives[p].numElements / 3;
+
+      F32 keep = 1.0f;
+      U32 aboveTris = topTris;
+      for (S32 l = 0; l < levels; l++)
+      {
+         keep *= ratio;
+         U32 tris = 0;
+         F32 worst = 0.0f;
+         Vector<TSMesh*> levelMeshes;
+         for (S32 m = 0; m < srcMeshes.size(); m++)
+         {
+            // every object gets a mesh at every level, or it would vanish there: simplified, or else a copy
+            TSMesh* mesh = copyMesh(srcMeshes[m]);
+            U32 t = 0;
+            F32 err = 0.0f;
+            if (TSMeshOptimize::simplify(mesh, keep, maxError, &t, &err))
+               worst = getMax(worst, err);
+            else
+               for (S32 p = 0; p < mesh->mPrimitives.size(); p++)
+                  t += mesh->mPrimitives[p].numElements / 3;
+            tris += t;
+            levelMeshes.push_back(mesh);
+         }
+
+         // maxError stopped the simplifier: a level hardly smaller than the one above isn't worth drawing
+         if (tris > aboveTris * 0.9f)
+         {
+            for (S32 m = 0; m < levelMeshes.size(); m++)
+               delete levelMeshes[m];
+            Con::printf("TSShape::generateLODs: detail%d would keep %d of %d triangles (maxError %.3f): stopped at %d levels",
+               levelSizes[l], tris, aboveTris, maxError, l);
+            break;
+         }
+         for (S32 m = 0; m < levelMeshes.size(); m++)
+            addMeshToDetail(levelMeshes[m], objIndices[m], levelSizes[l]);
+         aboveTris = tris;
+         made++;
+         Con::printf("TSShape::generateLODs: detail%d: %d of %d triangles (asked %.0f%%), error %.3f",
+            levelSizes[l], tris, topTris, keep * 100.0f, worst);
+      }
    }
    return made;
 }

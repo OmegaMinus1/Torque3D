@@ -722,6 +722,10 @@ public:
    TSMesh* copyMesh( const TSMesh* srcMesh ) const;
    bool addMesh(TSShape* srcShape, const String& srcMeshName, const String& meshName);
    bool addMesh(TSMesh* mesh, const String& meshName);
+   /// Add a mesh to an object at the detail level of a size (made if there isn't one).
+   bool addMeshToDetail(TSMesh* mesh, S32 objIndex, S32 detailSize);
+   /// Make lower detail levels by simplifying the only visible one (meshoptimizer); how many levels it made.
+   S32 generateLODs(S32 levels, F32 ratio, F32 maxError, const String& sizes);
    bool setMeshSize(const String& meshName, S32 size);
    bool removeMesh(const String& meshName);
 

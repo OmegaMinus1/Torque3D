@@ -23,9 +23,7 @@
 #include "ts/loader/appMesh.h"
 #include "ts/loader/tsShapeLoader.h"
 
-#include <meshoptimizer.h>
-#include <algorithm>
-#include <vector>
+#include "ts/tsMeshOptimize.h"
 
 Vector<AppMaterial*> AppMesh::appMaterials;
 
@@ -188,39 +186,6 @@ bool AppMesh::isBillboardZAxis()
 //-----------------------------------------------------------------------------
 // meshoptimizer at import
 
-namespace
-{
-   // average cache miss ratio: vertices transformed per triangle with a 16-entry FIFO cache
-   F32 fifoAcmr(const U32* idx, U32 count, U32 numVerts)
-   {
-      if (count < 3)
-         return 0.0f;
-      std::vector<U32> stamp(numVerts, 0);
-      U32 time = 16, misses = 0;
-      for (U32 i = 0; i < count; i++)
-      {
-         if (time - stamp[idx[i]] >= 16)
-         {
-            stamp[idx[i]] = time++;
-            misses++;
-         }
-      }
-      return F32(misses) / F32(count / 3);
-   }
-
-   template<class T> void remapArray(Vector<T>& a, const Vector<U32>& remap, U32 numVerts, U32 newCount)
-   {
-      if (a.size() != numVerts)
-         return;
-      Vector<T> out;
-      out.setSize(newCount);
-      for (U32 i = 0; i < numVerts; i++)
-         if (remap[i] != ~0u)
-            out[remap[i]] = a[i];
-      a = out;
-   }
-}
-
 bool AppMesh::optimizeMeshOrder()
 {
    // one frame of plain triangle lists only: vertex animation and strips keep their order
@@ -242,62 +207,25 @@ bool AppMesh::optimizeMeshOrder()
    if (isSkin() && (weight.size() != vertexIndex.size() || boneIndex.size() != vertexIndex.size()))
       return false;
 
-   const F32 acmrBefore = fifoAcmr(indices.address(), indices.size(), numVerts);
+   const F32 acmrBefore = TSMeshOptimize::fifoAcmr(indices.address(), indices.size(), numVerts);
 
-   // triangles: each primitive (one material) in vertex cache order
-   std::vector<U32> tmp;
-   for (S32 i = 0; i < primitives.size(); i++)
-   {
-      const TSDrawPrimitive& prim = primitives[i];
-      tmp.resize(prim.numElements);
-      meshopt_optimizeVertexCache(tmp.data(), indices.address() + prim.start, prim.numElements, numVerts);
-      dCopyArray(indices.address() + prim.start, tmp.data(), prim.numElements);
-   }
-
-   // vertices: in the order the triangles first use them; one remap for every per-vertex array
+   // triangles in vertex cache order, vertices in the order they're first used: one remap for every per-vertex
+   // array, the skin's influences included
    Vector<U32> remap;
-   remap.setSize(numVerts);
-   const U32 newCount = (U32)meshopt_optimizeVertexFetchRemap(remap.address(), indices.address(), indices.size(), numVerts);
-   for (S32 i = 0; i < indices.size(); i++)
-      indices[i] = remap[indices[i]];
-
-   remapArray(points, remap, numVerts, newCount);
-   remapArray(normals, remap, numVerts, newCount);
-   remapArray(uvs, remap, numVerts, newCount);
-   remapArray(uv2s, remap, numVerts, newCount);
-   remapArray(colors, remap, numVerts, newCount);
-   remapArray(initialVerts, remap, numVerts, newCount);
-   remapArray(initialNorms, remap, numVerts, newCount);
+   const U32 newCount = TSMeshOptimize::optimizeOrder(indices, primitives, numVerts, remap);
+   TSMeshOptimize::remapArray(points, remap, numVerts, newCount);
+   TSMeshOptimize::remapArray(normals, remap, numVerts, newCount);
+   TSMeshOptimize::remapArray(uvs, remap, numVerts, newCount);
+   TSMeshOptimize::remapArray(uv2s, remap, numVerts, newCount);
+   TSMeshOptimize::remapArray(colors, remap, numVerts, newCount);
+   TSMeshOptimize::remapArray(initialVerts, remap, numVerts, newCount);
+   TSMeshOptimize::remapArray(initialNorms, remap, numVerts, newCount);
    if (vertsPerFrame != 0)
       vertsPerFrame = newCount;
+   if (isSkin())
+      TSMeshOptimize::remapInfluences(vertexIndex, boneIndex, weight, remap, numVerts);
 
-   // the skin's influences: to the new vertex numbers (a dropped vertex's go), grouped by vertex in order, as
-   // TSSkinMesh::createSkinBatchData reads them
-   if (isSkin() && !vertexIndex.empty())
-   {
-      struct Influence { S32 vertex, bone; F32 w; U32 order; };
-      std::vector<Influence> inf;
-      inf.reserve(vertexIndex.size());
-      for (S32 i = 0; i < vertexIndex.size(); i++)
-      {
-         const S32 v = vertexIndex[i];
-         if (v < 0 || (U32)v >= numVerts || remap[v] == ~0u)
-            continue;
-         inf.push_back({ (S32)remap[v], boneIndex[i], weight[i], (U32)i });
-      }
-      std::stable_sort(inf.begin(), inf.end(), [](const Influence& a, const Influence& b) { return a.vertex < b.vertex; });
-      vertexIndex.setSize(inf.size());
-      boneIndex.setSize(inf.size());
-      weight.setSize(inf.size());
-      for (U32 i = 0; i < inf.size(); i++)
-      {
-         vertexIndex[i] = inf[i].vertex;
-         boneIndex[i] = inf[i].bone;
-         weight[i] = inf[i].w;
-      }
-   }
-
-   const F32 acmrAfter = fifoAcmr(indices.address(), indices.size(), newCount);
+   const F32 acmrAfter = TSMeshOptimize::fifoAcmr(indices.address(), indices.size(), newCount);
    Con::printf("[meshopt] %s: %d triangles, vertex cache misses per triangle %.2f -> %.2f, vertices %d -> %d",
       getName(), indices.size() / 3, acmrBefore, acmrAfter, numVerts, newCount);
    return true;

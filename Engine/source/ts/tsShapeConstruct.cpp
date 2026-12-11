@@ -1137,6 +1137,29 @@ DefineTSShapeConstructorMethod(autoTwist, S32, (), ,
    return made;
 }}
 
+DefineTSShapeConstructorMethod(generateLODs, S32, (S32 levels, F32 ratio, F32 maxError, const char* sizes), (3, 0.5f, 0.05f, ""),
+   (levels, ratio, maxError, sizes), 0,
+   "Make lower detail levels by simplifying the shape's only visible detail level (meshoptimizer). Each level keeps "
+   "ratio of the one above's triangles, as far as maxError allows; each material is simplified on its own with "
+   "the seams between materials kept closed, normals and UVs weighed, and skinned meshes keep their weights. A "
+   "subshape that already has more than one visible detail level, or a shape with an imposter, is left alone.\n"
+   "@param levels how many levels to make (default 3)\n"
+   "@param ratio the share of triangles each level keeps of the one above (default 0.5)\n"
+   "@param maxError the most the surface may move, as a share of the mesh's size (default 0.05)\n"
+   "@param sizes the levels' sizes in pixels, falling and all under the top level's (default: halving from the "
+   "top level's; a top level under 64 pixels is raised to 256 first). Given, they decide how many levels.\n"
+   "@return the number of detail levels made\n\n"
+   "@tsexample\n"
+   "%this.generateLODs();\n"
+   "%this.generateLODs( 3, 0.5, 0.05, \"128 64 24\" );\n"
+   "@endtsexample\n")
+{
+   S32 made = mShape->generateLODs(levels, ratio, maxError, sizes);
+   if (made > 0)
+      ADD_TO_CHANGE_SET();
+   return made;
+}}
+
 DefineTSShapeConstructorMethod(renameNode, bool, (const char* oldName, const char* newName), ,
    (oldName, newName), false,
    "Rename a node.\n"
@@ -2376,6 +2399,7 @@ else RETURN_IF_MATCH(SetNodeTransform);
 else RETURN_IF_MATCH(SetNodeParent);
 else RETURN_IF_MATCH(SetNodeTwist);
 else RETURN_IF_MATCH(AutoTwist);
+else RETURN_IF_MATCH(GenerateLODs);
 
 else RETURN_IF_MATCH(AddMesh);
 else RETURN_IF_MATCH(AddPrimitive);

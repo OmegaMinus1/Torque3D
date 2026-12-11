@@ -64,6 +64,7 @@ public:
          CmdSetNodeParent,
          CmdSetNodeTwist,
          CmdAutoTwist,
+         CmdGenerateLODs,
 
          CmdAddMesh,
          CmdAddPrimitive,
@@ -271,6 +272,7 @@ public:
    bool renameNode(const char* oldName, const char* newName);
    bool setNodeTwist(const char* name, const char* driverName, F32 amount);
    S32 autoTwist();
+   S32 generateLODs(S32 levels, F32 ratio, F32 maxError, const char* sizes);
    bool addNode(const char* name, const char* parentName, TransformF txfm = TransformF::Identity, bool isWorld = false, const char* target = "");
    bool removeNode(const char* name);
    ///@}
