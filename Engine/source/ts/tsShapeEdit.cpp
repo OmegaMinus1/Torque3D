@@ -2399,9 +2399,11 @@ S32 TSShape::generateLODs(S32 levels, F32 ratio, F32 maxError, const String& siz
       }
 
       // the sizes: given, or halving from the top one. A top level under 64 pixels (a file's usual detail2) is
-      // raised to 256 first, or the lower levels would never be chosen; the smallest level still draws the shape
-      // however small it gets, so nothing vanishes sooner.
+      // raised to 256 (once a level is made), or the lower levels would never be chosen; the smallest level still
+      // draws the shape however small it gets, so nothing vanishes sooner.
       Vector<S32> levelSizes;
+      const S32 oldTopSize = (S32)details[top].size;
+      S32 topSize = oldTopSize;
       if (sizes.isNotEmpty())
       {
          for (U32 w = 0; w < StringUnit::getUnitCount(sizes, " \t"); w++)
@@ -2409,22 +2411,17 @@ S32 TSShape::generateLODs(S32 levels, F32 ratio, F32 maxError, const String& siz
       }
       else
       {
-         S32 topSize = (S32)details[top].size;
          if (topSize < 64)
-         {
-            setDetailSize(topSize, 256);
-            Con::printf("TSShape::generateLODs: the top detail level was %d pixels: now 256", topSize);
             topSize = 256;
-         }
          for (S32 l = 1; l <= levels; l++)
             levelSizes.push_back(getMax(1, topSize >> l));
       }
       levels = levelSizes.size();
       for (S32 l = 0; l < levels; l++)
       {
-         if (levelSizes[l] <= 0 || levelSizes[l] >= details[top].size || (l > 0 && levelSizes[l] >= levelSizes[l - 1]))
+         if (levelSizes[l] <= 0 || levelSizes[l] >= topSize || (l > 0 && levelSizes[l] >= levelSizes[l - 1]))
          {
-            Con::errorf("TSShape::generateLODs: the sizes must fall, all under the top level's %d pixels", (S32)details[top].size);
+            Con::errorf("TSShape::generateLODs: the sizes must fall, all under the top level's %d pixels", topSize);
             return made;
          }
       }
@@ -2480,6 +2477,11 @@ S32 TSShape::generateLODs(S32 levels, F32 ratio, F32 maxError, const String& siz
             Con::printf("TSShape::generateLODs: detail%d would keep %d of %d triangles (maxError %.3f): stopped at %d levels",
                levelSizes[l], tris, aboveTris, maxError, l);
             break;
+         }
+         if (l == 0 && topSize != oldTopSize)
+         {
+            setDetailSize(oldTopSize, topSize);
+            Con::printf("TSShape::generateLODs: the top detail level was %d pixels: now %d", oldTopSize, topSize);
          }
          for (S32 m = 0; m < levelMeshes.size(); m++)
             addMeshToDetail(levelMeshes[m], objIndices[m], levelSizes[l]);
