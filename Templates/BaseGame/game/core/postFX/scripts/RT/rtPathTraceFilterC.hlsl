@@ -356,30 +356,66 @@ void main(uint3 id : SV_DispatchThreadID)
       const float2 pp = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * viewport.zw - 0.5;
       const int2 p0 = int2(floor(pp));
       const float2 f = pp - float2(p0);
-      for (int y = 0; y <= 1; y++)
+      // Catmull-Rom over the 4x4 around it where all of them saw this
+      // surface: bilinear, resampled every frame as the camera moves, blurs
+      // the picture more each frame. Clamped to the inner four's range (no
+      // halos). Near an edge (any of them didn't), bilinear over the inner
+      // four that did.
+      const float4 cx = float4(f.x * (-0.5 + f.x * (1.0 - 0.5 * f.x)), 1.0 + f.x * f.x * (-2.5 + 1.5 * f.x),
+                               f.x * (0.5 + f.x * (2.0 - 1.5 * f.x)), f.x * f.x * (-0.5 + 0.5 * f.x));
+      const float4 cy = float4(f.y * (-0.5 + f.y * (1.0 - 0.5 * f.y)), 1.0 + f.y * f.y * (-2.5 + 1.5 * f.y),
+                               f.y * (0.5 + f.y * (2.0 - 1.5 * f.y)), f.y * f.y * (-0.5 + 0.5 * f.y));
+      float3 cubicAcc = 0, cubicAlb = 0;
+      float cubicW = 0;
+      bool allValid = true;
+      float3 loAcc = 1e30, hiAcc = -1e30, loAlb = 1e30, hiAlb = -1e30;
+      for (int y = -1; y <= 2; y++)
       {
-         for (int x = 0; x <= 1; x++)
+         for (int x = -1; x <= 2; x++)
          {
             const int2 q = p0 + int2(x, y);
-            if (any(q < 0) || any(q >= int2(viewport.zw)))
-               continue;
-            const int3 lq = int3(q + int2(viewport.xy), 0);
-            const float4 then = prevCountTex.Load(lq);
-            const float n = then.x;
-            if (n <= 0.0)
-               continue;
-            const bool ok = sky ? then.y < 0.0 : then.y >= 0.0 && abs(then.y - expect) < 0.03 * expect + 0.05;
+            bool ok = all(q >= 0) && all(q < int2(viewport.zw));
+            int3 lq = int3(0, 0, 0);
+            float4 then = 0;
+            if (ok)
+            {
+               lq = int3(q + int2(viewport.xy), 0);
+               then = prevCountTex.Load(lq);
+               ok = then.x > 0.0 &&
+                    (sky ? then.y < 0.0 : then.y >= 0.0 && abs(then.y - expect) < 0.03 * expect + 0.05);
+            }
+            const bool inner = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             if (!ok)
+            {
+               allValid = false;
                continue;
-            const float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y) + 1e-4;
+            }
+            const float n = then.x;
             const float4 a = prevAccumTex.Load(lq);
             const float4 b = prevAlbedoTex.Load(lq);
+            const float wc = cx[x + 1] * cy[y + 1];
+            cubicAcc += wc * a.rgb;
+            cubicAlb += wc * b.rgb;
+            cubicW += wc;
+            if (!inner)
+               continue;
+            loAcc = min(loAcc, a.rgb);
+            hiAcc = max(hiAcc, a.rgb);
+            loAlb = min(loAlb, b.rgb);
+            hiAlb = max(hiAlb, b.rgb);
+            const float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y) + 1e-4;
             acc += w * float4(a.rgb, a.a / n);     // hits as a share, scaled back below
             alb += w * float4(b.rgb, b.a / n);
             gd += w * prevGuideTex.Load(lq);
             cnt += w * n;
             wsum += w;
          }
+      }
+      if (allValid && wsum > 0.0 && cubicW > 1e-3)
+      {
+         // The colours sharp, the rest (hits, guide, count) as bilinear has them.
+         acc.rgb = clamp(cubicAcc / cubicW, loAcc, hiAcc) * wsum;
+         alb.rgb = clamp(cubicAlb / cubicW, loAlb, hiAlb) * wsum;
       }
    }
    const float here = sky ? -1.0 : dist;
