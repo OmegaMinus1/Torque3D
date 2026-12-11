@@ -113,6 +113,10 @@ uniform float4 waterBox[PT_MAX_WATER];
 uniform float4 waterSurf[PT_MAX_WATER];
 uniform float4 waterColor[PT_MAX_WATER];
 uniform float4 waterOptics[PT_MAX_WATER];
+uniform float4 waterRiver[PT_MAX_WATER];   // a river's first slice and count (0: flat), its lowest and highest z
+#define PT_MAX_RIVER_SLICES 128
+uniform float4 riverLeft[PT_MAX_RIVER_SLICES];   // its slices' left edges, w the depth
+uniform float4 riverRight[PT_MAX_RIVER_SLICES];
 Texture2D waterGradient0 : register(t3);
 Texture2D waterGradient1 : register(t4);
 Texture2D waterGradient2 : register(t5);
@@ -310,16 +314,80 @@ float pdfGGX(float NdotH, float HdotV, float a)
    return rtD_GGX(NdotH, a) * NdotH / (4.0 * max(HdotV, 1e-4));
 }
 
-// The nearest water surface along the ray before tMax: its distance and body,
-// or -1.
-int traceWater(float3 o, float3 d, float tMin, float tMax, out float tw)
+// The ray's distance to triangle abc (either side), or -1.
+float rayTriangle(float3 o, float3 d, float3 a, float3 b, float3 c)
+{
+   const float3 e1 = b - a, e2 = c - a;
+   const float3 pv = cross(d, e2);
+   const float det = dot(e1, pv);
+   if (abs(det) < 1e-9)
+      return -1.0;
+   const float inv = 1.0 / det;
+   const float3 tv = o - a;
+   const float u = dot(tv, pv) * inv;
+   if (u < 0.0 || u > 1.0)
+      return -1.0;
+   const float3 qv = cross(tv, e1);
+   const float v = dot(d, qv) * inv;
+   if (v < 0.0 || u + v > 1.0)
+      return -1.0;
+   return dot(e2, qv) * inv;
+}
+
+// Whether the ray meets river i's box between tMin and tMax.
+bool rayMeetsRiverBox(int i, float3 o, float3 d, float tMin, float tMax)
+{
+   const float3 lo = float3(waterBox[i].xy, waterRiver[i].z), hi = float3(waterBox[i].zw, waterRiver[i].w);
+   const float3 inv = 1.0 / (abs(d) > 1e-8 ? d : float3(1e-8, 1e-8, 1e-8));
+   const float3 t0 = (lo - o) * inv, t1 = (hi - o) * inv;
+   const float3 tn = min(t0, t1), tf = max(t0, t1);
+   const float enter = max(max(tn.x, tn.y), max(tn.z, tMin));
+   const float leave = min(min(tf.x, tf.y), min(tf.z, tMax));
+   return enter <= leave;
+}
+
+// The nearest water surface along the ray before tMax: its distance, its
+// normal (upward), and the body, or -1. Flat bodies are their level within
+// their box; rivers the quads between their slices.
+int traceWater(float3 o, float3 d, float tMin, float tMax, out float tw, out float3 wn)
 {
    int found = -1;
    tw = tMax;
-   if (abs(d.z) < 1e-6)
-      return -1;
+   wn = float3(0, 0, 1);
    for (int i = 0; i < waterCount; i++)
    {
+      const int count = (int)waterRiver[i].y;
+      if (count >= 2)
+      {
+         if (!rayMeetsRiverBox(i, o, d, tMin, tw))
+            continue;
+         const int first = (int)waterRiver[i].x;
+         for (int k = first; k < first + count - 1; k++)
+         {
+            const float3 l0 = riverLeft[k].xyz, r0 = riverRight[k].xyz;
+            const float3 l1 = riverLeft[k + 1].xyz, r1 = riverRight[k + 1].xyz;
+            float t = rayTriangle(o, d, l0, r0, r1);
+            bool hit = t > tMin && t < tw;
+            if (hit)
+               tw = t;
+            t = rayTriangle(o, d, l0, r1, l1);
+            if (t > tMin && t < tw)
+            {
+               tw = t;
+               hit = true;
+            }
+            if (hit)
+            {
+               found = i;
+               wn = normalize(cross(r0 - l0, l1 - l0) + cross(r1 - l1, l1 - l0) + float3(0, 0, 1e-6));
+               if (wn.z < 0.0)
+                  wn = -wn;
+            }
+         }
+         continue;
+      }
+      if (abs(d.z) < 1e-6)
+         continue;
       const float t = (waterSurf[i].x - o.z) / d.z;
       if (t <= tMin || t >= tw)
          continue;
@@ -328,17 +396,67 @@ int traceWater(float3 o, float3 d, float tMin, float tMax, out float tw)
       {
          tw = t;
          found = i;
+         wn = float3(0, 0, 1);
       }
    }
    return found;
+}
+
+// 2D barycentrics of p in triangle abc; false if outside.
+bool inTriangle2(float2 p, float2 a, float2 b, float2 c, out float3 w)
+{
+   const float2 v0 = b - a, v1 = c - a, v2 = p - a;
+   const float den = v0.x * v1.y - v1.x * v0.y;
+   w = 0;
+   if (abs(den) < 1e-9)
+      return false;
+   const float v = (v2.x * v1.y - v1.x * v2.y) / den;
+   const float u = (v0.x * v2.y - v2.x * v0.y) / den;
+   w = float3(1.0 - v - u, v, u);
+   return all(w >= -1e-4);
+}
+
+// Body i's surface height over p.xy, and how deep it runs there; false if
+// it isn't over p.
+bool waterLevel(int i, float2 p, out float level, out float depth)
+{
+   level = waterSurf[i].x;
+   depth = 1.0e6;
+   if (any(p < waterBox[i].xy) || any(p > waterBox[i].zw))
+      return false;
+   const int count = (int)waterRiver[i].y;
+   if (count < 2)
+      return true;
+   const int first = (int)waterRiver[i].x;
+   for (int k = first; k < first + count - 1; k++)
+   {
+      const float4 l0 = riverLeft[k], r0 = riverRight[k], l1 = riverLeft[k + 1], r1 = riverRight[k + 1];
+      float3 w;
+      if (inTriangle2(p, l0.xy, r0.xy, r1.xy, w))
+      {
+         level = dot(w, float3(l0.z, r0.z, r1.z));
+         depth = max(lerp(l0.w, l1.w, w.z), 1.0) + 2.0;
+         return true;
+      }
+      if (inTriangle2(p, l0.xy, r1.xy, l1.xy, w))
+      {
+         level = dot(w, float3(l0.z, r1.z, l1.z));
+         depth = max(lerp(l0.w, l1.w, w.y + w.z), 1.0) + 2.0;
+         return true;
+      }
+   }
+   return false;
 }
 
 // The body p is under, or -1.
 int waterAround(float3 p)
 {
    for (int i = 0; i < waterCount; i++)
-      if (p.z < waterSurf[i].x && all(p.xy >= waterBox[i].xy) && all(p.xy <= waterBox[i].zw))
+   {
+      float level, depth;
+      if (waterLevel(i, p.xy, level, depth) && p.z < level && p.z > level - depth)
          return i;
+   }
    return -1;
 }
 
@@ -412,8 +530,9 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, uint pix, uint smp
       clear = waterClear(water, t);
       g = 0.5;
       // Sunlight reaching p through the water above it.
-      if (p.z < waterSurf[water].x)
-         clear *= waterClear(water, (waterSurf[water].x - p.z) / max(sunDir.z, 0.05));
+      float level, depth;
+      if (waterLevel(water, p.xy, level, depth) && p.z < level)
+         clear *= waterClear(water, (level - p.z) / max(sunDir.z, 0.05));
    }
    else
    {
@@ -577,7 +696,8 @@ void main(uint3 id : SV_DispatchThreadID)
 
          // Water on the way: its surface, met before what the ray hit.
          float tw;
-         const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw);
+         float3 wn;
+         const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw, wn);
          // The camera ray's own stretch: light scattered toward the camera on it.
          if (bounce == 0)
             scatter = w * godRayLight(o, d, water >= 0 ? tw : (found ? hitT : PT_FAR), inWater, pix, smp);
@@ -599,7 +719,9 @@ void main(uint3 id : SV_DispatchThreadID)
             // the body's reflectivity.
             RTSurface ws = (RTSurface)0;
             ws.P = o + d * tw;
-            ws.Ng = float3(0, 0, d.z < 0.0 ? 1.0 : -1.0);
+            // Facing the ray: from above, entering; from below, leaving.
+            const bool entering = dot(d, wn) < 0.0;
+            ws.Ng = entering ? wn : -wn;
             ws.N = ws.Ng;
             ws.roughness = 0.08;
             ws.ao = 1.0;
@@ -618,7 +740,7 @@ void main(uint3 id : SV_DispatchThreadID)
                albedoHits += 1.0;
                guideSum += float4(ws.N, tw);
             }
-            if (d.z < 0.0)
+            if (entering)
                rad += thr * clampLight(directLight(ws, V, pix, smp, dim + 8), bounce);
             if (bounce == maxBounces)
                break;
@@ -632,7 +754,7 @@ void main(uint3 id : SV_DispatchThreadID)
             const float phi = 2.0 * RT_PI * u2;
             const float3 H = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + ws.N * ct);
             const float cosI = saturate(dot(V, H));
-            const float eta = d.z < 0.0 ? 1.0 / 1.33 : 1.33;
+            const float eta = entering ? 1.0 / 1.33 : 1.33;
             const float3 R = refract(d, H, eta);
             const bool total = dot(R, R) < 1e-6;
             // The raster's Fresnel: its bias and power, times reflectivity.
@@ -642,23 +764,23 @@ void main(uint3 id : SV_DispatchThreadID)
             if (rnd(pix, smp, dim) < F)
             {
                next = reflect(d, H);
-               if (next.z * ws.Ng.z <= 0.0)
+               if (dot(next, ws.Ng) <= 0.0)
                   next = reflect(d, ws.N);
                nglos++;
             }
             else
             {
                next = normalize(R);
-               if (next.z * ws.Ng.z >= 0.0)
+               if (dot(next, ws.Ng) >= 0.0)
                   next = normalize(refract(d, ws.N, eta));
                // Through the surface: into the water, or out of it.
-               inWater = d.z < 0.0 ? water : -1;
+               inWater = entering ? water : -1;
             }
             if (nglos > (uint)tracing.z)
                break;
             coneStart = 0.0;
             spread = 0.5 * spread + a;
-            o = ws.P + ws.Ng * (next.z * ws.Ng.z > 0.0 ? 0.002 : -0.002);
+            o = ws.P + ws.Ng * (dot(next, ws.Ng) > 0.0 ? 0.002 : -0.002);
             d = next;
             tMin = 0.0;
             continue;

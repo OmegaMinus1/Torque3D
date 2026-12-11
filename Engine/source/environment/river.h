@@ -375,7 +375,11 @@ protected:
       NextFreeMask      = Parent::NextFreeMask << 6,
    };  
 
-public:   
+public:
+
+   /// The surface down the river (its spline), for the path tracer.
+   const RiverSliceVector& getSlices() const { return mSlices; }
+   
 
    River();
    ~River();

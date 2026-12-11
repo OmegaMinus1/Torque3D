@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "scene/rtPathTrace.h"
+#include "environment/river.h"
 
 #include "scene/rtSceneManager.h"
 #include "scene/sceneRenderState.h"
@@ -341,6 +342,13 @@ void RTPathTrace::_render(const SceneRenderState* state)
    AlignedArray<Point4F> waterSurf(MaxWater, sizeof(Point4F));
    AlignedArray<Point4F> waterColor(MaxWater, sizeof(Point4F));
    AlignedArray<Point4F> waterOptics(MaxWater, sizeof(Point4F));
+   // Rivers aren't flat: their slices' left and right edges, down each one
+   // (first slice, count, lowest and highest z of its box).
+   const U32 MaxRiverSlices = 128;
+   AlignedArray<Point4F> waterRiver(MaxWater, sizeof(Point4F));
+   AlignedArray<Point4F> riverLeft(MaxRiverSlices, sizeof(Point4F));
+   AlignedArray<Point4F> riverRight(MaxRiverSlices, sizeof(Point4F));
+   U32 riverSlices = 0;
    GFXTexHandle waterGradient[MaxWater];
    U32 waterCount = 0;
    if (smWater)
@@ -383,6 +391,31 @@ void RTPathTrace::_render(const SceneRenderState* state)
          waterColor[slot] = Point4F(c.red, c.green, c.blue, waterGradient[slot].isValid() ? 1.0f : 0.0f);
          waterOptics[slot] = Point4F(w->getFresnelBias(), w->getFresnelPower(),
                                      getMax(w->getDepthGradientMax(), 0.01f), 0.0f);
+         waterRiver[slot] = Point4F(0, 0, b.minExtents.z, b.maxExtents.z);
+         if (River* river = dynamic_cast<River*>(w))
+         {
+            // Every slice that fits (every few on a long river, the last kept).
+            const RiverSliceVector& slices = river->getSlices();
+            const U32 room = MaxRiverSlices - riverSlices;
+            if (slices.size() >= 2 && room >= 2)
+            {
+               const U32 step = (slices.size() + room - 2) / (room - 1);
+               const U32 first = riverSlices;
+               for (U32 k = 0; k < slices.size(); k += step)
+               {
+                  riverLeft[riverSlices] = Point4F(slices[k].p0.x, slices[k].p0.y, slices[k].p0.z, slices[k].depth);
+                  riverRight[riverSlices++] = Point4F(slices[k].p2.x, slices[k].p2.y, slices[k].p2.z, 0.0f);
+               }
+               if ((slices.size() - 1) % step != 0)
+               {
+                  const RiverSlice& last = slices.last();
+                  riverLeft[riverSlices] = Point4F(last.p0.x, last.p0.y, last.p0.z, last.depth);
+                  riverRight[riverSlices++] = Point4F(last.p2.x, last.p2.y, last.p2.z, 0.0f);
+               }
+               waterRiver[slot].x = (F32)first;
+               waterRiver[slot].y = (F32)(riverSlices - first);
+            }
+         }
       }
    }
 
@@ -458,6 +491,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          sig.push_back(waterSurf[i][k]);
          sig.push_back(waterColor[i][k]);
          sig.push_back(waterOptics[i][k]);
+         sig.push_back(waterRiver[i][k]);
       }
    const RTSceneManager* rt = RTSceneManager::get();
    const RTSceneManager::Stats& stats = rt->getStats();
@@ -534,6 +568,12 @@ void RTPathTrace::_render(const SceneRenderState* state)
             c->setSafe(p.shader->getShaderConstHandle("$waterSurf"), waterSurf);
             c->setSafe(p.shader->getShaderConstHandle("$waterColor"), waterColor);
             c->setSafe(p.shader->getShaderConstHandle("$waterOptics"), waterOptics);
+            c->setSafe(p.shader->getShaderConstHandle("$waterRiver"), waterRiver);
+            if (riverSlices > 0)
+            {
+               c->setSafe(p.shader->getShaderConstHandle("$riverLeft"), riverLeft);
+               c->setSafe(p.shader->getShaderConstHandle("$riverRight"), riverRight);
+            }
          }
          rt->setHitTableConsts(p.shader, c);
          GFX->setShaderConstBuffer(c);
