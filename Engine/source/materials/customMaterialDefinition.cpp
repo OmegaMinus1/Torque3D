@@ -113,6 +113,17 @@ bool CustomMaterial::onAdd()
    if (Parent::onAdd() == false)
       return false;
 
+   return _bindShader( true );
+}
+
+bool CustomMaterial::_bindShader( bool strict )
+{
+   for ( U32 t = 0; t < MAX_TEX_PER_PASS; t++ )
+   {
+      mSamplerNames[t] = String();
+      mTexFilename[t] = String();
+   }
+
    mShaderData = dynamic_cast<ShaderData*>(Sim::findObject( mShaderDataName ) );
    if(mShaderDataName.isNotEmpty() && mShaderData == NULL)
    {
@@ -155,7 +166,8 @@ bool CustomMaterial::onAdd()
             pos = i;
 
 #ifdef TORQUE_OPENGL
-            GFXAssertFatal(0, error);
+            if ( strict )
+               GFXAssertFatal(0, error);
             continue;
 #endif
          }
@@ -166,6 +178,27 @@ bool CustomMaterial::onAdd()
    }
 
    return true;
+}
+
+bool CustomMaterial::rebind()
+{
+   if ( !_bindShader( false ) )
+      return false;
+   reload();
+   return true;
+}
+
+DefineEngineMethod( CustomMaterial, rebind, bool, (), ,
+   "Applies edits to the material's shader, samplers or state block made after it was added: finds its "
+   "ShaderData again, binds each sampler[\"name\"] field to the register the ShaderData's samplerNames give "
+   "it, and rebuilds every instance of the material.\n"
+   "@return false if the ShaderData can't be found (the console says why).\n\n"
+   "@tsexample\n"
+   "WaterMat.sampler[\"bumpMap\"] = \"Core_Rendering:wave01_image\";\n"
+   "WaterMat.rebind();\n"
+   "@endtsexample\n" )
+{
+   return object->rebind();
 }
 
 //--------------------------------------------------------------------------

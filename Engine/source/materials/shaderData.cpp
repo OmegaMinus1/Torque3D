@@ -389,6 +389,17 @@ void ShaderData::reloadShaders()
       iter->value->reload();
 }
 
+void ShaderData::rebuild()
+{
+   mShaderMacros.clear();
+   mShaders.clear();
+   for ( S32 i = 0; i < NumTextures; ++i )
+   {
+      if ( mSamplerNames[i].isNotEmpty() && !mSamplerNames[i].startsWith( "$" ) )
+         mSamplerNames[i].insert( 0, "$" );
+   }
+}
+
 void ShaderData::reloadAllShaders()
 {
    Vector<ShaderData*>::iterator iter = smAllShaderData.begin();
@@ -498,6 +509,19 @@ bool ShaderData::_checkDefinition(GFXShader *shader)
    }
 
    return !error;
+}
+
+DefineEngineMethod( ShaderData, rebuild, void, (),,
+   "@brief Applies edits to the ShaderData's fields (shader files, defines, samplerNames): forgets the shaders "
+   "made from it, so each is made again from the fields when next asked for. Materials and effects that hold "
+   "one keep it until they are rebuilt (CustomMaterial::rebind, PostEffect::reload).\n\n"
+   "@tsexample\n"
+   "MyShader.defines = \"USE_FOAM\";\n"
+   "MyShader.rebuild();\n"
+   "MyMaterial.rebind();\n"
+   "@endtsexample\n\n")
+{
+   object->rebuild();
 }
 
 DefineEngineMethod( ShaderData, reload, void, (),,

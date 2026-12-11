@@ -61,6 +61,11 @@ public:
    bool onAdd() override;
    void onRemove() override;
 
+   /// Finds the ShaderData by name again and rebinds the samplers from the
+   /// sampler["name"] fields, then rebuilds the material's instances: for
+   /// edits made after the material was added. False if the shader isn't found.
+   bool rebind();
+
    //
    // ConsoleObject interface
    //
@@ -73,6 +78,11 @@ protected:
    GFXStateBlockData* mStateBlockData;
 
    void _mapMaterial() override;
+
+   /// The shader and the sampler[...] fields bound to its registers. With
+   /// strict, a sampler the ShaderData doesn't name is fatal on OpenGL (as it
+   /// always was when the material loads); without, it is only reported.
+   bool _bindShader( bool strict );
 };
 
 #endif

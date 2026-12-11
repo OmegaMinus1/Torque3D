@@ -370,6 +370,7 @@ function EditorGui::buildMenus(%this)
       item[6] = "-";
       item[7] = "Terrain Shapes..." TAB "" TAB "TerrainShapesWindow::open();";
       item[8] = "Forest Scatter..." TAB "" TAB "ForestScatterWindow::open();";
+      item[9] = "CustomMaterial Editor..." TAB "" TAB "CustomMaterialEditor::open();";
    };
    %this.menuBar.insert(%toolsMenu);
       

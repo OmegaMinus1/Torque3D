@@ -35,6 +35,7 @@ function initializeMaterialEditor()
    exec("./scripts/materialEditor.ed." @ $TorqueScriptFileExtension);
    exec("./scripts/materialEditorUndo.ed." @ $TorqueScriptFileExtension);
    exec("./scripts/materialInstanceView.ed." @ $TorqueScriptFileExtension);
+   exec("./scripts/customMaterialEditor.ed." @ $TorqueScriptFileExtension);
    
    exec("./scripts/materialAnimationFieldTypes." @ $TorqueScriptFileExtension);
    exec("./scripts/bakeCompositeButtonFieldType." @ $TorqueScriptFileExtension);

@@ -631,11 +631,11 @@ function MaterialEditorGui::prepareActiveMaterial(%this, %material, %override)
 // and makes that material active in the editor.
 function MaterialEditorGui::setActiveMaterial( %this, %material )
 {
-   // Warn if selecting a CustomMaterial (they can't be properly previewed or edited)
+   // A CustomMaterial is a shader's, not the Material Editor's: edit it in the
+   // CustomMaterial Editor.
    if ( isObject( %material ) && %material.isMemberOfClass( "CustomMaterial" ) )
    {
-      toolsMessageBoxOK( "Warning", "The selected Material (" @ %material.getName() @
-         ") is a CustomMaterial, and cannot be edited using the Material Editor." );
+      CustomMaterialEditor::open( %material );
       return;
    }
 

@@ -122,6 +122,10 @@ public:
    /// Forces a reinitialization of all the instanced shaders.
    void reloadShaders();
 
+   /// Forgets the shaders made from this ShaderData and its parsed defines,
+   /// so the next request makes them again from the fields as they are now.
+   void rebuild();
+
    /// Forces a reinitialization of the instanced shaders for
    /// all loaded ShaderData objects in the system.
    static void reloadAllShaders();

@@ -1,0 +1,649 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// The CustomMaterial Editor: a window over a CustomMaterial and the
+// ShaderData it draws with. Apply puts the fields on the live objects and
+// rebuilds them (ShaderData::rebuild, CustomMaterial::rebind), so the level
+// shows the change at once; each Apply is one step in the editor's undo.
+// Reload Shaders rereads the shader files from disk; Save writes both objects
+// back into the script files that declare them.
+//
+// Opened from Tools > CustomMaterial Editor, or by picking a CustomMaterial
+// in the Material Editor.
+//-----------------------------------------------------------------------------
+
+$CMEd::MaterialFields = "shader stateBlock fallback target mapTo forwardLit translucent";
+$CMEd::ShaderFields = "DXVertexShaderFile DXPixelShaderFile OGLVertexShaderFile OGLPixelShaderFile defines pixVersion";
+
+//-----------------------------------------------------------------------------
+// Layout
+//-----------------------------------------------------------------------------
+
+function CMEd::row( %parent, %y, %label, %ctrl, %width )
+{
+   %parent.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiTextProfile";
+      text = %label;
+      position = "8" SPC ( %y + 2 );
+      extent = "120 18";
+   } );
+   %ctrl.position = "130" SPC %y;
+   %ctrl.extent = ( %width $= "" ? 290 : %width ) SPC 20;
+   %parent.add( %ctrl );
+   return %ctrl;
+}
+
+function CMEd::edit( %name, %tip )
+{
+   return new GuiTextEditCtrl()
+   {
+      profile = "ToolsGuiTextEditProfile";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = %tip;
+      internalName = %name;
+   };
+}
+
+function CMEd::check( %name, %tip )
+{
+   return new GuiCheckBoxCtrl()
+   {
+      profile = "ToolsGuiCheckBoxProfile";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = %tip;
+      internalName = %name;
+      text = "";
+   };
+}
+
+function CMEd::button( %parent, %text, %command, %x, %y, %w, %tip )
+{
+   %b = new GuiButtonCtrl()
+   {
+      profile = "ToolsGuiButtonProfile";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = %tip;
+      text = %text;
+      command = %command;
+      position = %x SPC %y;
+      extent = %w SPC 22;
+   };
+   %parent.add( %b );
+   return %b;
+}
+
+function CMEd::heading( %parent, %y, %text, %name )
+{
+   %parent.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiAutoSizeTextProfile";
+      text = %text;
+      internalName = %name;
+      position = "8" SPC %y;
+      extent = "400 18";
+   } );
+}
+
+//-----------------------------------------------------------------------------
+// The window
+//-----------------------------------------------------------------------------
+
+function CustomMaterialEditor::open( %material )
+{
+   if ( !isObject( CustomMaterialEditor ) )
+      CustomMaterialEditor::build();
+   CustomMaterialEditor.fillList();
+   CustomMaterialEditor.setVisible( true );
+   CustomMaterialEditor.selectWindow();
+   if ( isObject( %material ) )
+      CustomMaterialEditor.select( %material.getName() );
+   else if ( !isObject( CustomMaterialEditor.material ) )
+      CustomMaterialEditor.select( CustomMaterialEditor-->materialList.getTextById( 0 ) );
+}
+
+function CustomMaterialEditor::build()
+{
+   %win = new GuiWindowCtrl( CustomMaterialEditor )
+   {
+      profile = "ToolsGuiWindowProfile";
+      text = "CustomMaterial Editor";
+      position = "320 80";
+      extent = "440 700";
+      minExtent = "440 200";
+      canMove = "1";
+      canClose = "1";
+      canMinimize = "0";
+      canMaximize = "0";
+      canCollapse = "0";
+      resizeWidth = "0";
+      resizeHeight = "0";
+      closeCommand = "CustomMaterialEditor.setVisible(false);";
+   };
+   EditorGui.add( %win );
+
+   %y = 28;
+   CMEd::row( %win, %y, "CustomMaterial", new GuiPopUpMenuCtrl()
+   {
+      profile = "ToolsGuiPopUpMenuProfile";
+      internalName = "materialList";
+      command = "CustomMaterialEditor.select( $ThisControl.getText() );";
+   } );
+   %y += 24;
+   CMEd::heading( %win, %y, "", "materialFile" );
+
+   %y += 26;
+   CMEd::heading( %win, %y, "Material", "" );
+   %y += 22;
+   CMEd::row( %win, %y, "shader", CMEd::edit( "shader", "The ShaderData it draws with (by name)." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "stateBlock", CMEd::edit( "stateBlock", "A GFXStateBlockData: blending, culling, depth, samplers." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "fallback", CMEd::edit( "fallback", "The Material drawn where this one can't be." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "target", CMEd::edit( "target", "A named texture target it renders into, if any." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "mapTo", CMEd::edit( "mapTo", "The texture name of the meshes it replaces." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "forwardLit", CMEd::check( "forwardLit", "Lit in the forward pass under Basic Lighting." ), 20 );
+   %win.add( new GuiTextCtrl() { profile = "ToolsGuiTextProfile"; text = "translucent"; position = "180" SPC ( %y + 2 ); extent = "70 18"; } );
+   %c = CMEd::check( "translucent", "Drawn in the translucent pass, after the opaque ones." );
+   %c.position = "254" SPC %y;
+   %c.extent = "20 20";
+   %win.add( %c );
+
+   %y += 32;
+   CMEd::heading( %win, %y, "Samplers: name, then an image, a file, $backbuff or #target", "" );
+   %y += 20;
+   %scroll = new GuiScrollCtrl()
+   {
+      profile = "ToolsGuiScrollProfile";
+      hScrollBar = "alwaysOff";
+      vScrollBar = "dynamic";
+      position = "8" SPC %y;
+      extent = "424 132";
+   };
+   %scroll.add( new GuiStackControl()
+   {
+      internalName = "samplers";
+      stackingType = "Vertical";
+      padding = "2";
+      position = "0 0";
+      extent = "404 10";
+      horizSizing = "width";
+   } );
+   %win.add( %scroll );
+   %win.samplerStack = %scroll-->samplers;
+   %y += 136;
+   CMEd::button( %win, "Add Sampler", "CustomMaterialEditor.addSamplerRow( \"\", \"\" );", 8, %y, 90,
+      "A new sampler[\"name\"]: the name must be one of the ShaderData's samplerNames." );
+
+   %y += 32;
+   CMEd::heading( %win, %y, "ShaderData", "shaderHeading" );
+   %y += 22;
+   %files = "DXVertexShaderFile:HLSL vertex DXPixelShaderFile:HLSL pixel OGLVertexShaderFile:GLSL vertex OGLPixelShaderFile:GLSL pixel";
+   for ( %i = 0; %i < 4; %i++ )
+   {
+      %pair = getWord( %files, %i * 2 ) SPC getWord( %files, %i * 2 + 1 );
+      %field = getSubStr( %pair, 0, strstr( %pair, ":" ) );
+      %label = getSubStr( %pair, strstr( %pair, ":" ) + 1, 100 );
+      CMEd::row( %win, %y, %label, CMEd::edit( %field, "The " @ %label @ " shader file." ), 240 );
+      CMEd::button( %win, "Open", "CustomMaterialEditor.openShaderFile( \"" @ %field @ "\" );", 376, %y - 1, 44,
+         "Open the file in the system's editor." );
+      %y += 24;
+   }
+   CMEd::row( %win, %y, "defines", CMEd::edit( "defines", "Macros for the shader, separated by ;  (NAME or NAME=value)." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "samplerNames", CMEd::edit( "samplerNames", "The sampler names in register order, separated by spaces ($ is optional)." ) );
+   %y += 24;
+   CMEd::row( %win, %y, "pixVersion", CMEd::edit( "pixVersion", "The pixel shader version it needs." ), 60 );
+
+   %y += 32;
+   %win.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiTextProfile";
+      internalName = "status";
+      text = "";
+      position = "8" SPC %y;
+      extent = "424 18";
+   } );
+   %y += 24;
+   CMEd::button( %win, "Apply", "CustomMaterialEditor.apply();", 8, %y, 96, "Put the fields on the material and its shader, rebuilt. Ctrl Z undoes it." );
+   CMEd::button( %win, "Reload Shaders", "CustomMaterialEditor.reloadShaders();", 110, %y, 106, "Read the shader files from disk again." );
+   CMEd::button( %win, "Revert", "CustomMaterialEditor.revert();", 222, %y, 96, "Put back the fields as they were when this material was picked or last saved." );
+   CMEd::button( %win, "Save", "CustomMaterialEditor.saveToFiles();", 324, %y, 96, "Write what changed, in the material and its ShaderData, into the files that declare them." );
+}
+
+/// Every CustomMaterial, by name.
+function CustomMaterialEditor::fillList( %this )
+{
+   %list = %this-->materialList;
+   %keep = %list.getText();
+   %list.clear();
+   %n = 0;
+   foreach ( %m in MaterialSet )
+      if ( %m.isMemberOfClass( "CustomMaterial" ) && %m.getName() !$= "" )
+         %list.add( %m.getName(), %n++ );
+   %list.sort();
+   if ( %keep !$= "" && %list.findText( %keep ) >= 0 )
+      %list.setSelected( %list.findText( %keep ), false );
+}
+
+function CustomMaterialEditor::select( %this, %name )
+{
+   if ( !isObject( %name ) )
+      return;
+   %this.material = %name.getId();
+   %list = %this-->materialList;
+   if ( %list.findText( %name ) >= 0 )
+      %list.setSelected( %list.findText( %name ), false );
+   %file = %name.getFilename();
+   %this-->materialFile.setText( %file $= "" ? "Made at run time: Save can't write it." : "Declared in " @ %file );
+   %this.opened = CMEd::snapshot( %this.material );
+   %this.show( %this.opened );
+   %this-->status.setText( "" );
+}
+
+//-----------------------------------------------------------------------------
+// Snapshots: a material and its ShaderData as records, "object field value"
+// a line, with each sampler as "sampler<name>"
+//-----------------------------------------------------------------------------
+
+function CMEd::snapshot( %mat )
+{
+   %out = "";
+   for ( %i = 0; %i < getWordCount( $CMEd::MaterialFields ); %i++ )
+   {
+      %f = getWord( $CMEd::MaterialFields, %i );
+      %v = %mat.getFieldValue( %f );
+      %out = %out @ %mat.getId() TAB %f TAB %v @ "\n";
+   }
+   for ( %i = 0; %i < %mat.getDynamicFieldCount(); %i++ )
+   {
+      %d = %mat.getDynamicField( %i );
+      %f = getField( %d, 0 );
+      if ( strlwr( getSubStr( %f, 0, 7 ) ) $= "sampler" && strlen( %f ) > 7 )
+         %out = %out @ %mat.getId() TAB %f TAB getField( %d, 1 ) @ "\n";
+   }
+
+   %sd = %mat.shader;
+   if ( isObject( %sd ) )
+   {
+      %sd = %sd.getId();
+      for ( %i = 0; %i < getWordCount( $CMEd::ShaderFields ); %i++ )
+      {
+         %f = getWord( $CMEd::ShaderFields, %i );
+         %out = %out @ %sd TAB %f TAB %sd.getFieldValue( %f ) @ "\n";
+      }
+      for ( %i = 0; %i < 16; %i++ )
+         %out = %out @ %sd TAB "samplerNames" @ %i TAB %sd.getFieldValue( "samplerNames", %i ) @ "\n";
+   }
+   return %out;
+}
+
+/// A snapshot's value of one field ("" if it has none).
+function CMEd::value( %snap, %obj, %field )
+{
+   for ( %i = 0; %i < getRecordCount( %snap ); %i++ )
+   {
+      %r = getRecord( %snap, %i );
+      if ( getField( %r, 0 ) $= %obj && getField( %r, 1 ) $= %field )
+         return getField( %r, 2 );
+   }
+   return "";
+}
+
+/// Fills the window from a snapshot.
+function CustomMaterialEditor::show( %this, %snap )
+{
+   %mat = %this.material;
+   for ( %i = 0; %i < getWordCount( $CMEd::MaterialFields ); %i++ )
+   {
+      %f = getWord( $CMEd::MaterialFields, %i );
+      %ctrl = %this.findObjectByInternalName( %f, true );
+      %v = CMEd::value( %snap, %mat, %f );
+      if ( %ctrl.isMemberOfClass( "GuiCheckBoxCtrl" ) )
+         %ctrl.setStateOn( %v $= "1" || %v $= "true" );
+      else
+         %ctrl.setText( %v );
+   }
+
+   // The samplers, by name.
+   %this.samplerStack.clear();
+   %list = new ArrayObject();
+   for ( %i = 0; %i < getRecordCount( %snap ); %i++ )
+   {
+      %r = getRecord( %snap, %i );
+      if ( getField( %r, 0 ) $= %mat && strlwr( getSubStr( getField( %r, 1 ), 0, 7 ) ) $= "sampler" )
+         %list.add( getSubStr( getField( %r, 1 ), 7, 1000 ), getField( %r, 2 ) );
+   }
+   %list.sortk( true );
+   for ( %i = 0; %i < %list.count(); %i++ )
+      %this.addSamplerRow( %list.getKey( %i ), %list.getValue( %i ) );
+   %list.delete();
+
+   %sd = %mat.shader;
+   %has = isObject( %sd );
+   %this-->shaderHeading.setText( %has ? "ShaderData " @ %sd.getName() @ ( %sd.getFilename() !$= "" ? "  (" @ fileName( %sd.getFilename() ) @ ")" : "" ) : "ShaderData: none found" );
+   %sd = %has ? %sd.getId() : "";
+   for ( %i = 0; %i < getWordCount( $CMEd::ShaderFields ); %i++ )
+   {
+      %f = getWord( $CMEd::ShaderFields, %i );
+      %ctrl = %this.findObjectByInternalName( %f, true );
+      %ctrl.setText( %has ? CMEd::value( %snap, %sd, %f ) : "" );
+      %ctrl.setActive( %has );
+   }
+   %names = "";
+   if ( %has )
+      for ( %i = 0; %i < 16; %i++ )
+         %names = %names SPC CMEd::value( %snap, %sd, "samplerNames" @ %i );
+   %this-->samplerNames.setText( trim( %names ) );
+   %this-->samplerNames.setActive( %has );
+   %this.markSamplers();
+}
+
+function CustomMaterialEditor::addSamplerRow( %this, %name, %value )
+{
+   %row = new GuiControl()
+   {
+      profile = "ToolsGuiDefaultProfile";
+      extent = "404 22";
+      horizSizing = "width";
+   };
+   %row.add( new GuiTextEditCtrl()
+   {
+      profile = "ToolsGuiTextEditProfile";
+      internalName = "name";
+      text = %name;
+      position = "0 0";
+      extent = "110 20";
+      validate = "CustomMaterialEditor.markSamplers();";
+   } );
+   %row.add( new GuiTextEditCtrl()
+   {
+      profile = "ToolsGuiTextEditProfile";
+      internalName = "value";
+      text = %value;
+      position = "114 0";
+      extent = "236 20";
+   } );
+   %row.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiTextProfile";
+      internalName = "mark";
+      text = "";
+      position = "354 2";
+      extent = "14 18";
+   } );
+   %row.add( new GuiButtonCtrl()
+   {
+      profile = "ToolsGuiButtonProfile";
+      text = "x";
+      position = "370 0";
+      extent = "22 20";
+      command = "CustomMaterialEditor.samplerStack.remove(" @ %row @ "); " @ %row @ ".schedule(0, delete);";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = "Remove this sampler.";
+   } );
+   %this.samplerStack.add( %row );
+   return %row;
+}
+
+/// Marks with ! each sampler the ShaderData's samplerNames don't name.
+function CustomMaterialEditor::markSamplers( %this )
+{
+   %names = " " @ strreplace( strlwr( %this-->samplerNames.getText() ), "$", "" ) @ " ";
+   %missing = 0;
+   foreach ( %row in %this.samplerStack )
+   {
+      %n = strlwr( trim( %row-->name.getText() ) );
+      %bad = %n !$= "" && strstr( %names, " " @ %n @ " " ) < 0;
+      %row-->mark.setText( %bad ? "!" : "" );
+      %missing += %bad;
+   }
+   if ( %missing )
+      %this-->status.setText( %missing @ " sampler name(s) aren't in the ShaderData's samplerNames (marked !)." );
+}
+
+/// The window's fields as a snapshot of the current material and ShaderData.
+function CustomMaterialEditor::gather( %this )
+{
+   %mat = %this.material;
+   %out = "";
+   for ( %i = 0; %i < getWordCount( $CMEd::MaterialFields ); %i++ )
+   {
+      %f = getWord( $CMEd::MaterialFields, %i );
+      %ctrl = %this.findObjectByInternalName( %f, true );
+      %v = %ctrl.isMemberOfClass( "GuiCheckBoxCtrl" ) ? ( %ctrl.isStateOn() ? "1" : "0" ) : trim( %ctrl.getText() );
+      %out = %out @ %mat TAB %f TAB %v @ "\n";
+   }
+   foreach ( %row in %this.samplerStack )
+   {
+      %n = trim( %row-->name.getText() );
+      if ( %n !$= "" )
+         %out = %out @ %mat TAB "sampler" @ %n TAB trim( %row-->value.getText() ) @ "\n";
+   }
+
+   %sd = %mat.shader;
+   if ( isObject( %sd ) )
+   {
+      %sd = %sd.getId();
+      for ( %i = 0; %i < getWordCount( $CMEd::ShaderFields ); %i++ )
+      {
+         %f = getWord( $CMEd::ShaderFields, %i );
+         %out = %out @ %sd TAB %f TAB trim( %this.findObjectByInternalName( %f, true ).getText() ) @ "\n";
+      }
+      %names = trim( %this-->samplerNames.getText() );
+      for ( %i = 0; %i < 16; %i++ )
+      {
+         %n = getWord( %names, %i );
+         if ( %n !$= "" && getSubStr( %n, 0, 1 ) !$= "$" )
+            %n = "$" @ %n;
+         %out = %out @ %sd TAB "samplerNames" @ %i TAB %n @ "\n";
+      }
+   }
+   return %out;
+}
+
+//-----------------------------------------------------------------------------
+// Apply, undo, reload, revert, save
+//-----------------------------------------------------------------------------
+
+/// Puts a snapshot on its objects and rebuilds them. Samplers the snapshot
+/// doesn't list are removed from the material.
+function CMEd::put( %snap, %mat )
+{
+   // The samplers: drop those not in the snapshot.
+   for ( %i = %mat.getDynamicFieldCount() - 1; %i >= 0; %i-- )
+   {
+      %f = getField( %mat.getDynamicField( %i ), 0 );
+      if ( strlwr( getSubStr( %f, 0, 7 ) ) $= "sampler" && strlen( %f ) > 7 && strstr( "\n" @ %snap, "\n" @ %mat TAB %f @ "\t" ) < 0 )
+         %mat.setFieldValue( %f, "" );
+   }
+
+   %shaders = "";
+   for ( %i = 0; %i < getRecordCount( %snap ); %i++ )
+   {
+      %r = getRecord( %snap, %i );
+      %obj = getField( %r, 0 );
+      %f = getField( %r, 1 );
+      %v = getField( %r, 2 );
+      if ( !isObject( %obj ) || %f $= "" )
+         continue;
+      if ( %obj != %mat && strstr( " " @ %shaders @ " ", " " @ %obj @ " " ) < 0 )
+         %shaders = trim( %shaders SPC %obj );
+      if ( %obj.isMemberOfClass( "ShaderData" ) && getSubStr( %f, 0, 12 ) $= "samplerNames" )
+         %obj.setFieldValue( "samplerNames", %v, getSubStr( %f, 12, 3 ) );
+      else
+         %obj.setFieldValue( %f, %v );
+   }
+
+   // Rebuild the shaders, then every CustomMaterial that draws with them.
+   for ( %i = 0; %i < getWordCount( %shaders ); %i++ )
+      getWord( %shaders, %i ).rebuild();
+   %ok = %mat.rebind();
+   foreach ( %m in MaterialSet )
+      if ( %m != %mat && %m.isMemberOfClass( "CustomMaterial" ) && isObject( %m.shader ) &&
+           strstr( " " @ %shaders @ " ", " " @ %m.shader.getId() @ " " ) >= 0 )
+         %m.rebind();
+   return %ok;
+}
+
+function CustomMaterialEditor::apply( %this )
+{
+   %mat = %this.material;
+   if ( !isObject( %mat ) )
+      return;
+   %new = %this.gather();
+   if ( !isObject( CMEd::value( %new, %mat, "shader" ) ) )
+   {
+      %this-->status.setText( "No ShaderData called \"" @ CMEd::value( %new, %mat, "shader" ) @ "\"." );
+      return;
+   }
+   %block = CMEd::value( %new, %mat, "stateBlock" );
+   if ( %block !$= "" && !isObject( %block ) )
+   {
+      %this-->status.setText( "No GFXStateBlockData called \"" @ %block @ "\"." );
+      return;
+   }
+   %old = CMEd::snapshot( %mat );
+   if ( %old $= %new )
+   {
+      %this-->status.setText( "Nothing to apply." );
+      return;
+   }
+
+   %action = new UndoScriptAction()
+   {
+      class = CMEdApplyAction;
+      actionName = "Edit " @ %mat.getName();
+      material = %mat;
+      oldSnap = %old;
+      newSnap = %new;
+   };
+   %ok = CMEd::put( %new, %mat );
+   if ( isObject( EUndoManager ) )
+      %action.addToManager( EUndoManager );
+   else
+      %action.delete();
+
+   // A new shader brings its own fields: show them.
+   %this.show( CMEd::snapshot( %mat ) );
+   %this-->status.setText( %ok ? "Applied. Ctrl Z undoes it." : "Applied, but the shader didn't bind: see the console." );
+}
+
+function CMEdApplyAction::undo( %this )
+{
+   CMEd::put( %this.oldSnap, %this.material );
+   if ( isObject( CustomMaterialEditor ) && CustomMaterialEditor.material == %this.material )
+      CustomMaterialEditor.show( CMEd::snapshot( %this.material ) );
+}
+
+function CMEdApplyAction::redo( %this )
+{
+   CMEd::put( %this.newSnap, %this.material );
+   if ( isObject( CustomMaterialEditor ) && CustomMaterialEditor.material == %this.material )
+      CustomMaterialEditor.show( CMEd::snapshot( %this.material ) );
+}
+
+function CustomMaterialEditor::reloadShaders( %this )
+{
+   %sd = %this.material.shader;
+   if ( !isObject( %sd ) )
+      return;
+   %sd.reload();
+   %this-->status.setText( "Reloaded " @ %sd.getName() @ "'s shaders from disk." );
+}
+
+function CustomMaterialEditor::revert( %this )
+{
+   if ( !isObject( %this.material ) )
+      return;
+   // Put the fields as opened back in the window, then apply them (undoable).
+   %this.show( %this.opened );
+   %this.apply();
+}
+
+function CustomMaterialEditor::saveToFiles( %this )
+{
+   %mat = %this.material;
+   if ( !isObject( %mat ) )
+      return;
+   %now = CMEd::snapshot( %mat );
+   %sd = %mat.shader;
+   %sd = isObject( %sd ) ? %sd.getId() : "";
+
+   // Only what changed since the material was picked (or last saved): a save
+   // rewrites the whole file, so files nobody edited are left alone.
+   %matChanged = CMEd::records( %now, %mat ) !$= CMEd::records( %this.opened, %mat );
+   %sdChanged = %sd !$= "" && CMEd::records( %now, %sd ) !$= CMEd::records( %this.opened, %sd );
+   if ( !%matChanged && !%sdChanged )
+   {
+      %this-->status.setText( "Nothing to save: no change since it was picked." );
+      return;
+   }
+   if ( %matChanged && %mat.getFilename() $= "" )
+   {
+      %this-->status.setText( "This material was made at run time: there's no file to save it in." );
+      return;
+   }
+   if ( %sdChanged && %sd.getFilename() $= "" )
+   {
+      %this-->status.setText( "The ShaderData was made at run time: there's no file to save it in." );
+      return;
+   }
+
+   %pm = new PersistenceManager();
+   %saved = "";
+   if ( %matChanged )
+   {
+      %pm.setDirty( %mat );
+      %saved = fileName( %mat.getFilename() );
+
+      // Samplers taken off since then come out of the file too.
+      %was = CMEd::records( %this.opened, %mat );
+      for ( %i = 0; %i < getRecordCount( %was ); %i++ )
+      {
+         %f = getField( getRecord( %was, %i ), 1 );
+         if ( strlwr( getSubStr( %f, 0, 7 ) ) $= "sampler" && strlen( %f ) > 7 && %mat.getFieldValue( %f ) $= "" )
+            %pm.removeField( %mat, %f );
+      }
+   }
+   if ( %sdChanged )
+   {
+      %pm.setDirty( %sd );
+      if ( %sd.getFilename() !$= %mat.getFilename() || !%matChanged )
+         %saved = %saved $= "" ? fileName( %sd.getFilename() ) : %saved @ " and " @ fileName( %sd.getFilename() );
+   }
+   %pm.saveDirty();
+   %pm.delete();
+   %this.opened = %now;
+   %this-->status.setText( "Saved to " @ %saved @ "." );
+}
+
+/// A snapshot's records for one object.
+function CMEd::records( %snap, %obj )
+{
+   %out = "";
+   for ( %i = 0; %i < getRecordCount( %snap ); %i++ )
+   {
+      %r = getRecord( %snap, %i );
+      if ( getField( %r, 0 ) $= %obj )
+         %out = %out @ %r @ "\n";
+   }
+   return %out;
+}
+
+function CustomMaterialEditor::openShaderFile( %this, %field )
+{
+   %file = trim( %this.findObjectByInternalName( %field, true ).getText() );
+   if ( %file $= "" )
+      return;
+   %path = makeFullPath( %file );
+   if ( !isFile( %path ) )
+   {
+      %this-->status.setText( "No file " @ %file );
+      return;
+   }
+   openFile( %path );
+}
