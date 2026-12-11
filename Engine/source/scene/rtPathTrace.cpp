@@ -598,11 +598,12 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setTexture(0, steps > 0 ? mFilter[steps & 1].getPointer() : mAccum.getPointer());
          GFX->setTexture(1, mGuide);
          GFX->setTexture(2, mAlbedo);
+         GFX->setTexture(3, mAccum);
          GFX->setStorageTexture(0, mOut);
          GFX->dispatch(groups.x, groups.y, 1);
          GFX->setStorageTexture(0, NULL);
       }
-      for (U32 i = 0; i < 3; i++)
+      for (U32 i = 0; i < 4; i++)
          GFX->setTexture(i, NULL);
       GFX->endGpuTimer();
    }

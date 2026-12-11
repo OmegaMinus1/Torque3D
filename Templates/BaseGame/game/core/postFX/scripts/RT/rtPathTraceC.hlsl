@@ -41,7 +41,7 @@
 //    accumTex   the average so far (rgb), and how many samples it holds (a)
 //    guideTex   what the first camera ray met, for the denoiser: the normal
 //               and the distance, w -1 for the sky
-//    albedoTex  its base colour
+//    albedoTex  its base colour, averaged over the samples that met something (.a their count)
 
 #include "rtCommon.hlsl"
 
@@ -464,6 +464,15 @@ void main(uint3 id : SV_DispatchThreadID)
    float weightSum = 0;
    float4 guide = float4(0, 0, 0, -1);
    float3 guideAlbedo = 1;
+   // The base colour the first hits meet, averaged like the light: the
+   // filter divides the average light by it and multiplies it back, so one
+   // sample's (a grass blade's, over ground) would leave its pixel off by
+   // their ratio, and the blur spreads that into blotches.
+   float3 albedoSum = 0;
+   float albedoHits = 0;
+   // So are the normal and distance the filter's edges follow: one sample's
+   // would match none of its neighbours where thin things (grass) cross.
+   float4 guideSum = 0;
 
    for (int k = 0; k < samplesNow; k++)
    {
@@ -602,6 +611,12 @@ void main(uint3 id : SV_DispatchThreadID)
                guide = float4(ws.N, tw);
                guideAlbedo = waterColor[water].rgb;
             }
+            if (bounce == 0)
+            {
+               albedoSum += waterColor[water].rgb;
+               albedoHits += 1.0;
+               guideSum += float4(ws.N, tw);
+            }
             if (d.z < 0.0)
                rad += thr * clampLight(directLight(ws, V, pix, smp, dim + 8), bounce);
             if (bounce == maxBounces)
@@ -676,6 +691,12 @@ void main(uint3 id : SV_DispatchThreadID)
          {
             guide = float4(s.N, hitT);
             guideAlbedo = s.baseColor;
+         }
+         if (bounce == 0)
+         {
+            albedoSum += s.baseColor;
+            albedoHits += 1.0;
+            guideSum += float4(s.N, hitT);
          }
 
          if (bounce == 0 && ptDebug > 0)
@@ -821,9 +842,18 @@ void main(uint3 id : SV_DispatchThreadID)
    const float4 prev = samplesDone > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
    const float n = prev.a + weightSum;
    accumTex[tp] = float4((prev.rgb * (float)samplesDone + sum) / (float)max(samplesDone + samplesNow, 1), n);
-   if (samplesDone == 0)
+   // .a counts the hits averaged; the guide's average shares it (its
+   // normal renormalised), distance -1 where none has met anything yet.
+   const float4 prevAlbedo = samplesDone > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
+   const float hits = prevAlbedo.a + albedoHits;
+   if (hits > 0.0)
    {
-      guideTex[tp] = guide;
-      albedoTex[tp] = float4(guideAlbedo, 1.0);
+      const float4 prevGuide = prevAlbedo.a > 0.0 ? guideTex[tp] : float4(0, 0, 0, 0);
+      const float4 g = (prevGuide * prevAlbedo.a + guideSum) / hits;
+      guideTex[tp] = float4(normalize(g.xyz + float3(0, 0, 1e-6)), g.w);
    }
+   else
+      guideTex[tp] = guide;
+   albedoTex[tp] = hits > 0.0 ? float4((prevAlbedo.rgb * prevAlbedo.a + albedoSum) / hits, hits)
+                              : float4(guideAlbedo, 0.0);
 }

@@ -25,10 +25,15 @@
 //
 //    PT_DEMOD    divides the average by the base colour, so the filter blurs
 //                light and not texture, and pulls each pixel down to twice
-//                the brightest of its neighbours (fireflies)
+//                the brightest of its neighbours (fireflies); alpha is its
+//                luminance then, which every step keeps
 //    PT_ATROUS   one step of an edge-aware a-trous blur (B3 kernel, 5x5,
 //                taps stepSize apart), kept from crossing edges in normal,
-//                distance, light and base colour
+//                distance, light and base colour. The light compared is the
+//                unblurred one in alpha: compared after earlier steps, a
+//                pixel they darkened a little preferred darker neighbours
+//                the next, and a small real shadow grew into a blotch
+//                gridded by the steps.
 //    PT_RESOLVE  multiplies the base colour back in (the average comes
 //                premultiplied by coverage, god rays over the sky added);
 //                alpha is how much of the pixel's samples met something
@@ -42,6 +47,7 @@
 Texture2D<float4> colorTex : register(t0);    // demod/resolve: the average; a-trous: the last step
 Texture2D<float4> guideTex : register(t1);    // normal, distance (w -1 for the sky)
 Texture2D<float4> albedoTex : register(t2);
+Texture2D<float4> accumTex : register(t3);    // resolve: the average, for its coverage
 RWTexture2D<float4> outTex : register(u0);
 
 uniform int stepSize;
@@ -90,7 +96,10 @@ void main(uint3 id : SV_DispatchThreadID)
    const float l = luma(d);
    if (l > 2.0 * brightest && l > 0.0)
       d *= 2.0 * brightest / l;
-   outTex[tp] = float4(d, c.a);
+   // The filter's targets are half floats: past 65504 a value is infinite,
+   // and the weights it meets NaN, a black square the size of the blur.
+   d = clamp(d, 0.0, 16384.0);
+   outTex[tp] = float4(d, luma(d));
 
 #elif defined(PT_ATROUS)
    static const float kernel[5] = { 1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0 };
@@ -102,7 +111,7 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
    }
    const float3 a = albedoTex.Load(int3(tp, 0)).rgb;
-   const float lc = luma(c.rgb);
+   const float lc = c.a;
    float3 sum = 0;
    float wsum = 0;
    for (int y = -2; y <= 2; y++)
@@ -118,7 +127,7 @@ void main(uint3 id : SV_DispatchThreadID)
          const float4 cq = colorTex.Load(int3(q, 0));
          const float wn = pow(saturate(dot(g.xyz, gq.xyz)), 64.0);
          const float wd = exp(-abs(g.w - gq.w) / (0.02 * g.w * stepSize + 0.001));
-         const float wl = exp(-abs(lc - luma(cq.rgb)) / (sigmaL * (lc + luma(cq.rgb)) * 0.5 + 1e-3));
+         const float wl = exp(-abs(lc - cq.a) / (sigmaL * (lc + cq.a) * 0.5 + 1e-3));
          const float3 da = abs(a - albedoTex.Load(int3(q, 0)).rgb);
          const float wa = exp(-4.0 * (da.x + da.y + da.z));
          const float w = kernel[x + 2] * kernel[y + 2] * wn * wd * wl * wa;
@@ -132,6 +141,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float4 c = colorTex.Load(int3(tp, 0));
    const bool sky = guideTex.Load(int3(tp, 0)).w < 0.0;
    const float3 rgb = demodulated != 0 && !sky ? c.rgb * albedoOf(tp) : c.rgb;
-   outTex[tp] = float4(rgb, saturate(c.a / max(totalSamples, 1.0)));
+   const float coverage = demodulated != 0 ? accumTex.Load(int3(tp, 0)).a : c.a;
+   outTex[tp] = float4(rgb, saturate(coverage / max(totalSamples, 1.0)));
 #endif
 }
