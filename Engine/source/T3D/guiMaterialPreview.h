@@ -57,6 +57,11 @@ protected:
 
    TSShapeInstance*  mModelInstance;
    TSShapeInstance*  mMountedModelInstance;
+
+   /// Drawn on every mesh of the model in place of the shape's own
+   /// materials, when set.
+   String mMaterialOverride;
+   void _applyMaterialOverride();
    U32   mSkinTag;
 
    // For Camera Panning.
@@ -111,6 +116,8 @@ public:
    void setAmbientLightColor( F32 r, F32 g, F32 b );
 
    void setObjectShape(const char * assetId);
+
+   void setMaterialOverride(const char* materialName);
    void deleteShape();
    void resetViewport();
    void setOrbitDistance(F32 distance);

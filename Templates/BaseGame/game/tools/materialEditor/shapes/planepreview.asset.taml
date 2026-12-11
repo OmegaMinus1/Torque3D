@@ -1,0 +1,6 @@
+<ShapeAsset
+    canSave="true"
+    canSaveDynamicFields="true"
+    AssetName="planepreview"
+    fileName="@assetFile=planepreview.dae"
+    constuctorFileName="@assetFile=planepreview.tscript" />

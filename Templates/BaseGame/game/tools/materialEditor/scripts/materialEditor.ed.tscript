@@ -86,6 +86,7 @@ function MaterialEditorGui::open(%this)
    matEd_quickPreview_Popup.add("Cylinder",3);
    matEd_quickPreview_Popup.add("Torus",4);
    matEd_quickPreview_Popup.add("Knot",5);  
+   matEd_quickPreview_Popup.add("Plane",6);
    matEd_quickPreview_Popup.setSelected( 0, false );
    matEd_quickPreview_Popup.selected = matEd_quickPreview_Popup.getText();
    
@@ -595,6 +596,11 @@ function MaterialEditorGui::updatePreviewObject(%this)
 		case "knot":
          matEd_quickPreview_Popup.selected = %newModel;
          matEd_previewObjectView.setModel("ToolsModule:torusknotpreview");
+
+		case "plane":
+         matEd_quickPreview_Popup.selected = %newModel;
+         matEd_previewObjectView.setModel("ToolsModule:planepreview");
+         matEd_previewObjectView.setOrbitDistance(5);
 	}
 }
 

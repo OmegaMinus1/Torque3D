@@ -109,8 +109,8 @@ function CustomMaterialEditor::build()
       profile = "ToolsGuiWindowProfile";
       text = "CustomMaterial Editor";
       position = "320 80";
-      extent = "440 700";
-      minExtent = "440 200";
+      extent = "712 700";
+      minExtent = "712 200";
       canMove = "1";
       canClose = "1";
       canMinimize = "0";
@@ -121,6 +121,54 @@ function CustomMaterialEditor::build()
       closeCommand = "CustomMaterialEditor.setVisible(false);";
    };
    EditorGui.add( %win );
+
+   // The preview, on the right: the material on a shape of its own.
+   %x = 446;
+   %win.add( new GuiTextCtrl()
+   {
+      profile = "ToolsGuiAutoSizeTextProfile";
+      text = "Preview";
+      position = %x SPC 30;
+      extent = "60 18";
+   } );
+   %shapes = new GuiPopUpMenuCtrl()
+   {
+      profile = "ToolsGuiPopUpMenuProfile";
+      tooltipProfile = "ToolsGuiToolTipProfile";
+      tooltip = "The shape the material is shown on. Drag in the view to turn it; the wheel zooms.";
+      internalName = "previewShape";
+      position = ( %x + 140 ) SPC 28;
+      extent = "118 20";
+      command = "CustomMaterialEditor.setPreviewShape( $ThisControl.getText() );";
+   };
+   %win.add( %shapes );
+   foreach$ ( %name in "Sphere Cube Cylinder Pyramid Torus Knot Plane" )
+      %shapes.add( %name, %shapes.size() );
+   %frame = new GuiBitmapBorderCtrl()
+   {
+      profile = "ToolsGuiTabBorderProfile";
+      position = %x SPC 52;
+      extent = "258 258";
+   };
+   %frame.add( new GuiMaterialPreview()
+   {
+      profile = "ToolsGuiDefaultProfile";
+      internalName = "preview";
+      position = "4 4";
+      extent = "250 250";
+   } );
+   %win.add( %frame );
+   %win.previewView = %frame-->preview;
+   %win.add( new GuiMLTextCtrl()
+   {
+      profile = "ToolsGuiMLTextProfile";
+      internalName = "previewNote";
+      position = %x SPC 318;
+      extent = "258 140";
+      text = "";
+   } );
+   %shapes.setSelected( 0, false );
+   %win.setPreviewShape( "Sphere" );
 
    %y = 28;
    CMEd::row( %win, %y, "CustomMaterial", new GuiPopUpMenuCtrl()
@@ -214,6 +262,25 @@ function CustomMaterialEditor::build()
    CMEd::button( %win, "Save", "CustomMaterialEditor.saveToFiles();", 324, %y, 96, "Write what changed, in the material and its ShaderData, into the files that declare them." );
 }
 
+function CustomMaterialEditor::setPreviewShape( %this, %name )
+{
+   %view = %this.previewView;
+   switch$ ( %name )
+   {
+      case "Cube":     %view.setShape( "ToolsModule:cubepreview" );        %dist = 5;
+      case "Cylinder": %view.setShape( "ToolsModule:cylinderpreview" );    %dist = 4.2;
+      case "Pyramid":  %view.setShape( "ToolsModule:pyramidpreview" );     %dist = 5;
+      case "Torus":    %view.setShape( "ToolsModule:toruspreview" );       %dist = 4.2;
+      case "Knot":     %view.setShape( "ToolsModule:torusknotpreview" );   %dist = 5;
+      case "Plane":    %view.setShape( "ToolsModule:planepreview" );       %dist = 5;
+      default:         %view.setShape( "ToolsModule:spherepreview" );      %dist = 4;
+   }
+   %view.setOrbitDistance( %dist );
+   %list = %this-->previewShape;
+   if ( %list.getText() !$= %name && %list.findText( %name ) >= 0 )
+      %list.setSelected( %list.findText( %name ), false );
+}
+
 /// Every CustomMaterial, by name.
 function CustomMaterialEditor::fillList( %this )
 {
@@ -237,10 +304,17 @@ function CustomMaterialEditor::select( %this, %name )
    %list = %this-->materialList;
    if ( %list.findText( %name ) >= 0 )
       %list.setSelected( %list.findText( %name ), false );
-   %file = %name.getFilename();
-   %this-->materialFile.setText( %file $= "" ? "Made at run time: Save can't write it." : "Declared in " @ %file );
+   %file = CMEd::scriptFile( %name );
+   if ( %file $= "" && %name.getFilename() !$= "" )
+      %label = "Declared inside its asset file: Save can't write it.";
+   else if ( %file $= "" )
+      %label = "Made at run time: Save can't write it.";
+   else
+      %label = "Declared in " @ ( strlen( %file ) > 52 ? ".../" @ fileName( filePath( %file ) ) @ "/" @ fileName( %file ) : %file );
+   %this-->materialFile.setText( %label );
    %this.opened = CMEd::snapshot( %this.material );
    %this.show( %this.opened );
+   %this.previewView.setMaterialOverride( %name );
    %this-->status.setText( "" );
 }
 
@@ -324,7 +398,7 @@ function CustomMaterialEditor::show( %this, %snap )
 
    %sd = %mat.shader;
    %has = isObject( %sd );
-   %this-->shaderHeading.setText( %has ? "ShaderData " @ %sd.getName() @ ( %sd.getFilename() !$= "" ? "  (" @ fileName( %sd.getFilename() ) @ ")" : "" ) : "ShaderData: none found" );
+   %this-->shaderHeading.setText( %has ? "ShaderData " @ %sd.getName() @ ( CMEd::scriptFile( %sd ) !$= "" ? "  (" @ fileName( CMEd::scriptFile( %sd ) ) @ ")" : "" ) : "ShaderData: none found" );
    %sd = %has ? %sd.getId() : "";
    for ( %i = 0; %i < getWordCount( $CMEd::ShaderFields ); %i++ )
    {
@@ -364,6 +438,7 @@ function CustomMaterialEditor::addSamplerRow( %this, %name, %value )
       profile = "ToolsGuiTextEditProfile";
       internalName = "value";
       text = %value;
+      validate = "CustomMaterialEditor.notePreview();";
       position = "114 0";
       extent = "236 20";
    } );
@@ -403,6 +478,44 @@ function CustomMaterialEditor::markSamplers( %this )
    }
    if ( %missing )
       %this-->status.setText( %missing @ " sampler name(s) aren't in the ShaderData's samplerNames (marked !)." );
+   %this.notePreview();
+}
+
+/// Says which of the shader's samplers the preview can't fill: those bound
+/// to the scene's buffers ($backbuff, #deferred ...), and those no sampler
+/// field binds, which the object drawing the material sets (water does).
+function CustomMaterialEditor::notePreview( %this )
+{
+   %scene = "";
+   %bound = " ";
+   foreach ( %row in %this.samplerStack )
+   {
+      %n = trim( %row-->name.getText() );
+      %v = trim( %row-->value.getText() );
+      if ( %n $= "" )
+         continue;
+      %bound = %bound @ strlwr( %n ) @ " ";
+      %c = getSubStr( %v, 0, 1 );
+      if ( %c $= "$" || %c $= "#" )
+         %scene = %scene @ ( %scene $= "" ? "" : ", " ) @ %n @ " (" @ %v @ ")";
+   }
+   %unbound = "";
+   %names = strreplace( %this-->samplerNames.getText(), "$", "" );
+   for ( %i = 0; %i < getWordCount( %names ); %i++ )
+   {
+      %n = getWord( %names, %i );
+      if ( strstr( %bound, " " @ strlwr( %n ) @ " " ) < 0 )
+         %unbound = %unbound @ ( %unbound $= "" ? "" : ", " ) @ %n;
+   }
+
+   %text = "";
+   if ( %scene !$= "" )
+      %text = "From the scene, empty here: " @ %scene @ ".";
+   if ( %unbound !$= "" )
+      %text = %text @ ( %text $= "" ? "" : "\n\n" ) @ "Set by the object that draws it, empty here: " @ %unbound @ ".";
+   if ( %text !$= "" )
+      %text = %text @ "\n\nThe preview can't show those: Apply, and look at it in the level.";
+   %this-->previewNote.setText( %text );
 }
 
 /// The window's fields as a snapshot of the current material and ShaderData.
@@ -582,14 +695,16 @@ function CustomMaterialEditor::saveToFiles( %this )
       %this-->status.setText( "Nothing to save: no change since it was picked." );
       return;
    }
-   if ( %matChanged && %mat.getFilename() $= "" )
+   %matFile = CMEd::scriptFile( %mat );
+   %sdFile = %sd !$= "" ? CMEd::scriptFile( %sd ) : "";
+   if ( %matChanged && %matFile $= "" )
    {
-      %this-->status.setText( "This material was made at run time: there's no file to save it in." );
+      %this-->status.setText( "There's no script file to save this material in (made at run time, or inside its asset)." );
       return;
    }
-   if ( %sdChanged && %sd.getFilename() $= "" )
+   if ( %sdChanged && %sdFile $= "" )
    {
-      %this-->status.setText( "The ShaderData was made at run time: there's no file to save it in." );
+      %this-->status.setText( "There's no script file to save the ShaderData in (made at run time, or inside an asset)." );
       return;
    }
 
@@ -597,8 +712,8 @@ function CustomMaterialEditor::saveToFiles( %this )
    %saved = "";
    if ( %matChanged )
    {
-      %pm.setDirty( %mat );
-      %saved = fileName( %mat.getFilename() );
+      %pm.setDirty( %mat, %matFile );
+      %saved = fileName( %matFile );
 
       // Samplers taken off since then come out of the file too.
       %was = CMEd::records( %this.opened, %mat );
@@ -611,14 +726,51 @@ function CustomMaterialEditor::saveToFiles( %this )
    }
    if ( %sdChanged )
    {
-      %pm.setDirty( %sd );
-      if ( %sd.getFilename() !$= %mat.getFilename() || !%matChanged )
-         %saved = %saved $= "" ? fileName( %sd.getFilename() ) : %saved @ " and " @ fileName( %sd.getFilename() );
+      %pm.setDirty( %sd, %sdFile );
+      if ( %sdFile !$= %matFile || !%matChanged )
+         %saved = %saved $= "" ? fileName( %sdFile ) : %saved @ " and " @ fileName( %sdFile );
    }
    %pm.saveDirty();
    %pm.delete();
    %this.opened = %now;
    %this-->status.setText( "Saved to " @ %saved @ "." );
+}
+
+/// The script file that declares an object. One loaded through an asset
+/// reports the asset's .taml: its script is the asset's scriptFile then, and
+/// "" if the declaration is embedded in the .taml (not a script to write to).
+function CMEd::scriptFile( %obj )
+{
+   %file = %obj.getFilename();
+   if ( strlwr( getSubStr( %file, strlen( %file ) - 5, 5 ) ) !$= ".taml" )
+      return %file;
+   return CMEd::assetScript( %file );
+}
+
+/// The script an asset file names in its scriptFile, or "".
+function CMEd::assetScript( %file )
+{
+   %script = "";
+   %fo = new FileObject();
+   if ( %fo.openForRead( %file ) )
+   {
+      while ( !%fo.isEOF() && %script $= "" )
+      {
+         %line = %fo.readLine();
+         %at = strstr( %line, "scriptFile=\"" );
+         if ( %at >= 0 )
+         {
+            %rest = getSubStr( %line, %at + 12, 1000 );
+            %rest = getSubStr( %rest, 0, strstr( %rest, "\"" ) );
+            %rest = strreplace( %rest, "@assetFile=", "" );
+            if ( %rest !$= "" )
+               %script = filePath( %file ) @ "/" @ %rest;
+         }
+      }
+      %fo.close();
+   }
+   %fo.delete();
+   return %script;
 }
 
 /// A snapshot's records for one object.

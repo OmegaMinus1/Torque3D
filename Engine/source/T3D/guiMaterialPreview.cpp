@@ -36,6 +36,9 @@
 #include "renderInstance/renderProbeMgr.h"
 #include "T3D/lighting/skylight.h"
 #include "gfx/gfxDrawUtil.h"
+#include "materials/materialManager.h"
+#include "materials/baseMatInstance.h"
+#include "ts/tsMaterialList.h"
 
 // GuiMaterialPreview
 GuiMaterialPreview::GuiMaterialPreview()
@@ -281,6 +284,7 @@ void GuiMaterialPreview::setObjectShape(StringTableEntry assetId)
    mModelInstance = new TSShapeInstance(shape, true);
    mModelInstance->resetMaterialList();
    mModelInstance->cloneMaterialList();
+   _applyMaterialOverride();
 
    AssertFatal(mModelInstance, avar("GuiMaterialPreview: Failed to load model %s. Please check your model name and load a valid model.", assetId));
 
@@ -289,6 +293,38 @@ void GuiMaterialPreview::setObjectShape(StringTableEntry assetId)
    mMinOrbitDist = mModelInstance->getShape()->mRadius;
 
    lastRenderTime = Platform::getVirtualMilliseconds();
+}
+
+void GuiMaterialPreview::setMaterialOverride(const char* materialName)
+{
+   mMaterialOverride = materialName ? materialName : "";
+   if (!mModelInstance)
+      return;
+
+   // Back to the shape's own materials, then the override over them.
+   mModelInstance->resetMaterialList();
+   mModelInstance->cloneMaterialList();
+   _applyMaterialOverride();
+}
+
+void GuiMaterialPreview::_applyMaterialOverride()
+{
+   if (!mModelInstance || mMaterialOverride.isEmpty())
+      return;
+   TSMaterialList* list = mModelInstance->getMaterialList();
+   if (!list)
+      return;
+
+   for (U32 i = 0; i < list->size(); i++)
+   {
+      BaseMatInstance* inst = MATMGR->createMatInstance(mMaterialOverride, MATMGR->getDefaultFeatures(),
+         mModelInstance->getShape()->getVertexFormat());
+      if (!inst)
+         continue;
+      BaseMatInstance* old = list->getMaterialInst(i);
+      SAFE_DELETE(old);
+      list->setMaterialInst(inst, i);
+   }
 }
 
 void GuiMaterialPreview::deleteShape()
@@ -512,6 +548,15 @@ DefineEngineMethod(GuiMaterialPreview, setModel, void, ( const char* assetId ),,
    "@Deprecated\n\n")
 {
    object->setObjectShape(StringTable->insert(assetId));
+}
+
+DefineEngineMethod(GuiMaterialPreview, setMaterialOverride, void, (const char* materialName), ,
+   "Draws the model with one material on every mesh, in place of the shape's own; \"\" goes back to the "
+   "shape's materials. It stays across setShape, so the same material can be seen on each preview shape. "
+   "Used by the CustomMaterial Editor.\n"
+   "@param materialName The material (a Material or CustomMaterial) by name.\n")
+{
+   object->setMaterialOverride(materialName);
 }
 
 DefineEngineMethod(GuiMaterialPreview, setShape, void, (const char* assetId), ,
