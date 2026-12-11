@@ -83,6 +83,10 @@ public:
    /// "sobol" (Owen scrambled, the default) or "hash": the random numbers
    /// paths draw.
    static const char* smSampler;
+   /// Keep the picture as the camera moves: reproject it along the raster's
+   /// depth, each pixel's samples capped at moveHistory.
+   static bool smReproject;
+   static S32 smMoveHistory;
    static S32 smStillFrames;    ///< Frames unchanged before rotating starts.
    static S32 smStillSamples;   ///< Samples a pixel the rotating picture has before it shows.
    static S32 smBounces;
@@ -158,6 +162,7 @@ private:
    Pass mResolve;
    Pass mUpscale;
    Pass mFill;
+   Pass mReproject;
    bool mShadersFailed;
    GFXStateBlockRef mSamplers;
 
@@ -166,6 +171,11 @@ private:
    GFXTexHandle mAlbedo;      ///< First hit: base colour.
    GFXTexHandle mFilter[2];
    GFXTexHandle mOut;
+   GFXTexHandle mCount;       ///< Each pixel's samples in the average.
+   /// Last frame's set, which reprojection reads (swapped with the above).
+   GFXTexHandle mPrevAccum, mPrevGuide, mPrevAlbedo, mPrevCount;
+   MatrixF mPrevWorldToScreen = MatrixF(true);
+   U32 mSampleBase = 0;       ///< Frames' samples traced since the average started (sample indices).
 
    NamedTexTarget mTarget;
 

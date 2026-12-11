@@ -48,6 +48,8 @@ S32 RTPathTrace::smMaxSamples = 1024;
 const char* RTPathTrace::smResolution = "full";
 bool RTPathTrace::smRotate = true;
 const char* RTPathTrace::smSampler = "sobol";
+bool RTPathTrace::smReproject = true;
+S32 RTPathTrace::smMoveHistory = 32;
 S32 RTPathTrace::smStillFrames = 8;
 S32 RTPathTrace::smStillSamples = 8;
 S32 RTPathTrace::smBounces = 6;
@@ -101,6 +103,8 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::stillFrames", TypeS32, &RTPathTrace::smStillFrames, "With rotate: frames the view holds still before rotating pixels start (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::stillSamples", TypeS32, &RTPathTrace::smStillSamples, "With rotate: samples a pixel the full resolution picture gathers before it takes over from the upscaled one (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
+         { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
          { "$RTPathTrace::diffuseBounces", TypeS32, &RTPathTrace::smDiffuseBounces, "The most diffuse (matte) bounces a path makes, within $RTPathTrace::bounces (0-32; 4 by default).\n@ingroup Rendering" },
@@ -178,10 +182,11 @@ RTPathTrace::~RTPathTrace()
 void RTPathTrace::_release()
 {
    mTarget.setTexture(NULL);
-   mAccum = mGuide = mAlbedo = mOut = NULL;
+   mAccum = mGuide = mAlbedo = mOut = mCount = NULL;
+   mPrevAccum = mPrevGuide = mPrevAlbedo = mPrevCount = NULL;
    mFilter[0] = mFilter[1] = NULL;
    _releaseRotate();
-   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = Pass();
+   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = Pass();
    mSamplers = NULL;
    mShadersFailed = false;
    mSamples = 0;
@@ -263,7 +268,8 @@ bool RTPathTrace::_initShaders()
        _initPass(mAtrous, "RTPathTraceAtrousShader") &&
        _initPass(mResolve, "RTPathTraceResolveShader") &&
        _initPass(mUpscale, "RTPathTraceUpscaleShader") &&
-       _initPass(mFill, "RTPathTraceFillShader"))
+       _initPass(mFill, "RTPathTraceFillShader") &&
+       _initPass(mReproject, "RTPathTraceReprojectShader"))
    {
       // s0 material textures, s2 the skylight's cubemap.
       GFXStateBlockDesc desc;
@@ -275,7 +281,7 @@ bool RTPathTrace::_initShaders()
       mSamplers = GFX->createStateBlock(desc);
       return true;
    }
-   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = Pass();
+   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -323,6 +329,11 @@ bool RTPathTrace::_sizeTextures(const Point2I& size, const Point2I& traced)
    ok = ok && mFilter[0].set(traced.x, traced.y, half4, &RTPathTraceTargetProfile, desc);
    ok = ok && mFilter[1].set(traced.x, traced.y, half4, &RTPathTraceTargetProfile, desc);
    ok = ok && mOut.set(size.x, size.y, half4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mCount.set(traced.x, traced.y, GFXFormatR32F, &RTPathTraceTargetProfile, desc);
+   ok = ok && mPrevAccum.set(traced.x, traced.y, float4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mPrevGuide.set(traced.x, traced.y, float4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mPrevAlbedo.set(traced.x, traced.y, half4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mPrevCount.set(traced.x, traced.y, GFXFormatR32F, &RTPathTraceTargetProfile, desc);
    if (!ok)
    {
       Con::errorf("RTPathTrace - couldn't create its %dx%d targets", size.x, size.y);
@@ -598,17 +609,52 @@ void RTPathTrace::_render(const SceneRenderState* state)
    sig.push_back((F32)tables.materialCount);
    for (U32 i = 0; i < 4; i++)
       sig.push_back((F32)stats.terrainLevelTiles[i]);
-   const bool sceneMoved = stats.movingObjects > 0 || stats.pendingBuilds > 0 ||
-                           (smResetOnAnimation && stats.skinUpdates > 0);
+   // The shape the camera looks out of moves with it: reprojected like the
+   // camera (its shadow, the one thing it changes, catches up).
+   const bool othersMoved = stats.movingOthers > 0 || (smResetOnAnimation && stats.skinUpdates > 0);
+   const bool sceneMoved = stats.movingSelf > 0 || stats.movingOthers > 0 ||
+                           (smResetOnAnimation && stats.skinUpdates > 0) || stats.pendingBuilds > 0;
+   // The last of the signature: what the scene holds (instances,
+   // materials, terrain detail), which changes as the camera moves on
+   // (ground cover cells, terrain levels coming and going).
+   // So is the count of lights near the camera, gathered within reach of it.
+   const U32 contentEntries = 6;
+   const U32 lightCountEntry = 32 + 33;
    // The camera and projection (the first 32) count as changed only past a
    // hair: a first person camera's transform wobbles in its last bits from
    // frame to frame, which would start the average over every frame. The
    // stored ones stay till then, so a slow drift still adds up to a change.
-   bool viewChanged = sig.size() != mSignature.size();
-   for (U32 i = 0; !viewChanged && i < sig.size(); i++)
-      viewChanged = i < 32 ? mFabs(sig[i] - mSignature[i]) > 1e-5f * getMax(1.0f, mFabs(mSignature[i]))
-                           : sig[i] != mSignature[i];
-   if (viewChanged || sceneMoved)
+   bool cameraChanged = false, contentChanged = false, otherChanged = sig.size() != mSignature.size();
+   for (U32 i = 0; !otherChanged && i < sig.size(); i++)
+   {
+      if (i < 32)
+         cameraChanged = cameraChanged || mFabs(sig[i] - mSignature[i]) > 1e-5f * getMax(1.0f, mFabs(mSignature[i]));
+      else if (i >= sig.size() - contentEntries || i == lightCountEntry)
+         contentChanged = contentChanged || sig[i] != mSignature[i];
+      else
+      {
+         otherChanged = sig[i] != mSignature[i];
+      }
+   }
+   const bool viewChanged = cameraChanged || contentChanged || otherChanged;
+   // Only the camera moved, or what the scene holds as it does (new ground
+   // cover cells and terrain levels, their structures building), and there
+   // is a picture: keep it, reprojected. The settings, the sun, the lights
+   // or anything moving in the scene still start it over.
+   const bool reproject = smReproject && (cameraChanged || contentChanged || stats.pendingBuilds > 0 ||
+                                          stats.movingSelf > 0) &&
+                          !otherChanged && !othersMoved && mSamples > 0 && mPrevCameraValid &&
+                          !RTPathTrace::smDebug;
+   if (reproject)
+   {
+      mSamples = getMin(mSamples, (U32)getMax(smMoveHistory, 1));
+      mLastReset = 3;
+      // The rotating picture starts over once still again.
+      mRotateFrames = mRotSamples = 0;
+      mStillFrames = 0;
+      mRotShown = false;
+   }
+   else if (viewChanged || sceneMoved)
    {
       if (mSamples > 0)
          mLastReset = viewChanged ? 0 : 1;
@@ -621,6 +667,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
    // still again.
    if (mSamples == 0)
    {
+      mSampleBase = 0;
       mRotateFrames = mRotSamples = 0;
       mStillFrames = 0;
       mRotShown = false;
@@ -654,6 +701,48 @@ void RTPathTrace::_render(const SceneRenderState* state)
                             ((S32)viewportParam.w + (rotate ? rotate : 1) * 8 - 1) / ((rotate ? rotate : 1) * 8), 1);
    const Point3I groups(((S32)viewportParam.z + 7) / 8, ((S32)viewportParam.w + 7) / 8, 1);
 
+   MatrixF worldToScreen = frameState.cameraToScreen;
+   worldToScreen.mul(frameState.worldToCamera);
+   if (reproject && !rotating)
+   {
+      // Last frame's picture to this one's view.
+      GFX->beginGpuTimer("RTPathTrace/Reproject");
+      GFX->setStateBlock(mSamplers);
+      GFXTexHandle t = mAccum; mAccum = mPrevAccum; mPrevAccum = t;
+      t = mGuide; mGuide = mPrevGuide; mPrevGuide = t;
+      t = mAlbedo; mAlbedo = mPrevAlbedo; mPrevAlbedo = t;
+      t = mCount; mCount = mPrevCount; mPrevCount = t;
+      Pass& p = mReproject;
+      GFX->setShader(p.shader);
+      setView(p.shader, p.consts, traced, viewportParam);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$upScale"), shrink);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$historyCap"), (F32)getMax(smMoveHistory, 1));
+      p.consts->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$prevEye"), mPrevCamera.getPosition());
+      p.consts->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
+      p.consts->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
+      setMatrix(p.shader, p.consts, "$cameraToWorld", cameraToWorld);
+      setMatrix(p.shader, p.consts, "$screenToCamera", screenToCamera);
+      setMatrix(p.shader, p.consts, "$prevWorldToScreen", mPrevWorldToScreen);
+      GFX->setShaderConstBuffer(p.consts);
+      GFX->setTexture(0, mPrevAccum);
+      GFX->setTexture(1, mPrevGuide);
+      GFX->setTexture(2, mPrevAlbedo);
+      GFX->setTexture(3, mPrevCount);
+      GFX->setTexture(4, deferred);
+      GFX->setStorageTexture(0, mAccum);
+      GFX->setStorageTexture(1, mGuide);
+      GFX->setStorageTexture(2, mAlbedo);
+      GFX->setStorageTexture(3, mCount);
+      GFX->dispatch(groups.x, groups.y, 1);
+      for (U32 i = 0; i < 4; i++)
+         GFX->setStorageTexture(i, NULL);
+      for (U32 i = 0; i < 5; i++)
+         GFX->setTexture(i, NULL);
+      GFX->endGpuTimer();
+   }
+
    if (samplesNow > 0)
    {
       GFX->setStateBlock(mSamplers);
@@ -681,6 +770,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$samplesNow"), (S32)samplesNow);
          c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
          c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
+         c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
          // The camera's columns: right, forward, up.
          c->setSafe(p.shader->getShaderConstHandle("$camEye"), cameraToWorld.getPosition());
          c->setSafe(p.shader->getShaderConstHandle("$camRight"), cameraToWorld.getRightVector());
@@ -732,8 +822,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(0, accum);
          GFX->setStorageTexture(1, guide);
          GFX->setStorageTexture(2, albedo);
+         GFX->setStorageTexture(3, mCount);
          GFX->dispatch(traceGroups.x, traceGroups.y, 1);
-         for (U32 i = 0; i < 3; i++)
+         for (U32 i = 0; i < 4; i++)
             GFX->setStorageTexture(i, NULL);
          GFX->setTexture(2, NULL);
          for (U32 i = 0; i < MaxWater; i++)
@@ -772,7 +863,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
          }
       }
       else
+      {
          samples += samplesNow;
+         mSampleBase += samplesNow;
+      }
 
       // Rotating but not shown yet: the upscaled picture stays in mOut.
       if (!rotating || mRotShown)
@@ -833,6 +927,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setTexture(1, guide);
          GFX->setTexture(2, albedo);
          GFX->setTexture(3, accum);
+         GFX->setTexture(6, mCount);
          GFX->setTexture(4, deferred);
          GFX->setTexture(5, colorTarget ? colorTarget->getTexture() : NULL);
          GFX->setStorageTexture(0, mOut);
@@ -840,6 +935,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(0, NULL);
          GFX->setTexture(4, NULL);
          GFX->setTexture(5, NULL);
+         GFX->setTexture(6, NULL);
       }
       else
       {
@@ -856,9 +952,11 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setTexture(1, guide);
          GFX->setTexture(2, albedo);
          GFX->setTexture(3, accum);
+         GFX->setTexture(6, mCount);
          GFX->setStorageTexture(0, mOut);
          GFX->dispatch(groups.x, groups.y, 1);
          GFX->setStorageTexture(0, NULL);
+         GFX->setTexture(6, NULL);
       }
       for (U32 i = 0; i < 4; i++)
          GFX->setTexture(i, NULL);
@@ -871,6 +969,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
    mTarget.setViewport(deferredTarget->getViewport());
    mRenderedFrame = RTSceneManager::get()->getFrame();
    mPrevCamera = cameraToWorld;
+   mPrevWorldToScreen = worldToScreen;
    mPrevCameraValid = true;
 }
 
@@ -883,7 +982,7 @@ DefineEngineFunction( resetPathTrace, void, (), ,
 
 DefineEngineFunction( getPathTraceStats, const char*, (), ,
    "The path traced view as tab-separated name/value pairs: samples (per pixel so far), maxSamples, "
-   "failed (1 if the shaders didn't compile), traceMs and filterMs (GPU, last frame), lastReset (why it last started over: 0 the view, lens or settings, 1 the scene moved, 2 asked or resized).\n"
+   "failed (1 if the shaders didn't compile), traceMs and filterMs (GPU, last frame), lastReset (why it last started over: 0 the view, lens or settings, 1 the scene moved, 2 asked or resized, 3 the camera moved and it was reprojected).\n"
    "@ingroup Rendering" )
 {
    RTPathTrace* pt = RTPathTrace::get();

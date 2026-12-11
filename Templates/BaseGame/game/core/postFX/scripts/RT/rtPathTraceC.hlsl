@@ -61,6 +61,7 @@ RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> accumTex : register(u0);
 RWTexture2D<float4> guideTex : register(u1);
 RWTexture2D<float4> albedoTex : register(u2);
+RWTexture2D<float> countTex : register(u3);   // each pixel's samples in its average (reprojection keeps some)
 
 #define RT_LOCAL_SHADOW_ALL
 #include "rtLocalLights.hlsl"
@@ -77,6 +78,7 @@ uniform int samplesDone;        // in the average already
 uniform int samplesNow;         // to add this frame
 uniform int rotateScale;        // over 1: one pixel of each block this size a frame (threads run over the blocks)
 uniform int rotateFrame;        // frames traced so far, with rotateScale
+uniform int sampleBase;         // this frame's first sample index (frames since the average started)
 
 // The camera now and a frame ago (motion blur): eye, forward, right, up.
 uniform float3 camEye;
@@ -736,16 +738,23 @@ void main(uint3 id : SV_DispatchThreadID)
 {
    // Rotating pixels: this frame's pixel of the thread's block, and the
    // samples it has (a pixel's own: it has had a turn every scale^2 frames).
-   int done = samplesDone;
+   // Otherwise its own count (kept by reprojection as the camera moves), and
+   // sample indices from the frame's, so they move on even where a moved
+   // pixel's history stays capped.
+   float done = 0.0;
+   uint smpBase = (uint)sampleBase;
    if (rotateScale > 1)
    {
       const uint area = (uint)(rotateScale * rotateScale);
       id.xy = id.xy * (uint)rotateScale + rotateOffset((uint)rotateFrame % area, (uint)rotateScale);
-      done = ((uint)rotateFrame / area) * samplesNow;
+      done = float(((uint)rotateFrame / area) * samplesNow);
+      smpBase = (uint)done;
    }
    if (!inViewport(id.xy))
       return;
    const int2 tp = texel(id.xy);
+   if (rotateScale <= 1 && samplesDone > 0)
+      done = countTex[tp];
    const uint pix = id.y * (uint)viewport.z + id.x;
    const bool lensView = proj.x != PT_VIEW;
 
@@ -765,7 +774,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
    for (int k = 0; k < samplesNow; k++)
    {
-      const uint smp = (uint)(done + k);
+      const uint smp = smpBase + (uint)k;
 
       // The moment in the shutter, then the camera at that moment, its basis
       // made square again.
@@ -1168,7 +1177,9 @@ void main(uint3 id : SV_DispatchThreadID)
    // something, which .a counts: the resolve's alpha.
    const float4 prev = done > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
    const float n = prev.a + weightSum;
-   accumTex[tp] = float4((prev.rgb * (float)done + sum) / (float)max(done + samplesNow, 1), n);
+   accumTex[tp] = float4((prev.rgb * done + sum) / max(done + (float)samplesNow, 1.0), n);
+   if (rotateScale <= 1)
+      countTex[tp] = done + (float)samplesNow;
    // .a counts the hits averaged; the guide's average shares it (its
    // normal renormalised), distance -1 where none has met anything yet.
    const float4 prevAlbedo = done > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
