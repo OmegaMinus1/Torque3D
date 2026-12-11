@@ -1438,6 +1438,7 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, const Point3F& camera, U
       mSlots.push_back(_addTextureMaterial(terrain->getBaseTexture()));
 
    const MatrixF& xfm = terrain->getRenderTransform();
+   const F32 uvPerMetre = 1.0f / getMax(terrain->getBlockSize() * terrain->getSquareSize() * xfm.getScale().x, 0.001f);
    const bool upright = xfm.getUpVector().z > 0.9999f && mFabs(xfm.getScale().z - xfm.getScale().x) < 1e-4f;
    const U32 tps = entry.tilesPerSide;
 
@@ -1523,7 +1524,8 @@ void RTSceneManager::_addTerrain(TerrainBlock* terrain, const Point3F& camera, U
          // Only its slope class: rays that can't reach it leave that bit out.
          // Slopes are measured upright; a tilted terrain is always traced.
          inst.mask = upright && smTerrainSlopeCull ? tile.slopeMask : (U8)GFXAccelInstance::MaskTerrainSlope3;
-         _pushInstance(inst, &tile.hit, materialBase, KindMesh);
+         // Its uvs span the block: texture detail by the uvs a metre covers.
+         _pushInstance(inst, &tile.hit, materialBase, KindMesh, Point2F(uvPerMetre, uvPerMetre));
       }
    }
 }

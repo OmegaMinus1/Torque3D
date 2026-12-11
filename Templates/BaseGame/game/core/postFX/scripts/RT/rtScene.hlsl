@@ -405,6 +405,9 @@ RTSurface rtGetSurface(RTHitInput hit)
          t += w[k] * float4(b) / 127.0;
       }
       slot = tri.w;
+      // Meshes are taken as a uv a metre; others (terrain) say theirs.
+      if (inst.uvScale.x > 0.0)
+         uvPerMetre = inst.uvScale.x;
    }
 
    // Object to world for normals: the inverse transpose. The tangent goes
