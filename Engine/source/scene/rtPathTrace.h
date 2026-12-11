@@ -80,6 +80,9 @@ public:
    /// view reaches full detail; the upscaled picture shows until that one
    /// has stillSamples a pixel.
    static bool smRotate;
+   /// "sobol" (Owen scrambled, the default) or "hash": the random numbers
+   /// paths draw.
+   static const char* smSampler;
    static S32 smStillFrames;    ///< Frames unchanged before rotating starts.
    static S32 smStillSamples;   ///< Samples a pixel the rotating picture has before it shows.
    static S32 smBounces;

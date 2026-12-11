@@ -47,6 +47,7 @@ S32 RTPathTrace::smSamplesPerFrame = 1;
 S32 RTPathTrace::smMaxSamples = 1024;
 const char* RTPathTrace::smResolution = "full";
 bool RTPathTrace::smRotate = true;
+const char* RTPathTrace::smSampler = "sobol";
 S32 RTPathTrace::smStillFrames = 8;
 S32 RTPathTrace::smStillSamples = 8;
 S32 RTPathTrace::smBounces = 6;
@@ -99,6 +100,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::rotate", TypeBool, &RTPathTrace::smRotate, "With resolution half or quarter: once the view has held still for stillFrames, trace one pixel of each 2x2 or 4x4 block a frame, in turn, at full resolution, so the still view gathers to full detail (each pixel a sample every 4 or 16 frames); the upscaled picture shows until that one has stillSamples a pixel. Frames cost the same (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::stillFrames", TypeS32, &RTPathTrace::smStillFrames, "With rotate: frames the view holds still before rotating pixels start (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::stillSamples", TypeS32, &RTPathTrace::smStillSamples, "With rotate: samples a pixel the full resolution picture gathers before it takes over from the upscaled one (8 by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
          { "$RTPathTrace::diffuseBounces", TypeS32, &RTPathTrace::smDiffuseBounces, "The most diffuse (matte) bounces a path makes, within $RTPathTrace::bounces (0-32; 4 by default).\n@ingroup Rendering" },
@@ -572,7 +574,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         ambient.red, ambient.green, ambient.blue, (F32)skylightIdx, (F32)lightCount,
                         (F32)(sun && sun->getCastShadows()), (F32)waterCount,
                         fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
-                        godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale, (F32)autoRotate };
+                        godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale, (F32)autoRotate,
+                        (F32)(dStricmp(smSampler, "hash") != 0) };
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -686,6 +689,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$fogColor"), fogColor);
          c->setSafe(p.shader->getShaderConstHandle("$godRays"), godRays);
          c->setSafe(p.shader->getShaderConstHandle("$ptDebug"), (S32)smDebug);
+         c->setSafe(p.shader->getShaderConstHandle("$ptSampler"), (S32)(dStricmp(smSampler, "hash") != 0));
          c->setSafe(p.shader->getShaderConstHandle("$foliage"), mClampF(smFoliage, 0.0f, 1.0f));
          c->setSafe(p.shader->getShaderConstHandle("$waterCount"), (S32)waterCount);
          if (waterCount > 0)

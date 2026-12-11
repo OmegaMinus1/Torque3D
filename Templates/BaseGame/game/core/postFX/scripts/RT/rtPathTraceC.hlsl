@@ -150,9 +150,54 @@ static const float PT_FAR = 1.0e5;
 
 // A random number in [0, 1) for a pixel, a sample and a dimension: a hash, so
 // any dimension in any order.
+uniform int ptSampler;   // $RTPathTrace::sampler: 0 hashed, 1 Sobol (Owen scrambled)
+
+// Sobol's first four dimensions' direction numbers (Joe and Kuo's).
+static const uint ptSobolDirections[128] = {
+   0x80000000u, 0x40000000u, 0x20000000u, 0x10000000u, 0x08000000u, 0x04000000u, 0x02000000u, 0x01000000u, 0x00800000u, 0x00400000u, 0x00200000u, 0x00100000u, 0x00080000u, 0x00040000u, 0x00020000u, 0x00010000u, 0x00008000u, 0x00004000u, 0x00002000u, 0x00001000u, 0x00000800u, 0x00000400u, 0x00000200u, 0x00000100u, 0x00000080u, 0x00000040u, 0x00000020u, 0x00000010u, 0x00000008u, 0x00000004u, 0x00000002u, 0x00000001u,
+   0x80000000u, 0xC0000000u, 0xA0000000u, 0xF0000000u, 0x88000000u, 0xCC000000u, 0xAA000000u, 0xFF000000u, 0x80800000u, 0xC0C00000u, 0xA0A00000u, 0xF0F00000u, 0x88880000u, 0xCCCC0000u, 0xAAAA0000u, 0xFFFF0000u, 0x80008000u, 0xC000C000u, 0xA000A000u, 0xF000F000u, 0x88008800u, 0xCC00CC00u, 0xAA00AA00u, 0xFF00FF00u, 0x80808080u, 0xC0C0C0C0u, 0xA0A0A0A0u, 0xF0F0F0F0u, 0x88888888u, 0xCCCCCCCCu, 0xAAAAAAAAu, 0xFFFFFFFFu,
+   0x80000000u, 0xC0000000u, 0x60000000u, 0x90000000u, 0xE8000000u, 0x5C000000u, 0x8E000000u, 0xC5000000u, 0x68800000u, 0x9CC00000u, 0xEE600000u, 0x55900000u, 0x80680000u, 0xC09C0000u, 0x60EE0000u, 0x90550000u, 0xE8808000u, 0x5CC0C000u, 0x8E606000u, 0xC5909000u, 0x6868E800u, 0x9C9C5C00u, 0xEEEE8E00u, 0x5555C500u, 0x8000E880u, 0xC0005CC0u, 0x60008E60u, 0x9000C590u, 0xE8006868u, 0x5C009C9Cu, 0x8E00EEEEu, 0xC5005555u,
+   0x80000000u, 0xC0000000u, 0x20000000u, 0x50000000u, 0xF8000000u, 0x74000000u, 0xA2000000u, 0x93000000u, 0xD8800000u, 0x25400000u, 0x59E00000u, 0xE6D00000u, 0x78080000u, 0xB40C0000u, 0x82020000u, 0xC3050000u, 0x208F8000u, 0x51474000u, 0xFBEA2000u, 0x75D93000u, 0xA0858800u, 0x914E5400u, 0xDBE79E00u, 0x25DB6D00u, 0x58800080u, 0xE54000C0u, 0x79E00020u, 0xB6D00050u, 0x800800F8u, 0xC00C0074u, 0x200200A2u, 0x50050093u
+};
+
+// Burley's hashed nested uniform scramble ("Practical Hash-based Owen
+// Scrambling", 2020): the Laine-Karras permutation on the reversed bits.
+uint ptOwenScramble(uint x, uint seed)
+{
+   x = reversebits(x);
+   x += seed;
+   x ^= x * 0x6C50B47Cu;
+   x ^= x * 0xB82F1E52u;
+   x ^= x * 0xC7AFE638u;
+   x ^= x * 0x8D22F6E6u;
+   return reversebits(x);
+}
+
+uint ptSobol(uint index, uint dim)
+{
+   // The first dimension is the index's bits reversed (van der Corput).
+   if (dim == 0)
+      return reversebits(index);
+   uint x = 0;
+   for (; index != 0; index &= index - 1u)
+      x ^= ptSobolDirections[dim * 32 + firstbitlow(index)];
+   return x;
+}
+
+// The random number for a pixel's sample s, dimension d. Hashed, each is
+// independent. Sobol: dimensions go in fours (d / 4), each four a 4D Sobol
+// sequence Owen scrambled apart per pixel and per four, so a pixel's
+// samples spread evenly over each pair a sample draws together (the
+// pixel's area, a bounce's direction, a point on a light) and its noise
+// falls off faster than one over the root of the samples.
 float rnd(uint pix, uint s, uint d)
 {
-   return (pcgHash(pix * 9781u + pcgHash(s * 6271u + pcgHash(d + 0x9E37u))) >> 8) * (1.0 / 16777216.0);
+   if (ptSampler == 0)
+      return (pcgHash(pix * 9781u + pcgHash(s * 6271u + pcgHash(d + 0x9E37u))) >> 8) * (1.0 / 16777216.0);
+   const uint seed = pcgHash(pix * 9781u + pcgHash((d >> 2) + 0x9E37u));
+   const uint i = ptOwenScramble(s, seed);
+   const uint x = ptOwenScramble(ptSobol(i, d & 3u), pcgHash(seed + (d & 3u)));
+   return (x >> 8) * (1.0 / 16777216.0);
 }
 
 // A point on the aperture (radius 1): a disc (blades under 3) or a polygon of
@@ -774,7 +819,7 @@ void main(uint3 id : SV_DispatchThreadID)
          float2 lp = 0;
          for (uint tries = 0; tries < 4; tries++)
          {
-            lp = aperture(rnd(pix, smp, 3 + tries * 3), rnd(pix, smp, 4 + tries * 3), rnd(pix, smp, 5 + tries * 3),
+            lp = aperture(rnd(pix, smp, 16 + tries * 4), rnd(pix, smp, 17 + tries * 4), rnd(pix, smp, 18 + tries * 4),
                           bokeh.x, bokeh.y);
             if (length(lp - centre) <= 1.0)
                break;
