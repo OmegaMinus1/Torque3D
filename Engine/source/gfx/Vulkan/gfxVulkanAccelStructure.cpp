@@ -421,7 +421,8 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
    for (U32 i = 0; i < count; i++)
    {
       positionOffsets.push_back(total);
-      total += (VkDeviceSize)geometries[i].vertexCount * sizeof(Point3F);
+      if (!geometries[i].positionAddress)
+         total += (VkDeviceSize)geometries[i].vertexCount * sizeof(Point3F);
       total = (total + 15) & ~VkDeviceSize(15);
       indexOffsets.push_back(total);
       total += (VkDeviceSize)geometries[i].indexCount * sizeof(U32);
@@ -439,13 +440,16 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
    {
       const GFXAccelGeometryDesc& desc = geometries[i];
       const U32 prims = desc.indexCount / 3;
-      if (!prims || !desc.vertexCount || !desc.positions || !desc.indices)
+      if (!prims || !desc.vertexCount || (!desc.positions && !desc.positionAddress) || !desc.indices)
          continue;
 
       U8* dst = (U8*)mapped;
-      const U8* src = (const U8*)desc.positions;
-      for (U32 v = 0; v < desc.vertexCount; v++)
-         dMemcpy(dst + positionOffsets[i] + v * sizeof(Point3F), src + (dsize_t)v * desc.positionStride, sizeof(Point3F));
+      if (!desc.positionAddress)
+      {
+         const U8* src = (const U8*)desc.positions;
+         for (U32 v = 0; v < desc.vertexCount; v++)
+            dMemcpy(dst + positionOffsets[i] + v * sizeof(Point3F), src + (dsize_t)v * desc.positionStride, sizeof(Point3F));
+      }
       dMemcpy(dst + indexOffsets[i], desc.indices, (dsize_t)prims * 3 * sizeof(U32));
 
       VkAccelerationStructureGeometryKHR geom = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
@@ -454,8 +458,9 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
       VkAccelerationStructureGeometryTrianglesDataKHR& tri = geom.geometry.triangles;
       tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
       tri.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
-      tri.vertexData.deviceAddress = inputAddress + positionOffsets[i];
-      tri.vertexStride = sizeof(Point3F);
+      // positions written on the GPU are read where they lie
+      tri.vertexData.deviceAddress = desc.positionAddress ? desc.positionAddress : inputAddress + positionOffsets[i];
+      tri.vertexStride = desc.positionAddress ? desc.positionStride : sizeof(Point3F);
       tri.maxVertex = desc.vertexCount - 1;
       tri.indexType = VK_INDEX_TYPE_UINT32;
       tri.indexData.deviceAddress = inputAddress + indexOffsets[i];

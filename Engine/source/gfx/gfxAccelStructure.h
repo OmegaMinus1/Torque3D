@@ -93,6 +93,11 @@ struct GFXAccelGeometryDesc
 {
    const Point3F* positions = NULL;
    U32 positionStride = sizeof(Point3F); ///< Bytes between positions.
+   /// Instead of @a positions: the device address of positions a compute
+   /// shader wrote this frame (float3 each, @a positionStride apart), in a
+   /// storage buffer, read as the structure builds. storageBufferBarrier()
+   /// first.
+   U64 positionAddress = 0;
    U32 vertexCount = 0;
    const U32* indices = NULL;            ///< Three per triangle.
    U32 indexCount = 0;

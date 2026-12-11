@@ -61,7 +61,9 @@ GFXStorageBuffer* GFXVulkanDevice::createStorageBuffer(const void* data, U32 siz
    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
    info.size = size;
    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
-                VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                // positions a compute shader writes, for acceleration structure builds
+                (mRayTracingCaps.accelerationStructures ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0);
    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
    VmaAllocationCreateInfo allocInfo = {};
    allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -107,7 +109,23 @@ void GFXVulkanDevice::storageBufferBarrier()
    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
    barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+   // (acceleration structure builds read their vertices as shader reads)
    barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT;
+   VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+   dep.memoryBarrierCount = 1;
+   dep.pMemoryBarriers = &barrier;
+   vkCmdPipelineBarrier2(getInlineTransferCommandBuffer(), &dep);
+}
+
+void GFXVulkanDevice::storageBufferWriteBarrier()
+{
+   // Everything submitted before, this frame's and earlier frames', is in the
+   // first scope: its reads finish before the writes start.
+   VkMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+   barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+   barrier.srcAccessMask = 0;
+   barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+   barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
    VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
    dep.memoryBarrierCount = 1;
    dep.pMemoryBarriers = &barrier;

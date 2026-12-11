@@ -870,8 +870,13 @@ public:
    virtual GFXStorageBuffer* createStorageBuffer( const void *data, U32 size ) { return NULL; }
 
    /// Makes what compute shaders wrote through device addresses (into
-   /// storage buffers) visible to the shaders that run after it.
+   /// storage buffers) visible to the shaders, and acceleration structure
+   /// builds, that run after it.
    virtual void storageBufferBarrier() {}
+
+   /// Before compute shaders rewrite storage buffers that earlier work (this
+   /// frame's or one still in flight) may read: that work finishes first.
+   virtual void storageBufferWriteBarrier() {}
 
    /// Copies @a size bytes into memory that lasts until the current frame
    /// completes, and returns its device address (16-byte aligned), or 0.

@@ -468,6 +468,9 @@ public:
    /// The weight set on it (getMorphDrawn: with what sequences key)
    F32 getMorphWeight(S32 morph) const { return (morph >= 0 && morph < mMorphSet.size()) ? mMorphSet[morph] : 0.0f; }
    F32 getMorphDrawn(S32 morph) const { return (morph >= 0 && morph < mMorphWeights.size()) ? mMorphWeights[morph] : 0.0f; }
+   /// All the weights drawn, and a count that changes when they do
+   const Vector<F32>& getMorphWeights() const { return mMorphWeights; }
+   U32 getMorphVersion() const { return mMorphVersion; }
    /// @}
 protected:
    void updateTransitionNodeTransforms(TSIntegerSet& transitionNodes);

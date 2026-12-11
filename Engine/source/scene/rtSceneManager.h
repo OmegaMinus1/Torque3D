@@ -37,6 +37,7 @@ class SceneManager;
 class SceneRenderState;
 class SceneObject;
 class TSMesh;
+class TSSkinMesh;
 class TSShapeInstance;
 class TerrainBlock;
 class TSMaterialList;
@@ -86,6 +87,7 @@ public:
    static F32 smTerrainLodDistance; ///< Terrain cells this far out halve their detail, and again at each doubling (0 = off).
    static U32 terrainCellSize();   ///< smTerrainCell as a power of two from 8 to 128.
    static S32 smSkinRebuildInterval; ///< Refits of a skinned BLAS between rebuilds.
+   static bool smGpuSkinning;        ///< Skin the ray traced copies of skinned meshes with a compute shader.
    /// @}
 
    static RTSceneManager* get();
@@ -126,6 +128,7 @@ public:
       U32 terrainBlas = 0;
       U32 skinnedBlas = 0;   ///< One per skinned mesh of each shape instance.
       U32 skinUpdates = 0;   ///< Skinned BLAS refitted or rebuilt last frame.
+      U32 gpuSkins = 0;      ///< Of those, skinned by the compute shader.
       U32 pendingBuilds = 0; ///< Instances skipped last frame for want of a BLAS.
       U32 movingObjects = 0; ///< Moved since the frame before (the denoisers trace these).
       U64 triangles = 0;     ///< In all cached BLAS.
@@ -250,6 +253,10 @@ private:
       Vector<MatrixF> bones;      ///< The pose last skinned.
       U64 vertexAddress = 0;      ///< This frame's vertex attributes.
       U32 vertexFrame = 0;
+      U32 morphVersion = 0;       ///< The shape's morph weights last skinned (TSShapeInstance::getMorphVersion).
+      GFXStorageBufferRef gpuOutput; ///< Skinned on the GPU: positions, then hit vertices at gpuAttrOffset.
+      U32 gpuAttrOffset = 0;
+      bool gpu = false;           ///< Last skinned by the compute shader.
       U32 refits = 0;
       U32 lastSeenFrame = 0;
       U32 alphaTris = 0;          ///< The first triangles, alpha-tested.
@@ -257,6 +264,15 @@ private:
       bool failed = false;
    };
    typedef Map<TSMesh*, SkinEntry> SkinMeshes;
+
+   /// A skinned mesh's rest pose and bone influences, for the skinning
+   /// compute shader (rtSkinC.hlsl's skinInput); one for all instances.
+   struct SkinInput
+   {
+      GFXStorageBufferRef buffer;
+      U32 headerOffset = 0;
+      U32 influenceOffset = 0;
+   };
 
    /// A cell of the heightmap, traced as one structure.
    struct TerrainTile
@@ -301,6 +317,11 @@ private:
    /// Skins @a mesh for @a shape's current pose and refits its BLAS.
    SkinEntry* _getSkinBlas(TSShapeInstance* shape, TSMesh* mesh, const Vector<MatrixF>& transforms,
                            TSMaterialList* materials);
+   /// Skins @a entry's mesh with the compute shader into entry.gpuOutput, from @a restVerts and @a restNorms
+   /// (a morphed rest pose) when given. False if it can't, for the CPU to do it.
+   bool _gpuSkin(SkinEntry& entry, TSSkinMesh* mesh, const Vector<MatrixF>& bones,
+                 const Vector<Point3F>* restVerts, const Vector<Point3F>* restNorms);
+   bool _initSkinShader();
    /// @a step is the tile's squares per triangle edge; @a edgeStep its four
    /// edges' (-x, +x, -y, +y), each a multiple of @a step: edge vertices
    /// between that coarser step's samples lie on the line between them.
@@ -373,6 +394,12 @@ private:
    GFXShaderConstBufferRef mMaskConsts;
    GFXStateBlockRef mMaskState;
    bool mMaskShaderFailed = false;
+
+   Map<TSMesh*, SkinInput> mSkinInputs;
+   GFXShaderRef mSkinShader;
+   GFXShaderConstBufferRef mSkinConsts;
+   bool mSkinShaderFailed = false;
+   U32 mSkinWriteFrame = 0;   ///< Frame whose skinning writes are behind a write barrier, plus one.
 
    bool mBuiltThisFrame;
    UpdatedSignal mUpdatedSignal;

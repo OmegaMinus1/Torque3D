@@ -1245,38 +1245,11 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
    AssertFatal(inVerts, "Something went wrong, verts should be valid");
 
    // morph targets move the bind pose first
-   if (morphWeights && hasMorphs() && inNorms && batchData.initialNorms.size() == batchData.initialVerts.size())
+   static Vector<Point3F> sMorphVerts, sMorphNorms;
+   if (morphRestPose(morphWeights, numMorphWeights, batchData.initialVerts, batchData.initialNorms, sMorphVerts, sMorphNorms))
    {
-      static Vector<Point3F> sMorphVerts, sMorphNorms;
-      bool any = false;
-      for (const MorphTarget& t : mMorphTargets)
-      {
-         const F32 w = ((U32)t.morph < numMorphWeights) ? morphWeights[t.morph] : 0.0f;
-         if (w == 0.0f)
-            continue;
-         if (!any)
-         {
-            sMorphVerts = batchData.initialVerts;
-            sMorphNorms = batchData.initialNorms;
-            any = true;
-         }
-         for (size_t k = 0; k < t.verts.size(); k++)
-         {
-            const U32 v = t.verts[k];
-            if (v >= (U32)sMorphVerts.size())
-               continue;
-            sMorphVerts[v] += t.dPos[k] * w;
-            sMorphNorms[v] += t.dNorm[k] * w;
-         }
-      }
-      if (any)
-      {
-         for (S32 v = 0; v < sMorphNorms.size(); v++)
-            if (sMorphNorms[v].lenSquared() > 0.0f)
-               sMorphNorms[v].normalize();
-         inVerts = sMorphVerts.address();
-         inNorms = sMorphNorms.address();
-      }
+      inVerts = sMorphVerts.address();
+      inNorms = sMorphNorms.address();
    }
 
    U8 *dest = buffer + mVertOffset;
@@ -1340,6 +1313,40 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
       dvert->vert(skinnedVert);
       dvert->normal(skinnedNorm);
    }
+}
+
+bool TSMesh::morphRestPose(const F32* weights, U32 numWeights, const Vector<Point3F>& verts, const Vector<Point3F>& norms,
+                           Vector<Point3F>& outVerts, Vector<Point3F>& outNorms) const
+{
+   if (!weights || mMorphTargets.empty() || norms.size() != verts.size())
+      return false;
+   bool any = false;
+   for (const MorphTarget& t : mMorphTargets)
+   {
+      const F32 w = ((U32)t.morph < numWeights) ? weights[t.morph] : 0.0f;
+      if (w == 0.0f)
+         continue;
+      if (!any)
+      {
+         outVerts = verts;
+         outNorms = norms;
+         any = true;
+      }
+      for (size_t k = 0; k < t.verts.size(); k++)
+      {
+         const U32 v = t.verts[k];
+         if (v >= (U32)outVerts.size())
+            continue;
+         outVerts[v] += t.dPos[k] * w;
+         outNorms[v] += t.dNorm[k] * w;
+      }
+   }
+   if (!any)
+      return false;
+   for (S32 v = 0; v < outNorms.size(); v++)
+      if (outNorms[v].lenSquared() > 0.0f)
+         outNorms[v].normalize();
+   return true;
 }
 
 bool TSMesh::applyMorphs(const F32* weights, U32 numWeights, U8* buffer) const

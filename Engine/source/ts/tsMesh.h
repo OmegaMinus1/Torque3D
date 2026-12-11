@@ -291,6 +291,12 @@ public:
 
    bool hasMorphs() const { return !mMorphTargets.empty(); }
 
+   /// @a verts and @a norms (a rest pose, one per vertex) moved by the morphs at @a weights, into @a outVerts
+   /// and @a outNorms (normals made unit length again). False, with the outputs untouched, when no weight
+   /// moves any of this mesh's targets.
+   bool morphRestPose(const F32* weights, U32 numWeights, const Vector<Point3F>& verts, const Vector<Point3F>& norms,
+                      Vector<Point3F>& outVerts, Vector<Point3F>& outNorms) const;
+
    /// Skinned with dual quaternions (TSShape::setDualQuatSkinning).
    bool usesDualQuatSkinning() const { return mVertexFormat && mVertexFormat->hasDualQuatSkinning(); }
 
