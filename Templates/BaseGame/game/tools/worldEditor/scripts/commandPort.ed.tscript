@@ -1,0 +1,798 @@
+//-----------------------------------------------------------------------------
+// The World Editor's command port: other programs on this computer (a command-line client, a tutorial script, an
+// AI assistant through Tools/mcp/torque3d_mcp.py) drive the editor with line-delimited JSON over TCP.
+//
+// Off until commandPortStart() (or -commandPort [port] on the command line, or $pref::WorldEditor::commandPort).
+// Loaded at start with tools/main, so it can be on before the World Editor is first opened (editor.open opens it).
+// It listens on 127.0.0.1 only. Every edit goes through the editor's undo manager, so Ctrl+Z takes it back.
+// Commands can't run script, start programs or read files; mission.save writes the open mission, and
+// screenshot writes a PNG into screenshots/ under the game folder.
+//
+// Asking:   {"id": 1, "cmd": "place", "args": {"shape": "FPSGameplay:Lurker", "position": [0, 5, 0]}}
+// Answers:  {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": "..."}
+// Events:   {"event": "hello" | "selection" | "commands" | "scene", "data": {...}}  (no id)
+// Units: metres, Z up, angles in degrees, colours 0 to 1.
+//-----------------------------------------------------------------------------
+
+$CommandPort::defaultPort = 7311;
+$CommandPort::protocol = 1;
+
+//-----------------------------------------------------------------------------
+// Switching it on and off
+
+function commandPortStart(%port)
+{
+   if (%port $= "")
+      %port = $CommandPort::defaultPort;
+   commandPortStop();
+
+   new TCPObject(CommandPortListener);
+   if (!CommandPortListener.listen(%port, true))
+   {
+      error("Command port: couldn't open 127.0.0.1:" @ %port @ " (in use?)");
+      CommandPortListener.delete();
+      return false;
+   }
+   if (!isObject(CommandPortClients))
+      new SimSet(CommandPortClients);
+   $CommandPort::port = %port;
+   $CommandPort::lastSelection = "";
+   $CommandPort::lastNeeds = "";
+   $CommandPort::lastScene = "";
+   echo("Command port: listening on 127.0.0.1:" @ %port);
+   return true;
+}
+
+function commandPortStop()
+{
+   cancel($CommandPort::pollSchedule);
+   if (isObject(CommandPortClients))
+   {
+      while (CommandPortClients.getCount() > 0)
+      {
+         %c = CommandPortClients.getObject(0);
+         %c.disconnect();
+         %c.delete();
+      }
+   }
+   if (isObject(CommandPortListener))
+   {
+      CommandPortListener.disconnect();
+      CommandPortListener.delete();
+      echo("Command port: closed");
+   }
+   $CommandPort::port = "";
+}
+
+function commandPortIsOn()
+{
+   return isObject(CommandPortListener);
+}
+
+function CommandPortListener::onConnectionRequest(%this, %address, %id)
+{
+   %c = new TCPObject("", %id) { class = "CommandPortClient"; };
+   CommandPortClients.add(%c);
+   echo("Command port: " @ %address @ " connected");
+
+   %d = cpNew();
+   %d.j_app = "torque3d-world-editor";
+   %d.j_protocol = $CommandPort::protocol;
+   %d.j_port = $CommandPort::port;
+   %c.sendEvent("hello", cpDone(%d));
+
+   if (!isEventPending($CommandPort::pollSchedule))
+      $CommandPort::pollSchedule = schedule(250, 0, commandPortPoll);
+}
+
+function CommandPortClient::onDisconnect(%this)
+{
+   echo("Command port: a client disconnected");
+   %this.schedule(0, delete);
+}
+
+function CommandPortClient::sendEvent(%this, %event, %dataJson)
+{
+   if (%dataJson $= "")
+      %dataJson = "{}";
+   %this.send("{\"event\":" @ jsonQuote(%event) @ ",\"data\":" @ %dataJson @ "}\n");
+}
+
+function commandPortBroadcast(%event, %dataJson)
+{
+   if (!isObject(CommandPortClients))
+      return;
+   for (%i = 0; %i < CommandPortClients.getCount(); %i++)
+      CommandPortClients.getObject(%i).sendEvent(%event, %dataJson);
+}
+
+//-----------------------------------------------------------------------------
+// Requests
+
+function CommandPortClient::onLine(%this, %line)
+{
+   %line = trim(%line);
+   if (%line $= "")
+      return;
+
+   %req = new ScriptObject();
+   if (!jsonParseFields(%line, %req, "j_"))
+   {
+      %req.delete();
+      %this.send("{\"id\":null,\"ok\":false,\"error\":\"not a JSON object: send one object a line\"}\n");
+      return;
+   }
+   %id = %req.j_id;
+   %cmd = %req.j_cmd;
+   %args = new ScriptObject();
+   if (%req.j_args !$= "" && !jsonParseFields(%req.j_args, %args, "j_"))
+   {
+      %result = cpFail("args must be a JSON object");
+      %cmd = "";
+   }
+   %req.delete();
+
+   %idJson = "null";
+   if (%id !$= "")
+   {
+      %tmp = cpNew();
+      %tmp.j_id = %id;
+      %idJson = cpField(cpDone(%tmp));
+   }
+
+   $CommandPort::error = "";
+   if (%cmd !$= "")
+      %result = commandPortRun(%cmd, %args);
+   %args.delete();
+
+   if ($CommandPort::error !$= "")
+      %this.send("{\"id\":" @ %idJson @ ",\"ok\":false,\"error\":" @ jsonQuote($CommandPort::error) @ "}\n");
+   else
+   {
+      if (%result $= "")
+         %result = "{}";
+      %this.send("{\"id\":" @ %idJson @ ",\"ok\":true,\"result\":" @ %result @ "}\n");
+   }
+
+   // what the command changed shows at once, not at the next poll
+   commandPortPoll(true);
+}
+
+// the one value of a {"id": ...} object: the id as JSON, whatever its type
+function cpField(%json)
+{
+   %start = strpos(%json, ":") + 1;
+   return getSubStr(%json, %start, strlen(%json) - %start - 1);
+}
+
+function commandPortRun(%cmd, %args)
+{
+   %i = $CommandPort::index[%cmd];
+   if (%i $= "")
+      return cpFail("no command " @ %cmd @ ": ask commands for the list");
+   %missing = cpNeedsMissing($CommandPort::needs[%i]);
+   if (%missing !$= "")
+      return cpFail(%cmd @ " needs " @ %missing);
+   for (%p = 0; %p < getWordCount($CommandPort::params[%i]); %p++)
+   {
+      %spec = getWord($CommandPort::params[%i], %p);
+      %name = getSubStr(%spec, 0, strpos(%spec, ":"));
+      if (!endsWith(%spec, "?") && %args.getFieldValue("j_" @ %name) $= "")
+         return cpFail(%cmd @ " needs " @ %name);
+   }
+   return call("CommandPort_" @ strreplace(%cmd, ".", "_"), %args);
+}
+
+// results: a ScriptObject's j_ fields as a JSON object (cpNew, set j_ fields, return cpDone); the prefix keeps
+// members such as name and class off the ScriptObject's own fields
+function cpNew()
+{
+   pushInstantGroup();
+   %o = new ScriptObject();
+   popInstantGroup();
+   return %o;
+}
+
+function cpDone(%o)
+{
+   %json = jsonFromFields(%o, "j_");
+   %o.delete();
+   return %json;
+}
+
+function cpFail(%text)
+{
+   $CommandPort::error = %text;
+   return "";
+}
+
+//-----------------------------------------------------------------------------
+// What a command needs, and the list of commands
+
+// cpCommand(name, needs, params, help): needs is any, mission, editor or selection; params are words name:type,
+// with ? after an optional one; type is string, number, vec3, number|vec3, bool or enum(a,b,...)
+function cpCommand(%name, %needs, %params, %help)
+{
+   %i = $CommandPort::index[%name];
+   if (%i $= "")
+   {
+      %i = $CommandPort::count + 0;
+      $CommandPort::count = %i + 1;
+      $CommandPort::index[%name] = %i;
+   }
+   $CommandPort::name[%i] = %name;
+   $CommandPort::needs[%i] = %needs;
+   $CommandPort::params[%i] = %params;
+   $CommandPort::help[%i] = %help;
+}
+
+function cpNeedsMissing(%needs)
+{
+   if (%needs $= "any")
+      return "";
+   if (!$missionRunning || !isObject(getScene(0)))
+      return "a level loaded";
+   if (%needs $= "mission")
+      return "";
+   if (!EditorIsActive())
+      return "the World Editor open (editor.open, or F11)";
+   if (%needs $= "editor")
+      return "";
+   if (EWorldEditor.getSelectionSize() == 0)
+      return "a selected object";
+   return "";
+}
+
+// the needs that are met now, as one word list: when it changes, the command list does
+function cpNeedsNow()
+{
+   %s = "any";
+   foreach$ (%n in "mission editor selection")
+      if (cpNeedsMissing(%n) $= "")
+         %s = %s SPC %n;
+   return %s;
+}
+
+function cpParamsJson(%params)
+{
+   %json = "";
+   for (%p = 0; %p < getWordCount(%params); %p++)
+   {
+      %spec = getWord(%params, %p);
+      %colon = strpos(%spec, ":");
+      %name = getSubStr(%spec, 0, %colon);
+      %type = getSubStr(%spec, %colon + 1, 999);
+      %optional = endsWith(%type, "?");
+      if (%optional)
+         %type = getSubStr(%type, 0, strlen(%type) - 1);
+      %values = "";
+      if (startsWith(%type, "enum("))
+      {
+         %list = strreplace(getSubStr(%type, 5, strlen(%type) - 6), ",", " ");
+         %type = "enum";
+         for (%v = 0; %v < getWordCount(%list); %v++)
+            %values = %values @ (%v ? "," : "") @ jsonQuote(getWord(%list, %v));
+      }
+      %one = "{\"name\":" @ jsonQuote(%name) @ ",\"type\":" @ jsonQuote(%type) @ ",\"optional\":" @ (%optional ? "true" : "false");
+      if (%type $= "enum")
+         %one = %one @ ",\"values\":[" @ %values @ "]";
+      %json = %json @ (%p ? "," : "") @ %one @ "}";
+   }
+   return "[" @ %json @ "]";
+}
+
+//-----------------------------------------------------------------------------
+// Events: what changed since the last look (the selection, what can run, the scene's undo steps)
+
+function commandPortPoll(%now)
+{
+   if (!%now)
+      cancel($CommandPort::pollSchedule);
+   if (!isObject(CommandPortClients) || CommandPortClients.getCount() == 0)
+      return;
+
+   %sel = cpSelectionJson();
+   if (%sel !$= $CommandPort::lastSelection)
+   {
+      $CommandPort::lastSelection = %sel;
+      commandPortBroadcast("selection", %sel);
+   }
+   %needs = cpNeedsNow();
+   if (%needs !$= $CommandPort::lastNeeds)
+   {
+      $CommandPort::lastNeeds = %needs;
+      commandPortBroadcast("commands", "{}");
+   }
+   %scene = cpSceneJson();
+   if (%scene !$= $CommandPort::lastScene)
+   {
+      $CommandPort::lastScene = %scene;
+      commandPortBroadcast("scene", %scene);
+   }
+
+   if (!%now)
+      $CommandPort::pollSchedule = schedule(250, 0, commandPortPoll);
+}
+
+function cpSelectionJson()
+{
+   %d = cpNew();
+   if (!EditorIsActive() || EWorldEditor.getSelectionSize() == 0)
+      %d.j_kind = "none";
+   else
+   {
+      %o = EWorldEditor.getSelectedObject(0);
+      %d.j_kind = "object";
+      %d.j_count = EWorldEditor.getSelectionSize();
+      %d.j_id = %o.getId();
+      %d.j_name = %o.getName();
+      %d.j_type = %o.getClassName();
+   }
+   return cpDone(%d);
+}
+
+function cpSceneJson()
+{
+   %d = cpNew();
+   %loaded = $missionRunning && isObject(getScene(0));
+   %d.j_loaded = %loaded ? "true" : "false";
+   if (%loaded)
+      %d.j_objects = cpCountObjects(getScene(0));
+   if (isObject(Editor))
+      %d.j_undo = Editor.getUndoManager().getUndoCount();
+   return cpDone(%d);
+}
+
+function cpCountObjects(%group)
+{
+   %n = 0;
+   for (%i = 0; %i < %group.getCount(); %i++)
+   {
+      %o = %group.getObject(%i);
+      %n++;
+      if (%o.isMemberOfClass("SimGroup"))
+         %n += cpCountObjects(%o);
+   }
+   return %n;
+}
+
+//-----------------------------------------------------------------------------
+// Helpers for the commands
+
+// an object by id or name, or the first selected one
+function cpTarget(%args)
+{
+   if (%args.j_object !$= "")
+   {
+      if (!isObject(%args.j_object))
+         return cpFail("no object " @ %args.j_object);
+      return %args.j_object.getId();
+   }
+   if (EditorIsActive() && EWorldEditor.getSelectionSize() > 0)
+      return EWorldEditor.getSelectedObject(0);
+   return cpFail("give object (an id or name), or select one");
+}
+
+function cpObjectJson(%o)
+{
+   %d = cpNew();
+   %d.j_id = %o.getId();
+   %d.j_name = %o.getName();
+   %d.j_type = %o.getClassName();
+   if (%o.isMemberOfClass("SceneObject"))
+   {
+      %d.j_position = %o.getPosition();
+      %d.j_rotation = %o.getEulerRotation();
+      %d.j_scale = %o.getScale();
+   }
+   if (%o.isMemberOfClass("TSStatic"))
+      %d.j_shape = %o.shapeAsset;
+   return cpDone(%d);
+}
+
+function cpVec3(%v, %what)
+{
+   if (getWordCount(%v) == 1)
+      return %v SPC %v SPC %v;
+   if (getWordCount(%v) != 3)
+      return cpFail(%what @ " must be three numbers [x, y, z] (or one, for all three)");
+   return %v;
+}
+
+// a new object into the level, as the editor's creator puts one: an undo step, and selected
+function cpAddObject(%o)
+{
+   getScene(0).add(%o);
+   MECreateUndoAction::submit(%o);
+   EWorldEditor.clearSelection();
+   EWorldEditor.selectObject(%o);
+   EWorldEditor.isDirty = true;
+   return cpObjectJson(%o);
+}
+
+// change a selected object's transform as one undo step: select it, record, change
+function cpTransform(%o, %pos, %euler, %scale)
+{
+   if (EWorldEditor.getSelectionSize() != 1 || EWorldEditor.getSelectedObject(0) != %o)
+   {
+      EWorldEditor.clearSelection();
+      EWorldEditor.selectObject(%o);
+   }
+   EWorldEditor.addUndoState();
+   if (%pos $= "")
+      %pos = %o.getPosition();
+   if (%euler $= "")
+      %euler = %o.getEulerRotation();
+   %rad = mDegToRad(getWord(%euler, 0)) SPC mDegToRad(getWord(%euler, 1)) SPC mDegToRad(getWord(%euler, 2));
+   %o.setTransform(%pos SPC getWords(MatrixCreateFromEuler(%rad), 3, 6));
+   if (%scale !$= "")
+      %o.setScale(%scale);
+   EWorldEditor.invalidateSelectionCentroid();
+   EWorldEditor.isDirty = true;
+   EWorldEditor.syncGui();
+   return cpObjectJson(%o);
+}
+
+function cpCamera()
+{
+   if (isObject(LocalClientConnection.camera))
+      return LocalClientConnection.camera;
+   return LocalClientConnection.getControlObject();
+}
+
+//-----------------------------------------------------------------------------
+// The commands
+
+cpCommand("commands", "any", "", "the commands that can run now, with their arguments");
+function CommandPort_commands(%args)
+{
+   %json = "";
+   %n = 0;
+   for (%i = 0; %i < $CommandPort::count; %i++)
+   {
+      if (cpNeedsMissing($CommandPort::needs[%i]) !$= "")
+         continue;
+      %json = %json @ (%n ? "," : "") @ "{\"name\":" @ jsonQuote($CommandPort::name[%i]) @
+         ",\"needs\":" @ jsonQuote($CommandPort::needs[%i]) @ ",\"help\":" @ jsonQuote($CommandPort::help[%i]) @
+         ",\"params\":" @ cpParamsJson($CommandPort::params[%i]) @ "}";
+      %n++;
+   }
+   return "{\"commands\":[" @ %json @ "]}";
+}
+
+cpCommand("scene.info", "any", "", "the level, how many objects it has, the selection and the undo steps");
+function CommandPort_scene_info(%args)
+{
+   %d = cpNew();
+   %d.j_level = $Server::MissionFile;
+   %loaded = $missionRunning && isObject(getScene(0));
+   %d.j_loaded = %loaded ? "true" : "false";
+   if (%loaded)
+      %d.j_objects = cpCountObjects(getScene(0));
+   %d.j_editor = EditorIsActive() ? "true" : "false";
+   %d.j_selection = cpSelectionJson();
+   if (isObject(Editor))
+   {
+      %d.j_undo = Editor.getUndoManager().getUndoCount();
+      %d.j_redo = Editor.getUndoManager().getRedoCount();
+   }
+   return cpDone(%d);
+}
+
+cpCommand("editor.open", "mission", "", "open the World Editor (as F11 does) so the editing commands can run");
+function CommandPort_editor_open(%args)
+{
+   if (!EditorIsActive())
+      fastLoadWorldEdit(1);
+   if (!EditorIsActive())
+      return cpFail("the World Editor didn't open");
+   %d = cpNew();
+   %d.j_editor = "true";
+   return cpDone(%d);
+}
+
+cpCommand("objects.list", "mission", "class:string? name:string? limit:number?",
+   "the level's objects (id, name, class, position): class and name filter them (name as a pattern, * and ?), limit caps the list (default 100)");
+function CommandPort_objects_list(%args)
+{
+   $CommandPort::listJson = "";
+   $CommandPort::listCount = 0;
+   $CommandPort::listLimit = (%args.j_limit $= "") ? 100 : %args.j_limit;
+   cpListGroup(getScene(0), %args.j_class, %args.j_name);
+   return "{\"count\":" @ $CommandPort::listCount @ ",\"objects\":[" @ $CommandPort::listJson @ "]}";
+}
+
+function cpListGroup(%group, %class, %name)
+{
+   for (%i = 0; %i < %group.getCount() && $CommandPort::listCount < $CommandPort::listLimit; %i++)
+   {
+      %o = %group.getObject(%i);
+      if ((%class $= "" || %o.isMemberOfClass(%class)) && (%name $= "" || strIsMatchExpr(%name, %o.getName())))
+      {
+         %d = cpNew();
+         %d.j_id = %o.getId();
+         %d.j_name = %o.getName();
+         %d.j_type = %o.getClassName();
+         if (%o.isMemberOfClass("SceneObject"))
+            %d.j_position = %o.getPosition();
+         $CommandPort::listJson = $CommandPort::listJson @ ($CommandPort::listCount ? "," : "") @ cpDone(%d);
+         $CommandPort::listCount++;
+      }
+      if (%o.isMemberOfClass("SimGroup"))
+         cpListGroup(%o, %class, %name);
+   }
+}
+
+cpCommand("object.info", "mission", "object:string?", "an object's id, name, class, position, rotation, scale (the selected one if object isn't given)");
+function CommandPort_object_info(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   return cpObjectJson(%o);
+}
+
+cpCommand("select", "editor", "object:string add:bool?", "select an object by id or name (add keeps the rest of the selection)");
+function CommandPort_select(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   if (!%o.isMemberOfClass("SceneObject"))
+      return cpFail(%o.getName() @ " (" @ %o.getClassName() @ ") isn't in the scene: only scene objects can be selected");
+   if (!%args.j_add)
+      EWorldEditor.clearSelection();
+   EWorldEditor.selectObject(%o);
+   return cpObjectJson(%o);
+}
+
+cpCommand("select.clear", "editor", "", "select nothing");
+function CommandPort_select_clear(%args)
+{
+   EWorldEditor.clearSelection();
+   return "{}";
+}
+
+cpCommand("place", "editor", "shape:string position:vec3 yaw:number? scale:number|vec3? name:string?",
+   "place a shape (a ShapeAsset id such as FPSGameplay:Lurker) as a TSStatic: one undo step, and it's selected");
+function CommandPort_place(%args)
+{
+   if (!AssetDatabase.isDeclaredAsset(%args.j_shape))
+      return cpFail("no ShapeAsset " @ %args.j_shape @ " (ids look like Module:AssetName)");
+   if (AssetDatabase.getAssetType(%args.j_shape) !$= "ShapeAsset")
+      return cpFail(%args.j_shape @ " is a " @ AssetDatabase.getAssetType(%args.j_shape) @ ", not a ShapeAsset");
+   %pos = cpVec3(%args.j_position, "position");
+   if (%pos $= "")
+      return "";
+   if (%args.j_name !$= "" && isObject(%args.j_name))
+      return cpFail("there is already an object named " @ %args.j_name);
+
+   pushInstantGroup();
+   %o = new TSStatic() { shapeAsset = %args.j_shape; };
+   popInstantGroup();
+   if (!isObject(%o))
+      return cpFail("couldn't make a TSStatic for " @ %args.j_shape);
+   if (%args.j_name !$= "")
+      %o.setName(%args.j_name);
+   %o.setTransform(%pos SPC getWords(MatrixCreateFromEuler("0 0" SPC mDegToRad(%args.j_yaw + 0)), 3, 6));
+   if (%args.j_scale !$= "")
+      %o.setScale(cpVec3(%args.j_scale, "scale"));
+   return cpAddObject(%o);
+}
+
+cpCommand("light.add", "editor", "kind:enum(point,spot) position:vec3 color:vec3? brightness:number? range:number? name:string?",
+   "add a point or spot light: one undo step, and it's selected");
+function CommandPort_light_add(%args)
+{
+   %pos = cpVec3(%args.j_position, "position");
+   if (%pos $= "")
+      return "";
+   if (%args.j_kind !$= "point" && %args.j_kind !$= "spot")
+      return cpFail("kind is point or spot");
+   pushInstantGroup();
+   if (%args.j_kind $= "spot")
+      %o = new SpotLight();
+   else
+      %o = new PointLight();
+   popInstantGroup();
+   if (%args.j_name !$= "")
+      %o.setName(%args.j_name);
+   %o.setTransform(%pos SPC "1 0 0 0");
+   if (%args.j_color !$= "")
+      %o.color = cpVec3(%args.j_color, "color") SPC "1";
+   if (%args.j_brightness !$= "")
+      %o.brightness = %args.j_brightness;
+   if (%args.j_range !$= "")
+      %o.range = %args.j_range;
+   return cpAddObject(%o);
+}
+
+cpCommand("move", "editor", "object:string? position:vec3? by:vec3?", "move an object to position, or by an offset: one undo step");
+function CommandPort_move(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   if (%args.j_position !$= "")
+      %pos = cpVec3(%args.j_position, "position");
+   else if (%args.j_by !$= "")
+      %pos = VectorAdd(%o.getPosition(), cpVec3(%args.j_by, "by"));
+   else
+      return cpFail("move needs position or by");
+   if (%pos $= "")
+      return "";
+   return cpTransform(%o, %pos, "", "");
+}
+
+cpCommand("turn", "editor", "object:string? rotation:vec3? yaw:number? by:number?",
+   "turn an object: rotation [x, y, z] in degrees, or yaw (about Z), or by degrees about Z: one undo step");
+function CommandPort_turn(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   %e = %o.getEulerRotation();
+   if (%args.j_rotation !$= "")
+      %e = cpVec3(%args.j_rotation, "rotation");
+   else if (%args.j_yaw !$= "")
+      %e = getWords(%e, 0, 1) SPC %args.j_yaw;
+   else if (%args.j_by !$= "")
+      %e = getWords(%e, 0, 1) SPC (getWord(%e, 2) + %args.j_by);
+   else
+      return cpFail("turn needs rotation, yaw or by");
+   if (%e $= "")
+      return "";
+   return cpTransform(%o, "", %e, "");
+}
+
+cpCommand("size", "editor", "object:string? scale:number|vec3", "set an object's scale (one number for all three): one undo step");
+function CommandPort_size(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   %s = cpVec3(%args.j_scale, "scale");
+   if (%s $= "")
+      return "";
+   return cpTransform(%o, "", "", %s);
+}
+
+cpCommand("delete", "selection", "", "delete the selected objects: one undo step");
+function CommandPort_delete(%args)
+{
+   %n = EWorldEditor.getSelectionSize();
+   %ids = "";
+   for (%i = 0; %i < %n; %i++)
+      %ids = %ids SPC EWorldEditor.getSelectedObject(%i);
+   EWorldEditor.clearSelection();
+   MEDeleteUndoAction::submit(trim(%ids), true);
+   EWorldEditor.isDirty = true;
+   %d = cpNew();
+   %d.j_deleted = %n;
+   return cpDone(%d);
+}
+
+cpCommand("duplicate", "selection", "by:vec3?", "copy the selected objects, moved by an offset (default 1 0 0): one undo step; the copies are selected");
+function CommandPort_duplicate(%args)
+{
+   %by = (%args.j_by $= "") ? "1 0 0" : cpVec3(%args.j_by, "by");
+   if (%by $= "")
+      return "";
+   // the paste drops the copies where the editor would; put each at its original plus by instead
+   %n = EWorldEditor.getSelectionSize();
+   for (%i = 0; %i < %n; %i++)
+      %from[%i] = EWorldEditor.getSelectedObject(%i).getPosition();
+   EWorldEditor.copySelection();
+   EWorldEditor.pasteSelection();
+   if (EWorldEditor.getSelectionSize() != %n)
+      return cpFail("the paste made " @ EWorldEditor.getSelectionSize() @ " objects from " @ %n);
+   for (%i = 0; %i < %n; %i++)
+   {
+      %o = EWorldEditor.getSelectedObject(%i);
+      %o.setTransform(VectorAdd(%from[%i], %by) SPC getWords(%o.getTransform(), 3, 6));
+   }
+   EWorldEditor.invalidateSelectionCentroid();
+   EWorldEditor.isDirty = true;
+   EWorldEditor.syncGui();
+   return cpObjectJson(EWorldEditor.getSelectedObject(0));
+}
+
+cpCommand("camera.info", "mission", "", "where the camera is and which way it looks (yaw about Z, pitch, in degrees)");
+function CommandPort_camera_info(%args)
+{
+   %c = cpCamera();
+   if (!isObject(%c))
+      return cpFail("no camera");
+   %d = cpNew();
+   %d.j_position = %c.getPosition();
+   %e = %c.getEulerRotation();
+   %d.j_pitch = getWord(%e, 0);
+   %d.j_yaw = getWord(%e, 2);
+   %d.j_forward = %c.getForwardVector();
+   return cpDone(%d);
+}
+
+cpCommand("camera.set", "mission", "position:vec3 yaw:number? pitch:number?", "put the camera at position, looking along yaw and pitch (degrees)");
+function CommandPort_camera_set(%args)
+{
+   %c = cpCamera();
+   if (!isObject(%c))
+      return cpFail("no camera");
+   %pos = cpVec3(%args.j_position, "position");
+   if (%pos $= "")
+      return "";
+   %rad = mDegToRad(%args.j_pitch + 0) SPC "0" SPC mDegToRad(%args.j_yaw + 0);
+   %c.setTransform(%pos SPC getWords(MatrixCreateFromEuler(%rad), 3, 6));
+   return CommandPort_camera_info(%args);
+}
+
+cpCommand("undo", "editor", "", "take back the last undo step (yours or the port's)");
+function CommandPort_undo(%args)
+{
+   %u = Editor.getUndoManager();
+   if (%u.getUndoCount() == 0)
+      return cpFail("nothing to undo");
+   %d = cpNew();
+   %d.j_undone = %u.getNextUndoName();
+   %u.undo();
+   return cpDone(%d);
+}
+
+cpCommand("redo", "editor", "", "do again the last undone step");
+function CommandPort_redo(%args)
+{
+   %u = Editor.getUndoManager();
+   if (%u.getRedoCount() == 0)
+      return cpFail("nothing to redo");
+   %d = cpNew();
+   %d.j_redone = %u.getNextRedoName();
+   %u.redo();
+   return cpDone(%d);
+}
+
+cpCommand("screenshot", "any", "name:string?", "save the window as screenshots/<name>.png under the game folder (a letters, digits, - and _ name)");
+function CommandPort_screenshot(%args)
+{
+   %name = (%args.j_name $= "") ? "commandport" : %args.j_name;
+   if (stripChars(%name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") !$= "")
+      return cpFail("name may only have letters, digits, - and _");
+   %path = "screenshots/" @ %name @ ".png";
+   screenShot(%path, "PNG", 1, 0);
+   %d = cpNew();
+   %d.j_path = makeFullPath(%path);
+   %d.j_note = "written at the end of this frame";
+   return cpDone(%d);
+}
+
+cpCommand("mission.save", "editor", "", "save the open level to its file");
+function CommandPort_mission_save(%args)
+{
+   if (!EditorSaveMission())
+      return cpFail("the level wasn't saved (read-only file?)");
+   %d = cpNew();
+   %d.j_saved = $Server::MissionFile;
+   return cpDone(%d);
+}
+
+//-----------------------------------------------------------------------------
+// Opt-in at start: -commandPort [port] on the command line, or $pref::WorldEditor::commandPort
+
+function commandPortStartFromArgs()
+{
+   for (%i = 1; %i < $Game::argc; %i++)
+   {
+      if ($Game::argv[%i] $= "-commandPort")
+      {
+         %port = $Game::argv[%i + 1];
+         if (%port $= "" || startsWith(%port, "-"))
+            %port = "";
+         return commandPortStart(%port);
+      }
+   }
+   if ($pref::WorldEditor::commandPort)
+      return commandPortStart($pref::WorldEditor::commandPortNumber);
+   return false;
+}
+
+if (!commandPortIsOn())
+   commandPortStartFromArgs();

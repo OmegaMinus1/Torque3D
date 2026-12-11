@@ -79,7 +79,7 @@ public:
    virtual void onConnectionRequest(const NetAddress *addr, U32 connectId);
    virtual void onDisconnect();
    void connect(const char *address);
-   void listen(U16 port);
+   bool listen(U16 port, bool loopbackOnly = false);
    void disconnect();
    State getState() { return mState; }
 

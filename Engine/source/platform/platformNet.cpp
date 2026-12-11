@@ -666,7 +666,7 @@ static void IPSocket6ToNetAddress(const struct sockaddr_in6 *sockAddr, NetAddres
 
 //
 
-NetSocket Net::openListenPort(U16 port, NetAddress::Type addressType)
+NetSocket Net::openListenPort(U16 port, NetAddress::Type addressType, bool loopbackOnly)
 {
    if(Journal::IsPlaying())
    {
@@ -679,6 +679,26 @@ NetSocket Net::openListenPort(U16 port, NetAddress::Type addressType)
    NetAddress address;
    if (Net::getListenAddress(addressType, &address) != Net::NoError)
       error = Net::WrongProtocolType;
+
+   if (error == NoError && loopbackOnly)
+   {
+      if (address.type == NetAddress::IPAddress)
+      {
+         address.address.ipv4.netNum[0] = 127;
+         address.address.ipv4.netNum[1] = 0;
+         address.address.ipv4.netNum[2] = 0;
+         address.address.ipv4.netNum[3] = 1;
+      }
+      else if (address.type == NetAddress::IPV6Address)
+      {
+         sockaddr_in6 addr;
+         dMemset(&addr, '\0', sizeof(addr));
+         addr.sin6_addr = in6addr_loopback;
+         IPSocket6ToNetAddress(&addr, &address);
+      }
+      else
+         error = Net::WrongProtocolType;
+   }
 
    NetSocket handleFd = NetSocket::INVALID;
    SOCKET sockId = InvalidSocketHandle;

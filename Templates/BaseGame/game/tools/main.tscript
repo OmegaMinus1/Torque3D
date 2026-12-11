@@ -429,5 +429,9 @@ function Tools::LoadResources( %path )
 
 //This lets us fast-load the editor from the menu
 GlobalActionMap.bind(keyboard, "F11", fastLoadWorldEdit);
+
+// the command port (off unless -commandPort or $pref::WorldEditor::commandPort): loaded with the tools' main file,
+// not with the World Editor, so it can be on before the editor is first opened
+exec("tools/worldEditor/scripts/commandPort.ed." @ $TorqueScriptFileExtension);
 GlobalActionMap.bind(keyboard, "F10", fastLoadGUIEdit);
 

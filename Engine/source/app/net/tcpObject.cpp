@@ -403,11 +403,12 @@ void TCPObject::onDisconnect()
    onDisconnect_callback();
 }
 
-void TCPObject::listen(U16 port)
+bool TCPObject::listen(U16 port, bool loopbackOnly)
 {
    mState = Listening;
-   NetSocket newTag = Net::openListenPort(port);
+   NetSocket newTag = Net::openListenPort(port, NetAddress::IPAddress, loopbackOnly);
    addToTable(newTag);
+   return newTag != NetSocket::INVALID;
 }
 
 void TCPObject::connect(const char *address)
@@ -483,7 +484,7 @@ DefineEngineMethod(TCPObject, finishLastLine, void, (),,
    object->finishLastLine();
 }
 
-DefineEngineMethod(TCPObject, listen, void, (U32 port),, 
+DefineEngineMethod(TCPObject, listen, bool, (U32 port, bool loopbackOnly), (false),
    "@brief Start listening on the specified port for connections.\n\n"
 
    "This method starts a listener which looks for incoming TCP connections to a port.  "
@@ -491,6 +492,9 @@ DefineEngineMethod(TCPObject, listen, void, (U32 port),,
    "read, write, or reject the new connection.\n\n"
 
    "@param port Port for this TCPObject to start listening for connections on.\n"
+   "@param loopbackOnly true to listen on 127.0.0.1 only, so only programs on this computer can connect, "
+   "whatever $pref::Net::BindAddress says (default false: that address, or every interface)\n"
+   "@return true if the port opened\n"
 
    "@tsexample\n"
 
@@ -512,7 +516,7 @@ DefineEngineMethod(TCPObject, listen, void, (U32 port),,
 
    "@endtsexample\n")
 {
-   object->listen(U32(port));
+   return object->listen(U16(port), loopbackOnly);
 }
 
 DefineEngineMethod(TCPObject, connect, void, (const char* address),, 

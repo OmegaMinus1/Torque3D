@@ -237,7 +237,8 @@ struct Net
 
    // Reliable net functions (TCP)
    // all incoming messages come in on the Connected* events
-   static NetSocket openListenPort(U16 port, NetAddress::Type = NetAddress::IPAddress);
+   /// loopbackOnly: bind 127.0.0.1 (or ::1) whatever $pref::Net::BindAddress says, so only this computer can connect
+   static NetSocket openListenPort(U16 port, NetAddress::Type = NetAddress::IPAddress, bool loopbackOnly = false);
    static NetSocket openConnectTo(const char *stringAddress); // does the DNS resolve etc.
    static void closeConnectTo(NetSocket socket);
    static Error sendtoSocket(NetSocket socket, const U8 *buffer, S32 bufferSize, S32 *bytesWritten=NULL);
