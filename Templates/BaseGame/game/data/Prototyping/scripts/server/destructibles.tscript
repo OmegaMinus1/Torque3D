@@ -1,0 +1,54 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Starter PhysicsDestructibleData for the editor's Add > Object > Destructable >
+// PhysicsDestructible. Pieces only move with a physics plugin (Bullet or
+// PhysX) in the build. Copy one to tune it: the fields are in the docs.
+//-----------------------------------------------------------------------------
+
+// A brick wall 4 m wide, 3 m high and 0.5 m thick, standing on the ground.
+datablock PhysicsDestructibleData( ProtoDestructibleWall )
+{
+   fracture = "Box";
+   size = "2 0.25 1.5";
+   cells = 40;
+   seed = 7;
+   density = 600;
+   bondHealth = 50;
+   anchorBottom = true;
+   impactThreshold = 5;
+   outsideMaterial = "Prototyping:WallOrange";
+   crackMaterial = "Prototyping:FloorGray";
+};
+
+// A 1 m crate that falls and tumbles, then breaks where it lands hard.
+datablock PhysicsDestructibleData( ProtoDestructibleCrate )
+{
+   fracture = "Box";
+   size = "0.5 0.5 0.5";
+   cells = 16;
+   seed = 3;
+   density = 400;
+   bondHealth = 30;
+   dynamicWhole = true;
+   impactThreshold = 4;
+   outsideMaterial = "Prototyping:InteractiveRed";
+   crackMaterial = "Prototyping:FloorGray";
+};
+
+// A hollow ball 2 m across, its pieces crowded toward the top.
+datablock PhysicsDestructibleData( ProtoDestructibleShell )
+{
+   fracture = "Shell";
+   outerRadius = 1;
+   innerRadius = 0.85;
+   cells = 60;
+   focus = 0.5;
+   impactDir = "0 0 1";
+   seed = 11;
+   density = 800;
+   bondHealth = 40;
+   outsideMaterial = "Prototyping:DetailBlue";
+   crackMaterial = "Prototyping:FloorGray";
+   insideMaterial = "Prototyping:TrimYellow";
+};

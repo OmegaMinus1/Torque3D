@@ -123,6 +123,7 @@ public:
    ~PhysicsDestructible();
 
    DECLARE_CONOBJECT(PhysicsDestructible);
+   DECLARE_CATEGORY("Object \t Destructable");
 
    bool onAdd() override;
    void onRemove() override;
