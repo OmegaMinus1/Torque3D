@@ -600,15 +600,22 @@ void RTPathTrace::_render(const SceneRenderState* state)
       sig.push_back((F32)stats.terrainLevelTiles[i]);
    const bool sceneMoved = stats.movingObjects > 0 || stats.pendingBuilds > 0 ||
                            (smResetOnAnimation && stats.skinUpdates > 0);
-   const bool viewChanged = sig.size() != mSignature.size() ||
-                            dMemcmp(sig.address(), mSignature.address(), sig.size() * sizeof(F32)) != 0;
+   // The camera and projection (the first 32) count as changed only past a
+   // hair: a first person camera's transform wobbles in its last bits from
+   // frame to frame, which would start the average over every frame. The
+   // stored ones stay till then, so a slow drift still adds up to a change.
+   bool viewChanged = sig.size() != mSignature.size();
+   for (U32 i = 0; !viewChanged && i < sig.size(); i++)
+      viewChanged = i < 32 ? mFabs(sig[i] - mSignature[i]) > 1e-5f * getMax(1.0f, mFabs(mSignature[i]))
+                           : sig[i] != mSignature[i];
    if (viewChanged || sceneMoved)
    {
       if (mSamples > 0)
          mLastReset = viewChanged ? 0 : 1;
       mSamples = 0;
    }
-   mSignature = sig;
+   if (viewChanged || mSignature.size() != sig.size())
+      mSignature = sig;
 
    // A new average: the rotating one starts over too, after the view holds
    // still again.
