@@ -111,7 +111,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
-         { "$RTPathTrace::split", TypeBool, &RTPathTrace::smSplit, "Trace in passes: every pixel's camera ray, then each bounce of every path, then the averages, the paths kept in a buffer between them. Each pass holds less, so more threads run at once than in the one kernel that takes each path to its end (true by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::split", TypeBool, &RTPathTrace::smSplit, "Trace in passes: every pixel's camera ray, then each bounce of every path and its lighting by the sun and the lights, then the averages, the paths kept in a buffer between them. Each pass holds less, so more threads run at once than in the one kernel that takes each path to its end (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::objectHistory", TypeS32, &RTPathTrace::smObjectHistory, "With reproject: the most samples a pixel keeps near something else that moved, or in its shadow from the sun, so its shadow and light catch up soon (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
@@ -195,7 +195,7 @@ void RTPathTrace::_release()
    mFilter[0] = mFilter[1] = NULL;
    _releaseRotate();
    mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
-   mCamera = mBounce = mFinish = Pass();
+   mCamera = mBounce = mLight = mFinish = Pass();
    mSamplers = NULL;
    mPaths = NULL;
    mPathPixels = 0;
@@ -287,8 +287,8 @@ bool RTPathTrace::_initShaders()
          mBench = Pass();
       // Optional too: without them it traces in one kernel.
       if (!_initPass(mCamera, "RTPathTraceCameraShader") || !_initPass(mBounce, "RTPathTraceBounceShader") ||
-          !_initPass(mFinish, "RTPathTraceFinishShader"))
-         mCamera = mBounce = mFinish = Pass();
+          !_initPass(mLight, "RTPathTraceLightShader") || !_initPass(mFinish, "RTPathTraceFinishShader"))
+         mCamera = mBounce = mLight = mFinish = Pass();
       // s0 material textures, s2 the skylight's cubemap.
       GFXStateBlockDesc desc;
       desc.samplersDefined = true;
@@ -300,7 +300,7 @@ bool RTPathTrace::_initShaders()
       return true;
    }
    mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
-   mCamera = mBounce = mFinish = Pass();
+   mCamera = mBounce = mLight = mFinish = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -311,8 +311,9 @@ bool RTPathTrace::_sizePaths(U32 pixels)
       return true;
    mPaths = NULL;
    mPathPixels = 0;
-   // Every path's state each sample's camera pass writes before it is read.
-   mPaths = GFX->createStorageBuffer(NULL, pixels * 8 * 16);
+   // Every path's state and light record, which each sample's camera pass
+   // writes before they are read.
+   mPaths = GFX->createStorageBuffer(NULL, pixels * 12 * 16);
    if (!mPaths)
       return false;
    mPathPixels = pixels;
@@ -883,8 +884,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          Pass& p = RTPathTrace::smDebug >= 9 && mBench.shader ? mBench : mTrace;
          if (split)
          {
-            Pass* passes[3] = { &mCamera, &mBounce, &mFinish };
-            for (U32 i = 0; i < 3; i++)
+            Pass* passes[4] = { &mCamera, &mBounce, &mLight, &mFinish };
+            for (U32 i = 0; i < 4; i++)
             {
                setConsts(*passes[i]);
                const U64 address = mPaths->getAddress();
@@ -916,8 +917,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(4, gi ? giOffsets : NULL);
          if (split)
          {
-            // Each sample: its camera rays, every bounce, its light into the
-            // averages.
+            // Each sample: its camera rays, every bounce and its lighting,
+            // its light into the averages.
             auto run = [&](Pass& pass, S32 sample, S32 bounce)
             {
                GFX->setShader(pass.shader);
@@ -931,7 +932,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
             {
                run(mCamera, (S32)k, 0);
                for (S32 b = 0; b <= (S32)tracing.x; b++)
+               {
                   run(mBounce, (S32)k, b);
+                  run(mLight, (S32)k, b);
+               }
                run(mFinish, (S32)k, 0);
             }
          }

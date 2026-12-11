@@ -361,9 +361,14 @@ float3 skyRadiance(float3 dir)
 }
 
 // Leaves and grass: cut-outs (and blended cards) are thin, and let light through.
+bool isFoliageFlags(uint flags)
+{
+   return (flags & (RT_MAT_ALPHA_TEST | RT_MAT_TRANSLUCENT)) != 0;
+}
+
 bool isFoliage(RTSurface s)
 {
-   return (s.flags & (RT_MAT_ALPHA_TEST | RT_MAT_TRANSLUCENT)) != 0;
+   return isFoliageFlags(s.flags);
 }
 
 // The light reaching s from the sun and the local lights, leaving toward V:
@@ -796,6 +801,79 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix
    return sunColor * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
 }
 
+#ifdef PT_STAGE
+// The passes' storage buffer (see the passes below): slots 0-7 the paths,
+// 8-11 each path's light record.
+uniform uint2 ptState;      // the buffer's address: 12 slots of ptPixels float4s
+uniform int ptPixels;
+uniform int ptSample;       // the frame's sample this pass works on
+uniform int ptBounceNow;
+
+uint64_t ptSlot(uint pix, uint slot)
+{
+   return rtAddress(ptState) + (uint64_t(slot) * (uint)ptPixels + pix) * 16;
+}
+
+float4 ptLoad(uint pix, uint slot)
+{
+   return vk::RawBufferLoad<float4>(ptSlot(pix, slot), 16);
+}
+
+void ptSave(uint pix, uint slot, float4 v)
+{
+   vk::RawBufferStore<float4>(ptSlot(pix, slot), v, 16);
+}
+
+// Two halves in a float.
+float ptPack2(float a, float b)
+{
+   return asfloat(f32tof16(a) | (f32tof16(b) << 16));
+}
+
+float2 ptUnpack2(float v)
+{
+   const uint u = asuint(v);
+   return float2(f16tof32(u & 0xFFFFu), f16tof32(u >> 16));
+}
+
+// A unit vector in two halves (octahedral).
+float ptPackDir(float3 n)
+{
+   n /= abs(n.x) + abs(n.y) + abs(n.z);
+   float2 e = n.xy;
+   if (n.z < 0.0)
+      e = (1.0 - abs(n.yx)) * (e >= 0.0 ? 1.0 : -1.0);
+   return ptPack2(e.x, e.y);
+}
+
+float3 ptUnpackDir(float v)
+{
+   const float2 e = ptUnpack2(v);
+   float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+   const float t = saturate(-n.z);
+   n.xy += n.xy >= 0.0 ? -t : t;
+   return normalize(n);
+}
+
+// A bounce's light record, for the light pass (PT_STAGE 4) to light what
+// it met by the sun and the lights: the surface seen from V, the path's
+// throughput there and the surface's own light. mode: 0 unlit, 1 add, 2
+// replace the path's light (debug views); which: directLight's part. The
+// record carries its bounce, so one a bounce never wrote (the path ended
+// first) is passed over.
+void ptSaveLight(uint pix, uint bounce, uint mode, int which, RTSurface s, float3 V, float3 thr, float3 own)
+{
+   const uint bits = mode | (uint(which) << 2) | (isFoliageFlags(s.flags) ? 32u : 0u) | ((bounce + 1u) << 8);
+   ptSave(pix, 8, float4(s.P, asfloat(bits)));
+   ptSave(pix, 9, float4(ptPackDir(s.N), ptPackDir(s.Ng), ptPackDir(V), ptPack2(s.roughness, s.metalness)));
+   ptSave(pix, 10, float4(thr, ptPack2(own.r, own.g)));
+   ptSave(pix, 11, float4(s.baseColor, ptPack2(own.b, s.ao)));
+}
+#if PT_STAGE == 2
+#define PT_DEFER_LIGHT
+#endif
+#endif
+
 // A camera ray's path between its bounces: where it goes on from, what it
 // carries (thr) and has gathered (rad), and, from its first hit, what the
 // denoiser follows.
@@ -1076,7 +1154,14 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       }
    }
 
+#ifdef PT_DEFER_LIGHT
+   // The light pass lights it.
+   const bool debugView = bounce == 0 && ptDebug > 0 && water < 0;
+   ptSaveLight(pix, bounce, lit ? (debugView ? 2u : 1u) : 0u, which, sh, V, thr, own);
+   const float3 light = 0;
+#else
    const float3 light = lit ? directLight(sh, V, pix, smp, dim + 8, which) : 0;
+#endif
    if (bounce == 0 && ptDebug > 0 && water < 0)
    {
       if (ptDebug <= 3)
@@ -1091,8 +1176,10 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       scatter = 0;
       return false;
    }
+#ifndef PT_DEFER_LIGHT
    if (lit)
       rad += thr * clampLight(own + light, bounce);
+#endif
    if (foamHit)
       return false;
 
@@ -1394,31 +1481,12 @@ void main(uint3 id : SV_DispatchThreadID)
 #else
 
 // The path tracer in passes ($RTPathTrace::split): for each sample, the
-// camera rays (PT_STAGE 1), each bounce (2, ptBounceNow), then the light
-// into the averages (3). One kernel holding a whole path, its state live
-// across every trace, needs so many registers that few threads run at
-// once, and ray tracing waits on memory most of the time; these each hold
-// one step, the paths kept between them in a storage buffer.
-uniform uint2 ptState;      // the buffer's address: 8 slots of ptPixels float4s
-uniform int ptPixels;
-uniform int ptSample;       // the frame's sample this pass works on
-uniform int ptBounceNow;
-
-uint64_t ptSlot(uint pix, uint slot)
-{
-   return rtAddress(ptState) + (uint64_t(slot) * (uint)ptPixels + pix) * 16;
-}
-
-float4 ptLoad(uint pix, uint slot)
-{
-   return vk::RawBufferLoad<float4>(ptSlot(pix, slot), 16);
-}
-
-void ptSave(uint pix, uint slot, float4 v)
-{
-   vk::RawBufferStore<float4>(ptSlot(pix, slot), v, 16);
-}
-
+// camera rays (PT_STAGE 1), each bounce (2, ptBounceNow) and its lighting
+// by the sun and the lights (4), then the light into the averages (3).
+// One kernel holding a whole path, its state live across every trace,
+// needs so many registers that few threads run at once, and ray tracing
+// waits on memory most of the time; these each hold one step, the paths
+// kept between them in a storage buffer.
 PTPath ptLoadPath(uint pix, bool firstHit)
 {
    PTPath p = (PTPath)0;
@@ -1485,12 +1553,42 @@ void main(uint3 id : SV_DispatchThreadID)
    const uint smp = smpBase + (uint)ptSample;
 #if PT_STAGE == 1
    ptSavePath(pix, ptCamera(id.xy, pix, smp), true);
+   ptSave(pix, 8, 0);                                   // no light record yet
 #elif PT_STAGE == 2
    PTPath p = ptLoadPath(pix, false);
    if (!p.alive)
       return;
    p.alive = ptBounce(p, (uint)ptBounceNow, pix, smp);
    ptSavePath(pix, p, ptBounceNow == 0);
+#elif PT_STAGE == 4
+   // The sun and the lights at what this bounce met, if it met something
+   // to light.
+   const float4 r0 = ptLoad(pix, 8);
+   const uint bits = asuint(r0.w);
+   const uint mode = bits & 3u;
+   if (mode == 0 || (bits >> 8) != (uint)ptBounceNow + 1u)
+      return;
+   const float4 r1 = ptLoad(pix, 9), r2 = ptLoad(pix, 10), r3 = ptLoad(pix, 11);
+   RTSurface s = (RTSurface)0;
+   s.P = r0.xyz;
+   s.N = ptUnpackDir(r1.x);
+   s.Ng = ptUnpackDir(r1.y);
+   const float2 rm = ptUnpack2(r1.w);
+   s.roughness = rm.x;
+   s.metalness = rm.y;
+   s.baseColor = r3.rgb;
+   const float2 ownB = ptUnpack2(r3.w);
+   s.ao = ownB.y;
+   s.flags = (bits & 32u) != 0 ? RT_MAT_ALPHA_TEST : 0u;
+   s.alpha = 1.0;
+   s.valid = true;
+   const float3 own = float3(ptUnpack2(r2.w), ownB.x);
+   const uint bounce = (uint)ptBounceNow;
+   ptSkipCover = bounce >= 2;
+   const float3 light = directLight(s, ptUnpackDir(r1.z), pix, smp, 32 + bounce * 16 + 8, int((bits >> 2) & 7u));
+   float4 rad = ptLoad(pix, 3);
+   rad.rgb = mode == 2 ? light : rad.rgb + r2.xyz * clampLight(own + light, bounce);
+   ptSave(pix, 3, rad);
 #else
    // The samples the pixel holds: the frame's earlier ones are in already.
    if (rotateScale > 1)

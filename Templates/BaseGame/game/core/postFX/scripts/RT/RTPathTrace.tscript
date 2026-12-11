@@ -19,7 +19,7 @@
 //    $RTPathTrace::cacheBounce       from this bounce on (1: where the first bounce lands), a path's
 //                                    diffuse light comes from the GI volume's probes and only its
 //                                    glossy lobe goes on (default 0: every bounce traced)
-//    $RTPathTrace::split             trace in passes (camera rays, each bounce, the averages), the
+//    $RTPathTrace::split             trace in passes (camera rays, each bounce and its lights, the averages), the
 //                                    paths kept in a buffer between them: more threads run at once
 //                                    (default true; false: one kernel)
 //    $RTPathTrace::resolution        full, half or quarter: traced smaller, upscaled along the raster's depth
@@ -70,6 +70,12 @@ singleton ShaderData( RTPathTraceBounceShader )
 {
    DXComputeShaderFile = "./rtPathTraceC.hlsl";
    defines = "PT_STAGE=2";
+};
+
+singleton ShaderData( RTPathTraceLightShader )
+{
+   DXComputeShaderFile = "./rtPathTraceC.hlsl";
+   defines = "PT_STAGE=4";
 };
 
 singleton ShaderData( RTPathTraceFinishShader )
