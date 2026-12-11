@@ -189,6 +189,7 @@ bool GameConnection::client_cache_on = false;
 //----------------------------------------------------------------------------
 GameConnection::GameConnection()
 {
+   mDeferDataBlockPreload = false;
 #ifdef TORQUE_AFX_ENABLED
    mRolloverObj = NULL;
    mPreSelectedObj = NULL;
@@ -935,18 +936,17 @@ void GameConnection::handleRecordedBlock(U32 type, U32 size, void *data)
 
 void GameConnection::writeDemoStartBlock(ResizeBitStream *stream)
 {
-   // write all the data blocks to the stream:
-
-   for(SimObjectId i = DataBlockObjectIdFirst; i <= DataBlockObjectIdLast; i++)
+   // write all the data blocks to the stream, in the datablock group's order as the server
+   // sends them: playback preloads each as it's read, and one may refer to a datablock with a
+   // higher id that was created before it.
+   SimDataBlockGroup *group = Sim::getDataBlockGroup();
+   for(U32 i = 0; i < group->size(); i++)
    {
-      SimDataBlock *data;
-      if(Sim::findObject(i, data))
-      {
-         stream->writeFlag(true);
-         SimDataBlockEvent evt(data);
-         evt.pack(this, stream);
-         stream->validate();
-      }
+      SimDataBlock *data = static_cast<SimDataBlock*>((*group)[i]);
+      stream->writeFlag(true);
+      SimDataBlockEvent evt(data);
+      evt.pack(this, stream);
+      stream->validate();
    }
    stream->writeFlag(false);
    stream->write(mFirstPerson);
@@ -1016,19 +1016,80 @@ void GameConnection::writeDemoStartBlock(ResizeBitStream *stream)
 
 bool GameConnection::readDemoStartBlock(BitStream *stream)
 {
+   // A datablock may refer to one that comes after it in the stream, and both registering
+   // (onAdd) and preloading look those up. So register them in passes until no more can be,
+   // then preload them in passes the same way.
+   Vector<SimDataBlockEvent*> events;
+   mDeferDataBlockPreload = true;
    while(stream->readFlag())
    {
-      SimDataBlockEvent evt;
-      evt.unpack(this, stream);
-      evt.process(this);
+      SimDataBlockEvent *evt = new SimDataBlockEvent;
+      evt->unpack(this, stream);
+      evt->process(this);
+      if(evt->isPending())
+         events.push_back(evt);
+      else
+         delete evt;
+   }
+   for(bool progress = true; progress && events.size(); )
+   {
+      progress = false;
+      for(S32 i = 0; i < events.size(); )
+      {
+         events[i]->process(this);
+         if(events[i]->isPending())
+            i++;
+         else
+         {
+            delete events[i];
+            events.erase(i);
+            progress = true;
+         }
+      }
+   }
+   mDeferDataBlockPreload = false;
+   if(events.size())
+   {
+      for(S32 i = 0; i < events.size(); i++)
+         delete events[i];
+      Con::errorf("GameConnection: demo playback: %d datablocks refer to ones that aren't in the demo.", events.size());
+      setLastError("Invalid demo. (datablock references)");
+      return false;
    }
 
-   while(mDataBlockLoadList.size())
+   // Each registered datablock, once (a retried one was queued again on each try).
+   Vector<SimDataBlock*> pending;
+   for(S32 i = 0; i < mDataBlockLoadList.size(); i++)
    {
-      preloadNextDataBlock(false);
-      if(mErrorBuffer.isNotEmpty())
-         return false;
+      SimDataBlock *db = mDataBlockLoadList[i];
+      if(db && db->isProperlyAdded() && !pending.contains(db))
+         pending.push_back(db);
    }
+   mDataBlockLoadList.clear();
+   while(pending.size())
+   {
+      bool progress = false;
+      for(S32 i = 0; i < pending.size(); )
+      {
+         mErrorBuffer = String();
+         if(pending[i]->preload(false, mErrorBuffer))
+         {
+            pending.erase(i);
+            progress = true;
+         }
+         else
+            i++;
+      }
+      if(!progress)
+      {
+         // What can't preload now never will (as with a local connection, which plays on
+         // without it): say so and go on.
+         for(S32 i = 0; i < pending.size(); i++)
+            Con::warnf("GameConnection: demo playback: %s %s (%d) failed to preload.", pending[i]->getClassName(), pending[i]->getName() ? pending[i]->getName() : "", pending[i]->getId());
+         break;
+      }
+   }
+   mErrorBuffer = String();
 
    stream->read(&mFirstPerson);
    stream->read(&mCameraPos);
@@ -1615,7 +1676,7 @@ void GameConnection::doneScopingScene()
 void GameConnection::preloadDataBlock(SimDataBlock *db)
 {
    mDataBlockLoadList.push_back(db);
-   if(mDataBlockLoadList.size() == 1)
+   if(mDataBlockLoadList.size() == 1 && !mDeferDataBlockPreload)
       preloadNextDataBlock(false);
 }
 

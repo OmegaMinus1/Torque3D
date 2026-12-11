@@ -35,7 +35,7 @@ public:
    /// Begins accepting frames for encoding
    bool begin() override
    {
-      mPath += "\\";
+      mPath += "/";
       mCurrentFrame = 0;
 
       return true;

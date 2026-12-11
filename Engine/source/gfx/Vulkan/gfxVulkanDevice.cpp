@@ -41,6 +41,7 @@
 #include "gfx/Vulkan/gfxVulkanAccelStructure.h"
 
 #include "gfx/screenshot.h"
+#include "gfx/video/videoCapture.h"
 #include "gfx/gfxOcclusionQuery.h"
 #include "gfx/gfxVertexFormat.h"
 #include "gfx/bitmap/gBitmap.h"
@@ -112,6 +113,55 @@ protected:
       return bitmap;
    }
 };
+
+/// Video capture (startVideoCapture) frames. The window target copies the back buffer out at
+/// present when asked, ready the next frame: each capture asks for the next one and keeps the
+/// one before, so the video runs a frame behind the screen.
+class GFXVulkanFrameGrabber : public VideoFrameGrabber
+{
+   GBitmap* mLast;
+
+   static GFXVulkanWindowTarget* _target()
+   {
+      GFXVulkanWindowTarget* target = dynamic_cast<GFXVulkanWindowTarget*>(GFX->getActiveRenderTarget());
+      if (!target && WindowManager && WindowManager->getFirstWindow())
+         target = dynamic_cast<GFXVulkanWindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+      return target;
+   }
+
+protected:
+   void captureBackBuffer() override
+   {
+      GFXVulkanWindowTarget* target = _target();
+      if (!target)
+         return;
+      if (GBitmap* bitmap = target->captureBackBuffer())
+      {
+         delete mLast;
+         mLast = bitmap;
+      }
+      target->requestCapture();
+   }
+
+   void makeBitmap() override
+   {
+      // Frames are the back buffer's size; mResolution isn't applied.
+      if (mLast)
+         pushNewBitmap(new GBitmap(*mLast));
+   }
+
+   void releaseTextures() override
+   {
+      delete mLast;
+      mLast = NULL;
+   }
+
+public:
+   GFXVulkanFrameGrabber() : mLast(NULL) {}
+   ~GFXVulkanFrameGrabber() { delete mLast; }
+};
+
+static GFXVulkanFrameGrabber* sFrameGrabber = NULL;
 
 //-----------------------------------------------------------------------------
 // Helpers
@@ -599,6 +649,11 @@ void GFXVulkanDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
    mCardProfiler->init();
 
    gScreenShot = new GFXVulkanScreenShot();
+   if (!sFrameGrabber)
+   {
+      sFrameGrabber = new GFXVulkanFrameGrabber();
+      VIDCAP->setFrameGrabber(sFrameGrabber);
+   }
 
    _createBindless();
    _createDummyResources();
@@ -1116,6 +1171,14 @@ void GFXVulkanDevice::preDestroy()
 
 void GFXVulkanDevice::_destroy()
 {
+   if (sFrameGrabber)
+   {
+      // At shutdown the video capture singleton may be gone before the device.
+      if (VideoCapture* vidcap = ManagedSingleton<VideoCapture>::instanceOrNull())
+         vidcap->setFrameGrabber(NULL);
+      delete sFrameGrabber;
+      sFrameGrabber = NULL;
+   }
    if (mDevice)
    {
       // Close out any frame being recorded so its callbacks run.

@@ -90,6 +90,10 @@ class SimDataBlockEvent : public NetEvent
    
       SimDataBlockEvent(SimDataBlock* obj = NULL, U32 index = 0, U32 total = 0, U32 missionSequence = 0);
       ~SimDataBlockEvent();
+
+      /// After process(): whether its datablock is still waiting to be registered (one it
+      /// refers to wasn't there yet).
+      bool isPending() const { return mProcess && mObj != NULL; }
       
       void pack(NetConnection *, BitStream *bstream) override;
       void write(NetConnection *, BitStream *bstream) override;

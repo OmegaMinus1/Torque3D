@@ -197,6 +197,9 @@ protected:
    bool mControlForceMismatch;
 
    Vector<SimDataBlock *> mDataBlockLoadList;
+   /// While set, preloadDataBlock() only queues: demo playback registers every datablock
+   /// before preloading any, as some refer to datablocks that come after them.
+   bool mDeferDataBlockPreload;
 
 public:
 
