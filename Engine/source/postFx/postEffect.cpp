@@ -1236,8 +1236,9 @@ void PostEffect::_setupTexture( U32 stage, GFXTexHandle &inputTex, const RectI *
    mActiveNamedTarget[ stage ] = namedTarget;
    mActiveTextureViewport[ stage ] = viewport;
 
-   if ( theTex.isValid() )
-      GFX->setTexture( stage, theTex );
+   // Missing (a named target with nothing in it this frame): an empty slot,
+   // which reads zeros, not whatever the pass before left bound there.
+   GFX->setTexture( stage, theTex.isValid() ? theTex.getPointer() : NULL );
 }
 
 void PostEffect::_setupCubemapTexture(U32 stage, GFXCubemapHandle &inputTex)
