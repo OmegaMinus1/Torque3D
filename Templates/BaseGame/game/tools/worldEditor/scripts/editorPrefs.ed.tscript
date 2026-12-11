@@ -72,6 +72,15 @@ EditorSettings.setDefaultValue(  "dropAtScreenCenterMax",   "100.0"           );
 EditorSettings.setDefaultValue(  "UseGroupCenter",          "0"               );
 EditorSettings.endGroup();
 
+EditorSettings.beginGroup( "BubbleView" );
+EditorSettings.setDefaultValue(  "bubbleView",              "1"               );
+EditorSettings.setDefaultValue(  "bubbleSize",              "0.36"            );
+EditorSettings.setDefaultValue(  "bubbleKeep",              "0"               );
+EditorSettings.setDefaultValue(  "bubbleAxisLine",          "1"               );
+EditorSettings.setDefaultValue(  "bubbleAlign",             "1"               );
+EditorSettings.setDefaultValue(  "bubbleSnap",              "1"               );
+EditorSettings.endGroup();
+
 EditorSettings.beginGroup( "Render" );
 EditorSettings.setDefaultValue(  "renderObjHandle",         "1"               );
 EditorSettings.setDefaultValue(  "renderObjText",           "1"               );
@@ -260,6 +269,15 @@ function EditorGui::readWorldEditorSettings(%this)
    EWorldEditor.dropAtScreenCenterMax     = EditorSettings.value("dropAtScreenCenterMax");
    EditorSettings.endGroup();
 
+   EditorSettings.beginGroup( "BubbleView" );
+   EWorldEditor.bubbleView                = EditorSettings.value("bubbleView");
+   EWorldEditor.bubbleSize                = EditorSettings.value("bubbleSize");
+   EWorldEditor.bubbleKeep                = EditorSettings.value("bubbleKeep");
+   EWorldEditor.bubbleAxisLine            = EditorSettings.value("bubbleAxisLine");
+   EWorldEditor.bubbleAlign               = EditorSettings.value("bubbleAlign");
+   EWorldEditor.bubbleSnap                = EditorSettings.value("bubbleSnap");
+   EditorSettings.endGroup();
+
    EditorSettings.beginGroup( "Render" );
    EWorldEditor.renderObjHandle           = EditorSettings.value("renderObjHandle");            //$pref::WorldEditor::renderObjHandle;
    EWorldEditor.renderObjText             = EditorSettings.value("renderObjText");              //$pref::WorldEditor::renderObjText;
@@ -356,6 +374,15 @@ function EditorGui::writeWorldEditorSettings(%this)
    EditorSettings.setValue( "objectsUseBoxCenter",    EWorldEditor.objectsUseBoxCenter );    //$Pref::WorldEditor::objectsUseBoxCenter
    EditorSettings.setValue( "dropAtScreenCenterScalar",  EWorldEditor.dropAtScreenCenterScalar );
    EditorSettings.setValue( "dropAtScreenCenterMax",  EWorldEditor.dropAtScreenCenterMax );
+   EditorSettings.endGroup();
+
+   EditorSettings.beginGroup( "BubbleView" );
+   EditorSettings.setValue( "bubbleView",             EWorldEditor.bubbleView );
+   EditorSettings.setValue( "bubbleSize",             EWorldEditor.bubbleSize );
+   EditorSettings.setValue( "bubbleKeep",             EWorldEditor.bubbleKeep );
+   EditorSettings.setValue( "bubbleAxisLine",         EWorldEditor.bubbleAxisLine );
+   EditorSettings.setValue( "bubbleAlign",            EWorldEditor.bubbleAlign );
+   EditorSettings.setValue( "bubbleSnap",             EWorldEditor.bubbleSnap );
    EditorSettings.endGroup();
 
    EditorSettings.beginGroup( "Render" );

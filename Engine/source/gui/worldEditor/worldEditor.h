@@ -34,6 +34,9 @@
 #ifndef _GFXTEXTUREHANDLE_H_
 #include "gfx/gfxTextureHandle.h"
 #endif
+#ifndef _GFXTARGET_H_
+#include "gfx/gfxTarget.h"
+#endif
 
 #ifndef _TSIGNAL_H_
 #include "core/util/tSignal.h"
@@ -387,6 +390,56 @@ class WorldEditor : public EditTSCtrl
       Triangle          mSoftSnapDebugSnapTri;     ///< The triangle we are snapping to
       Vector<Triangle>  mSoftSnapDebugTriangles;   ///< The triangles that are considered for snapping
       
+      /// @name Bubble view
+      /// While the selection is dragged with the gizmo, a small orthographic view pops up in a corner of
+      /// the editor away from the mouse and from what is dragged: the depth the main view can't show, seen
+      /// side on. Where the selection's edges or centre line up with a neighbour's (or its bottom with the
+      /// terrain) an amber line runs across it, and a move snaps into line when close.
+      /// @{
+
+      bool              mBubbleOn;                 ///< Show the bubble while dragging.
+      F32               mBubbleSize;               ///< Its height, as a share of the editor's.
+      bool              mBubbleKeep;               ///< Keep it up while something is selected.
+      bool              mBubbleAxisLine;           ///< Draw the dragged axis through it.
+      bool              mBubbleAlign;              ///< Highlight edges and centres that line up.
+      bool              mBubbleSnap;               ///< Snap a move to them.
+
+      F32               mBubbleShow;               ///< 0 gone .. 1 full size (it pops in and out).
+      U32               mBubbleLastTime;
+      bool              mBubbleWasUp, mBubbleRight, mBubbleBottom;
+      S32               mBubbleAxis;               ///< The world axis it looks along, or -1.
+      Point3F           mBubbleLook, mBubbleUp, mBubbleCentre;
+      F32               mBubbleHalf;               ///< Half its height, in metres.
+      RectI             mBubbleRect;
+      String            mBubbleLabel, mBubbleAlignText;
+      Vector<Point3F>   mBubbleAlignLines;         ///< Pairs of points, world space.
+      Vector<RectI>     mBubbleCovers;             ///< Small controls drawn over the editor.
+      GFXTexHandle      mBubbleTex, mBubbleDepth;
+      GFXTextureTargetRef mBubbleTarget;
+      GFXStateBlockRef  mBubbleSB;
+
+      struct BubbleMatch
+      {
+         S32 axis;          ///< The world axis the match is along.
+         F32 value;         ///< Where along it the neighbour's edge or centre is.
+         F32 shift;         ///< What would bring the selection's into line.
+         F32 gap;           ///< |shift|, weighted (the terrain loses ties).
+         String text;
+      };
+
+      bool bubbleDragging();
+      bool bubbleSubject(Box3F &box);
+      VectorF bubbleDragAxis();
+      void bubbleAim();
+      RectI bubbleClearRect(const RectI &ctrlRect);
+      void bubblePlace(const RectI &ctrlRect);
+      void bubbleRender(const RectI &ctrlRect, const RectI &updateRect);
+      Point2F bubbleToScreen(const Point3F &p) const;
+      void bubbleMatches(const Box3F &box, S32 axis, F32 tolerance, Vector<BubbleMatch> &out);
+      void bubbleSnapSelection();
+
+      /// @}
+
    protected:
 
       S32 mCurrentCursor;
@@ -415,6 +468,7 @@ class WorldEditor : public EditTSCtrl
       void on3DRightMouseUp(const Gui3DMouseEvent & event) override;
 
       void updateGuiInfo() override;
+      void onRender(Point2I offset, const RectI &updateRect) override;
 
       //
       void renderScene(const RectI & updateRect) override;

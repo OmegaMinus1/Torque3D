@@ -1884,6 +1884,21 @@ WorldEditor::WorldEditor()
    mSoftSnapSize = 2.0f;
    mSoftSnapBackfaceTolerance = 0.5f;
    mSoftSnapDebugRender = false;
+
+   mBubbleOn = true;
+   mBubbleSize = 0.36f;
+   mBubbleKeep = false;
+   mBubbleAxisLine = true;
+   mBubbleAlign = true;
+   mBubbleSnap = true;
+   mBubbleShow = 0.0f;
+   mBubbleLastTime = 0;
+   mBubbleWasUp = mBubbleRight = mBubbleBottom = false;
+   mBubbleAxis = -1;
+   mBubbleLook.set(1, 0, 0);
+   mBubbleUp.set(0, 0, 1);
+   mBubbleCentre.zero();
+   mBubbleHalf = 1.0f;
    mSoftSnapDebugPoint.set(0.0f, 0.0f, 0.0f);
    
    mGridSnap = false;
@@ -2361,6 +2376,10 @@ void WorldEditor::on3DMouseDragged(const Gui3DMouseEvent & event)
 
          mSelected->offset(mGizmo->getOffset(), (!mUseGroupCenter && mGridSnap) ? mGridPlaneSize : 0.f);
 
+         // Into line with a neighbour, as the bubble view shows it; grid and soft snapping win.
+         if ( !mGridSnap && !( mSoftSnap ^ bool( event.modifier & SI_PRIMARY_CTRL ) ) )
+            bubbleSnapSelection();
+
          // Handle various sticking
          terrainSnapSelection( mSelected, event.modifier, mGizmo->getPosition() );
          softSnapSelection( mSelected, event.modifier, mGizmo->getPosition() );
@@ -2489,10 +2508,15 @@ void WorldEditor::renderScene( const RectI &updateRect )
 {
    GFXDEBUGEVENT_SCOPE( Editor_renderScene, ColorI::RED );
 
-   smRenderSceneSignal.trigger(this);
+   // The bubble view draws the scene, the selection and paths; the gizmo and the tools keep what they
+   // worked out for the main view (the gizmo's size and hit tests).
+   if (!mExtraViewPass)
+   {
+      smRenderSceneSignal.trigger(this);
 
-   if (mActiveEditorTool != NULL)
-      mActiveEditorTool->render();
+      if (mActiveEditorTool != NULL)
+         mActiveEditorTool->render();
+   }
 	
    // Grab this before anything here changes it.
    Frustum frustum;
@@ -2566,7 +2590,8 @@ void WorldEditor::renderScene( const RectI &updateRect )
          if( mSoftSnapIsStuck || mStuckToGround )
             mGizmo->setCentroidHandleHighlight( true );
 
-         mGizmo->renderGizmo( mLastCameraQuery.cameraMatrix, mLastCameraQuery.fov );
+         if ( !mExtraViewPass )
+            mGizmo->renderGizmo( mLastCameraQuery.cameraMatrix, mLastCameraQuery.fov );
 
          // Reset any highlighting
          if( mSoftSnapIsStuck || mStuckToGround )
@@ -2806,6 +2831,23 @@ void WorldEditor::initPersistFields()
       addField("useGroupCenter", TypeBool, Offset(mUseGroupCenter, WorldEditor));
    
    endGroup( "Grid" );
+
+   addGroup( "Bubble view" );
+
+      addField( "bubbleView", TypeBool, Offset( mBubbleOn, WorldEditor ),
+         "While the selection is dragged, show a small orthographic view from across the main one in a corner away from the mouse.");
+      addField( "bubbleSize", TypeF32, Offset( mBubbleSize, WorldEditor ),
+         "The bubble's height as a share of the editor's (0.2 to 0.6).");
+      addField( "bubbleKeep", TypeBool, Offset( mBubbleKeep, WorldEditor ),
+         "Keep the bubble up while something is selected, not only while dragging.");
+      addField( "bubbleAxisLine", TypeBool, Offset( mBubbleAxisLine, WorldEditor ),
+         "Draw the dragged axis through the bubble (the rotation ring when rotating).");
+      addField( "bubbleAlign", TypeBool, Offset( mBubbleAlign, WorldEditor ),
+         "In the bubble, mark edges and centres of the selection that line up with a neighbour's, or its bottom with the terrain.");
+      addField( "bubbleSnap", TypeBool, Offset( mBubbleSnap, WorldEditor ),
+         "Snap a move into line with what the bubble shows lining up. Off while grid or soft snapping is on.");
+
+   endGroup( "Bubble view" );
    
    addGroup( "Dropping" );
    

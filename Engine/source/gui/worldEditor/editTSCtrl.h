@@ -160,6 +160,7 @@ class EditTSCtrl : public GuiTSCtrl
       static Point3F    smMinSceneBounds;
 
       bool              mRenderGridPlane;
+      bool              mExtraViewPass;   ///< Rendering a second view (the bubble view): no grid or camera axis.
       ColorI            mGridPlaneColor;
       F32               mGridPlaneSize;
       F32               mGridPlaneSizePixelBias;

@@ -385,6 +385,15 @@ function ESettingsWindow::getSceneEditorSettings(%this)
    SettingsInspector.addSettingsField("WorldEditor/Tools/UseGroupCenter", "Use Group Center when snapping", "bool", "0");
    SettingsInspector.endGroup();
    
+   SettingsInspector.startGroup("Bubble View");
+   SettingsInspector.addSettingsField("WorldEditor/BubbleView/bubbleView", "Show a side view while dragging", "bool", "1");
+   SettingsInspector.addSettingsField("WorldEditor/BubbleView/bubbleSize", "Size (share of the view's height)", "float", "0.36");
+   SettingsInspector.addSettingsField("WorldEditor/BubbleView/bubbleKeep", "Keep it while something is selected", "bool", "0");
+   SettingsInspector.addSettingsField("WorldEditor/BubbleView/bubbleAxisLine", "Draw the dragged axis through it", "bool", "1");
+   SettingsInspector.addSettingsField("WorldEditor/BubbleView/bubbleAlign", "Mark edges and centres that line up", "bool", "1");
+   SettingsInspector.addSettingsField("WorldEditor/BubbleView/bubbleSnap", "Snap moves into line", "bool", "1");
+   SettingsInspector.endGroup();
+
    SettingsInspector.startGroup("Images");
    SettingsInspector.addSettingsField("WorldEditor/Images/defaultHandle", "Default Handle Image", "string", "");
    SettingsInspector.addSettingsField("WorldEditor/Images/lockedHandle", "Locked Handle Image", "string", "");

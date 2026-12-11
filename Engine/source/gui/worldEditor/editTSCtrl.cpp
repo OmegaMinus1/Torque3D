@@ -89,6 +89,7 @@ EditTSCtrl::EditTSCtrl()
    mIsoCamRot = EulerF(0, 0, 0);
 
    mRenderGridPlane = true;
+   mExtraViewPass = false;
    mGridPlaneOriginColor = ColorI(255, 255, 255, 100);
    mGridPlaneColor = ColorI(102, 102, 102, 100);
    mGridPlaneMinorTickColor = ColorI(51, 51, 51, 100);
@@ -841,16 +842,19 @@ void EditTSCtrl::_renderScene( ObjectRenderInst*, SceneRenderState *state, BaseM
    renderMissionArea();
 
    // Draw the grid
-   if ( mRenderGridPlane )
+   if ( mRenderGridPlane && !mExtraViewPass )
       renderGrid();
 
    // render the editor stuff
    renderScene(mSaveViewport);
 
 	// Draw the camera axis
-   GFX->setClipRect(mSaveViewport);
-   GFX->setStateBlock(mDefaultGuiSB);
-   renderCameraAxis();
+   if ( !mExtraViewPass )
+   {
+      GFX->setClipRect(mSaveViewport);
+      GFX->setStateBlock(mDefaultGuiSB);
+      renderCameraAxis();
+   }
 }
 
 void EditTSCtrl::renderMissionArea()
