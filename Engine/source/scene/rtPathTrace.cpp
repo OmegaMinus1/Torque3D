@@ -1,0 +1,527 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#include "platform/platform.h"
+#include "scene/rtPathTrace.h"
+
+#include "scene/rtSceneManager.h"
+#include "scene/sceneRenderState.h"
+#include "renderInstance/renderPassManager.h"
+#include "renderInstance/renderBinManager.h"
+#include "renderInstance/renderProbeMgr.h"
+#include "lighting/lightManager.h"
+#include "lighting/lightInfo.h"
+#include "materials/shaderData.h"
+#include "postFx/postEffectManager.h"
+#include "console/consoleTypes.h"
+#include "console/engineAPI.h"
+#include "core/module.h"
+
+bool RTPathTrace::smEnabled = false;
+S32 RTPathTrace::smSamplesPerFrame = 1;
+S32 RTPathTrace::smMaxSamples = 1024;
+S32 RTPathTrace::smBounces = 6;
+S32 RTPathTrace::smDiffuseBounces = 4;
+S32 RTPathTrace::smGlossyBounces = 6;
+F32 RTPathTrace::smClamp = 10.0f;
+bool RTPathTrace::smDenoise = true;
+F32 RTPathTrace::smSunRadius = 0.27f;
+S32 RTPathTrace::smLights = 16;
+F32 RTPathTrace::smFov = 60.0f;
+F32 RTPathTrace::smFisheyeFov = 180.0f;
+F32 RTPathTrace::smOrthoWidth = 50.0f;
+F32 RTPathTrace::smAperture = 0.0f;
+F32 RTPathTrace::smFocus = 0.0f;
+F32 RTPathTrace::smBlades = 0.0f;
+F32 RTPathTrace::smBladeTurn = 0.0f;
+F32 RTPathTrace::smAnamorphic = 1.0f;
+F32 RTPathTrace::smCatsEye = 0.0f;
+F32 RTPathTrace::smEdgeWeight = 0.0f;
+F32 RTPathTrace::smShutterAngle = 0.0f;
+bool RTPathTrace::smResetOnAnimation = false;
+RTPathTrace* RTPathTrace::smInstance = NULL;
+
+GFX_ImplementTextureProfile( RTPathTraceTargetProfile,
+                             GFXTextureProfile::DiffuseMap,
+                             GFXTextureProfile::PreserveSize |
+                             GFXTextureProfile::RenderTarget |
+                             GFXTextureProfile::UnorderedAccess,
+                             GFXTextureProfile::NONE );
+
+MODULE_BEGIN( RTPathTrace )
+
+   MODULE_INIT_AFTER( RTReflections )
+
+   MODULE_INIT
+   {
+      struct Var { const char* name; S32 type; void* addr; const char* doc; };
+      const Var vars[] = {
+         { "$RTPathTrace::enabled", TypeBool, &RTPathTrace::smEnabled, "The path traced view (RTPathTracePostFX shows it).\n@ingroup Rendering" },
+         { "$RTPathTrace::samplesPerFrame", TypeS32, &RTPathTrace::smSamplesPerFrame, "Paths per pixel added each frame.\n@ingroup Rendering" },
+         { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
+         { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "Bounces of each path, in all.\n@ingroup Rendering" },
+         { "$RTPathTrace::diffuseBounces", TypeS32, &RTPathTrace::smDiffuseBounces, "Diffuse bounces of each path.\n@ingroup Rendering" },
+         { "$RTPathTrace::glossyBounces", TypeS32, &RTPathTrace::smGlossyBounces, "Glossy bounces of each path.\n@ingroup Rendering" },
+         { "$RTPathTrace::clamp", TypeF32, &RTPathTrace::smClamp, "Brightest light a path finds after its first bounce (0 no limit).\n@ingroup Rendering" },
+         { "$RTPathTrace::denoise", TypeBool, &RTPathTrace::smDenoise, "Blur the path traced view while its samples are few.\n@ingroup Rendering" },
+         { "$RTPathTrace::sunRadius", TypeF32, &RTPathTrace::smSunRadius, "The sun's radius in degrees, for soft shadows.\n@ingroup Rendering" },
+         { "$RTPathTrace::lights", TypeS32, &RTPathTrace::smLights, "Point and spot lights, nearest the camera first (0-32).\n@ingroup Rendering" },
+         { "$RTPathTrace::fov", TypeF32, &RTPathTrace::smFov, "Vertical field of view, degrees, for the \"perspective\" projection.\n@ingroup Rendering" },
+         { "$RTPathTrace::fisheyeFov", TypeF32, &RTPathTrace::smFisheyeFov, "Degrees across the fisheye's circle.\n@ingroup Rendering" },
+         { "$RTPathTrace::orthoWidth", TypeF32, &RTPathTrace::smOrthoWidth, "Metres across the orthographic view.\n@ingroup Rendering" },
+         { "$RTPathTrace::aperture", TypeF32, &RTPathTrace::smAperture, "Lens radius, metres (0 sharp throughout).\n@ingroup Rendering" },
+         { "$RTPathTrace::focus", TypeF32, &RTPathTrace::smFocus, "Focus distance, metres (0 what the view's middle sees).\n@ingroup Rendering" },
+         { "$RTPathTrace::blades", TypeF32, &RTPathTrace::smBlades, "Aperture blades (under 3 round).\n@ingroup Rendering" },
+         { "$RTPathTrace::bladeTurn", TypeF32, &RTPathTrace::smBladeTurn, "The blades' turn, degrees.\n@ingroup Rendering" },
+         { "$RTPathTrace::anamorphic", TypeF32, &RTPathTrace::smAnamorphic, "Anamorphic squeeze (1 none).\n@ingroup Rendering" },
+         { "$RTPathTrace::catsEye", TypeF32, &RTPathTrace::smCatsEye, "0-1: bokeh clipped by the barrel toward the view's edges.\n@ingroup Rendering" },
+         { "$RTPathTrace::edgeWeight", TypeF32, &RTPathTrace::smEdgeWeight, "-1 soft edged bokeh, 0 even, 1 bright rimmed.\n@ingroup Rendering" },
+         { "$RTPathTrace::shutterAngle", TypeF32, &RTPathTrace::smShutterAngle, "Motion blur, degrees of a frame (0 none).\n@ingroup Rendering" },
+         { "$RTPathTrace::resetOnAnimation", TypeBool, &RTPathTrace::smResetOnAnimation, "Start the path traced view over whenever a skinned mesh in the ray tracing scene animates (off: animation blurs into it).\n@ingroup Rendering" },
+      };
+      for (U32 i = 0; i < sizeof(vars) / sizeof(vars[0]); i++)
+         Con::addVariable(vars[i].name, vars[i].type, vars[i].addr, vars[i].doc);
+      RTPathTrace::get();
+   }
+
+   MODULE_SHUTDOWN
+   {
+      RTPathTrace::shutdown();
+   }
+
+MODULE_END;
+
+RTPathTrace* RTPathTrace::get()
+{
+   if (!smInstance)
+      smInstance = new RTPathTrace();
+   return smInstance;
+}
+
+void RTPathTrace::shutdown()
+{
+   SAFE_DELETE(smInstance);
+}
+
+RTPathTrace::RTPathTrace()
+   : mShadersFailed(false),
+     mRenderedFrame(U32_MAX),
+     mSamples(0),
+     mLastReset(2),
+     mPrevCamera(true),
+     mPrevCameraValid(false)
+{
+   mTarget.registerWithName("rtPathTrace");
+   RenderPassManager::getRenderBinSignal().notify(this, &RTPathTrace::_onBin);
+   GFXDevice::getDeviceEventSignal().notify(this, &RTPathTrace::_onDeviceEvent);
+}
+
+RTPathTrace::~RTPathTrace()
+{
+   RenderPassManager::getRenderBinSignal().remove(this, &RTPathTrace::_onBin);
+   GFXDevice::getDeviceEventSignal().remove(this, &RTPathTrace::_onDeviceEvent);
+   _release();
+   mTarget.unregister();
+}
+
+void RTPathTrace::_release()
+{
+   mTarget.setTexture(NULL);
+   mAccum = mGuide = mAlbedo = mOut = NULL;
+   mFilter[0] = mFilter[1] = NULL;
+   mTrace = mDemod = mAtrous = mResolve = Pass();
+   mSamplers = NULL;
+   mShadersFailed = false;
+   mSamples = 0;
+}
+
+bool RTPathTrace::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
+{
+   if (evt == GFXDevice::deDestroy)
+      _release();
+   return true;
+}
+
+bool RTPathTrace::wantsPathTrace(const SceneRenderState* state) const
+{
+   if (!smEnabled || mShadersFailed || !RTSceneManager::isActive() || !GFX->supportsCompute())
+      return false;
+   const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
+   return caps.rayQuery && caps.bufferDeviceAddress && caps.int64 && caps.bindless &&
+          RTSceneManager::get()->isTracedView(state);
+}
+
+void RTPathTrace::_onBin(RenderBinManager* bin, const SceneRenderState* state, bool isBinStart)
+{
+   if (isBinStart || !state->isDiffusePass())
+      return;
+   const char* name = bin->getName();
+   if (!name || dStricmp(name, "AL_DeferredBin") != 0)
+      return;
+   if (mRenderedFrame == RTSceneManager::get()->getFrame())
+      return;
+   if (!wantsPathTrace(state))
+   {
+      mTarget.setTexture(NULL);
+      mSamples = 0;
+      mPrevCameraValid = false;
+      return;
+   }
+   _render(state);
+}
+
+bool RTPathTrace::_initPass(Pass& pass, const char* shaderDataName)
+{
+   ShaderData* data = NULL;
+   if (!Sim::findObject(shaderDataName, data))
+   {
+      Con::errorf("RTPathTrace - shader data '%s' not found", shaderDataName);
+      return false;
+   }
+   pass.shader = data->getShader();
+   if (!pass.shader || !pass.shader->isComputeShader())
+   {
+      Con::errorf("RTPathTrace - '%s' didn't compile as a compute shader", shaderDataName);
+      pass.shader = NULL;
+      return false;
+   }
+   pass.consts = pass.shader->allocConstBuffer();
+   return pass.consts.isValid();
+}
+
+bool RTPathTrace::_initShaders()
+{
+   if (mTrace.shader)
+      return true;
+   if (mShadersFailed)
+      return false;
+   if (_initPass(mTrace, "RTPathTraceShader") &&
+       _initPass(mDemod, "RTPathTraceDemodShader") &&
+       _initPass(mAtrous, "RTPathTraceAtrousShader") &&
+       _initPass(mResolve, "RTPathTraceResolveShader"))
+   {
+      // s0 material textures, s2 the skylight's cubemap.
+      GFXStateBlockDesc desc;
+      desc.samplersDefined = true;
+      desc.samplers[0] = GFXSamplerStateDesc::getWrapLinear();
+      desc.samplers[1] = GFXSamplerStateDesc::getClampPoint();
+      desc.samplers[2] = GFXSamplerStateDesc::getClampLinear();
+      desc.samplers[3] = GFXSamplerStateDesc::getClampLinear();
+      mSamplers = GFX->createStateBlock(desc);
+      return true;
+   }
+   mTrace = mDemod = mAtrous = mResolve = Pass();
+   mShadersFailed = true;
+   return false;
+}
+
+bool RTPathTrace::_sizeTextures(const Point2I& size)
+{
+   if (mAccum && mAccum.getWidthHeight() == size)
+      return true;
+   mSamples = 0;
+   const char* desc = "RTPathTrace";
+   const GFXFormat half4 = GFXFormatR16G16B16A16F;
+   const GFXFormat float4 = GFXFormatR32G32B32A32F;
+   bool ok = mAccum.set(size.x, size.y, float4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mGuide.set(size.x, size.y, float4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mAlbedo.set(size.x, size.y, half4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mFilter[0].set(size.x, size.y, half4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mFilter[1].set(size.x, size.y, half4, &RTPathTraceTargetProfile, desc);
+   ok = ok && mOut.set(size.x, size.y, half4, &RTPathTraceTargetProfile, desc);
+   if (!ok)
+   {
+      Con::errorf("RTPathTrace - couldn't create its %dx%d targets", size.x, size.y);
+      mAccum = NULL;
+   }
+   return ok;
+}
+
+static void setMatrix(GFXShader* shader, GFXShaderConstBuffer* c, const char* name, const MatrixF& m)
+{
+   GFXShaderConstHandle* h = shader->getShaderConstHandle(name);
+   if (h->isValid())
+      c->set(h, m, h->getType());
+}
+
+static S32 lookup(const char* value, const char* const* names, S32 count, S32 fallback)
+{
+   for (S32 i = 0; i < count; i++)
+      if (dStricmp(value, names[i]) == 0)
+         return i;
+   return fallback;
+}
+
+static void setView(GFXShader* shader, GFXShaderConstBuffer* c, const Point2I& size, const Point4F& viewport)
+{
+   c->setSafe(shader->getShaderConstHandle("$targetSize"), Point2F(size.x, size.y));
+   c->setSafe(shader->getShaderConstHandle("$viewport"), viewport);
+}
+
+void RTPathTrace::_render(const SceneRenderState* state)
+{
+   PROFILE_SCOPE(RTPathTrace_render);
+
+   NamedTexTarget* deferredTarget = NamedTexTarget::find("deferred");
+   GFXTextureObject* deferred = deferredTarget ? deferredTarget->getTexture() : NULL;
+   if (!deferred || !_initShaders())
+      return;
+   const Point2I size(deferred->getWidth(), deferred->getHeight());
+   if (!_sizeTextures(size))
+      return;
+   RectI viewport = deferredTarget->getViewport();
+   if (!viewport.isValidRect())
+      viewport.set(0, 0, size.x, size.y);
+   viewport.intersect(RectI(0, 0, size.x, size.y));
+   const Point4F viewportParam(viewport.point.x, viewport.point.y, viewport.extent.x, viewport.extent.y);
+
+   const PFXFrameState& frameState = PFXMGR->getFrameState();
+   MatrixF cameraToWorld = frameState.worldToCamera;
+   cameraToWorld.inverse();
+   MatrixF screenToCamera = frameState.cameraToScreen;
+   screenToCamera.fullInverse();
+   const Point3F eye = cameraToWorld.getPosition();
+   Point3F forward = cameraToWorld.getForwardVector();
+   forward.normalizeSafe();
+   const Point2F nearFar(state->getNearPlane(), state->getFarPlane());
+   const Frustum& frustum = state->getCameraFrustum();
+   const F32 pixelSpread = (frustum.getNearTop() - frustum.getNearBottom()) /
+                           (getMax(frustum.getNearDist(), 0.0001f) * getMax(viewport.extent.y, 1));
+
+   const F32 lightReach = 64.0f;
+   const U32 lightCount = mLights.gather(state, eye, Box3F(eye - Point3F(lightReach, lightReach, lightReach),
+                                                         eye + Point3F(lightReach, lightReach, lightReach)),
+                                         mClamp(smLights, 0, 32));
+
+   LightInfo* sun = LIGHTMGR ? LIGHTMGR->getSpecialLight(LightManager::slSunLightType) : NULL;
+   Point3F toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
+   toSun.normalizeSafe();
+   Point3F sunColor(0, 0, 0);
+   if (sun)
+   {
+      const LinearColorF& c = sun->getColor();
+      sunColor.set(c.red, c.green, c.blue);
+      sunColor *= sun->getBrightness();
+   }
+   const LinearColorF& ambient = state->getAmbientLightColor();
+
+   RenderProbeMgr* probes = PROBEMGR;
+   GFXTextureObject* skySpecular = probes ? probes->getPrefilterArray() : NULL;
+   S32 skylightIdx = probes ? probes->getSkylightCubemapIdx() : -1;
+   if (!skySpecular)
+      skylightIdx = -1;
+
+   // The lens.
+   static const char* const projections[] = { "view", "fisheye", "spherical", "orthographic", "perspective" };
+   static const char* const mappings[] = { "stereographic", "equidistant", "equisolid", "orthographic" };
+   const S32 projection = lookup(Con::getVariable("$RTPathTrace::projection"), projections, 5, 0);
+   const S32 mapping = lookup(Con::getVariable("$RTPathTrace::fisheyeMapping"), mappings, 4, 2);
+   const F32 aspect = F32(viewport.extent.x) / getMax(viewport.extent.y, 1);
+   const Point4F lens(mTan(mDegToRad(mClampF(smFov, 1.0f, 179.0f)) * 0.5f), aspect,
+                      getMax(smAperture, 0.0f), getMax(smFocus, 0.0f));
+   const Point4F bokeh(smBlades, mDegToRad(smBladeTurn), mClampF(smAnamorphic, 0.1f, 10.0f),
+                       mClampF(smCatsEye, 0.0f, 1.0f));
+   const Point4F proj((F32)projection, (F32)mapping, mDegToRad(mClampF(smFisheyeFov, 1.0f, 360.0f)),
+                      getMax(smOrthoWidth, 0.01f));
+   const F32 shutterOpen = 1.0f - mClampF(smShutterAngle, 0.0f, 360.0f) / 360.0f;
+   const Point4F shutter(mPrevCameraValid ? shutterOpen : 1.0f, 1.0f, mClampF(smEdgeWeight, -1.0f, 1.0f), 0.0f);
+   const S32 bounces = mClamp(smBounces, 0, 32);
+   const Point4F tracing((F32)bounces, (F32)mClamp(smDiffuseBounces, 0, 32),
+                         (F32)mClamp(smGlossyBounces, 0, 32), getMax(smClamp, 0.0f));
+   const MatrixF& prevCamera = mPrevCameraValid ? mPrevCamera : cameraToWorld;
+
+   // What the average saw: a change in any of it starts over.
+   Vector<F32> sig;
+   sig.reserve(80);
+   const F32* m0 = cameraToWorld;
+   const F32* m1 = frameState.cameraToScreen;
+   for (U32 i = 0; i < 16; i++)
+   {
+      sig.push_back(m0[i]);
+      sig.push_back(m1[i]);
+   }
+   const F32 rest[] = { viewportParam.x, viewportParam.y, viewportParam.z, viewportParam.w,
+                        lens.x, lens.y, lens.z, lens.w, bokeh.x, bokeh.y, bokeh.z, bokeh.w,
+                        proj.x, proj.y, proj.z, proj.w, shutter.x, shutter.z, tracing.x, tracing.y, tracing.z, tracing.w,
+                        toSun.x, toSun.y, toSun.z, sunColor.x, sunColor.y, sunColor.z, smSunRadius,
+                        ambient.red, ambient.green, ambient.blue, (F32)skylightIdx, (F32)lightCount,
+                        (F32)(sun && sun->getCastShadows()) };
+   for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
+      sig.push_back(rest[i]);
+   const RTSceneManager* rt = RTSceneManager::get();
+   const RTSceneManager::Stats& stats = rt->getStats();
+   const RTSceneManager::HitTables& tables = rt->getHitTables();
+   sig.push_back((F32)tables.instanceCount);
+   sig.push_back((F32)tables.materialCount);
+   for (U32 i = 0; i < 4; i++)
+      sig.push_back((F32)stats.terrainLevelTiles[i]);
+   const bool sceneMoved = stats.movingObjects > 0 || stats.pendingBuilds > 0 ||
+                           (smResetOnAnimation && stats.skinUpdates > 0);
+   const bool viewChanged = sig.size() != mSignature.size() ||
+                            dMemcmp(sig.address(), mSignature.address(), sig.size() * sizeof(F32)) != 0;
+   if (viewChanged || sceneMoved)
+   {
+      if (mSamples > 0)
+         mLastReset = viewChanged ? 0 : 1;
+      mSamples = 0;
+   }
+   mSignature = sig;
+
+   const U32 maxSamples = (U32)mClamp(smMaxSamples, 1, 1 << 20);
+   const U32 samplesNow = mSamples < maxSamples ? getMin((U32)mClamp(smSamplesPerFrame, 1, 64), maxSamples - mSamples) : 0;
+   const Point3I groups((viewport.extent.x + 7) / 8, (viewport.extent.y + 7) / 8, 1);
+
+   if (samplesNow > 0)
+   {
+      GFX->setStateBlock(mSamplers);
+
+      // Paths.
+      {
+         GFX->beginGpuTimer("RTPathTrace/Trace");
+         Pass& p = mTrace;
+         GFX->setShader(p.shader);
+         GFXShaderConstBuffer* c = p.consts;
+         setView(p.shader, c, size, viewportParam);
+         c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
+         c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
+         c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
+         setMatrix(p.shader, c, "$cameraToWorld", cameraToWorld);
+         setMatrix(p.shader, c, "$screenToCamera", screenToCamera);
+         c->setSafe(p.shader->getShaderConstHandle("$sunDir"), toSun);
+         c->setSafe(p.shader->getShaderConstHandle("$sunColor"), sunColor);
+         c->setSafe(p.shader->getShaderConstHandle("$sunShadows"), (S32)(sun && sun->getCastShadows()));
+         c->setSafe(p.shader->getShaderConstHandle("$sunRadius"), mDegToRad(mClampF(smSunRadius, 0.0f, 20.0f)));
+         c->setSafe(p.shader->getShaderConstHandle("$ambientColor"), Point3F(ambient.red, ambient.green, ambient.blue));
+         c->setSafe(p.shader->getShaderConstHandle("$skylightIdx"), skylightIdx);
+         c->setSafe(p.shader->getShaderConstHandle("$pixelSpread"), pixelSpread);
+         c->setSafe(p.shader->getShaderConstHandle("$samplesDone"), (S32)mSamples);
+         c->setSafe(p.shader->getShaderConstHandle("$samplesNow"), (S32)samplesNow);
+         // The camera's columns: right, forward, up.
+         c->setSafe(p.shader->getShaderConstHandle("$camEye"), cameraToWorld.getPosition());
+         c->setSafe(p.shader->getShaderConstHandle("$camRight"), cameraToWorld.getRightVector());
+         c->setSafe(p.shader->getShaderConstHandle("$camFwd"), cameraToWorld.getForwardVector());
+         c->setSafe(p.shader->getShaderConstHandle("$camUp"), cameraToWorld.getUpVector());
+         c->setSafe(p.shader->getShaderConstHandle("$camEye0"), prevCamera.getPosition());
+         c->setSafe(p.shader->getShaderConstHandle("$camRight0"), prevCamera.getRightVector());
+         c->setSafe(p.shader->getShaderConstHandle("$camFwd0"), prevCamera.getForwardVector());
+         c->setSafe(p.shader->getShaderConstHandle("$camUp0"), prevCamera.getUpVector());
+         c->setSafe(p.shader->getShaderConstHandle("$lens"), lens);
+         c->setSafe(p.shader->getShaderConstHandle("$bokeh"), bokeh);
+         c->setSafe(p.shader->getShaderConstHandle("$proj"), proj);
+         c->setSafe(p.shader->getShaderConstHandle("$shutter"), shutter);
+         c->setSafe(p.shader->getShaderConstHandle("$tracing"), tracing);
+         mLights.setConsts(p.shader, c);
+         rt->setHitTableConsts(p.shader, c);
+         GFX->setShaderConstBuffer(c);
+         GFX->setTexture(2, skylightIdx >= 0 ? skySpecular : NULL);
+         GFX->setStorageTexture(0, mAccum);
+         GFX->setStorageTexture(1, mGuide);
+         GFX->setStorageTexture(2, mAlbedo);
+         GFX->dispatch(groups.x, groups.y, 1);
+         for (U32 i = 0; i < 3; i++)
+            GFX->setStorageTexture(i, NULL);
+         GFX->setTexture(2, NULL);
+         GFX->endGpuTimer();
+      }
+      mSamples += samplesNow;
+
+      // The denoiser, fewer steps as samples gather.
+      const S32 steps = !smDenoise ? 0 : mSamples <= 64 ? 4 : mSamples <= 256 ? 3 : mSamples <= 512 ? 2 :
+                        mSamples <= 1024 ? 1 : 0;
+      const F32 sigmaL = 0.8f / mSqrt(mSqrt((F32)mSamples));
+      GFX->beginGpuTimer("RTPathTrace/Filter");
+      if (steps > 0)
+      {
+         Pass& p = mDemod;
+         GFX->setShader(p.shader);
+         setView(p.shader, p.consts, size, viewportParam);
+         GFX->setShaderConstBuffer(p.consts);
+         GFX->setTexture(0, mAccum);
+         GFX->setTexture(1, mGuide);
+         GFX->setTexture(2, mAlbedo);
+         GFX->setStorageTexture(0, mFilter[0]);
+         GFX->dispatch(groups.x, groups.y, 1);
+         GFX->setStorageTexture(0, NULL);
+         GFX->setTexture(0, NULL);
+      }
+      for (S32 i = 0; i < steps; i++)
+      {
+         Pass& p = mAtrous;
+         GFX->setShader(p.shader);
+         setView(p.shader, p.consts, size, viewportParam);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$stepSize"), 1 << i);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$sigmaL"), sigmaL);
+         GFX->setShaderConstBuffer(p.consts);
+         GFX->setTexture(0, mFilter[i & 1]);
+         GFX->setTexture(1, mGuide);
+         GFX->setTexture(2, mAlbedo);
+         GFX->setStorageTexture(0, mFilter[(i + 1) & 1]);
+         GFX->dispatch(groups.x, groups.y, 1);
+         GFX->setStorageTexture(0, NULL);
+         GFX->setTexture(0, NULL);
+      }
+      {
+         Pass& p = mResolve;
+         GFX->setShader(p.shader);
+         setView(p.shader, p.consts, size, viewportParam);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$totalSamples"), (F32)mSamples);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$demodulated"), (S32)(steps > 0));
+         GFX->setShaderConstBuffer(p.consts);
+         GFX->setTexture(0, steps > 0 ? mFilter[steps & 1].getPointer() : mAccum.getPointer());
+         GFX->setTexture(1, mGuide);
+         GFX->setTexture(2, mAlbedo);
+         GFX->setStorageTexture(0, mOut);
+         GFX->dispatch(groups.x, groups.y, 1);
+         GFX->setStorageTexture(0, NULL);
+      }
+      for (U32 i = 0; i < 3; i++)
+         GFX->setTexture(i, NULL);
+      GFX->endGpuTimer();
+   }
+
+   mTarget.setTexture(mOut);
+   mTarget.setViewport(deferredTarget->getViewport());
+   mRenderedFrame = RTSceneManager::get()->getFrame();
+   mPrevCamera = cameraToWorld;
+   mPrevCameraValid = true;
+}
+
+DefineEngineFunction( resetPathTrace, void, (), ,
+   "Start the path traced view's average over.\n"
+   "@ingroup Rendering" )
+{
+   RTPathTrace::get()->reset();
+}
+
+DefineEngineFunction( getPathTraceStats, const char*, (), ,
+   "The path traced view as tab-separated name/value pairs: samples (per pixel so far), maxSamples, "
+   "failed (1 if the shaders didn't compile), traceMs and filterMs (GPU, last frame), lastReset (why it last started over: 0 the view, lens or settings, 1 the scene moved, 2 asked or resized).\n"
+   "@ingroup Rendering" )
+{
+   RTPathTrace* pt = RTPathTrace::get();
+   const F32 traceMs = GFX ? GFX->getGpuTimerMs("RTPathTrace/Trace") : -1.0f;
+   const F32 filterMs = GFX ? GFX->getGpuTimerMs("RTPathTrace/Filter") : -1.0f;
+   char* buf = Con::getReturnBuffer(256);
+   dSprintf(buf, 256, "samples\t%u\tmaxSamples\t%d\tfailed\t%d\ttraceMs\t%.3f\tfilterMs\t%.3f\tlastReset\t%d",
+            pt->getSamples(), RTPathTrace::smMaxSamples, (S32)pt->shadersFailed(), traceMs, filterMs, pt->getLastReset());
+   return buf;
+}

@@ -1,0 +1,164 @@
+// The path traced view (RTPathTrace in the engine).
+//
+// On Vulkan devices with ray tracing, the main view traced path by path
+// through the ray tracing scene, the samples averaged while the camera, the
+// scene and these settings stay put, and denoised while they're few. It
+// takes the place of the raster picture before tonemapping, so exposure,
+// bloom and the editor's overlays still apply.
+//
+// togglePathTrace() turns it on and off (it turns ray tracing on).
+//    $RTPathTrace::samplesPerFrame   samples added each frame (default 1)
+//    $RTPathTrace::maxSamples        where it stops (default 1024)
+//    $RTPathTrace::bounces           in all (default 6); diffuseBounces and
+//                                    glossyBounces limit each kind
+//    $RTPathTrace::clamp             brightest light after the first bounce
+//                                    (default 10, 0 for none)
+//    $RTPathTrace::denoise           blur while samples are few (default on)
+//    $RTPathTrace::sunRadius         the sun's size, degrees (soft shadows)
+//    $RTPathTrace::resetOnAnimation  start over whenever a skinned mesh animates
+//                                    (default off: animation blurs in)
+//
+// The lens (setPathTraceLens):
+//    $RTPathTrace::projection        "view" (the camera's own), "perspective",
+//                                    "fisheye", "spherical", "orthographic"
+//    $RTPathTrace::fov               perspective: vertical, degrees
+//    $RTPathTrace::fisheyeMapping    "stereographic", "equidistant",
+//                                    "equisolid", "orthographic"
+//    $RTPathTrace::fisheyeFov        degrees across the circle
+//    $RTPathTrace::orthoWidth        metres across the view
+//    $RTPathTrace::aperture          lens radius in metres (0 sharp throughout)
+//    $RTPathTrace::focus             metres, 0 to focus on the view's middle
+//    $RTPathTrace::blades            aperture blades (under 3 round)
+//    $RTPathTrace::bladeTurn         their turn, degrees
+//    $RTPathTrace::anamorphic        squeeze (1 none, 2 oval bokeh)
+//    $RTPathTrace::catsEye           0-1, bokeh clipped toward the edges
+//    $RTPathTrace::edgeWeight        -1 soft edged bokeh .. 1 bright rimmed
+//    $RTPathTrace::shutterAngle      motion blur, degrees (0 none, 360 a whole frame)
+//
+// Any change, or anything moving in the scene, restarts the average. getPathTraceStats() reports the samples
+// so far and the GPU time.
+
+singleton ShaderData( RTPathTraceShader )
+{
+   DXComputeShaderFile = "./rtPathTraceC.hlsl";
+};
+
+singleton ShaderData( RTPathTraceDemodShader )
+{
+   DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";
+   defines = "PT_DEMOD";
+};
+
+singleton ShaderData( RTPathTraceAtrousShader )
+{
+   DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";
+   defines = "PT_ATROUS";
+};
+
+singleton ShaderData( RTPathTraceResolveShader )
+{
+   DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";
+   defines = "PT_RESOLVE";
+};
+
+// Over the scene by coverage: where no sample met anything, the raster's sky.
+singleton GFXStateBlockData( RTPathTraceStateBlock : PFX_DefaultStateBlock )
+{
+   blendDefined = true;
+   blendEnable = true;
+   blendSrc = GFXBlendSrcAlpha;
+   blendDest = GFXBlendInvSrcAlpha;
+   samplersDefined = true;
+   samplerStates[0] = SamplerClampPoint;
+};
+
+singleton PostEffect( RTPathTracePostFX )
+{
+   enabled = false;
+   allowReflectPass = false;
+   // Before HDR (9999), so it tonemaps the traced picture as it would the raster one.
+   renderTime = "PFXBeforeBin";
+   renderBin = "EditorBin";
+   renderPriority = 10000;
+   shader = PFX_PassthruShader;
+   stateBlock = RTPathTraceStateBlock;
+   texture[0] = "#rtPathTrace";
+   target = "$backBuffer";
+};
+
+$RTPathTrace::samplesPerFrame = 1;
+$RTPathTrace::maxSamples = 1024;
+$RTPathTrace::bounces = 6;
+$RTPathTrace::diffuseBounces = 4;
+$RTPathTrace::glossyBounces = 6;
+$RTPathTrace::clamp = 10;
+$RTPathTrace::denoise = true;
+$RTPathTrace::sunRadius = 0.27;
+$RTPathTrace::projection = "view";
+$RTPathTrace::fov = 60;
+$RTPathTrace::fisheyeMapping = "equisolid";
+$RTPathTrace::fisheyeFov = 180;
+$RTPathTrace::orthoWidth = 50;
+$RTPathTrace::aperture = 0;
+$RTPathTrace::focus = 0;
+$RTPathTrace::blades = 0;
+$RTPathTrace::bladeTurn = 0;
+$RTPathTrace::anamorphic = 1;
+$RTPathTrace::catsEye = 0;
+$RTPathTrace::edgeWeight = 0;
+$RTPathTrace::shutterAngle = 0;
+$RTPathTrace::resetOnAnimation = false;
+
+function RTPathTracePostFX::onEnabled( %this )
+{
+   if ( !isRayTracingSupported() )
+   {
+      warn( "RTPathTracePostFX: this device can't ray trace (Vulkan with ray tracing support only)" );
+      return false;
+   }
+   $pref::Video::RT::enable = true;
+   $RTPathTrace::enabled = true;
+   return true;
+}
+
+function RTPathTracePostFX::onDisabled( %this )
+{
+   $RTPathTrace::enabled = false;
+}
+
+function togglePathTrace( %on )
+{
+   if ( %on $= "" )
+      %on = !RTPathTracePostFX.isEnabled();
+   if ( %on )
+      RTPathTracePostFX.enable();
+   else
+      RTPathTracePostFX.disable();
+}
+
+// setPathTraceLens( "fisheye", "fisheyeFov", 220, "fisheyeMapping", "equidistant" ):
+// a projection, then up to four of the lens settings above by name.
+function setPathTraceLens( %projection, %n0, %v0, %n1, %v1, %n2, %v2, %n3, %v3 )
+{
+   if ( %projection !$= "" )
+      $RTPathTrace::projection = %projection;
+   setPathTraceSetting( %n0, %v0 );
+   setPathTraceSetting( %n1, %v1 );
+   setPathTraceSetting( %n2, %v2 );
+   setPathTraceSetting( %n3, %v3 );
+}
+
+function setPathTraceSetting( %name, %value )
+{
+   if ( %name $= "" )
+      return;
+   %known = " samplesPerFrame maxSamples bounces diffuseBounces glossyBounces clamp denoise sunRadius lights "
+          @ "resetOnAnimation projection fov fisheyeMapping fisheyeFov orthoWidth aperture focus blades bladeTurn "
+          @ "anamorphic catsEye edgeWeight shutterAngle ";
+   if ( strstr( strlwr( %known ), " " @ strlwr( %name ) @ " " ) < 0 )
+   {
+      warn( "setPathTraceSetting: no setting called \"" @ %name @ "\"" );
+      return;
+   }
+   eval( "$RTPathTrace::" @ %name @ " = \"" @ %value @ "\";" );
+}

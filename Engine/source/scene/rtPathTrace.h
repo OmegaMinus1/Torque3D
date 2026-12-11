@@ -1,0 +1,153 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#ifndef _RTPATHTRACE_H_
+#define _RTPATHTRACE_H_
+
+#ifndef _GFXDEVICE_H_
+#include "gfx/gfxDevice.h"
+#endif
+#ifndef _GFXTEXTUREHANDLE_H_
+#include "gfx/gfxTextureHandle.h"
+#endif
+#ifndef _GFXSHADER_H_
+#include "gfx/gfxShader.h"
+#endif
+#ifndef _GFXSTATEBLOCK_H_
+#include "gfx/gfxStateBlock.h"
+#endif
+#ifndef _MATTEXTURETARGET_H_
+#include "materials/matTextureTarget.h"
+#endif
+#ifndef _RTLOCALLIGHTS_H_
+#include "scene/rtLocalLights.h"
+#endif
+
+class SceneRenderState;
+class RenderBinManager;
+
+/// The path traced view.
+///
+/// While $RTPathTrace::enabled is on (RTPathTracePostFX), each frame of the
+/// traced view (RTSceneManager::isTracedView), once the G-buffer is done:
+///
+///   trace     samplesPerFrame paths per pixel through the ray tracing
+///             scene, added to the average so far (rtPathTraceC.hlsl)
+///   demod     the average divided by the base colour, fireflies clamped
+///   a-trous   up to four edge-aware blur steps, fewer as samples gather
+///   resolve   the base colour back in, coverage in alpha
+///
+/// into the #rtPathTrace target, which RTPathTracePostFX lays over the scene
+/// before tonemapping. The average restarts whenever what it saw could have
+/// changed: the camera, its projection or lens, the view's size, the sun,
+/// the lights, anything moving in the ray tracing scene, or the settings.
+/// Skinned meshes animating start it over only with resetOnAnimation: an
+/// idle character anywhere in the scene would otherwise keep it from ever
+/// gathering, so by default animation blurs into the average instead. Once maxSamples are in, it stops tracing and keeps the
+/// picture.
+class RTPathTrace
+{
+public:
+   /// @name Settings ($RTPathTrace::*)
+   /// @{
+   static bool smEnabled;
+   static S32 smSamplesPerFrame;
+   static S32 smMaxSamples;
+   static S32 smBounces;
+   static S32 smDiffuseBounces;
+   static S32 smGlossyBounces;
+   static F32 smClamp;
+   static bool smDenoise;
+   static F32 smSunRadius;      ///< degrees
+   static S32 smLights;
+   static F32 smFov;            ///< "perspective", vertical degrees
+   static F32 smFisheyeFov;     ///< degrees
+   static F32 smOrthoWidth;     ///< metres
+   static F32 smAperture;       ///< lens radius, metres
+   static F32 smFocus;          ///< metres, 0 auto
+   static F32 smBlades;
+   static F32 smBladeTurn;      ///< degrees
+   static F32 smAnamorphic;
+   static F32 smCatsEye;
+   static F32 smEdgeWeight;
+   static F32 smShutterAngle;   ///< degrees
+   static bool smResetOnAnimation; ///< Skinned meshes animating start the average over.
+   /// @}
+
+   static RTPathTrace* get();
+   static void shutdown();
+
+   bool wantsPathTrace(const SceneRenderState* state) const;
+   void reset() { mSamples = 0; mLastReset = 2; }
+
+   U32 getSamples() const { return mSamples; }
+   /// Why the average last started over: 0 the view, lens or settings, 1 the
+   /// scene moved or animated, 2 a reset() or new targets.
+   S32 getLastReset() const { return mLastReset; }
+   bool shadersFailed() const { return mShadersFailed; }
+
+private:
+   RTPathTrace();
+   ~RTPathTrace();
+
+   void _onBin(RenderBinManager* bin, const SceneRenderState* state, bool isBinStart);
+   bool _onDeviceEvent(GFXDevice::GFXDeviceEventType evt);
+   void _render(const SceneRenderState* state);
+   bool _initShaders();
+   bool _sizeTextures(const Point2I& size);
+   void _release();
+
+   struct Pass
+   {
+      GFXShaderRef shader;
+      GFXShaderConstBufferRef consts;
+   };
+   bool _initPass(Pass& pass, const char* shaderDataName);
+
+   Pass mTrace;
+   Pass mDemod;
+   Pass mAtrous;
+   Pass mResolve;
+   bool mShadersFailed;
+   GFXStateBlockRef mSamplers;
+
+   GFXTexHandle mAccum;       ///< The average (rgb) and its samples (a).
+   GFXTexHandle mGuide;       ///< First hit: normal, distance.
+   GFXTexHandle mAlbedo;      ///< First hit: base colour.
+   GFXTexHandle mFilter[2];
+   GFXTexHandle mOut;
+
+   NamedTexTarget mTarget;
+
+   U32 mRenderedFrame;
+   U32 mSamples;              ///< In the average.
+   S32 mLastReset;
+   Vector<F32> mSignature;    ///< What the average saw; a change restarts it.
+   MatrixF mPrevCamera;       ///< Last frame's, for motion blur.
+   bool mPrevCameraValid;
+
+   RTLocalLights mLights;
+
+   static RTPathTrace* smInstance;
+};
+
+#endif // _RTPATHTRACE_H_
