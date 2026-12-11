@@ -428,6 +428,29 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, uint pix, uint smp
    return sunColor * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
 }
 
+// Over the raster's sky: its colour already holds the air's light, lit
+// everywhere. Where air along the view is in shadow, the sun's part of
+// what it scatters is missing; this is how much of the sky to dim (one
+// sample along the ray: on average, the share in shadow). The fog model
+// gives the near air's share of the sky, 1 - exp(-density x reach), and
+// the phase function the sun's share of that air's light against the
+// skylight's.
+float godRaySkyShade(float3 o, float3 d, uint pix, uint smp)
+{
+   if (godRays.x <= 0.0 || dot(sunColor, sunColor) <= 0.0 || sunShadows == 0 || godRays.w <= 0.0)
+      return 0;
+   const float t = godRays.w * rnd(pix, smp, 8000);
+   const float3 p = o + d * t;
+   const float density = godRays.z > 0.0 ? godRays.z : fogParams.x;
+   const float sigma = density * max(1.0 - p.z * fogParams.z, 0.0);
+   if (sigma <= 0.0 || visible(p, sunDir, PT_FAR))
+      return 0;
+   const float airShare = 1.0 - exp(-sigma * godRays.w);
+   const float sun = luminance(sunColor) * phaseHG(dot(d, sunDir), godRays.y);
+   const float sky = luminance(ambientColor) / (4.0 * RT_PI);
+   return saturate(godRays.x * airShare * sun / max(sun + sky, 1e-6));
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -778,18 +801,26 @@ void main(uint3 id : SV_DispatchThreadID)
       }
       if (any(isnan(rad)) || any(isinf(rad)))
          rad = 0;                                        // a NaN would never wash out
-      rad = lerp(fogColor * w, rad, fogClear) + scatter;
       if (primaryMiss && !lensView)
-         continue;                                       // the raster's sky shows there
+      {
+         // The raster's sky shows there, dimmed where the air on the way
+         // is in shadow (coverage, no colour).
+         // (A miss ends the loop at the camera ray: o and d are still it.)
+         if (inWater < 0)
+            weightSum += godRaySkyShade(o, d, pix, smp);
+         continue;
+      }
+      rad = lerp(fogColor * w, rad, fogClear) + scatter;
       sum += rad;
       weightSum += 1.0;
    }
 
-   // The average, weighted by how many samples met something; the raster
-   // view's sky shows where none did (alpha 0 in the resolve).
+   // The average over all samples (those that met nothing add only what the
+   // air scattered, over the raster's sky), so premultiplied by how many met
+   // something, which .a counts: the resolve's alpha.
    const float4 prev = samplesDone > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
    const float n = prev.a + weightSum;
-   accumTex[tp] = float4(n > 0.0 ? (prev.rgb * prev.a + sum) / n : 0.0, n);
+   accumTex[tp] = float4((prev.rgb * (float)samplesDone + sum) / (float)max(samplesDone + samplesNow, 1), n);
    if (samplesDone == 0)
    {
       guideTex[tp] = guide;

@@ -29,9 +29,10 @@
 //    PT_ATROUS   one step of an edge-aware a-trous blur (B3 kernel, 5x5,
 //                taps stepSize apart), kept from crossing edges in normal,
 //                distance, light and base colour
-//    PT_RESOLVE  multiplies the base colour back in; alpha is how much of
-//                the pixel's samples met something (the raster's sky shows
-//                through the rest)
+//    PT_RESOLVE  multiplies the base colour back in (the average comes
+//                premultiplied by coverage, god rays over the sky added);
+//                alpha is how much of the pixel's samples met something
+//                (the raster's sky shows through the rest)
 //
 // The filter softens as samples gather; the C++ side runs fewer steps, then
 // none.

@@ -61,12 +61,13 @@ singleton ShaderData( RTPathTraceResolveShader )
    defines = "PT_RESOLVE";
 };
 
-// Over the scene by coverage: where no sample met anything, the raster's sky.
+// Over the scene by coverage: where no sample met anything, the raster's sky
+// (and what the air scattered on the way, added).
 singleton GFXStateBlockData( RTPathTraceStateBlock : PFX_DefaultStateBlock )
 {
    blendDefined = true;
    blendEnable = true;
-   blendSrc = GFXBlendSrcAlpha;
+   blendSrc = GFXBlendOne;            // premultiplied: god rays add over the sky
    blendDest = GFXBlendInvSrcAlpha;
    samplersDefined = true;
    samplerStates[0] = SamplerClampPoint;
