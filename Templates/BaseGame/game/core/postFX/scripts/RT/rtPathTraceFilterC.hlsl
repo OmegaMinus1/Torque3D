@@ -87,11 +87,12 @@ Texture2D<float4> guideTex : register(t1);    // normal, distance (w -1 for the 
 Texture2D<float4> albedoTex : register(t2);
 Texture2D<float4> accumTex : register(t3);    // resolve: the average, for its coverage
 RWTexture2D<float4> outTex : register(u0);
-Texture2D<float4> countTex : register(t6);    // resolve/upscale: each pixel's samples (not rotating) in x
+Texture2D<float4> countTex : register(t6);    // resolve/upscale/a-trous: each pixel's samples (not rotating) in x
 #endif
 
 uniform int stepSize;
 uniform float sigmaL;
+uniform int pixelCounts;       // a-trous: pixels' own counts in countTex (they differ once reprojected)
 uniform float totalSamples;
 uniform int demodulated;       // resolve: the input is divided by the base colour
 uniform int rotateScale;       // rotating pixels: the block's size (over 1), frames traced, samples a turn
@@ -207,6 +208,12 @@ void main(uint3 id : SV_DispatchThreadID)
    }
    const float3 a = albedoTex.Load(int3(tp, 0)).rgb;
    const float lc = c.a;
+   // Where pixels have their own counts (kept as the camera moves), a pixel
+   // just uncovered has a sample or two among neighbours with many: its
+   // luminance tolerance follows its own count, and neighbours weigh by
+   // theirs, so it borrows from the settled ones. Equal counts (a still
+   // view) change nothing.
+   const float sigma = pixelCounts != 0 ? 0.8 / sqrt(sqrt(max(countTex.Load(int3(tp, 0)).x, 1.0))) : sigmaL;
    float3 sum = 0;
    float wsum = 0;
    for (int y = -2; y <= 2; y++)
@@ -222,10 +229,11 @@ void main(uint3 id : SV_DispatchThreadID)
          const float4 cq = colorTex.Load(int3(q, 0));
          const float wn = pow(saturate(dot(g.xyz, gq.xyz)), 64.0);
          const float wd = exp(-abs(g.w - gq.w) / (0.02 * g.w * stepSize + 0.001));
-         const float wl = exp(-abs(lc - cq.a) / (sigmaL * (lc + cq.a) * 0.5 + 1e-3));
+         const float wl = exp(-abs(lc - cq.a) / (sigma * (lc + cq.a) * 0.5 + 1e-3));
          const float3 da = abs(a - albedoTex.Load(int3(q, 0)).rgb);
          const float wa = exp(-4.0 * (da.x + da.y + da.z));
-         const float w = kernel[x + 2] * kernel[y + 2] * wn * wd * wl * wa;
+         const float wc = pixelCounts != 0 ? max(countTex.Load(int3(q, 0)).x, 1.0) : 1.0;
+         const float w = kernel[x + 2] * kernel[y + 2] * wn * wd * wl * wa * wc;
          sum += cq.rgb * w;
          wsum += w;
       }

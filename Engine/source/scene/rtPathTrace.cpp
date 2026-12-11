@@ -901,10 +901,12 @@ void RTPathTrace::_render(const SceneRenderState* state)
          setView(p.shader, p.consts, traced, viewportParam);
          p.consts->setSafe(p.shader->getShaderConstHandle("$stepSize"), 1 << i);
          p.consts->setSafe(p.shader->getShaderConstHandle("$sigmaL"), sigmaL);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$pixelCounts"), (S32)!rotating);
          GFX->setShaderConstBuffer(p.consts);
          GFX->setTexture(0, filter[i & 1]);
          GFX->setTexture(1, guide);
          GFX->setTexture(2, albedo);
+         GFX->setTexture(6, rotating ? NULL : mCount.getPointer());
          GFX->setStorageTexture(0, filter[(i + 1) & 1]);
          GFX->dispatch(groups.x, groups.y, 1);
          GFX->setStorageTexture(0, NULL);
