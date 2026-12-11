@@ -651,6 +651,30 @@ private:
    static bool buildPolyList_TopSurfaceOnly;
 public:
    bool buildTopPolyList(PolyListContext, AbstractPolyList*);
+
+   /// The ray tracing scene's copy of the drawn surfaces, in world space:
+   /// each triangle's material its surface (top, bottom, side).
+   struct RTGeometry
+   {
+      Vector<Point3F> positions;
+      Vector<Point3F> normals;
+      Vector<Point4F> tangents;
+      Vector<Point2F> uvs;
+      Vector<U32> indices;
+      Vector<U32> triMaterials;
+      U32 version = 0;
+   };
+   const RTGeometry& getRTGeometry() const { return mRTGeometry; }
+   U32 getRTMaterialCount() const { return SurfaceCount; }
+   BaseMatInstance* getRTMaterial( U32 index ) const { return index < SurfaceCount ? mMatInst[index] : NULL; }
+
+protected:
+   RTGeometry mRTGeometry;
+   U32 mRTBase[3];      ///< Each surface's first vertex in it
+
+   /// Copies the surface's vertices (the count just written) or indices.
+   void _captureRTVerts( U32 surface, const GFXVertexPNTT* verts, U32 count );
+   void _captureRTIndices( U32 surface, const U16* indices, U32 count );
 };
 
 

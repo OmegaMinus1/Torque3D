@@ -42,6 +42,7 @@ class TSShapeInstance;
 class TerrainBlock;
 class DecalRoad;
 class ConvexShape;
+class MeshRoad;
 class GroundCover;
 class TSMaterialList;
 class Forest;
@@ -434,6 +435,7 @@ private:
    /// A DecalRoad: its strip over the terrain, lifted a little off it.
    void _addDecalRoad(DecalRoad* road, U32 objectIndex);
    void _addConvexShape(ConvexShape* brush, U32 objectIndex);
+   void _addMeshRoad(MeshRoad* road, U32 objectIndex);
    /// A GroundCover's cells: their billboards as crossed quads.
    void _addGroundCover(GroundCover* cover, U32 objectIndex);
    struct CoverEntry
@@ -451,6 +453,13 @@ private:
       U32 lastSeenFrame = 0;
       bool alphaTest = false;   ///< ConvexShapes: some material cut out or blended
    };
+
+   /// Brushes and mesh roads: @a entry's BLAS and hit data rebuilt for
+   /// @a version if it differs, and an instance of it pushed.
+   void _addBuiltGeometry(RoadEntry& entry, U32 version, const Vector<Point3F>& positions,
+                          const Vector<Point3F>& normals, const Vector<Point4F>& tangents,
+                          const Vector<Point2F>& uvs, const Vector<U32>& indices, const Vector<U32>& triMaterials,
+                          const Vector<BaseMatInstance*>& materials, const MatrixF& transform, U32 objectIndex);
 
    /// @a materials numbers the mesh's material slots (may be NULL).
    MeshEntry* _getMeshBlas(TSMesh* mesh, S32 frame, TSMaterialList* materials);
@@ -503,7 +512,7 @@ private:
    Map<TSMesh*, MeshEntry> mMeshes;
    Map<SimObjectId, TerrainEntry> mTerrains;
    Map<SimObjectId, RoadEntry> mRoads;
-   Map<SimObjectId, RoadEntry> mBrushes;   ///< ConvexShapes
+   Map<SimObjectId, RoadEntry> mBrushes;   ///< ConvexShapes and MeshRoads
    Map<const void*, CoverEntry> mCovers;  ///< By cell; keys are never dereferenced.
    Map<TSShapeInstance*, SkinMeshes> mSkins;  ///< Dropped when unseen for a while.
    Vector<U32> mTempTriMaterials;

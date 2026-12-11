@@ -2583,8 +2583,40 @@ void MeshRoad::_generateSegments()
    }
 }
 
+void MeshRoad::_captureRTVerts( U32 surface, const GFXVertexPNTT* verts, U32 count )
+{
+   mRTBase[surface] = mRTGeometry.positions.size();
+   for ( U32 i = 0; i < count; i++ )
+   {
+      mRTGeometry.positions.push_back( verts[i].point );
+      mRTGeometry.normals.push_back( verts[i].normal );
+      mRTGeometry.uvs.push_back( verts[i].texCoord );
+      // Drawn with the bitangent cross(T, N).
+      mRTGeometry.tangents.push_back( Point4F( verts[i].tangent.x, verts[i].tangent.y, verts[i].tangent.z, 1.0f ) );
+   }
+}
+
+void MeshRoad::_captureRTIndices( U32 surface, const U16* indices, U32 count )
+{
+   for ( U32 i = 0; i + 2 < count; i += 3 )
+   {
+      for ( U32 k = 0; k < 3; k++ )
+         mRTGeometry.indices.push_back( mRTBase[surface] + indices[i + k] );
+      mRTGeometry.triMaterials.push_back( surface );
+   }
+}
+
 void MeshRoad::_generateVerts()
 {           
+   mRTGeometry.positions.clear();
+   mRTGeometry.normals.clear();
+   mRTGeometry.tangents.clear();
+   mRTGeometry.uvs.clear();
+   mRTGeometry.indices.clear();
+   mRTGeometry.triMaterials.clear();
+   mRTGeometry.version++;
+   mRTBase[0] = mRTBase[1] = mRTBase[2] = 0;
+
    const U32 widthDivisions = getMax( 0, mWidthSubdivisions );
    const F32 divisionStep = 1.0f / (F32)( widthDivisions + 1 );
    const U32 sliceCount = mSlices.size();
@@ -2736,6 +2768,7 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( vertCounter == mVertCount[Top], "MeshRoad, wrote incorrect number of verts in mVB[Top]!" );
 
+   _captureRTVerts( Top, pVert - vertCounter, vertCounter );
    mVB[Top].unlock();
 
    // Bottom Buffer...
@@ -2819,6 +2852,7 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( vertCounter == mVertCount[Bottom], "MeshRoad, wrote incorrect number of verts in mVB[Bottom]!" );
 
+   _captureRTVerts( Bottom, pVert - vertCounter, vertCounter );
    mVB[Bottom].unlock();
 
    // Side Buffers...
@@ -2931,6 +2965,7 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( vertCounter == mVertCount[Side], "MeshRoad, wrote incorrect number of verts in mVB[Side]!" );
 
+   _captureRTVerts( Side, pVert - vertCounter, vertCounter );
    mVB[Side].unlock();
 
    // Make Primitive Buffers   
@@ -3030,6 +3065,7 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( curIdx == mTriangleCount[Top] * 3, "MeshRoad, wrote incorrect number of indices in mPB[Top]!" );
 
+   _captureRTIndices( Top, pIdx, curIdx );
    mPB[Top].unlock();
 
    // Bottom Primitive Buffer
@@ -3116,6 +3152,7 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( curIdx == mTriangleCount[Bottom] * 3, "MeshRoad, wrote incorrect number of indices in mPB[Bottom]!" );
 
+   _captureRTIndices( Bottom, pIdx, curIdx );
    mPB[Bottom].unlock();
 
    // Side Primitive Buffer
@@ -3200,6 +3237,7 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( curIdx == mTriangleCount[Side] * 3, "MeshRoad, wrote incorrect number of indices in mPB[Side]!" );
 
+   _captureRTIndices( Side, pIdx, curIdx );
    mPB[Side].unlock();
 }
 

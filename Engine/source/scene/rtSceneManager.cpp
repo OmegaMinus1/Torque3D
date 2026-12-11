@@ -39,6 +39,7 @@
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
 #include "T3D/convexShape.h"
+#include "environment/meshRoad.h"
 #include "T3D/fx/groundCover.h"
 #include "scene/rtPathTrace.h"
 #include "forest/forest.h"
@@ -421,6 +422,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          _addDecalRoad(road, objectIndex);
       else if (ConvexShape* brush = dynamic_cast<ConvexShape*>(obj))
          _addConvexShape(brush, objectIndex);
+      else if (MeshRoad* meshRoad = dynamic_cast<MeshRoad*>(obj))
+         _addMeshRoad(meshRoad, objectIndex);
       else if (GroundCover* cover = dynamic_cast<GroundCover*>(obj))
       {
          if (smGroundCover)
@@ -1905,13 +1908,14 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
    _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
 }
 
-void RTSceneManager::_addConvexShape(ConvexShape* brush, U32 objectIndex)
+void RTSceneManager::_addBuiltGeometry(RoadEntry& entry, U32 version, const Vector<Point3F>& positions,
+                                       const Vector<Point3F>& normals, const Vector<Point4F>& tangents,
+                                       const Vector<Point2F>& uvs, const Vector<U32>& indices,
+                                       const Vector<U32>& triMaterials, const Vector<BaseMatInstance*>& materials,
+                                       const MatrixF& transform, U32 objectIndex)
 {
-   if (!brush->getRTMaterial(0))
-      return;
-   RoadEntry& entry = mBrushes[brush->getId()];
    entry.lastSeenFrame = mFrame;
-   if (entry.version != brush->getRTVersion() || !entry.blas)
+   if (entry.version != version || !entry.blas)
    {
       if (!_canBuild())
       {
@@ -1921,12 +1925,7 @@ void RTSceneManager::_addConvexShape(ConvexShape* brush, U32 objectIndex)
       }
       else
       {
-         Vector<Point3F> positions, normals;
-         Vector<Point4F> tangents;
-         Vector<Point2F> uvs;
-         Vector<U32> indices, triMaterials;
-         brush->getRTGeometry(positions, normals, tangents, uvs, indices, triMaterials);
-         entry.version = brush->getRTVersion();
+         entry.version = version;
          entry.blas = NULL;
          entry.hit = HitData();
          if (indices.empty())
@@ -1934,10 +1933,9 @@ void RTSceneManager::_addConvexShape(ConvexShape* brush, U32 objectIndex)
          // Cut-out or blended materials make it non-opaque, each pass then
          // deciding by the material (with hit data to read it).
          entry.alphaTest = false;
-         for (U32 m = 0; m < brush->getRTMaterialCount(); m++)
+         for (U32 m = 0; m < materials.size(); m++)
          {
-            BaseMatInstance* inst = brush->getRTMaterial(m);
-            Material* mat = inst ? dynamic_cast<Material*>(inst->getMaterial()) : NULL;
+            Material* mat = materials[m] ? dynamic_cast<Material*>(materials[m]->getMaterial()) : NULL;
             entry.alphaTest |= mat && (mat->mAlphaTest || mat->isTranslucent());
          }
          entry.alphaTest &= _wantsHitData();
@@ -1962,17 +1960,53 @@ void RTSceneManager::_addConvexShape(ConvexShape* brush, U32 objectIndex)
    }
 
    GFXAccelInstance inst;
-   inst.transform = brush->getRenderTransform();
-   inst.transform.scale(brush->getScale());
+   inst.transform = transform;
    inst.bottom = entry.blas;
    inst.customIndex = objectIndex;
    inst.mask = (entry.alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
                GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
    const U32 materialBase = mSlots.size();
    if (_wantsHitData())
-      for (U32 m = 0; m < brush->getRTMaterialCount(); m++)
-         mSlots.push_back(_addMaterial(brush->getRTMaterial(m)));
+      for (U32 m = 0; m < materials.size(); m++)
+         mSlots.push_back(_addMaterial(materials[m]));
    _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
+}
+
+void RTSceneManager::_addConvexShape(ConvexShape* brush, U32 objectIndex)
+{
+   if (!brush->getRTMaterial(0))
+      return;
+   RoadEntry& entry = mBrushes[brush->getId()];
+   // The geometry is gathered only to build.
+   static Vector<Point3F> positions, normals;
+   static Vector<Point4F> tangents;
+   static Vector<Point2F> uvs;
+   static Vector<U32> indices, triMaterials;
+   positions.clear(); normals.clear(); tangents.clear(); uvs.clear(); indices.clear(); triMaterials.clear();
+   if (entry.version != brush->getRTVersion() || !entry.blas)
+      brush->getRTGeometry(positions, normals, tangents, uvs, indices, triMaterials);
+   Vector<BaseMatInstance*> materials;
+   for (U32 m = 0; m < brush->getRTMaterialCount(); m++)
+      materials.push_back(brush->getRTMaterial(m));
+   MatrixF transform = brush->getRenderTransform();
+   transform.scale(brush->getScale());
+   _addBuiltGeometry(entry, brush->getRTVersion(), positions, normals, tangents, uvs, indices, triMaterials,
+                     materials, transform, objectIndex);
+}
+
+void RTSceneManager::_addMeshRoad(MeshRoad* road, U32 objectIndex)
+{
+   const MeshRoad::RTGeometry& geo = road->getRTGeometry();
+   if (geo.indices.empty())
+      return;
+   Vector<BaseMatInstance*> materials;
+   for (U32 m = 0; m < road->getRTMaterialCount(); m++)
+      materials.push_back(road->getRTMaterial(m) ? road->getRTMaterial(m) : road->getRTMaterial(0));
+   if (!materials[0])
+      return;
+   // In world space, as drawn.
+   _addBuiltGeometry(mBrushes[road->getId()], geo.version, geo.positions, geo.normals, geo.tangents, geo.uvs,
+                     geo.indices, geo.triMaterials, materials, MatrixF::Identity, objectIndex);
 }
 
 void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
