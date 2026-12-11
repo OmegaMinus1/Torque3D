@@ -106,6 +106,18 @@ MatrixF AssimpAppNode::getTransform(F32 time)
       mat.scale(nodeScale);
    }
 
+   // The bounds node defines shape space: the loader stores the top nodes relative to it. Given the up axis turn
+   // like any other root node it would cancel the turn for the whole shape (skins drew lying down inside upright
+   // bounds). The turn changes its basis instead, so an identity bounds node is the identity in Torque's axes.
+   if (!appParent && isBounds())
+   {
+      MatrixF axisFix = ColladaUtils::getOptions().axisCorrectionMat, axisFixInv;
+      axisFixInv = axisFix;
+      axisFixInv.inverse();
+      mat = axisFix * mat * axisFixInv;
+      mLastTransform.mulL(axisFixInv);
+   }
+
    mLastTransform.mul(mat);
 
    mLastTransformTime = time;

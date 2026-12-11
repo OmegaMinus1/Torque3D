@@ -1450,7 +1450,9 @@ void TSSkinMesh::createSkinBatchData()
    F32 * curWeight = weight.begin();
    const S32 * endVtx = vertexIndex.end();
 
-   AssertFatal(batchData.nodeIndex.size() <= TSShape::smMaxSkinBones, "Too many bones are here!!!");
+   AssertFatal(batchData.nodeIndex.size() <= TSShape::smMaxSkinBones,
+      avar("Too many bones are here!!! A skinned mesh uses %d bones, $MaxSkinBones is %d",
+         batchData.nodeIndex.size(), TSShape::smMaxSkinBones));
 
    // Temp vector to build batch operations
    Vector<BatchData::BatchedVertex> batchOperations;

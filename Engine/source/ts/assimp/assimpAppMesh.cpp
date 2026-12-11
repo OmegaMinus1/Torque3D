@@ -324,6 +324,16 @@ void AssimpAppMesh::lockMesh(F32 t, const MatrixF& objOffset)
 
       boneTransform.setPosition(bonePos);
 
+      // The skin's vertices were put through objectOffset (the shape's unit scale: 0.01 for an FBX in
+      // centimetres), the bone offsets weren't. The offset takes them back out of objectOffset, then into the
+      // bone's frame, scaled by the unit as the bones' world transforms are: unitScale * offset *
+      // objectOffset^-1 (the Collada loader builds its inverse binds the same way). Without it a centimetre skin
+      // collapses onto its bones.
+      MatrixF invObjOffset(objectOffset), unitScale(true);
+      invObjOffset.inverse();
+      unitScale.scale(Point3F(ColladaUtils::getOptions().unit * ColladaUtils::getOptions().formatScaleFactor));
+      boneTransform = unitScale * boneTransform * invObjOffset;
+
       initialTransforms.push_back(boneTransform);
 
       //Weights
