@@ -195,7 +195,9 @@ void main(uint3 id : SV_DispatchThreadID)
    // The filter's targets are half floats: past 65504 a value is infinite,
    // and the weights it meets NaN, a black square the size of the blur.
    d = clamp(d, 0.0, 16384.0);
-   outTex[tp] = float4(d, luma(d));
+   // Alpha: the pixel's own count, for the a-trous steps (one read here, not
+   // one a tap there); they take the luminance from the colour itself.
+   outTex[tp] = float4(d, pixelCounts != 0 ? max(countTex.Load(int3(tp, 0)).x, 1.0) : 1.0);
 
 #elif defined(PT_ATROUS)
    static const float kernel[5] = { 1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0 };
@@ -207,13 +209,13 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
    }
    const float3 a = albedoTex.Load(int3(tp, 0)).rgb;
-   const float lc = c.a;
+   const float lc = luma(c.rgb);
    // Where pixels have their own counts (kept as the camera moves), a pixel
    // just uncovered has a sample or two among neighbours with many: its
    // luminance tolerance follows its own count, and neighbours weigh by
    // theirs, so it borrows from the settled ones. Equal counts (a still
    // view) change nothing.
-   const float sigma = pixelCounts != 0 ? 0.8 / sqrt(sqrt(max(countTex.Load(int3(tp, 0)).x, 1.0))) : sigmaL;
+   const float sigma = pixelCounts != 0 ? 0.8 / sqrt(sqrt(c.a)) : sigmaL;
    float3 sum = 0;
    float wsum = 0;
    for (int y = -2; y <= 2; y++)
@@ -229,10 +231,11 @@ void main(uint3 id : SV_DispatchThreadID)
          const float4 cq = colorTex.Load(int3(q, 0));
          const float wn = pow(saturate(dot(g.xyz, gq.xyz)), 64.0);
          const float wd = exp(-abs(g.w - gq.w) / (0.02 * g.w * stepSize + 0.001));
-         const float wl = exp(-abs(lc - cq.a) / (sigma * (lc + cq.a) * 0.5 + 1e-3));
+         const float lq = luma(cq.rgb);
+         const float wl = exp(-abs(lc - lq) / (sigma * (lc + lq) * 0.5 + 1e-3));
          const float3 da = abs(a - albedoTex.Load(int3(q, 0)).rgb);
          const float wa = exp(-4.0 * (da.x + da.y + da.z));
-         const float wc = pixelCounts != 0 ? max(countTex.Load(int3(q, 0)).x, 1.0) : 1.0;
+         const float wc = cq.a;
          const float w = kernel[x + 2] * kernel[y + 2] * wn * wd * wl * wa * wc;
          sum += cq.rgb * w;
          wsum += w;
