@@ -106,10 +106,10 @@ public:
 
    bool wantsPathTrace(const SceneRenderState* state) const;
    /// Whether the picture is laid over this view's translucent bin (it is
-   /// composited just before it): the bin then skips the translucent meshes
-   /// the picture already has, and draws particles, ribbons and the like
-   /// over it; with a lens other than the view's it draws nothing (none of
-   /// it would line up).
+   /// composited before the foliage bin, ahead of it): the bin then skips
+   /// the translucent meshes the picture already has, and draws particles,
+   /// ribbons and the like over it; with a lens other than the view's it
+   /// draws nothing (none of it would line up).
    static bool coversTranslucentBin(const SceneRenderState* state, bool& viewLens);
    void reset() { mSamples = 0; mLastReset = 2; }
 

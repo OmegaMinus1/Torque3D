@@ -521,6 +521,7 @@ void Ribbon::prepRenderImage(SceneRenderState *state)
    MeshRenderInst *ri = state->getRenderPass()->allocInst<MeshRenderInst>();
    ri->type = RenderPassManager::RIT_Translucent;
    ri->translucentSort = true;
+   ri->overTrace = true;
    ri->sortDistSq = ( mSegmentPoints[0] - state->getCameraPosition() ).lenSquared();
 
    RenderPassManager *renderPass = state->getRenderPass();

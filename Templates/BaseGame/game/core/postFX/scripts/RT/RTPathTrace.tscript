@@ -78,10 +78,11 @@ singleton PostEffect( RTPathTracePostFX )
    enabled = false;
    allowReflectPass = false;
    // Before HDR (9999), so it tonemaps the traced picture as it would the raster one;
-   // before the translucent bin, so particles, ribbons and the like draw over it
-   // (RenderTranslucentMgr leaves out the translucent meshes the picture has).
+   // before the foliage and translucent bins, so rain, lightning, particles,
+   // ribbons and the like draw over it (RenderTranslucentMgr leaves out the
+   // translucent meshes the picture has).
    renderTime = "PFXBeforeBin";
-   renderBin = "TranslucentBin";
+   renderBin = "FoliageBin";
    renderPriority = 10000;
    shader = PFX_PassthruShader;
    stateBlock = RTPathTraceStateBlock;

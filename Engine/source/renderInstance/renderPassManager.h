@@ -364,6 +364,9 @@ struct MeshRenderInst : public RenderInst
    // misc render states
    U8    transFlags;
    bool  reflective;
+   /// Not in the ray tracing scene: drawn over the path traced picture
+   /// (RenderTranslucentMgr leaves out the translucent meshes it has).
+   bool  overTrace;
    F32   visibility;
 
    /// A generic hint value passed from the game

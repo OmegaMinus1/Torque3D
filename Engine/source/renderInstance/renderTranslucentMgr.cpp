@@ -224,7 +224,8 @@ void RenderTranslucentMgr::render( SceneRenderState *state )
          j++;
          continue;
       }
-      else if ( baseRI->type == RenderPassManager::RIT_Translucent && traced )
+      else if ( baseRI->type == RenderPassManager::RIT_Translucent && traced &&
+                !static_cast<MeshRenderInst*>(baseRI)->overTrace )
       {
          j++;
          continue;
