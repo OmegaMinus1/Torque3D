@@ -41,6 +41,7 @@ class TSSkinMesh;
 class TSShapeInstance;
 class TerrainBlock;
 class DecalRoad;
+class DecalManager;
 class ConvexShape;
 class MeshRoad;
 class GroundCover;
@@ -436,6 +437,9 @@ private:
    void _addDecalRoad(DecalRoad* road, U32 objectIndex);
    void _addConvexShape(ConvexShape* brush, U32 objectIndex);
    void _addMeshRoad(MeshRoad* road, U32 objectIndex);
+   /// The DecalManager's decals within @a radius: one strip over what they
+   /// lie on, lifted a little off it, rebuilt when they change.
+   void _addDecals(DecalManager* decals, const Point3F& camera, F32 radius, U32 objectIndex);
    /// A GroundCover's cells: their billboards as crossed quads.
    void _addGroundCover(GroundCover* cover, U32 objectIndex);
    struct CoverEntry
@@ -453,6 +457,11 @@ private:
       U32 lastSeenFrame = 0;
       bool alphaTest = false;   ///< ConvexShapes: some material cut out or blended
    };
+
+   RoadEntry mDecals;            ///< version: of the decals gathered
+   U32 mDecalsHash = 0;
+   U32 mDecalsBuilt = U32_MAX;   ///< The version mDecals' BLAS holds.
+   Vector<BaseMatInstance*> mDecalMaterials;
 
    /// Brushes and mesh roads: @a entry's BLAS and hit data rebuilt for
    /// @a version if it differs, and an instance of it pushed.

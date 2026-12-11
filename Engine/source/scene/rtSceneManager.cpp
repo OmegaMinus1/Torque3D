@@ -38,6 +38,8 @@
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
+#include "T3D/decal/decalManager.h"
+#include "T3D/decal/decalData.h"
 #include "environment/waterObject.h"
 #include "T3D/convexShape.h"
 #include "environment/meshRoad.h"
@@ -223,6 +225,9 @@ void RTSceneManager::clear()
    mMeshes.clear();
    mTerrains.clear();
    mRoads.clear();
+   mDecals = RoadEntry();
+   mDecalsBuilt = U32_MAX;
+   mDecalMaterials.clear();
    mBrushes.clear();
    mCovers.clear();
    mSkins.clear();
@@ -360,6 +365,9 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       mMeshes.clear();
       mTerrains.clear();
    mRoads.clear();
+   mDecals = RoadEntry();
+   mDecalsBuilt = U32_MAX;
+   mDecalMaterials.clear();
    mBrushes.clear();
    mCovers.clear();
       mSkins.clear();
@@ -401,6 +409,20 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    for (U32 i = 0; i < found.size(); i++)
    {
       SceneObject* obj = found[i];
+      // The decal manager is the client's, though not a ghost.
+      if (obj == gDecalManager && !obj->isHidden())
+      {
+         const U32 before = mInstances.size();
+         const U32 objectIndex = mInstanceObjects.size();
+         _addDecals(gDecalManager, camera, radius, objectIndex);
+         if (mInstances.size() > before)
+         {
+            mInstanceObjects.push_back(obj->getId());
+            mStats.objects++;
+            _addObjectMotion(obj);
+         }
+         continue;
+      }
       if (obj->isHidden() || !obj->isClientObject())
          continue;
       if (mStatic.valid && mStatic.memberIds.contains(obj->getId()))
@@ -1922,6 +1944,132 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
    const U32 materialBase = mSlots.size();
    if (_wantsHitData())
       mSlots.push_back(_addMaterial(road->getMaterialInst()));
+   _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
+}
+
+void RTSceneManager::_addDecals(DecalManager* decals, const Point3F& camera, F32 radius, U32 objectIndex)
+{
+   // Which decals, and how faded (to 1/32): rebuilt only when that changes.
+   static Vector<DecalInstance*> nearDecals;
+   nearDecals.clear();
+   U32 hash = 2166136261u;
+   const auto mix = [&hash](U32 v) { hash = (hash ^ v) * 16777619u; };
+   for (U32 i = 0; i < decals->mDecalInstanceVec.size(); i++)
+   {
+      DecalInstance* d = decals->mDecalInstanceVec[i];
+      if (!d || !d->mVerts || d->mIndxCount < 3 || !d->mDataBlock || d->mVisibility <= 0.0f ||
+          (d->mPosition - camera).len() > radius + d->mSize)
+         continue;
+      nearDecals.push_back(d);
+      mix((U32)(uintptr_t)d);
+      mix(d->mVertCount);
+      mix(d->mIndxCount);
+      mix((U32)mFloor(d->mVisibility * 32.0f));
+      const F32 p[3] = { d->mPosition.x, d->mPosition.y, d->mPosition.z };
+      for (U32 k = 0; k < 3; k++)
+      {
+         U32 bits;
+         dMemcpy(&bits, &p[k], sizeof(bits));
+         mix(bits);
+      }
+   }
+   if (nearDecals.empty())
+      return;
+   RoadEntry& entry = mDecals;
+   if (hash != mDecalsHash || entry.version == U32_MAX)
+   {
+      mDecalsHash = hash;
+      entry.version = entry.version == U32_MAX ? 0 : entry.version + 1;
+   }
+   entry.lastSeenFrame = mFrame;
+
+   if (mDecalsBuilt != entry.version || !entry.blas)
+   {
+      if (!_canBuild())
+      {
+         mStats.pendingBuilds++;
+         if (!entry.blas)
+            return;
+      }
+      else
+      {
+         // Gathered only to build.
+         static Vector<Point3F> positions, normals;
+         static Vector<Point4F> tangents;
+         static Vector<Point2F> uvs;
+         static Vector<U32> indices, triMaterials;
+         static Vector<F32> fades;
+         Vector<BaseMatInstance*> materials;
+         positions.clear(); normals.clear(); tangents.clear(); uvs.clear(); indices.clear(); triMaterials.clear();
+         fades.clear();
+         for (U32 i = 0; i < nearDecals.size(); i++)
+         {
+            DecalInstance* d = nearDecals[i];
+            BaseMatInstance* mat = d->mDataBlock->getMaterialInstance();
+            if (!mat)
+               continue;
+            U32 m = 0;
+            while (m < materials.size() && materials[m] != mat)
+               m++;
+            if (m == materials.size())
+               materials.push_back(mat);
+            const U32 base = positions.size();
+            for (U32 v = 0; v < d->mVertCount; v++)
+            {
+               const DecalVertex& dv = d->mVerts[v];
+               // Lifted off what it lies on, so rays meet it first.
+               positions.push_back(dv.point + dv.normal * 0.02f);
+               normals.push_back(dv.normal);
+               tangents.push_back(Point4F(dv.tangent.x, dv.tangent.y, dv.tangent.z, 1.0f));
+               uvs.push_back(dv.texCoord);
+               fades.push_back(d->mVisibility);
+            }
+            for (U32 k = 0; k + 2 < d->mIndxCount; k += 3)
+            {
+               indices.push_back(base + d->mIndices[k]);
+               indices.push_back(base + d->mIndices[k + 1]);
+               indices.push_back(base + d->mIndices[k + 2]);
+               triMaterials.push_back(m);
+            }
+         }
+         mDecalsBuilt = entry.version;
+         entry.blas = NULL;
+         entry.hit = HitData();
+         mDecalMaterials = materials;
+         if (indices.empty())
+            return;
+         // Blended (or cut out): non-opaque, so each pass decides by the
+         // material whether a ray stops there.
+         GFXAccelGeometryDesc geom;
+         geom.positions = positions.address();
+         geom.vertexCount = positions.size();
+         geom.indices = indices.address();
+         geom.indexCount = indices.size();
+         geom.opaque = !_wantsHitData();
+         entry.blas = GFX->createBottomAccel(&geom, 1);
+         if (entry.blas && _wantsHitData())
+         {
+            entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents, &fades);
+            entry.hit.uvPerMetre = _uvPerMetre(positions, indices, uvs);
+            if (!entry.hit.buffer)
+               entry.blas = NULL;
+         }
+         mBuildsThisFrame++;
+         if (!entry.blas)
+            return;
+      }
+   }
+
+   GFXAccelInstance inst;
+   inst.transform.identity();
+   inst.bottom = entry.blas;
+   inst.customIndex = objectIndex;
+   // Seen and reflected; a decal casts no shadow of its own.
+   inst.mask = GFXAccelInstance::MaskAlphaTest | GFXAccelInstance::MaskReflection;
+   const U32 materialBase = mSlots.size();
+   if (_wantsHitData())
+      for (U32 m = 0; m < mDecalMaterials.size(); m++)
+         mSlots.push_back(_addMaterial(mDecalMaterials[m]));
    _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
 }
 
