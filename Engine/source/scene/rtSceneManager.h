@@ -101,6 +101,8 @@ public:
    static bool smGpuSkinning;        ///< Skin the ray traced copies of skinned meshes with a compute shader.
    static bool smStaticScene;        ///< Keep still objects in a TLAS of their own, rebuilt only as needed.
    static F32 smStaticRecenter;      ///< Camera travel, in radii, that rebuilds the static TLAS around it.
+   static F32 smFarRadius;           ///< Static objects out to here, at their lowest detail (the far ring).
+   static F32 smFarMinSize;          ///< Far objects whose radius over distance is less are left out.
    /// @}
 
    static RTSceneManager* get();
@@ -164,6 +166,7 @@ public:
       U32 staticObjects = 0;
       U32 staticRebuilds = 0;   ///< Since the scene manager started.
       F32 staticBuildMs = 0.0f; ///< CPU time of the last static rebuild.
+      U32 farInstances = 0;     ///< Of staticInstances, the far ring's.
    };
    const Stats& getStats() const { return mStats; }
 
@@ -351,7 +354,10 @@ private:
       bool incomplete = false;        ///< Some BLAS weren't built yet: rebuild as the budget allows.
       Point3F center = Point3F::Zero; ///< Camera position it was gathered around.
       F32 radius = 0.0f;              ///< smRadius then.
-      F32 gatherRadius = 0.0f;        ///< What it holds: radius * (1 + smStaticRecenter).
+      F32 gatherRadius = 0.0f;        ///< What it holds in full: radius * (1 + smStaticRecenter).
+      F32 farRadius = 0.0f;           ///< And out to here, the far ring (0 for none); smFarRadius then.
+      F32 farMinSize = 0.0f;
+      F32 outerRadius = 0.0f;         ///< The larger of the two: its candidates are hashed within this.
       S32 lodDrop = 0;
       U32 candidateHash = 0;          ///< Of the static candidates within gatherRadius.
       U32 candidateCount = 0;
@@ -366,6 +372,7 @@ private:
       Vector<U32> bottomVersions;             ///< Their versions when it was built (compaction moves them).
       Vector<GFXStorageBufferRef> buffers;    ///< The hit data its table entries point into.
       Vector<GFXTexHandle> textures;          ///< Of texture materials.
+      U32 farInstances = 0;
    };
 
    /// True for a scene object that belongs in the static TLAS.
@@ -389,14 +396,18 @@ private:
    /// @}
 
    void _update(SceneManager* scene, const SceneRenderState* state);
-   void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex);
+   /// @a far: in the far ring, at the shape's lowest mesh detail.
+   void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex, bool far = false);
    /// Records @a obj's motion since last frame for the object index just added.
    void _addObjectMotion(SceneObject* obj);
    /// @a materialBase is the shape's first slot, from _addShapeMaterials.
-   void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex);
+   void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex,
+                          bool far = false);
    void _extendObjectGeometryBox(const MatrixF& meshToWorld, TSMesh* mesh);
    U32 _addShapeMaterials(TSShapeInstance* shape);
-   void _addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius, U32 objectIndex);
+   /// Items within @a radius, and those out to @a farRadius big enough to see (the far ring).
+   void _addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius, U32 objectIndex,
+                   F32 farRadius = 0.0f);
    void _addTerrain(TerrainBlock* terrain, const Point3F& camera, U32 objectIndex);
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
 

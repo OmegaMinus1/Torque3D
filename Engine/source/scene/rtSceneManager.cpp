@@ -61,6 +61,8 @@ bool RTSceneManager::smTerrainSlopeCull = true;
 bool RTSceneManager::smGpuSkinning = true;
 bool RTSceneManager::smStaticScene = true;
 F32 RTSceneManager::smStaticRecenter = 0.25f;
+F32 RTSceneManager::smFarRadius = 2000.0f;
+F32 RTSceneManager::smFarMinSize = 0.01f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
 S32 RTSceneManager::smAlphaMaskSize = 512;
@@ -106,6 +108,15 @@ MODULE_BEGIN( RTSceneManager )
       Con::addVariable( "$pref::Video::RT::staticRecenter", TypeF32, &RTSceneManager::smStaticRecenter,
          "How far the camera moves, in radii, before the static TLAS is gathered again around it. It holds "
          "objects within the radius plus this much, so the radius stays covered in between.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::farRadius", TypeF32, &RTSceneManager::smFarRadius,
+         "The far ring: still objects (TSStatics, forest items) out to this distance join the static TLAS at "
+         "their lowest mesh detail, and terrain blocks out to it are traced, so reflections, GI and the path "
+         "tracer see distant land past the radius. 0 (or no more than the radius) for none.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::farMinSize", TypeF32, &RTSceneManager::smFarMinSize,
+         "Far ring objects whose bounding radius over their distance is less than this are left out (0.01 is "
+         "a 10 m tree 1 km away).\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::terrainSlopeCull", TypeBool, &RTSceneManager::smTerrainSlopeCull,
          "Sort terrain triangles by slope so shadow and AO rays skip those they climb away from.\n"
@@ -350,6 +361,17 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    // The dynamic part: everything in the radius the static part doesn't hold.
    Vector<SceneObject*> found;
    scene->getContainer()->findObjectList(box, 0xFFFFFFFF, &found);
+   // Terrain blocks out to the far radius (each traces all its cells, coarser with distance).
+   if (smFarRadius > radius)
+   {
+      const F32 f = smFarRadius;
+      Vector<SceneObject*> terrains;
+      scene->getContainer()->findObjectList(Box3F(camera - Point3F(f, f, f), camera + Point3F(f, f, f)),
+                                            TerrainObjectType, &terrains);
+      for (U32 i = 0; i < terrains.size(); i++)
+         if (!box.isOverlapped(terrains[i]->getWorldBox()))
+            found.push_back(terrains[i]);
+   }
 
    for (U32 i = 0; i < found.size(); i++)
    {
@@ -424,6 +446,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
 
    mStats.staticInstances = mStatic.valid ? mStatic.instances.size() : 0;
    mStats.staticObjects = mStatic.valid ? mStatic.objects.size() : 0;
+   mStats.farInstances = mStatic.valid ? mStatic.farInstances : 0;
    mStats.instances = mStats.staticInstances + mInstances.size();
    mStats.objects += mStats.staticObjects;
    mStats.movingObjects = mMovingObjects;
@@ -615,6 +638,8 @@ bool RTSceneManager::_staticNeedsRebuild(SceneManager* scene, const Point3F& cam
 {
    bool rebuild = !mStatic.valid || mStatic.dirty || (mStatic.incomplete && _canBuild()) ||
                   radius != mStatic.radius || smLodDrop != mStatic.lodDrop ||
+                  (smFarRadius > radius * (1.0f + getMax(smStaticRecenter, 0.0f)) ? smFarRadius : 0.0f) != mStatic.farRadius ||
+                  smFarMinSize != mStatic.farMinSize ||
                   (camera - mStatic.center).len() > radius * getMax(smStaticRecenter, 0.0f);
 
    // Objects that moved go back in once they've been still long enough.
@@ -643,7 +668,7 @@ bool RTSceneManager::_staticNeedsRebuild(SceneManager* scene, const Point3F& cam
          return true;
 
    // Objects added in range (or removed).
-   const F32 r = mStatic.gatherRadius;
+   const F32 r = mStatic.outerRadius;
    U32 hash, count;
    _hashCandidates(scene, Box3F(mStatic.center - Point3F(r, r, r), mStatic.center + Point3F(r, r, r)), hash, count);
    return hash != mStatic.candidateHash || count != mStatic.candidateCount;
@@ -660,8 +685,12 @@ void RTSceneManager::_buildStatic(SceneManager* scene, const Point3F& camera, F3
    mStatic.radius = radius;
    mStatic.lodDrop = smLodDrop;
    mStatic.gatherRadius = radius * (1.0f + getMax(smStaticRecenter, 0.0f));
+   mStatic.farRadius = smFarRadius > mStatic.gatherRadius ? smFarRadius : 0.0f;
+   mStatic.farMinSize = smFarMinSize;
+   mStatic.outerRadius = getMax(mStatic.gatherRadius, mStatic.farRadius);
    const F32 r = mStatic.gatherRadius;
-   const Box3F box(camera - Point3F(r, r, r), camera + Point3F(r, r, r));
+   const F32 o = mStatic.outerRadius;
+   const Box3F box(camera - Point3F(o, o, o), camera + Point3F(o, o, o));
 
    mGatheringStatic = true;
    Vector<SceneObject*> found;
@@ -677,12 +706,20 @@ void RTSceneManager::_buildStatic(SceneManager* scene, const Point3F& camera, F3
       mObjectGeometryBox = Box3F::Invalid;
       if (TSStatic* ts = dynamic_cast<TSStatic*>(obj))
       {
-         _addShape(obj, ts->getShapeInstance(), objectIndex);
+         // Past the full radius: the far ring, if big enough to see.
+         const F32 dist = obj->getWorldBox().getDistanceToPoint(camera);
+         const bool far = mStatic.farRadius > 0.0f && dist > r;
+         if (far && obj->getWorldSphere().radius < smFarMinSize * dist)
+            continue;
+         const U32 farBefore = mInstances.size();
+         _addShape(obj, ts->getShapeInstance(), objectIndex, far);
+         if (far)
+            mStatic.farInstances += mInstances.size() - farBefore;
          mStatic.members.push_back(_makeMember(obj, ts->getShapeInstance()));
       }
       else if (Forest* forest = dynamic_cast<Forest*>(obj))
       {
-         _addForest(forest, box, camera, r, objectIndex);
+         _addForest(forest, box, camera, r, objectIndex, mStatic.farRadius);
          mStatic.members.push_back(_makeMember(obj, NULL));
          // The item datablocks' shapes and materials.
          Vector<ForestItemData*> datas;
@@ -764,13 +801,13 @@ void RTSceneManager::_restoreStatic()
 // Shapes
 //-----------------------------------------------------------------------------
 
-void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex)
+void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex, bool far)
 {
    if (!shape || !shape->getShape())
       return;
    MatrixF objToWorld = obj->getRenderTransform();
    objToWorld.scale(obj->getScale());
-   _addShapeInstance(objToWorld, shape, _addShapeMaterials(shape), objectIndex);
+   _addShapeInstance(objToWorld, shape, _addShapeMaterials(shape), objectIndex, far);
 }
 
 U32 RTSceneManager::_addShapeMaterials(TSShapeInstance* shape)
@@ -785,7 +822,7 @@ U32 RTSceneManager::_addShapeMaterials(TSShapeInstance* shape)
 }
 
 void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius,
-                                U32 objectIndex)
+                                U32 objectIndex, F32 farRadius)
 {
    const Resource<ForestData>& data = forest->getData();
    if (!data)
@@ -802,10 +839,17 @@ void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F&
    {
       const ForestItem& item = items[i];
       TSForestItemData* itemData = dynamic_cast<TSForestItemData*>(item.getData());
-      if (!itemData || (item.getPosition() - camera).lenSquared() > radiusSq)
+      if (!itemData)
+         continue;
+      const F32 distSq = (item.getPosition() - camera).lenSquared();
+      if (distSq > radiusSq && (farRadius <= radius || distSq > farRadius * farRadius))
          continue;
       TSShapeInstance* shape = itemData->getShapeInstance();
       if (!shape || !shape->getShape())
+         continue;
+      // The far ring: only what's big enough to see, at its lowest detail.
+      const bool far = distSq > radiusSq;
+      if (far && shape->getShape()->mRadius * item.getScale() < smFarMinSize * mSqrt(distSq))
          continue;
       Map<ForestItemData*, U32>::Iterator it = shapeSlots.find(itemData);
       if (it == shapeSlots.end())
@@ -814,7 +858,10 @@ void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F&
       // As TSForestItemData::render places it.
       MatrixF objToWorld = item.getTransform();
       objToWorld.scale(item.getScale());
-      _addShapeInstance(objToWorld, shape, it->value, objectIndex);
+      const U32 before = mInstances.size();
+      _addShapeInstance(objToWorld, shape, it->value, objectIndex, far);
+      if (far && mGatheringStatic)
+         mStatic.farInstances += mInstances.size() - before;
    }
 }
 
@@ -831,7 +878,7 @@ void RTSceneManager::_extendObjectGeometryBox(const MatrixF& meshToWorld, TSMesh
 }
 
 void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase,
-                                       U32 objectIndex)
+                                       U32 objectIndex, bool far)
 {
    const TSShape* tsShape = shape->getShape();
    TSMaterialList* materials = shape->getMaterialList();
@@ -855,7 +902,8 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
          break;
    if (visibleCount == 0)
       return;
-   dl = mClamp(smLodDrop, 0, visibleCount - 1);
+   // The far ring takes the lowest mesh detail (billboard details aren't counted).
+   dl = far ? visibleCount - 1 : mClamp(smLodDrop, 0, visibleCount - 1);
 
    // This frame's pose: shapes animate as they're drawn, which is after this; animating here (dirty parts
    // only) saves the drawing the work, and keeps skinned and animated meshes from trailing by a frame.
@@ -2036,7 +2084,8 @@ DefineEngineFunction( getRTStats, String, (), ,
       "terrainLevelCells\t%u/%u/%u/%u\t"
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
       "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f\talphaMasks\t%u\talphaTested\t%u\tmaskedMaterials\t%u\t"
-      "updateMs\t%.3f\tstaticInstances\t%u\tstaticObjects\t%u\tstaticRebuilds\t%u\tstaticBuildMs\t%.3f",
+      "updateMs\t%.3f\tstaticInstances\t%u\tstaticObjects\t%u\tstaticRebuilds\t%u\tstaticBuildMs\t%.3f\t"
+      "farInstances\t%u",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
       scene.skinUpdates, scene.gpuSkins, scene.pendingBuilds, scene.movingObjects,
       (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
@@ -2045,7 +2094,8 @@ DefineEngineFunction( getRTStats, String, (), ,
       scene.terrainLevelTiles[2], scene.terrainLevelTiles[3], accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
       accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame, scene.alphaMasks, scene.alphaTested, scene.maskedMaterials,
-      scene.updateMs, scene.staticInstances, scene.staticObjects, scene.staticRebuilds, scene.staticBuildMs);
+      scene.updateMs, scene.staticInstances, scene.staticObjects, scene.staticRebuilds, scene.staticBuildMs,
+      scene.farInstances);
 }
 
 DefineEngineFunction( getRTInstanceObject, S32, (S32 customIndex), ,
