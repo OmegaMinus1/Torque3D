@@ -160,6 +160,15 @@ void GFXVulkanBufferStorage::unlock()
    mStaging = GFXVulkanBufferAlloc();
 }
 
+U64 GFXVulkanBufferStorage::getDeviceAddress() const
+{
+   if (!mBuffer || !(mUsage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
+      return 0;
+   VkBufferDeviceAddressInfo info = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
+   info.buffer = mBuffer;
+   return vkGetBufferDeviceAddress(VKDEVICE->getDevice(), &info);
+}
+
 bool GFXVulkanBufferStorage::getBinding(VkBuffer& outBuffer, VkDeviceSize& outOffset)
 {
    GFXVulkanDevice* device = VKDEVICE;
@@ -213,10 +222,12 @@ bool GFXVulkanBufferStorage::getBinding(VkBuffer& outBuffer, VkDeviceSize& outOf
 //-----------------------------------------------------------------------------
 
 GFXVulkanVertexBuffer::GFXVulkanVertexBuffer(GFXDevice* device, U32 numVerts, const GFXVertexFormat* vertexFormat,
-                                             U32 vertexSize, GFXBufferType bufferType)
-   : GFXVertexBuffer(device, numVerts, vertexFormat, vertexSize, bufferType)
+                                             U32 vertexSize, GFXBufferType bufferType, VkBufferUsageFlags extraUsage)
+   : GFXVertexBuffer(device, numVerts, vertexFormat, vertexSize, bufferType), mAddress(0)
 {
-   mStorage.init(bufferType, numVerts * vertexSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+   mStorage.init(bufferType, numVerts * vertexSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | extraUsage);
+   if (extraUsage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
+      mAddress = mStorage.getDeviceAddress();
 }
 
 void GFXVulkanVertexBuffer::lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr)

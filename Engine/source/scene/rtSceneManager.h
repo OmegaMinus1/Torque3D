@@ -265,15 +265,6 @@ private:
    };
    typedef Map<TSMesh*, SkinEntry> SkinMeshes;
 
-   /// A skinned mesh's rest pose and bone influences, for the skinning
-   /// compute shader (rtSkinC.hlsl's skinInput); one for all instances.
-   struct SkinInput
-   {
-      GFXStorageBufferRef buffer;
-      U32 headerOffset = 0;
-      U32 influenceOffset = 0;
-   };
-
    /// A cell of the heightmap, traced as one structure.
    struct TerrainTile
    {
@@ -395,11 +386,6 @@ private:
    GFXStateBlockRef mMaskState;
    bool mMaskShaderFailed = false;
 
-   Map<TSMesh*, SkinInput> mSkinInputs;
-   GFXShaderRef mSkinShader;
-   GFXShaderConstBufferRef mSkinConsts;
-   bool mSkinShaderFailed = false;
-   U32 mSkinWriteFrame = 0;   ///< Frame whose skinning writes are behind a write barrier, plus one.
 
    bool mBuiltThisFrame;
    UpdatedSignal mUpdatedSignal;

@@ -869,6 +869,16 @@ public:
    /// devices without getRayTracingCaps().bufferDeviceAddress.
    virtual GFXStorageBuffer* createStorageBuffer( const void *data, U32 size ) { return NULL; }
 
+   /// A static vertex buffer that compute shaders can also write, through its
+   /// device address (GFXVertexBuffer::getDeviceAddress), filled with data at
+   /// first. NULL where the device can't (only Vulkan, with buffer device
+   /// addresses, can). A dispatch that writes it is followed by
+   /// storageBufferBarrier() before draws read it.
+   virtual GFXVertexBuffer *allocComputeVertexBuffer( U32 numVerts,
+                                                      const GFXVertexFormat *vertexFormat,
+                                                      U32 vertSize,
+                                                      const void* data ) { return NULL; }
+
    /// Makes what compute shaders wrote through device addresses (into
    /// storage buffers) visible to the shaders, and acceleration structure
    /// builds, that run after it.

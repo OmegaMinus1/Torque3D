@@ -2913,6 +2913,31 @@ GFXStateBlockRef GFXVulkanDevice::createStateBlockInternal(const GFXStateBlockDe
    return GFXStateBlockRef(new GFXVulkanStateBlock(desc));
 }
 
+GFXVertexBuffer* GFXVulkanDevice::allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
+                                                           const void* data)
+{
+   if (!mComputeSupported || !mRayTracingCaps.bufferDeviceAddress || !numVerts)
+      return NULL;
+   GFXVulkanVertexBuffer* buffer = new GFXVulkanVertexBuffer(this, numVerts, vertexFormat, vertSize, GFXBufferTypeStatic,
+      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+      // the positions a compute shader writes, for acceleration structure builds
+      (mRayTracingCaps.accelerationStructures ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0));
+   buffer->registerResourceWithDevice(this);
+   if (!buffer->getDeviceAddress())
+   {
+      delete buffer;
+      return NULL;
+   }
+   if (data)
+   {
+      void* dest;
+      buffer->lock(0, numVerts, &dest);
+      dMemcpy(dest, data, vertSize * numVerts);
+      buffer->unlock();
+   }
+   return buffer;
+}
+
 GFXVertexBuffer* GFXVulkanDevice::allocVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
                                                     GFXBufferType bufferType, void* data)
 {

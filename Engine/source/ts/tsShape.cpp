@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "ts/tsShape.h"
+#include "ts/tsComputeSkin.h"
 
 #include "ts/tsLastDetail.h"
 #include "ts/tsMaterialList.h"
@@ -91,6 +92,11 @@ S32 TSShape::smNumSkipLoadDetails = 0;
 bool TSShape::smInitOnRead = true;
 bool TSShape::smUseHardwareSkinning = true;
 U32 TSShape::smMaxSkinBones = 70;
+
+bool TSShape::skinsInVertexShader()
+{
+   return smUseHardwareSkinning && !TSComputeSkin::isActive();
+}
 
 
 TSShape::TSShape()

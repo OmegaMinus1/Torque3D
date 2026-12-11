@@ -24,13 +24,6 @@ singleton ShaderData( RTAlphaMaskShader )
    DXComputeShaderFile = "./rtAlphaMaskC.hlsl";
 };
 
-// Skins the ray traced copies of skinned meshes on the GPU (RTSceneManager):
-// their positions, for the acceleration structure, and hit attributes.
-singleton ShaderData( RTSkinShader )
-{
-   DXComputeShaderFile = "./rtSkinC.hlsl";
-};
-
 // Where each pixel was last frame, the #rtVelocity target (RTMotion): the
 // denoisers reproject by it, and camera motion blur reads it.
 singleton ShaderData( RTMotionShader )

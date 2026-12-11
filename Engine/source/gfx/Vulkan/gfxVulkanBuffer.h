@@ -51,6 +51,9 @@ public:
    /// Gives the static buffer back (when the device is going away).
    void release();
 
+   /// The static buffer's device address (needs VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT at init), or 0.
+   U64 getDeviceAddress() const;
+
    /// The buffer and offset a draw binds, valid for the current frame.
    /// Records that the frame uses it.
    bool getBinding(VkBuffer& outBuffer, VkDeviceSize& outOffset);
@@ -85,7 +88,9 @@ class GFXVulkanVertexBuffer : public GFXVertexBuffer
 {
 public:
    GFXVulkanVertexBuffer(GFXDevice* device, U32 numVerts, const GFXVertexFormat* vertexFormat,
-                         U32 vertexSize, GFXBufferType bufferType);
+                         U32 vertexSize, GFXBufferType bufferType, VkBufferUsageFlags extraUsage = 0);
+
+   U64 getDeviceAddress() const override { return mAddress; }
 
    void lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr) override;
    void unlock() override;
@@ -97,6 +102,7 @@ public:
 
 private:
    GFXVulkanBufferStorage mStorage;
+   U64 mAddress;
 };
 
 class GFXVulkanPrimitiveBuffer : public GFXPrimitiveBuffer

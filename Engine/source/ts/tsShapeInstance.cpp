@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "ts/tsShapeInstance.h"
+#include "ts/tsComputeSkin.h"
 
 #include "ts/tsLastDetail.h"
 #include "ts/tsMaterialList.h"
@@ -75,6 +76,17 @@ MODULE_BEGIN( TSShapeInstance )
          "@brief Enables mesh instancing on non-skin meshes that have less that this count of verts.\n"
          "The default value is 2000.  Higher values can degrade performance.\n"
          "@ingroup Rendering\n" );
+
+      Con::addVariable("$pref::TS::computeSkinning", TypeBool, &TSComputeSkin::smEnabled,
+         "@brief Skin shape instances in a compute shader, once a frame, into a vertex buffer of their own that "
+         "every pass draws from (Vulkan only; elsewhere they skin in the vertex shader). There is no bone limit "
+         "then. Materials compile for the choice, so a change takes effect when the engine next starts. "
+         "Default true.\n"
+         "@ingroup Rendering\n");
+
+      Con::addVariable("$TS::computeSkinDispatches", TypeS32, &TSComputeSkin::smDispatches,
+         "@brief Compute skinning dispatches since the engine started, for drawing and ray tracing (read only).\n"
+         "@ingroup Rendering\n");
 
       Con::addVariable("$MaxSkinBones", TypeS32, &TSShape::smMaxSkinBones,
          "@brief Max number of bones allowed by a given shape for hardwar skinning. Default 70\n"
@@ -176,6 +188,8 @@ void TSShapeInstance::buildInstanceData(TSShape * _shape, bool loadMaterials)
    mMaterialList = NULL;
    mOwnMaterialList = false;
    mUseOwnBuffer = false;
+   mHasSkinMeshes = false;
+   mComputeBufferFailed = false;
 
    //
    mData = 0;
@@ -202,6 +216,8 @@ void TSShapeInstance::buildInstanceData(TSShape * _shape, bool loadMaterials)
    }
    if (mShape->hasMorphs())
       mUseOwnBuffer = true;
+   for (S32 i = 0; i < mShape->meshes.size() && !mHasSkinMeshes; i++)
+      mHasSkinMeshes = mShape->meshes[i] && mShape->meshes[i]->getMeshType() == TSMesh::SkinMeshType;
 
    // set up subtree data
    S32 ss = mShape->subShapeFirstNode.size(); // we have this many subtrees
@@ -556,7 +572,34 @@ void TSShapeInstance::render( const TSRenderState &rdata, S32 dl, F32 intraDL )
    S32 end = rdata.isNoRenderTranslucent() ? mShape->subShapeFirstTranslucentObject[ss] : mShape->subShapeFirstObject[ss] + mShape->subShapeNumObjects[ss];
    TSVertexBufferHandle *realBuffer;
 
-   if (TSShape::smUseHardwareSkinning && !mUseOwnBuffer)
+   const bool compute = TSComputeSkin::isActive() && !mComputeBufferFailed;
+   if (compute && !mHasSkinMeshes && !mUseOwnBuffer)
+   {
+      // nothing to skin or morph: the shape's buffer, as it is
+      realBuffer = &mShape->mShapeVertexBuffer;
+   }
+   else if (compute)
+   {
+      // Compute skinning: the instance's own copy, which compute shaders skin in place once a frame for every
+      // pass that draws it.
+      realBuffer = &mSoftwareVertexBuffer;
+      if (realBuffer->getPointer() == NULL)
+      {
+         GFXVertexBuffer* vb = GFX->allocComputeVertexBuffer(mShape->mShapeVertexData.size / mShape->mVertexSize,
+            &mShape->mVertexFormat, mShape->mVertexSize, mShape->mShapeVertexData.base);
+         if (vb)
+            *realBuffer = vb;
+         else
+         {
+            Con::errorf("TSShapeInstance - no compute skinning buffer for %s; it skins on the CPU",
+               mShapeResource ? mShapeResource.getPath().getFullPath().c_str() : "a shape");
+            mComputeBufferFailed = true;
+            mShape->getVertexBuffer(*realBuffer, GFXBufferTypeStatic);
+         }
+      }
+      _updateComputeBuffer(od, start, end);
+   }
+   else if (TSShape::skinsInVertexShader() && !mUseOwnBuffer)
    {
       // For hardware skinning, just using the buffer associated with the shape will work fine
       realBuffer = &mShape->mShapeVertexBuffer;
@@ -596,6 +639,76 @@ void TSShapeInstance::render( const TSRenderState &rdata, S32 dl, F32 intraDL )
       // following line is handy for debugging, to see what part of the shape that it is rendering
       const char *name = mShape->names[ mMeshObjects[i].object->nameIndex ];
       mMeshObjects[i].render( od, *realBuffer, mMaterialList, objState, mAlphaAlways ? mAlphaAlwaysValue : 1.0f, name );
+   }
+}
+
+void TSShapeInstance::_updateComputeBuffer(S32 od, S32 start, S32 end)
+{
+   PROFILE_SCOPE(TSShapeInstance_updateComputeBuffer);
+   const U32 currTime = Sim::getCurrentTime();
+   const U32 morphVersion = mMorphVersion;
+   TSVertexBufferHandle& vb = mSoftwareVertexBuffer;
+   const U64 address = mComputeBufferFailed ? 0 : vb->getDeviceAddress();
+
+   for (S32 i = start; i < end; i++)
+   {
+      MeshObjectInstance& obj = mMeshObjects[i];
+      TSMesh* mesh = obj.getMesh(od);
+      if (!mesh || !mesh->getNumVerts() || mesh->mVertSize == 0)
+         continue;
+      const bool skinned = mesh->getMeshType() == TSMesh::SkinMeshType;
+      const bool morphed = mesh->hasMorphs() && obj.mMorphWeights;
+      if (!skinned && !morphed)
+         continue;
+
+      // once a frame for each detail it draws at, and again when the morphs change
+      if (obj.mComputeTimes.size() <= od)
+      {
+         const U32 old = obj.mComputeTimes.size();
+         obj.mComputeTimes.setSize(od + 1);
+         obj.mComputeMorphVersions.setSize(od + 1);
+         for (U32 k = old; k <= (U32)od; k++)
+         {
+            obj.mComputeTimes[k] = ~0u;
+            obj.mComputeMorphVersions[k] = 0;
+         }
+      }
+      const bool posed = !skinned || obj.mComputeTimes[od] == currTime;
+      const bool morphsSame = !morphed || obj.mComputeMorphVersions[od] == morphVersion;
+      if (posed && morphsSame)
+         continue;
+      obj.mComputeTimes[od] = currTime;
+      obj.mComputeMorphVersions[od] = morphVersion;
+
+      const F32* weights = morphed ? obj.mMorphWeights->address() : NULL;
+      const U32 numWeights = morphed ? obj.mMorphWeights->size() : 0;
+      if (skinned && address)
+      {
+         TSSkinMesh* skin = static_cast<TSSkinMesh*>(mesh);
+         static Vector<MatrixF> bones;
+         TSComputeSkin::getBones(skin, *obj.mTransforms, bones);
+         static Vector<Point3F> restVerts, restNorms;
+         const bool moved = morphed && mesh->morphRestPose(weights, numWeights, skin->batchData.initialVerts,
+                                                           skin->batchData.initialNorms, restVerts, restNorms);
+         TSComputeSkin::Output out;
+         out.raster = address + mesh->mVertOffset;
+         out.rasterStride = mesh->mVertSize;
+         if (TSComputeSkin::dispatch(skin, bones, moved ? &restVerts : NULL, moved ? &restNorms : NULL, out))
+            continue;
+      }
+
+      // On the CPU: the mesh's part of the buffer from the shape's data, morphed, then skinned.
+      const U32 first = mesh->mVertOffset / mesh->mVertSize;
+      U8* part = vb.lock(first, first + mesh->getNumVerts());
+      if (!part)
+         continue;
+      U8* base = part - mesh->mVertOffset;   // so the mesh's offsets into the shape's data land in the part
+      dMemcpy(part, mShape->mShapeVertexData.base + mesh->mVertOffset, mesh->mVertSize * mesh->getNumVerts());
+      if (skinned)
+         static_cast<TSSkinMesh*>(mesh)->updateSkinBuffer(*obj.mTransforms, base, weights, numWeights);
+      else
+         mesh->applyMorphs(weights, numWeights, base);
+      vb.unlock();
    }
 }
 
@@ -836,8 +949,8 @@ void TSShapeInstance::MeshObjectInstance::render(  S32 objectDetail,
    const U32 currTime = Sim::getCurrentTime();
    bool isSkinDirty = (currTime != mLastTime) || (objectDetail != mLastObjectDetail);
 
-   // Update active transform list for bones for GPU skinning
-   if ( mesh->getMeshType() == TSMesh::SkinMeshType )
+   // Update active transform list for bones for GPU skinning (compute skinning has skinned the buffer already)
+   if ( mesh->getMeshType() == TSMesh::SkinMeshType && TSShape::skinsInVertexShader() )
    {
       if (isSkinDirty)
       {
@@ -881,13 +994,13 @@ void TSShapeInstance::MeshObjectInstance::updateVertexBuffer(S32 objectDetail, U
    }
 
    // morph targets on the bind pose (hardware skinning skins it on the GPU) or on a mesh that isn't skinned
-   if (morphs && (mesh->getMeshType() != TSMesh::SkinMeshType || TSShape::smUseHardwareSkinning))
+   if (morphs && (mesh->getMeshType() != TSMesh::SkinMeshType || TSShape::skinsInVertexShader()))
       mesh->applyMorphs(morphs, numMorphs, buffer);
    if (mMorphVersion)
       mMorphBufferVersion = *mMorphVersion;
 
    // (with hardware skinning, render() keeps the time: it works out the bones when the time has moved on)
-   if (TSShape::smUseHardwareSkinning)
+   if (TSShape::skinsInVertexShader())
       return;
 
    mLastTime = Sim::getCurrentTime();
@@ -901,7 +1014,7 @@ bool TSShapeInstance::MeshObjectInstance::bufferNeedsUpdate( S32 objectDetail )
       return false;
    // software skinning writes the skin into the buffer; hardware skinning skins it on the GPU, so the buffer only
    // changes with the morphs
-   if (mesh->getMeshType() == TSMesh::SkinMeshType && !TSShape::smUseHardwareSkinning && currTime != mLastTime)
+   if (mesh->getMeshType() == TSMesh::SkinMeshType && !TSShape::skinsInVertexShader() && currTime != mLastTime)
       return true;
    return mesh->hasMorphs() && mMorphVersion && *mMorphVersion != mMorphBufferVersion;
 }

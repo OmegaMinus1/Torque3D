@@ -385,6 +385,8 @@ protected:
    void setTextureInternal(U32 textureUnit, const GFXTextureObject* texture) override;
    void initStates() override {}
 
+   GFXVertexBuffer* allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
+                                             const void* data) override;
    GFXVertexBuffer* allocVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
                                       GFXBufferType bufferType, void* data = NULL) override;
    GFXPrimitiveBuffer* allocPrimitiveBuffer(U32 numIndices, U32 numPrimitives, GFXBufferType bufferType,

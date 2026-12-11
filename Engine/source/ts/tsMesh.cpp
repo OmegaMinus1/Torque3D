@@ -1220,7 +1220,7 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
 
    AssertFatal(batchData.initialized, "Batch data not initialized. Call createSkinBatchData() before any skin update is called.");
 
-   if (TSShape::smUseHardwareSkinning || mNumVerts == 0)
+   if (TSShape::skinsInVertexShader() || mNumVerts == 0)
       return;
 
    const MatrixF *matrices = NULL;

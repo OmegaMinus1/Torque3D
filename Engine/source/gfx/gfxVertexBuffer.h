@@ -85,6 +85,10 @@ public:
    virtual void unlock() = 0;
    virtual void prepare() = 0;
 
+   /// The buffer's device address, for a compute shader to write it through;
+   /// 0 unless it was made by GFXDevice::allocComputeVertexBuffer.
+   virtual U64 getDeviceAddress() const { return 0; }
+
    // GFXResource
    const String describeSelf() const override;
 };

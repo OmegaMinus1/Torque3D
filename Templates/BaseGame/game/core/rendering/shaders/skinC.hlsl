@@ -20,11 +20,16 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-// Skins a mesh for ray tracing (RTSceneManager's skinned meshes): one thread a
-// vertex. Writes the skinned positions, which the mesh's bottom-level
-// structure is built from, and the vertex attributes ray hits are shaded from
-// (RTSceneManager::packHitVertex's layout). All buffers are read and written
-// by device address.
+// Skins a mesh (TSComputeSkin): one thread a vertex. It writes either or both
+// of two outputs:
+// - for drawing (compute skinning, $pref::TS::computeSkinning): the skinned
+//   position, normal and tangent into the shape instance's own vertex buffer,
+//   in the shape's vertex layout (__TSMeshVertexBase);
+// - for ray tracing (RTSceneManager's skinned meshes): the skinned positions,
+//   which the mesh's bottom-level structure is built from, and the vertex
+//   attributes ray hits are shaded from (RTSceneManager::packHitVertex's
+//   layout).
+// All buffers are read and written by device address.
 //
 // skinInput, the mesh's rest pose, at byte offsets:
 //   0                  48 bytes a vertex: position, normal, tangent (w the
@@ -35,8 +40,11 @@
 //   which replace the input's.
 // skinBones: per bone the three rows of its MatrixF (48 bytes); with
 //   skinDualQuat, a dual quaternion packed as TSDualQuat::pack does.
-// skinOutput: positions (12 bytes a vertex), then at skinLayout.w the hit
-//   vertices (24 bytes: normal, uv, tangent as snorm8).
+// skinOutput: 0, or positions (12 bytes a vertex), then at skinLayout.w the
+//   hit vertices (24 bytes: normal, uv, tangent as snorm8).
+// skinRaster: 0, or the mesh's first vertex in a vertex buffer, skinRasterStride
+//   bytes apart: position at 0, normal at 16, tangent at 28 (the tangent's w,
+//   at 12, isn't skinned and is left as it is).
 
 uniform uint2 skinInput;
 uniform uint2 skinRest;
@@ -44,6 +52,8 @@ uniform uint2 skinBones;
 uniform uint2 skinOutput;
 uniform int4 skinLayout;   // vertex count, header offset, influence offset, hit vertex offset (bytes)
 uniform int skinDualQuat;
+uniform uint2 skinRaster;
+uniform int skinRasterStride;
 
 uint64_t addr(uint2 a) { return uint64_t(a.y) << 32 | a.x; }
 float ld(uint64_t a) { return asfloat(vk::RawBufferLoad<uint>(a, 4)); }
@@ -127,15 +137,34 @@ void main(uint3 id : SV_DispatchThreadID)
       }
    }
 
+   const float nl = length(outNrm);
+   if (nl > 0.0)
+      outNrm /= nl;
+
+   if (skinRaster.x != 0 || skinRaster.y != 0)
+   {
+      const uint64_t vert = addr(skinRaster) + uint64_t(v) * (uint)skinRasterStride;
+      st(vert, outPos.x);
+      st(vert + 4, outPos.y);
+      st(vert + 8, outPos.z);
+      st(vert + 16, outNrm.x);
+      st(vert + 20, outNrm.y);
+      st(vert + 24, outNrm.z);
+      const float tl = length(outTan);
+      const float3 t = tl > 0.0 ? outTan / tl : outTan;
+      st(vert + 28, t.x);
+      st(vert + 32, t.y);
+      st(vert + 36, t.z);
+   }
+
+   if (skinOutput.x == 0 && skinOutput.y == 0)
+      return;
    const uint64_t output = addr(skinOutput);
    const uint64_t outP = output + uint64_t(v) * 12;
    st(outP, outPos.x);
    st(outP + 4, outPos.y);
    st(outP + 8, outPos.z);
 
-   const float nl = length(outNrm);
-   if (nl > 0.0)
-      outNrm /= nl;
    const uint64_t hit = output + (uint)skinLayout.w + uint64_t(v) * 24;
    st(hit, outNrm.x);
    st(hit + 4, outNrm.y);

@@ -252,3 +252,11 @@ singleton ShaderData( WideViewShader )
 
    pixVersion = 3.0;
 };
+
+// Skins meshes in a compute shader (TSComputeSkin): into each shape
+// instance's own vertex buffer for drawing ($pref::TS::computeSkinning), and
+// for the ray traced copies of skinned meshes (RTSceneManager). Vulkan only.
+singleton ShaderData( SkinComputeShader )
+{
+   DXComputeShaderFile = $Core::CommonShaderPath @ "/skinC.hlsl";
+};

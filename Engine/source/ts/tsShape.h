@@ -664,6 +664,10 @@ public:
    /// Enables hardware skinning features
    static bool smUseHardwareSkinning;
 
+   /// Meshes skin in the vertex shader: hardware skinning is on and compute skinning (TSComputeSkin) isn't.
+   /// Materials of skinned meshes compile for it.
+   static bool skinsInVertexShader();
+
    /// Determines maximum number of bones to use in hardware skinning shaders
    static U32 smMaxSkinBones;
 

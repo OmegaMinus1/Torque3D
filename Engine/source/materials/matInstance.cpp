@@ -364,7 +364,7 @@ bool MatInstance::processMaterial()
       FeatureSet features( mFeatureList );
       features.exclude( MATMGR->getExclusionFeatures() );
 
-      if (mVertexFormat->hasBlendIndices() && TSShape::smUseHardwareSkinning)
+      if (mVertexFormat->hasBlendIndices() && TSShape::skinsInVertexShader())
       {
          features.addFeature( MFT_HardwareSkinning );
       }

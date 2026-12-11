@@ -29,6 +29,7 @@
 #include "scene/sceneContainer.h"
 #include "ts/tsShapeInstance.h"
 #include "ts/tsMesh.h"
+#include "ts/tsComputeSkin.h"
 #include "T3D/tsStatic.h"
 #include "T3D/shapeBase.h"
 #include "T3D/groundPlane.h"
@@ -90,7 +91,7 @@ MODULE_BEGIN( RTSceneManager )
          "to trace as the pose strays from the one built.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::gpuSkinning", TypeBool, &RTSceneManager::smGpuSkinning,
-         "Skin the ray traced copies of skinned meshes with a compute shader (RTSkinShader) that writes the "
+         "Skin the ray traced copies of skinned meshes with a compute shader (SkinComputeShader) that writes the "
          "positions their acceleration structures are built from, instead of on the CPU.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::terrainSlopeCull", TypeBool, &RTSceneManager::smTerrainSlopeCull,
@@ -188,10 +189,6 @@ void RTSceneManager::clear()
    mMaskConsts = NULL;
    mMaskState = NULL;
    mMaskShaderFailed = false;
-   mSkinInputs.clear();
-   mSkinShader = NULL;
-   mSkinConsts = NULL;
-   mSkinShaderFailed = false;
 }
 
 SimObjectId RTSceneManager::getInstanceObject(U32 customIndex) const
@@ -220,7 +217,6 @@ bool RTSceneManager::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
 void RTSceneManager::_onMeshDestroyed(TSMesh* mesh)
 {
    mMeshes.erase(mesh);
-   mSkinInputs.erase(mesh);
    for (Map<TSShapeInstance*, SkinMeshes>::Iterator it = mSkins.begin(); it != mSkins.end(); ++it)
       it->value.erase(mesh);
 }
@@ -1022,94 +1018,15 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
 
 bool RTSceneManager::_initSkinShader()
 {
-   if (mSkinShader)
-      return true;
-   if (mSkinShaderFailed)
-      return false;
-   mSkinShaderFailed = true;
-   if (!GFX->supportsCompute() || !GFX->getRayTracingCaps().bufferDeviceAddress)
-      return false;
-   ShaderData* data = NULL;
-   if (Sim::findObject("RTSkinShader", data))
-      mSkinShader = data->getShader();
-   if (!mSkinShader || !mSkinShader->isComputeShader())
-   {
-      Con::errorf("RTSceneManager - RTSkinShader didn't compile as a compute shader; skinned meshes are skinned on the CPU");
-      mSkinShader = NULL;
-      return false;
-   }
-   mSkinConsts = mSkinShader->allocConstBuffer();
-   mSkinShaderFailed = false;
-   return true;
-}
-
-static Point2I addressConst(U64 address)
-{
-   return Point2I((S32)(U32)address, (S32)(U32)(address >> 32));
+   return TSComputeSkin::initShader();
 }
 
 bool RTSceneManager::_gpuSkin(SkinEntry& entry, TSSkinMesh* mesh, const Vector<MatrixF>& bones,
                               const Vector<Point3F>* restVerts, const Vector<Point3F>* restNorms)
 {
    PROFILE_SCOPE(RTSceneManager_gpuSkin);
-   const TSSkinMesh::BatchData& batch = mesh->batchData;
-   const U32 vertCount = batch.initialVerts.size();
-   if (!vertCount || entry.restTangents.size() != vertCount || entry.uvs.size() != vertCount ||
-       batch.initialNorms.size() != vertCount)
-      return false;
-
-   // The rest pose and the influences, once for the mesh.
-   Map<TSMesh*, SkinInput>::Iterator found = mSkinInputs.find(mesh);
-   if (found == mSkinInputs.end())
-   {
-      found = mSkinInputs.insert(mesh, SkinInput());
-      SkinInput& input = found->value;
-      Vector<U32> header;
-      header.setSize(vertCount * 2);
-      dMemset(header.address(), 0, header.memSize());
-      Vector<U32> influences;
-      for (U32 i = 0; i < batch.vertexBatchOperations.size(); i++)
-      {
-         const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
-         if (bv.vertexIndex < 0 || (U32)bv.vertexIndex >= vertCount)
-            continue;
-         header[bv.vertexIndex * 2] = influences.size() / 2;
-         U32 count = 0;
-         for (S32 t = 0; t < bv.transformCount; t++)
-         {
-            const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
-            if (op.transformIndex < 0 || op.transformIndex >= bones.size())
-               continue;
-            influences.push_back((U32)op.transformIndex);
-            U32 w;
-            dMemcpy(&w, &op.weight, sizeof(w));
-            influences.push_back(w);
-            count++;
-         }
-         header[bv.vertexIndex * 2 + 1] = count;
-      }
-      input.headerOffset = vertCount * 48;
-      input.influenceOffset = input.headerOffset + header.memSize();
-      Vector<U8> data;
-      data.setSize(input.influenceOffset + getMax(influences.memSize(), (dsize_t)8));
-      dMemset(data.address(), 0, data.size());
-      for (U32 v = 0; v < vertCount; v++)
-      {
-         F32* rec = (F32*)(data.address() + v * 48);
-         const Point3F& p = batch.initialVerts[v];
-         const Point3F& n = batch.initialNorms[v];
-         const Point4F& t = entry.restTangents[v];
-         const Point2F& uv = entry.uvs[v];
-         const F32 values[12] = { p.x, p.y, p.z, n.x, n.y, n.z, t.x, t.y, t.z, t.w, uv.x, uv.y };
-         dMemcpy(rec, values, sizeof(values));
-      }
-      dMemcpy(data.address() + input.headerOffset, header.address(), header.memSize());
-      if (!influences.empty())
-         dMemcpy(data.address() + input.influenceOffset, influences.address(), influences.memSize());
-      input.buffer = GFX->createStorageBuffer(data.address(), data.size());
-   }
-   const SkinInput& input = found->value;
-   if (!input.buffer)
+   const U32 vertCount = mesh->batchData.initialVerts.size();
+   if (!vertCount)
       return false;
 
    // Where it writes: positions, then the hit vertices.
@@ -1124,60 +1041,11 @@ bool RTSceneManager::_gpuSkin(SkinEntry& entry, TSSkinMesh* mesh, const Vector<M
          return false;
    }
 
-   // This frame's bones (the rows of each matrix, or dual quaternions packed as the vertex shaders take them),
-   // and the morphed rest pose.
-   static Vector<F32> boneData;
-   boneData.setSize(getMax(bones.size(), 1) * 12);
-   const bool dualQuat = mesh->usesDualQuatSkinning();
-   for (U32 b = 0; b < bones.size(); b++)
-   {
-      MatrixF m = bones[b];
-      if (dualQuat)
-      {
-         TSDualQuat dq;
-         dq.set(bones[b]);
-         dq.pack(m);
-      }
-      dMemcpy(boneData.address() + b * 12, (const F32*)m, 12 * sizeof(F32));
-   }
-   const U64 boneAddress = GFX->allocFrameStorage(boneData.address(), boneData.memSize());
-   U64 restAddress = 0;
-   if (restVerts && restNorms && restVerts->size() == vertCount && restNorms->size() == vertCount)
-   {
-      static Vector<F32> rest;
-      rest.setSize(vertCount * 6);
-      for (U32 v = 0; v < vertCount; v++)
-      {
-         const Point3F& p = (*restVerts)[v];
-         const Point3F& n = (*restNorms)[v];
-         F32* r = rest.address() + v * 6;
-         r[0] = p.x; r[1] = p.y; r[2] = p.z; r[3] = n.x; r[4] = n.y; r[5] = n.z;
-      }
-      restAddress = GFX->allocFrameStorage(rest.address(), rest.memSize());
-      if (!restAddress)
-         return false;
-   }
-   if (!boneAddress)
+   TSComputeSkin::Output out;
+   out.rt = entry.gpuOutput->getAddress();
+   out.rtAttrOffset = entry.gpuAttrOffset;
+   if (!TSComputeSkin::dispatch(mesh, bones, restVerts, restNorms, out))
       return false;
-
-   // Rays of earlier work may still read the hit vertices being rewritten.
-   if (mSkinWriteFrame != mFrame + 1)
-   {
-      GFX->storageBufferWriteBarrier();
-      mSkinWriteFrame = mFrame + 1;
-   }
-   GFX->setShader(mSkinShader);
-   mSkinConsts->setSafe(mSkinShader->getShaderConstHandle("$skinInput"), addressConst(input.buffer->getAddress()));
-   mSkinConsts->setSafe(mSkinShader->getShaderConstHandle("$skinRest"), addressConst(restAddress));
-   mSkinConsts->setSafe(mSkinShader->getShaderConstHandle("$skinBones"), addressConst(boneAddress));
-   mSkinConsts->setSafe(mSkinShader->getShaderConstHandle("$skinOutput"), addressConst(entry.gpuOutput->getAddress()));
-   mSkinConsts->setSafe(mSkinShader->getShaderConstHandle("$skinLayout"),
-                        Point4I(vertCount, input.headerOffset, input.influenceOffset, entry.gpuAttrOffset));
-   mSkinConsts->setSafe(mSkinShader->getShaderConstHandle("$skinDualQuat"), dualQuat ? 1 : 0);
-   GFX->setShaderConstBuffer(mSkinConsts);
-   GFX->dispatch((vertCount + 63) / 64, 1, 1);
-   // the positions, for the structure's build, and the hit vertices, for rays
-   GFX->storageBufferBarrier();
    mStats.gpuSkins++;
    return true;
 }

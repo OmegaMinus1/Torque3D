@@ -179,6 +179,11 @@ class TSShapeInstance
       const U32* mMorphVersion;
       U32 mMorphBufferVersion;
 
+      /// Compute skinning (TSComputeSkin): per detail, the time and morph count the mesh's part of the instance's
+      /// buffer was last made with.
+      Vector<U32> mComputeTimes;
+      Vector<U32> mComputeMorphVersions;
+
       MeshObjectInstance();
       virtual ~MeshObjectInstance() {}
 
@@ -291,6 +296,8 @@ protected:
 
    bool            mOwnMaterialList; ///< Does this own the material list pointer?
    bool            mUseOwnBuffer; ///< Force using our own copy of the vertex buffer
+   bool            mHasSkinMeshes; ///< The shape has skinned meshes.
+   bool            mComputeBufferFailed; ///< No compute skinning buffer could be made: skin on the CPU.
 
    /// @name Morph targets
    /// @{
@@ -538,6 +545,10 @@ protected:
    void render( const TSRenderState &rdata, S32 dl, F32 intraDL = 0.0f );
 
    bool bufferNeedsUpdate(S32 objectDetail, S32 start, S32 end);
+
+   /// Compute skinning: makes the parts of the instance's own buffer that the meshes [start, end) of
+   /// @a objectDetail draw from up to date (skinned, morphed) for this frame.
+   void _updateComputeBuffer(S32 objectDetail, S32 start, S32 end);
 
    void animate() { animate( mCurrentDetailLevel ); }
    void animate(S32 dl);
