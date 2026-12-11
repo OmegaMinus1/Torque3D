@@ -194,10 +194,17 @@ TSShape::~TSShape()
       delete[] mShapeData;
 }
 
+// The name the shape cache's key is made from: the app's, unless a build
+// that must read another build's .cached.dts files (a second build of the
+// same game under its own name) gives that build's.
+#ifndef TORQUE_SHAPE_KEY_NAME
+#define TORQUE_SHAPE_KEY_NAME TORQUE_APP_NAME
+#endif
+
 void TSShape::compressionKey(U8* keyOut, U32 keyLen)
 {
    // Concatenate app name and zip password at compile time
-   static const char kSeed[] = TORQUE_APP_NAME DEFAULT_ZIP_PASSWORD;
+   static const char kSeed[] = TORQUE_SHAPE_KEY_NAME DEFAULT_ZIP_PASSWORD;
 
    // djb2 hash to collapse the seed string into a 32-bit value
    U32 state = 5381u;

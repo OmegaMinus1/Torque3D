@@ -4,9 +4,11 @@ option(TORQUE_PHYSICS_BULLET "Use Bullet physics" OFF)
 if(TORQUE_PHYSICS_BULLET)
   message("Enabling Bullet Module")
 
-  set(TORQUE_LINK_LIBRARIES ${TORQUE_LINK_LIBRARIES} BulletSoftBody Bullet3Dynamics BulletInverseDynamics BulletCollision
-                                                     Bullet2FileLoader BulletDynamics Bullet3OpenCL_clew Bullet3Common
-                                                     LinearMath Bullet3Geometry Bullet3Collision)
+  # Each library before the ones it uses: static libraries link in one pass
+  # on Linux (BulletDynamics needs BulletCollision's island manager).
+  set(TORQUE_LINK_LIBRARIES ${TORQUE_LINK_LIBRARIES} BulletSoftBody BulletInverseDynamics BulletDynamics BulletCollision
+                                                     Bullet3Dynamics Bullet2FileLoader Bullet3OpenCL_clew Bullet3Collision
+                                                     Bullet3Geometry Bullet3Common LinearMath)
   set(TORQUE_COMPILE_DEFINITIONS ${TORQUE_COMPILE_DEFINITIONS} TORQUE_PHYSICS_BULLET TORQUE_PHYSICS_ENABLED)
   set(TORQUE_INCLUDE_DIRECTORIES ${TORQUE_INCLUDE_DIRECTORIES} "${TORQUE_LIB_ROOT_DIRECTORY}/bullet/src" )
 

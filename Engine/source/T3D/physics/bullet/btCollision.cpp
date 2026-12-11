@@ -173,6 +173,11 @@ bool BtCollision::addTriangleMesh(  const Point3F *vert,
                                     U32 triCount,
                                     const MatrixF &localXfm )
 {
+   // Bullet can't build a BVH round no triangles (a shape's empty collision
+   // mesh): it reads past the node array.
+   if ( !triCount || !vertCount )
+      return false;
+
    // Setup the interface for loading the triangles.
    btTriangleMesh *meshInterface = new btTriangleMesh( true, false );
    for ( ; triCount-- ; )
