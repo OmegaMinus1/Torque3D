@@ -62,6 +62,7 @@ RWTexture2D<float4> accumTex : register(u0);
 RWTexture2D<float4> guideTex : register(u1);
 RWTexture2D<float4> albedoTex : register(u2);
 
+#define RT_LOCAL_SHADOW_ALL
 #include "rtLocalLights.hlsl"
 
 uniform float3 sunDir;          // toward the sun
@@ -287,7 +288,7 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim)
                   (saturate(-dot(s.N, L)) * shadow);
       }
    }
-   return light + rtLocalLights(s, V);
+   return light + rtLocalLights(s, V, isFoliage(s) ? foliage : 0.0);
 }
 
 float luminance(float3 c)
