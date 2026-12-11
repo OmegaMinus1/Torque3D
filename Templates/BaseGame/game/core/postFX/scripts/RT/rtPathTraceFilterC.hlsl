@@ -38,6 +38,13 @@
 //                premultiplied by coverage, god rays over the sky added);
 //                alpha is how much of the pixel's samples met something
 //                (the raster's sky shows through the rest)
+//    PT_UPSCALE  the resolve, from a picture traced at half or quarter
+//                resolution up to the view's: each pixel takes the traced
+//                ones around it weighted by how well their first hits match
+//                the raster's depth and normal there (so light doesn't bleed
+//                across edges), and texture detail finer than a traced
+//                pixel from the raster's base colour where the two see the
+//                same surface
 //
 // The filter softens as samples gather; the C++ side runs fewer steps, then
 // none.
@@ -54,6 +61,13 @@ uniform int stepSize;
 uniform float sigmaL;
 uniform float totalSamples;
 uniform int demodulated;       // resolve: the input is divided by the base colour
+
+#ifdef PT_UPSCALE
+Texture2D<float4> deferredTex : register(t4);    // the raster's normal and depth, at the view's size
+Texture2D<float4> rasterColorTex : register(t5); // and its base colour (sRGB target: linear here)
+uniform float4 lowViewport;    // the traced view in the traced textures
+uniform int upScale;           // 2 or 4
+#endif
 
 float3 albedoOf(int2 p)
 {
@@ -142,6 +156,89 @@ void main(uint3 id : SV_DispatchThreadID)
    const bool sky = guideTex.Load(int3(tp, 0)).w < 0.0;
    const float3 rgb = demodulated != 0 && !sky ? c.rgb * albedoOf(tp) : c.rgb;
    const float coverage = demodulated != 0 ? accumTex.Load(int3(tp, 0)).a : c.a;
+   outTex[tp] = float4(rgb, saturate(coverage / max(totalSamples, 1.0)));
+
+#elif defined(PT_UPSCALE)
+   const float4 gb = deferredTex.Load(int3(tp, 0));
+   const float depth = gbufferDepth(gb);
+   const bool rasterSky = isSky(depth);
+   float along;
+   pixelRay(id.xy, along);
+   const float dist = depth * nearFar.y / along;
+   const float3 N = gbufferNormal(gb);
+
+   // Where this pixel's centre falls among the traced ones.
+   const float2 lp = (float2(id.xy) + 0.5) / float(upScale) - 0.5;
+   const int2 l0 = int2(floor(lp));
+   const float2 f = lp - float2(l0);
+   const int2 lmax = int2(lowViewport.zw) - 1;
+   float3 color = 0;
+   float coverage = 0;
+   float wsum = 0;
+   float match = 0;            // how well the traced ones used see this surface (weighted)
+   // 4x4 around it: bilinear weights on the inner 2x2, a little reach past
+   // so an edge pixel finds its own surface when its 2x2 has none.
+   for (int y = -1; y <= 2; y++)
+   {
+      for (int x = -1; x <= 2; x++)
+      {
+         const int2 q = clamp(l0 + int2(x, y), int2(0, 0), lmax);
+         const int2 lq = q + int2(lowViewport.xy);
+         const float bx = x == 0 ? 1.0 - f.x : (x == 1 ? f.x : 0.0);
+         const float by = y == 0 ? 1.0 - f.y : (y == 1 ? f.y : 0.0);
+         const float wb = bx * by + 0.01;   // the outer ring counts only where nothing nearer matches
+         const float4 g = guideTex.Load(int3(lq, 0));
+         const bool sky = g.w < 0.0;
+         float w;
+         // Sky and ground never stand in for each other while either kind is
+         // near: the sky's samples hold only the air's light, no coverage.
+         if (rasterSky || sky)
+            w = wb * (rasterSky == sky ? 1.0 : 1e-6);
+         else
+         {
+            const float wd = exp(-abs(dist - g.w) / (0.02 * dist + 0.05));
+            const float wn = pow(saturate(dot(N, g.xyz)), 8.0);
+            w = wb * (wd * wn + 1e-3);
+            match += w * wd;
+         }
+         // Each one's light in its own base colour, then averaged: light
+         // divided by one colour and multiplied by another blows out.
+         const float4 c = colorTex.Load(int3(lq, 0));
+         color += w * (demodulated != 0 && !sky ? c.rgb * albedoOf(lq) : c.rgb);
+         coverage += w * (demodulated != 0 ? accumTex.Load(int3(lq, 0)).a : c.a);
+         wsum += w;
+      }
+   }
+   color /= max(wsum, 1e-12);
+   match /= max(wsum, 1e-12);
+   coverage /= max(wsum, 1e-12);
+
+   // Detail finer than a traced pixel: the raster's base colour here over
+   // its average across a traced pixel's span (of the same surface), in
+   // brightness only (the traced colour stays), and only as far as the
+   // traced hits are the raster's surface (not water over its bed, say).
+   float detail = 1.0;
+   if (!rasterSky && match > 0.05)
+   {
+      const float3 here = rasterColorTex.Load(int3(tp, 0)).rgb;
+      float3 avg = 0;
+      float n = 0;
+      const int h = upScale / 2;
+      for (int y = -h; y < upScale - h; y++)
+      {
+         for (int x = -h; x < upScale - h; x++)
+         {
+            const int2 q = clampToView(tp + int2(x, y));
+            const float qd = gbufferDepth(deferredTex.Load(int3(q, 0))) * nearFar.y / along;
+            const float wq = exp(-abs(qd - dist) / (0.02 * dist + 0.05));
+            avg += wq * rasterColorTex.Load(int3(q, 0)).rgb;
+            n += wq;
+         }
+      }
+      avg /= max(n, 1e-6);
+      detail = lerp(1.0, clamp((luma(here) + 0.01) / (luma(avg) + 0.01), 0.25, 4.0), saturate(match));
+   }
+   const float3 rgb = color * detail;
    outTex[tp] = float4(rgb, saturate(coverage / max(totalSamples, 1.0)));
 #endif
 }

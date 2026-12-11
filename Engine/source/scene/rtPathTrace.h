@@ -72,6 +72,9 @@ public:
    static bool smEnabled;
    static S32 smSamplesPerFrame;
    static S32 smMaxSamples;
+   /// "full", "half" or "quarter": the resolution traced, upscaled to the
+   /// view by the raster's depth, normals and texture detail.
+   static const char* smResolution;
    static S32 smBounces;
    static S32 smDiffuseBounces;
    static S32 smGlossyBounces;
@@ -127,7 +130,9 @@ private:
    bool _onDeviceEvent(GFXDevice::GFXDeviceEventType evt);
    void _render(const SceneRenderState* state);
    bool _initShaders();
-   bool _sizeTextures(const Point2I& size);
+   /// @a size the view's, @a traced what is traced (smaller with
+   /// smResolution half or quarter).
+   bool _sizeTextures(const Point2I& size, const Point2I& traced);
    void _release();
 
    struct Pass
@@ -141,6 +146,7 @@ private:
    Pass mDemod;
    Pass mAtrous;
    Pass mResolve;
+   Pass mUpscale;
    bool mShadersFailed;
    GFXStateBlockRef mSamplers;
 

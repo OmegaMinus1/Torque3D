@@ -9,6 +9,7 @@
 // togglePathTrace() turns it on and off (it turns ray tracing on).
 //    $RTPathTrace::samplesPerFrame   samples added each frame (default 1)
 //    $RTPathTrace::maxSamples        where it stops (default 1024)
+//    $RTPathTrace::resolution        full, half or quarter: traced smaller, upscaled along the raster's depth
 //    $RTPathTrace::bounces           in all (default 6); diffuseBounces and
 //                                    glossyBounces limit each kind
 //    $RTPathTrace::clamp             brightest light after the first bounce
@@ -61,6 +62,12 @@ singleton ShaderData( RTPathTraceResolveShader )
    defines = "PT_RESOLVE";
 };
 
+singleton ShaderData( RTPathTraceUpscaleShader )
+{
+   DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";
+   defines = "PT_UPSCALE";
+};
+
 // Over the scene by coverage: where no sample met anything, the raster's sky
 // (and what the air scattered on the way, added).
 singleton GFXStateBlockData( RTPathTraceStateBlock : PFX_DefaultStateBlock )
@@ -92,6 +99,7 @@ singleton PostEffect( RTPathTracePostFX )
 
 $RTPathTrace::samplesPerFrame = 1;
 $RTPathTrace::maxSamples = 1024;
+$RTPathTrace::resolution = "full";
 $RTPathTrace::bounces = 6;
 $RTPathTrace::diffuseBounces = 4;
 $RTPathTrace::glossyBounces = 6;
