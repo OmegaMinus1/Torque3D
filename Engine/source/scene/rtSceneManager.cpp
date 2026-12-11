@@ -2253,7 +2253,7 @@ void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
    // Cells out of view too, for the path tracer (its bounces and reflections
    // see them): in the TLAS they slow every ray near the ground a little.
    if (smGroundCoverUnseen || RTPathTrace::smEnabled)
-      cover->setRTWanted();
+      cover->setRTWanted(RTPathTrace::smEnabled);
    const bool hitData = _wantsHitData();
    U32 materialBase = U32_MAX;
    for (U32 i = 0; i < cover->getRTCellCount(); i++)

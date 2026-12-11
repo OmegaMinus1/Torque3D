@@ -1523,11 +1523,16 @@ void GroundCover::_updateCoverGrid( const Frustum &culler )
    //
    // The only caveat is that we need to generate the entire visible
    // grid when we warp.
+   //
+   // The path tracer fills them all at once: a frame of it takes long enough
+   // that one a frame would be seconds of grass arriving, each cell
+   // restarting its picture.
+   const bool allAtOnce = didWarp || ( mRTAllAtOnce && isRTWanted() );
    U32 cellsGenerated = 0;
    for ( S32 i = 0; i < mScratchGrid.size(); i++ )
    {
       GroundCoverCell* cell = mScratchGrid[ i ];
-      if ( !cell && ( cellsGenerated == 0 || didWarp ) )
+      if ( !cell && ( cellsGenerated == 0 || allAtOnce ) )
       {
          // Get the index point of this new cell.
          S32 y = i / mGridSize;
