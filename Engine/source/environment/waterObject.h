@@ -290,6 +290,11 @@ public:
    const Point2F& getRippleTexScale( U32 i ) const { return mRippleTexScale[i]; }
    F32 getRippleMagnitude( U32 i ) const { return mRippleMagnitude[i]; }
    F32 getOverallRippleMagnitude() const { return mOverallRippleMagnitude; }
+   /// Foam layer i's repeat size (of 2), and (opacity, max depth, ambient
+   /// lerp, ripple influence) as the water shader's foamParams.
+   const Point2F& getFoamTexScale( U32 i ) const { return mFoamTexScale[i]; }
+   Point4F getFoamParams() const { return Point4F( mOverallFoamOpacity, mFoamMaxDepth, mFoamAmbientLerp, mFoamRippleInfluence ); }
+   GFXTexHandle getFoamTexture() { return getFoamTex(); }
    GFXTexHandle getRippleTex() { return mRippleTexAssetRef.notNull() ? mRippleTexAssetRef.assetPtr->getTexture(&GFXStaticTextureProfile) : NULL; }
 protected:
 

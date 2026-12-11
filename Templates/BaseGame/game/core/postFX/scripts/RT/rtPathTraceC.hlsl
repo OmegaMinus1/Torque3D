@@ -129,6 +129,14 @@ Texture2D waterRipple2 : register(t9);
 Texture2D waterRipple3 : register(t10);
 uniform float4 rippleMat[PT_MAX_WATER * 3];
 uniform float4 rippleScale[PT_MAX_WATER * 3];
+// Each body's foam map (foamParams.x 0: none), its two layers' texture scales,
+// and (opacity, max depth, ambient lerp, ripple influence).
+Texture2D waterFoam0 : register(t11);
+Texture2D waterFoam1 : register(t12);
+Texture2D waterFoam2 : register(t13);
+Texture2D waterFoam3 : register(t14);
+uniform float4 foamScale[PT_MAX_WATER];
+uniform float4 foamParams[PT_MAX_WATER];
 
 #define PT_VIEW 0
 #define PT_FISHEYE 1
@@ -461,6 +469,40 @@ float3 waterNormal(int w, float3 p, float3 up, float footprint)
    return normalize(t * n.x + b * n.y + up * n.z);
 }
 
+float4 sampleFoam(int w, float2 uv, float lod)
+{
+   if (w == 0)
+      return waterFoam0.SampleLevel(materialSampler, uv, lod);
+   if (w == 1)
+      return waterFoam1.SampleLevel(materialSampler, uv, lod);
+   if (w == 2)
+      return waterFoam2.SampleLevel(materialSampler, uv, lod);
+   return waterFoam3.SampleLevel(materialSampler, uv, lod);
+}
+
+// Foam on body w at p over depth (the view's distance through the water to
+// what is under it), as the raster's water shader lays it: its colour, and
+// in .a how much of the surface it covers. rippled offsets it.
+float4 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
+{
+   const float4 fp = foamParams[w];
+   if (fp.x <= 0.0 || fp.y <= 0.0)
+      return 0;
+   const float4 sc = foamScale[w];
+   const float lod0 = log2(max(footprint * max(sc.x, sc.y) * 512.0, 1.0));
+   const float lod1 = log2(max(footprint * max(sc.z, sc.w) * 512.0, 1.0));
+   const float2 offset = rippled * fp.w;
+   float4 foam = saturate(sampleFoam(w, p.xy * sc.xy + offset, lod0) + sampleFoam(w, p.xy * sc.zw + offset, lod1));
+   foam.rgb = lerp(foam.rgb, float3(1, 1, 1), fp.z);
+   const float delta = saturate(depth / fp.y);
+   float amount = 1.0 - delta * delta;
+   // Thinner at the very edge: a softer shoreline.
+   const float diff = 0.8 - amount;
+   if (diff < 0.0)
+      amount -= amount * abs(diff) / 0.2;
+   return float4(foam.rgb, saturate(amount * fp.x * foam.a));
+}
+
 // 2D barycentrics of p in triangle abc; false if outside.
 bool inTriangle2(float2 p, float2 a, float2 b, float2 c, out float3 w)
 {
@@ -781,12 +823,40 @@ void main(uint3 id : SV_DispatchThreadID)
             // Facing the ray: from above, entering; from below, leaving.
             const bool entering = dot(d, wn) < 0.0;
             ws.Ng = entering ? wn : -wn;
+            float3 rn;
             {
-               float3 rn = waterNormal(water, ws.P, wn, coneStart + tw * spread);
+               rn = waterNormal(water, ws.P, wn, coneStart + tw * spread);
                ws.N = entering ? rn : -rn;
                // Never facing away from the ray.
                if (dot(ws.N, d) > 0.0)
                   ws.N = normalize(ws.N - d * (dot(ws.N, d) + 1e-3));
+            }
+            // Foam near the shore, from above: a white diffuse film over the
+            // part of the surface it covers, lit by the sun and the sky.
+            if (entering)
+            {
+               const float under = found ? hitT - tw : 1.0e6;
+               const float4 foam = waterFoam(water, ws.P, under, rn.xy - wn.xy, coneStart + tw * spread);
+               if (foam.a > 0.0 && rnd(pix, smp, dim + 3) < foam.a)
+               {
+                  RTSurface fs = ws;
+                  fs.N = wn;
+                  fs.Ng = wn;
+                  fs.baseColor = foam.rgb;
+                  fs.roughness = 1.0;
+                  fs.metalness = 0.0;
+                  fs.alpha = 1.0;
+                  if (bounce == 0)
+                     fogClear = sceneFog(o, fs.P);
+                  if (bounce == 0)
+                  {
+                     albedoSum += fs.baseColor;
+                     albedoHits += 1.0;
+                     guideSum += float4(fs.N, tw);
+                  }
+                  rad += thr * clampLight(directLight(fs, -d, pix, smp, dim + 8) + fs.baseColor * skyRadiance(wn), bounce);
+                  break;
+               }
             }
             ws.roughness = 0.08;
             ws.ao = 1.0;
