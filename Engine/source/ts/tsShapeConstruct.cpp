@@ -1094,6 +1094,49 @@ DefineTSShapeConstructorMethod(setNodeTransform, bool, (const char* name, Transf
    return true;
 }}
 
+DefineTSShapeConstructorMethod(setNodeTwist, bool, (const char* name, const char* driverName, F32 amount), (0.5f),
+   (name, driverName, amount), false,
+   "Make a twist joint take a share of another joint's twist about the bone it lies on, so the mesh round it "
+   "turns gradually instead of pinching (a forearm when the hand turns: the 'candy wrapper'). Worked out as each "
+   "pose is: a twist joint the playing sequence keys is left alone.\n"
+   "@param name name of the twist joint\n"
+   "@param driverName the joint whose twist it follows: the twist joint's parent (its own twist), or another child "
+   "of that parent (the hand, for a twist joint in the forearm)\n"
+   "@param amount the share of the driver's twist (0.5 is half; negative undoes it, as an upper arm's twist joint "
+   "does with -0.5; 0 removes the rule)\n"
+   "@return true if successful, false otherwise\n\n"
+   "@tsexample\n"
+   "%this.setNodeTwist( \"lowerarm_twist_01_l\", \"hand_l\", 0.5 );\n"
+   "%this.setNodeTwist( \"upperarm_twist_01_l\", \"upperarm_l\", -0.5 );\n"
+   "@endtsexample\n")
+{
+   GET_NODE_INDEX_NO_ROOT(setNodeTwist, node, name, false);
+   GET_NODE_INDEX_NO_ROOT(setNodeTwist, driver, driverName, false);
+
+   if (!mShape->setNodeTwist(name, driverName, amount))
+      return false;
+
+   ADD_TO_CHANGE_SET();
+   return true;
+}}
+
+DefineTSShapeConstructorMethod(autoTwist, S32, (), ,
+   (), 0,
+   "Make the usual twist rules from Unreal Mannequin style joint names (upperarm_twist_01_l, lowerarm_twist_01_l, "
+   "thigh_twist_01_l, calf_twist_01_l ...). A twist joint under the upper arm or thigh undoes half of that bone's "
+   "own twist (-0.5); any other takes half the twist of the next joint down its bone, the hand or foot (+0.5). "
+   "See setNodeTwist.\n"
+   "@return the number of rules made\n\n"
+   "@tsexample\n"
+   "%this.autoTwist();\n"
+   "@endtsexample\n")
+{
+   S32 made = mShape->autoTwist();
+
+   ADD_TO_CHANGE_SET();
+   return made;
+}}
+
 DefineTSShapeConstructorMethod(renameNode, bool, (const char* oldName, const char* newName), ,
    (oldName, newName), false,
    "Rename a node.\n"
@@ -2331,6 +2374,8 @@ else RETURN_IF_MATCH(RemoveNode);
 else RETURN_IF_MATCH(RenameNode);
 else RETURN_IF_MATCH(SetNodeTransform);
 else RETURN_IF_MATCH(SetNodeParent);
+else RETURN_IF_MATCH(SetNodeTwist);
+else RETURN_IF_MATCH(AutoTwist);
 
 else RETURN_IF_MATCH(AddMesh);
 else RETURN_IF_MATCH(AddPrimitive);

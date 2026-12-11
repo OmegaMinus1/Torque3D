@@ -334,6 +334,17 @@ public:
    Vector<Quat16> defaultRotations;
    Vector<Point3F> defaultTranslations;
 
+   /// Twist rules: a twist joint takes a share of a driver joint's twist about the bone the twist joint lies on,
+   /// so a forearm doesn't pinch when the hand turns. Applied by TSShapeInstance as each pose is worked out, never
+   /// stored in the pose; not saved in the DTS (a TSShapeConstructor sets them on load).
+   struct TwistRule
+   {
+      S32 node;      ///< the twist joint
+      S32 driver;    ///< its parent (its own twist) or another child of its parent (the hand for a forearm twist joint)
+      F32 amount;    ///< the share of the driver's twist; negative undoes it
+   };
+   Vector<TwistRule> twistRules;
+
    /// @}
 
    /// These are set up at load time, but memory is allocated along with loaded data
@@ -583,6 +594,11 @@ public:
    void getNodeWorldTransform(S32 nodeIndex, MatrixF* mat) const;
    void getNodeKeyframe(S32 nodeIndex, const TSShape::Sequence& seq, S32 keyframe, MatrixF* mat) const;
    void getNodeObjects(S32 nodeIndex, Vector<S32>& nodeObjects);
+
+   /// Set or clear (amount 0) the twist rule for a node. False if the driver isn't the node's parent or a sibling.
+   bool setNodeTwist(const String& name, const String& driverName, F32 amount);
+   /// Make the usual twist rules from twist joint names; how many it made.
+   S32 autoTwist();
    void getNodeChildren(S32 nodeIndex, Vector<S32>& nodeChildren);
 
    void getObjectDetails(S32 objIndex, Vector<S32>& objDetails);

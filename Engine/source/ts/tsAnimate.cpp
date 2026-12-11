@@ -193,6 +193,10 @@ void TSShapeInstance::animateNodes(S32 ss)
          handleAnimatedScale(th,a,b,scaleBeenSet);
    }
 
+   // twist joints take their share of their drivers' twist
+   if (mShape->twistRules.size())
+      handleTwistRules(a, b);
+
    // compute transforms
    for (i=a; i<b; i++)
    {
@@ -262,6 +266,95 @@ void TSShapeInstance::animateNodes(S32 ss)
       smNodeLocalTransforms[i] = preBlendTransforms[i - a];
 
    smNodeLocalTransformDirty = preBlendDirty;
+}
+
+// The twist part of rotation d about the unit axis (swing-twist), in radians, -pi .. pi. d is a rotation matrix,
+// column vectors (as MatrixF::mulP uses it); the angle is right-handed about the axis in that convention.
+static F32 twistAngleAbout(const MatrixF& d, const Point3F& axis)
+{
+   F32 w, x, y, z;
+   F32 tr = d(0, 0) + d(1, 1) + d(2, 2);
+   if (tr > 0.0f)
+   {
+      F32 s = mSqrt(tr + 1.0f) * 2.0f;
+      w = 0.25f * s; x = (d(2, 1) - d(1, 2)) / s; y = (d(0, 2) - d(2, 0)) / s; z = (d(1, 0) - d(0, 1)) / s;
+   }
+   else if (d(0, 0) > d(1, 1) && d(0, 0) > d(2, 2))
+   {
+      F32 s = mSqrt(1.0f + d(0, 0) - d(1, 1) - d(2, 2)) * 2.0f;
+      w = (d(2, 1) - d(1, 2)) / s; x = 0.25f * s; y = (d(0, 1) + d(1, 0)) / s; z = (d(0, 2) + d(2, 0)) / s;
+   }
+   else if (d(1, 1) > d(2, 2))
+   {
+      F32 s = mSqrt(1.0f + d(1, 1) - d(0, 0) - d(2, 2)) * 2.0f;
+      w = (d(0, 2) - d(2, 0)) / s; x = (d(0, 1) + d(1, 0)) / s; y = 0.25f * s; z = (d(1, 2) + d(2, 1)) / s;
+   }
+   else
+   {
+      F32 s = mSqrt(1.0f + d(2, 2) - d(0, 0) - d(1, 1)) * 2.0f;
+      w = (d(1, 0) - d(0, 1)) / s; x = (d(0, 2) + d(2, 0)) / s; y = (d(1, 2) + d(2, 1)) / s; z = 0.25f * s;
+   }
+   F32 angle = 2.0f * mAtan2(x * axis.x + y * axis.y + z * axis.z, w);
+   if (angle > M_PI_F)
+      angle -= M_2PI_F;
+   if (angle < -M_PI_F)
+      angle += M_2PI_F;
+   return angle;
+}
+
+// Twist rules (TSShape::twistRules): each twist joint's local rotation gets a turn about the bone it lies on (its
+// rest offset from its parent), the driver's twist since the rest pose times the rule's amount. The driver is the
+// twist joint's parent (its twist in its own frame) or another child of that parent (the hand for a forearm twist
+// joint: its turn in the parent's frame). A twist joint the playing sequences key is left alone: its keys already
+// carry its twist. Additive blend sequences come later and aren't followed.
+void TSShapeInstance::handleTwistRules(S32 a, S32 b)
+{
+   for (S32 i = 0; i < mShape->twistRules.size(); i++)
+   {
+      const TSShape::TwistRule& w = mShape->twistRules[i];
+      const S32 node = w.node, driver = w.driver;
+      if (node < a || node >= b || driver < a || driver >= b)
+         continue;
+      if (mHandsOffNodes.test(node) || mCallbackNodes.test(node) || smRotationThreads[node] != NULL)
+         continue;
+      const S32 parent = mShape->nodes[node].parentIndex;
+      if (parent < 0)
+         continue;
+
+      // the twist joint lies along the bone from its parent; at the parent's origin, the bone to the driver
+      Point3F axis = mShape->defaultTranslations[node];
+      if (axis.lenSquared() < 1e-12f)
+      {
+         axis = (driver != parent) ? mShape->defaultTranslations[driver] : Point3F(1.0f, 0.0f, 0.0f);
+         if (axis.lenSquared() < 1e-12f)
+            continue;
+      }
+      axis.normalize();
+
+      // the driver's turn since the rest pose
+      QuatF restQ;
+      mShape->defaultRotations[driver].getQuatF(&restQ);
+      MatrixF cur, restInv, turn;
+      smNodeCurrentRotations[driver].setMatrix(&cur);
+      restQ.setMatrix(&restInv);
+      restInv.transpose();
+      if (driver == parent)
+         turn.mul(restInv, cur);    // in its own frame
+      else
+         turn.mul(cur, restInv);    // in the parent's frame
+      const F32 angle = twistAngleAbout(turn, axis) * w.amount;
+
+      // the turn about the axis (Rodrigues), put before the twist joint's own rotation
+      const F32 c = mCos(angle), s = mSin(angle), t = 1.0f - c;
+      MatrixF twist(true);
+      twist(0, 0) = c + t * axis.x * axis.x;          twist(0, 1) = t * axis.x * axis.y - s * axis.z; twist(0, 2) = t * axis.x * axis.z + s * axis.y;
+      twist(1, 0) = t * axis.y * axis.x + s * axis.z; twist(1, 1) = c + t * axis.y * axis.y;          twist(1, 2) = t * axis.y * axis.z - s * axis.x;
+      twist(2, 0) = t * axis.z * axis.x - s * axis.y; twist(2, 1) = t * axis.z * axis.y + s * axis.x; twist(2, 2) = c + t * axis.z * axis.z;
+      MatrixF own, result;
+      smNodeCurrentRotations[node].setMatrix(&own);
+      result.mul(twist, own);
+      smNodeCurrentRotations[node].set(result);
+   }
 }
 
 void TSShapeInstance::handleDefaultScale(S32 a, S32 b, TSIntegerSet & scaleBeenSet)

@@ -440,6 +440,7 @@ protected:
 
    void updateTransitions();
    void handleDefaultScale(S32 a, S32 b, TSIntegerSet & scaleBeenSet);
+   void handleTwistRules(S32 a, S32 b);
    void updateTransitionNodeTransforms(TSIntegerSet& transitionNodes);
    void handleTransitionNodes(S32 a, S32 b);
    void handleNodeScale(S32 a, S32 b);

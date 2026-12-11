@@ -473,6 +473,15 @@ bool TSShape::addNode(const String& name, const String& parentName, const Point3
    defaultTranslations.insert(nodeIndex, pos);
    defaultRotations.insert(nodeIndex, rot16);
 
+   // Fixup twist rule node indices
+   for (S32 i = 0; i < twistRules.size(); i++)
+   {
+      if (twistRules[i].node >= nodeIndex)
+         twistRules[i].node++;
+      if (twistRules[i].driver >= nodeIndex)
+         twistRules[i].driver++;
+   }
+
    // Fixup node indices
    for (S32 i = 0; i < nodes.size(); i++)
    {
@@ -627,6 +636,21 @@ bool TSShape::removeNode(const String& name)
                skin->batchData.nodeIndex[j]--;
          }
       }
+   }
+
+   // Drop the twist rules that use the node, fixup the others' node indices
+   for (S32 i = twistRules.size() - 1; i >= 0; i--)
+   {
+      TwistRule& w = twistRules[i];
+      if (w.node == nodeIndex || w.driver == nodeIndex)
+      {
+         twistRules.erase(i);
+         continue;
+      }
+      if (w.node > nodeIndex)
+         w.node--;
+      if (w.driver > nodeIndex)
+         w.driver--;
    }
 
    // Remove the sequence name if it is no longer in use
@@ -2194,4 +2218,108 @@ void TSShape::makeEditable()
 bool TSShape::needsReinit()
 {
    return mVertexSize == 0 || mShapeVertexData.base == NULL || mNeedReinit;
+}
+
+//-----------------------------------------------------------------------------
+// Twist rules (applied in TSShapeInstance::handleTwistRules)
+
+bool TSShape::setNodeTwist(const String& name, const String& driverName, F32 amount)
+{
+   S32 node = findNode(name);
+   S32 driver = findNode(driverName);
+   if (node < 0 || driver < 0)
+   {
+      Con::errorf("TSShape::setNodeTwist: Could not find node '%s'", (node < 0 ? name : driverName).c_str());
+      return false;
+   }
+   S32 parent = nodes[node].parentIndex;
+   if (parent < 0 || driver == node || (driver != parent && nodes[driver].parentIndex != parent))
+   {
+      Con::errorf("TSShape::setNodeTwist: The driver ('%s') must be the parent of '%s' or another child of its parent",
+         driverName.c_str(), name.c_str());
+      return false;
+   }
+
+   for (S32 i = twistRules.size() - 1; i >= 0; i--)
+      if (twistRules[i].node == node)
+         twistRules.erase(i);
+   if (amount != 0.0f)
+   {
+      TwistRule w;
+      w.node = node;
+      w.driver = driver;
+      w.amount = amount;
+      twistRules.push_back(w);
+   }
+   return true;
+}
+
+// The usual rules, from Unreal Mannequin style names (upperarm_twist_01_l, lowerarm_twist_01_l, thigh_twist_01_l,
+// calf_twist_01_l): a twist joint under the upper arm or thigh undoes half of that bone's own twist (-0.5); any
+// other (forearm, calf ...) takes half the twist of the next joint down its bone, the hand or the foot (+0.5).
+// A 3ds Max Biped's ForeTwist joints hang from the upper arm but lie along the forearm: they're left alone.
+S32 TSShape::autoTwist()
+{
+   // the skinned nodes are the joints; a shape with no skin counts every node
+   Vector<bool> isJoint;
+   isJoint.setSize(nodes.size());
+   bool anySkin = false;
+   for (S32 i = 0; i < nodes.size(); i++)
+      isJoint[i] = false;
+   for (S32 i = 0; i < meshes.size(); i++)
+   {
+      if (!meshes[i] || meshes[i]->getMeshType() != TSMesh::SkinMeshType)
+         continue;
+      TSSkinMesh* skin = static_cast<TSSkinMesh*>(meshes[i]);
+      for (S32 j = 0; j < skin->batchData.nodeIndex.size(); j++)
+      {
+         S32 n = skin->batchData.nodeIndex[j];
+         if (n >= 0 && n < nodes.size())
+         {
+            isJoint[n] = true;
+            anySkin = true;
+         }
+      }
+   }
+   if (!anySkin)
+      for (S32 i = 0; i < nodes.size(); i++)
+         isJoint[i] = true;
+
+   S32 made = 0;
+   for (S32 node = 0; node < nodes.size(); node++)
+   {
+      S32 parent = nodes[node].parentIndex;
+      String name = getName(nodes[node].nameIndex);
+      if (!isJoint[node] || parent < 0 || name.find("twist", 0, String::NoCase) == String::NPos)
+         continue;
+      String parentName = getName(nodes[parent].nameIndex);
+      if (parentName.find("twist", 0, String::NoCase) != String::NPos)
+         continue;
+
+      S32 driver = -1;
+      F32 amount = 0.5f;
+      if (parentName.find("upperarm", 0, String::NoCase) != String::NPos ||
+          parentName.find("thigh", 0, String::NoCase) != String::NPos)
+      {
+         if (name.find("fore", 0, String::NoCase) != String::NPos || name.find("calf", 0, String::NoCase) != String::NPos)
+            continue;
+         driver = parent;
+         amount = -0.5f;
+      }
+      else
+      {
+         for (S32 k = 0; k < nodes.size(); k++)
+            if (nodes[k].parentIndex == parent && k != node && isJoint[k] &&
+                String(getName(nodes[k].nameIndex)).find("twist", 0, String::NoCase) == String::NPos)
+            {
+               driver = k;
+               break;
+            }
+      }
+      if (driver < 0)
+         continue;
+      if (setNodeTwist(name, getName(nodes[driver].nameIndex), amount))
+         made++;
+   }
+   return made;
 }
