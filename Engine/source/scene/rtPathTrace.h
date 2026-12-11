@@ -75,10 +75,13 @@ public:
    /// "full", "half" or "quarter": the resolution traced, upscaled to the
    /// view by the raster's depth, normals and texture detail.
    static const char* smResolution;
-   /// With half or quarter: trace one pixel of each 2x2 or 4x4 block a
-   /// frame in turn, at full resolution, in place of tracing small and
-   /// upscaling: a still view reaches full detail.
+   /// With half or quarter: once the view holds still, trace one pixel of
+   /// each 2x2 or 4x4 block a frame in turn at full resolution, so a still
+   /// view reaches full detail; the upscaled picture shows until that one
+   /// has stillSamples a pixel.
    static bool smRotate;
+   static S32 smStillFrames;    ///< Frames unchanged before rotating starts.
+   static S32 smStillSamples;   ///< Samples a pixel the rotating picture has before it shows.
    static S32 smBounces;
    static S32 smDiffuseBounces;
    static S32 smGlossyBounces;
@@ -120,7 +123,7 @@ public:
    static bool coversTranslucentBin(const SceneRenderState* state, bool& viewLens);
    void reset() { mSamples = 0; mLastReset = 2; }
 
-   U32 getSamples() const { return mSamples; }
+   U32 getSamples() const { return mRotShown ? mRotSamples : mSamples; }
    /// Why the average last started over: 0 the view, lens or settings, 1 the
    /// scene moved or animated, 2 a reset() or new targets.
    S32 getLastReset() const { return mLastReset; }
@@ -165,7 +168,14 @@ private:
 
    U32 mRenderedFrame;
    U32 mSamples;              ///< In the average.
-   U32 mRotateFrames = 0;     ///< Frames traced since the average started, rotating pixels.
+   /// Rotating pixels (smRotate): their own full resolution set.
+   GFXTexHandle mRotAccum, mRotGuide, mRotAlbedo, mRotFilter[2];
+   U32 mRotateFrames = 0;     ///< Frames traced rotating since the average started.
+   U32 mRotSamples = 0;       ///< The most any pixel of the rotating set has.
+   U32 mStillFrames = 0;      ///< Frames the view has held still.
+   bool mRotShown = false;    ///< The rotating set's picture is the one shown.
+   bool _sizeRotate(const Point2I& size);
+   void _releaseRotate();
    /// The picture is shown once the scene had nothing left to build; till
    /// then the raster's view stays, so nothing near the camera pops in.
    bool mShowing = false;
