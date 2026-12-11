@@ -52,6 +52,10 @@ bool RTPathTrace::smDenoise = true;
 F32 RTPathTrace::smSunRadius = 0.27f;
 bool RTPathTrace::smWater = true;
 bool RTPathTrace::smFog = true;
+F32 RTPathTrace::smGodRays = 1.0f;
+F32 RTPathTrace::smGodRaysEccentricity = 0.7f;
+F32 RTPathTrace::smGodRaysDensity = 0.0f;
+F32 RTPathTrace::smGodRaysReach = 1000.0f;
 S32 RTPathTrace::smLights = 16;
 F32 RTPathTrace::smFov = 60.0f;
 F32 RTPathTrace::smFisheyeFov = 180.0f;
@@ -93,6 +97,10 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::sunRadius", TypeF32, &RTPathTrace::smSunRadius, "The sun's radius in degrees, for soft shadows.\n@ingroup Rendering" },
          { "$RTPathTrace::water", TypeBool, &RTPathTrace::smWater, "Trace water surfaces (WaterPlane, WaterBlock): they reflect, refract and colour what is under them by their baseColor and waterFogDensity.\n@ingroup Rendering" },
          { "$RTPathTrace::fog", TypeBool, &RTPathTrace::smFog, "Lay the scene's fog (the level's fogDensity, fogDensityOffset, fogAtmosphereHeight and fogColor) over what the camera's rays meet, as the raster's fog pass does.\n@ingroup Rendering" },
+         { "$RTPathTrace::godRays", TypeF32, &RTPathTrace::smGodRays, "God rays: sunlight the air scatters toward the camera where the sun reaches it, traced (shafts through trees, shadows in haze); their strength, 0 off (1 by default). Under water, the water scatters.\n@ingroup Rendering" },
+         { "$RTPathTrace::godRaysEccentricity", TypeF32, &RTPathTrace::smGodRaysEccentricity, "How much of the air's scattering goes forward (Henyey-Greenstein g, -1 to 1; 0.7 by default): higher, the shafts brighten looking toward the sun.\n@ingroup Rendering" },
+         { "$RTPathTrace::godRaysDensity", TypeF32, &RTPathTrace::smGodRaysDensity, "The air's scattering per metre for god rays; 0 (the default) takes the level's fog density.\n@ingroup Rendering" },
+         { "$RTPathTrace::godRaysReach", TypeF32, &RTPathTrace::smGodRaysReach, "How far along a camera ray god rays gather, in metres (1000 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::lights", TypeS32, &RTPathTrace::smLights, "Point and spot lights, nearest the camera first (0-32).\n@ingroup Rendering" },
          { "$RTPathTrace::fov", TypeF32, &RTPathTrace::smFov, "Vertical field of view, degrees, for the \"perspective\" projection.\n@ingroup Rendering" },
          { "$RTPathTrace::fisheyeFov", TypeF32, &RTPathTrace::smFisheyeFov, "Degrees across the circle of the \"fisheye\" projection: 180 by default, a hemisphere.\n@ingroup Rendering" },
@@ -379,6 +387,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const Point4F fog(smFog ? fogData.density : 0.0f, fogData.densityOffset,
                      mIsZero(fogData.atmosphereHeight) ? 0.0f : 1.0f / fogData.atmosphereHeight, 0.0f);
    const Point3F fogColor(fogData.color.red, fogData.color.green, fogData.color.blue);
+   const Point4F godRays(getMax(smGodRays, 0.0f), mClampF(smGodRaysEccentricity, -0.99f, 0.99f),
+                         getMax(smGodRaysDensity, 0.0f), getMax(smGodRaysReach, 0.0f));
 
    LightInfo* sun = LIGHTMGR ? LIGHTMGR->getSpecialLight(LightManager::slSunLightType) : NULL;
    Point3F toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
@@ -433,7 +443,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         toSun.x, toSun.y, toSun.z, sunColor.x, sunColor.y, sunColor.z, smSunRadius,
                         ambient.red, ambient.green, ambient.blue, (F32)skylightIdx, (F32)lightCount,
                         (F32)(sun && sun->getCastShadows()), (F32)waterCount,
-                        fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z };
+                        fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
+                        godRays.x, godRays.y, godRays.z, godRays.w };
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -509,6 +520,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          mLights.setConsts(p.shader, c);
          c->setSafe(p.shader->getShaderConstHandle("$fogParams"), fog);
          c->setSafe(p.shader->getShaderConstHandle("$fogColor"), fogColor);
+         c->setSafe(p.shader->getShaderConstHandle("$godRays"), godRays);
          c->setSafe(p.shader->getShaderConstHandle("$waterCount"), (S32)waterCount);
          if (waterCount > 0)
          {

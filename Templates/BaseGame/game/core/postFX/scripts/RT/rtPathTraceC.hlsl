@@ -99,6 +99,10 @@ uniform float4 tracing;   // bounces in all, diffuse, glossy; the clamp (0 none)
 // The scene's fog: density (0 none), its offset, 1 / atmosphere height; colour.
 uniform float4 fogParams;
 uniform float3 fogColor;
+// God rays: sunlight the air scatters toward the camera, where the sun
+// reaches it. Strength (0 off), eccentricity (forward scatter, -1..1),
+// density (0: the fog's), the farthest they reach (m).
+uniform float4 godRays;
 
 #define PT_MAX_WATER 4
 uniform int waterCount;
@@ -358,6 +362,52 @@ float sceneFog(float3 eye, float3 p)
    return saturate(exp(-fogParams.x * f * h));
 }
 
+// Henyey-Greenstein: how much light scattering at cos a from its path goes
+// on, for eccentricity g (0 even, toward 1 forward).
+float phaseHG(float cosa, float g)
+{
+   const float k = 1.0 + g * g - 2.0 * g * cosa;
+   return (1.0 - g * g) / (4.0 * RT_PI * pow(max(k, 1e-4), 1.5));
+}
+
+// The sun's light the medium along a camera ray, from o for dist, scatters
+// toward the camera: one point drawn along it, and a shadow ray from there
+// to the sun. Averaged over the samples, shafts of light where the sun
+// gets through and shadow where it doesn't. Under water, the water is the
+// medium (its fog density, scattering more evenly).
+float3 godRayLight(float3 o, float3 d, float dist, int water, uint pix, uint smp)
+{
+   if (godRays.x <= 0.0 || dot(sunColor, sunColor) <= 0.0)
+      return 0;
+   const float reach = min(dist, godRays.w);
+   if (reach <= 0.0)
+      return 0;
+   const float t = reach * rnd(pix, smp, 8000);
+   const float3 p = o + d * t;
+   float sigma, clear, g;
+   if (water >= 0)
+   {
+      sigma = waterSurf[water].y;
+      clear = waterClear(water, t);
+      g = 0.5;
+      // Sunlight reaching p through the water above it.
+      if (p.z < waterSurf[water].x)
+         clear *= waterClear(water, (waterSurf[water].x - p.z) / max(sunDir.z, 0.05));
+   }
+   else
+   {
+      const float density = godRays.z > 0.0 ? godRays.z : fogParams.x;
+      sigma = density * max(1.0 - p.z * fogParams.z, 0.0);
+      clear = sceneFog(o, p);
+      g = godRays.y;
+   }
+   if (sigma <= 0.0 || clear <= 0.0)
+      return 0;
+   if (sunShadows != 0 && !visible(p, sunDir, PT_FAR))
+      return 0;
+   return sunColor * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -446,6 +496,7 @@ void main(uint3 id : SV_DispatchThreadID)
       float coneStart = 0.0, spread = pixelSpread;
       bool primaryMiss = false;
       float fogClear = 1.0;            // what the fog lets through to the camera
+      float3 scatter = 0;              // god rays: light the air scatters toward it
       int inWater = waterAround(o);   // the body the ray travels through, or -1
       const uint maxBounces = (uint)tracing.x;
       for (uint bounce = 0; bounce <= maxBounces; bounce++)
@@ -474,6 +525,9 @@ void main(uint3 id : SV_DispatchThreadID)
          // Water on the way: its surface, met before what the ray hit.
          float tw;
          const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw);
+         // The camera ray's own stretch: light scattered toward the camera on it.
+         if (bounce == 0)
+            scatter = w * godRayLight(o, d, water >= 0 ? tw : (found ? hitT : PT_FAR), inWater, pix, smp);
          // Under water, the stretch travelled dims the light behind it and
          // adds the water's own colour.
          if (inWater >= 0)
@@ -650,7 +704,7 @@ void main(uint3 id : SV_DispatchThreadID)
       }
       if (any(isnan(rad)) || any(isinf(rad)))
          rad = 0;                                        // a NaN would never wash out
-      rad = lerp(fogColor * w, rad, fogClear);
+      rad = lerp(fogColor * w, rad, fogClear) + scatter;
       if (primaryMiss && !lensView)
          continue;                                       // the raster's sky shows there
       sum += rad;

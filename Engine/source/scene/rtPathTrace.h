@@ -80,6 +80,10 @@ public:
    static F32 smSunRadius;      ///< degrees
    static bool smWater;         ///< Trace water surfaces.
    static bool smFog;           ///< The scene's fog over what camera rays meet.
+   static F32 smGodRays;        ///< Strength of the sun's light scattered by the air (0 off).
+   static F32 smGodRaysEccentricity;
+   static F32 smGodRaysDensity; ///< 0: the fog's.
+   static F32 smGodRaysReach;
    static S32 smLights;
    static F32 smFov;            ///< "perspective", vertical degrees
    static F32 smFisheyeFov;     ///< degrees
