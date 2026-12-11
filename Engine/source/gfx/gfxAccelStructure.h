@@ -120,7 +120,7 @@ struct GFXAccelInstance
    {
       MaskOpaque     = BIT(0),
       MaskAlphaTest  = BIT(1),
-      MaskShadow     = BIT(2), ///< Casts shadows.
+      MaskShadow     = BIT(2), ///< Casts point and spot lights' shadows (all but ground cover).
       MaskReflection = BIT(3), ///< Seen in reflections.
 
       /// Heightfields (terrain cells, the ground plane) carry only one of

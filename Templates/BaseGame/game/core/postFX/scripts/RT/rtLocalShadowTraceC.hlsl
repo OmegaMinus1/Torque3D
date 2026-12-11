@@ -80,7 +80,7 @@ float visibility(float3 position, float3 normal, float distance, float3 lightPos
    ray.TMax = len - 0.01;
    // Back faces are skipped: a ray starting just inside a mesh would meet its own.
    RTTraceHit h;
-   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(ray.Direction), ray, h);
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtLocalShadowMask(ray.Direction), ray, h);
    return h.hit ? 0.0 : 1.0;
 }
 

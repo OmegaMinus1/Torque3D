@@ -54,7 +54,7 @@ bool rtLightVisible(float3 origin, float3 toLight, float dist)
    ray.TMin = 0.0;
    ray.TMax = max(dist - 0.05, 0.0);
    RTTraceHit h;
-   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(toLight), ray, h);
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtLocalShadowMask(toLight), ray, h);
    return !h.hit;
 }
 

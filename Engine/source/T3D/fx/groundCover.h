@@ -123,6 +123,18 @@ class GroundCover : public SceneObject, protected AssetPtrCallback
 
 public:
 
+   /// @name Ray tracing: each cell's billboards as two crossed quads
+   /// @{
+   U32 getRTCellCount() const { return mCellGrid.size(); }
+   /// The cell at @a i, if any: a key while it lives, and a generation that
+   /// changes when it is filled anew (cells are reused).
+   bool getRTCell(U32 i, const void*& key, U32& generation) const;
+   void buildRTCell(U32 i, Vector<Point3F>& positions, Vector<Point2F>& uvs, Vector<U32>& indices) const;
+   BaseMatInstance* getMaterialInst() const { return mMaterialInst; }
+   /// @}
+
+
+
    GroundCover();
    ~GroundCover();
 

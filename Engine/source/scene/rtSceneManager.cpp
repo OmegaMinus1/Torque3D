@@ -38,6 +38,7 @@
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
+#include "T3D/fx/groundCover.h"
 #include "forest/forest.h"
 #include "forest/forestDataFile.h"
 #include "forest/ts/tsForestItemData.h"
@@ -64,6 +65,7 @@ bool RTSceneManager::smGpuSkinning = true;
 bool RTSceneManager::smStaticScene = true;
 F32 RTSceneManager::smStaticRecenter = 0.25f;
 F32 RTSceneManager::smFarRadius = 2000.0f;
+bool RTSceneManager::smGroundCover = true;
 F32 RTSceneManager::smFarMinSize = 0.01f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
@@ -110,6 +112,9 @@ MODULE_BEGIN( RTSceneManager )
       Con::addVariable( "$pref::Video::RT::staticRecenter", TypeF32, &RTSceneManager::smStaticRecenter,
          "How far the camera moves, in radii, before the static TLAS is gathered again around it. It holds "
          "objects within the radius plus this much, so the radius stays covered in between.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::groundCover", TypeBool, &RTSceneManager::smGroundCover,
+         "Trace GroundCover billboards (grass): each as two crossed quads, built per cell as the cells fill.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::farRadius", TypeF32, &RTSceneManager::smFarRadius,
          "The far ring: still objects (TSStatics, forest items) out to this distance join the static TLAS at "
@@ -208,6 +213,7 @@ void RTSceneManager::clear()
    mMeshes.clear();
    mTerrains.clear();
    mRoads.clear();
+   mCovers.clear();
    mSkins.clear();
    mGroundQuad = NULL;
    mTop = NULL;
@@ -343,6 +349,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       mMeshes.clear();
       mTerrains.clear();
    mRoads.clear();
+   mCovers.clear();
       mSkins.clear();
       mHitDataSupported = hitData;
    }
@@ -402,6 +409,11 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          _addForest(forest, box, camera, radius, objectIndex);
       else if (DecalRoad* road = dynamic_cast<DecalRoad*>(obj))
          _addDecalRoad(road, objectIndex);
+      else if (GroundCover* cover = dynamic_cast<GroundCover*>(obj))
+      {
+         if (smGroundCover)
+            _addGroundCover(cover, objectIndex);
+      }
 
       if (mInstances.size() > before)
       {
@@ -440,6 +452,15 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       ++next;
       if (mFrame - it->value.lastSeenFrame > 300)
          mTerrains.erase(it);
+      it = next;
+   }
+   // Ground cover cells not traced for a moment were refilled or let go.
+   for (Map<const void*, CoverEntry>::Iterator it = mCovers.begin(); it != mCovers.end();)
+   {
+      Map<const void*, CoverEntry>::Iterator next = it;
+      ++next;
+      if (mFrame - it->value.lastSeenFrame > 30)
+         mCovers.erase(it);
       it = next;
    }
    for (Map<SimObjectId, RoadEntry>::Iterator it = mRoads.begin(); it != mRoads.end();)
@@ -1859,6 +1880,90 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
    if (_wantsHitData())
       mSlots.push_back(_addMaterial(road->getMaterialInst()));
    _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
+}
+
+void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
+{
+   if (!cover->getMaterialInst())
+      return;
+   const bool hitData = _wantsHitData();
+   U32 materialBase = U32_MAX;
+   for (U32 i = 0; i < cover->getRTCellCount(); i++)
+   {
+      const void* key;
+      U32 generation;
+      if (!cover->getRTCell(i, key, generation))
+         continue;
+      CoverEntry& entry = mCovers[key];
+      entry.lastSeenFrame = mFrame;
+      if (entry.generation != generation || !entry.blas)
+      {
+         if (!_canBuild())
+         {
+            mStats.pendingBuilds++;
+            // A refilled cell's old quads stand elsewhere: leave it out.
+            if (entry.generation != generation)
+               continue;
+         }
+         else
+         {
+            Vector<Point3F> positions;
+            Vector<Point2F> uvs;
+            Vector<U32> indices;
+            cover->buildRTCell(i, positions, uvs, indices);
+            entry.generation = generation;
+            entry.blas = NULL;
+            entry.hit = HitData();
+            mBuildsThisFrame++;
+            if (indices.empty())
+               continue;
+            // Cut out by the material's alpha.
+            GFXAccelGeometryDesc geom;
+            geom.positions = positions.address();
+            geom.vertexCount = positions.size();
+            geom.indices = indices.address();
+            geom.indexCount = indices.size();
+            geom.opaque = !hitData;
+            entry.blas = GFX->createBottomAccel(&geom, 1);
+            if (entry.blas && hitData)
+            {
+               // Lit as the raster lights them: facing up, like the ground.
+               Vector<Point3F> normals;
+               Vector<Point4F> tangents;
+               normals.setSize(positions.size());
+               tangents.setSize(positions.size());
+               for (U32 v = 0; v < positions.size(); v++)
+               {
+                  normals[v].set(0, 0, 1);
+                  tangents[v].set(1, 0, 0, 1);
+               }
+               Vector<U32> triMaterials;
+               triMaterials.setSize(indices.size() / 3);
+               dMemset(triMaterials.address(), 0, triMaterials.memSize());
+               entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents);
+               if (!entry.hit.buffer)
+                  entry.blas = NULL;
+            }
+         }
+      }
+      if (!entry.blas)
+         continue;
+      if (materialBase == U32_MAX)
+      {
+         materialBase = mSlots.size();
+         if (hitData)
+            mSlots.push_back(_addMaterial(cover->getMaterialInst()));
+      }
+      GFXAccelInstance inst;
+      inst.transform.identity();
+      inst.bottom = entry.blas;
+      inst.customIndex = objectIndex;
+      inst.cullDisable = true;
+      // Not MaskShadow: point and spot lights' shadow rays leave grass out
+      // (dense cut-outs cost them most and show least). The sun's still meet it.
+      inst.mask = GFXAccelInstance::MaskAlphaTest | GFXAccelInstance::MaskReflection;
+      _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
+   }
 }
 
 //-----------------------------------------------------------------------------

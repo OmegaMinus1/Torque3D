@@ -132,6 +132,12 @@ uint rtTerrainMask(float3 dir)
    if (climb < 1.0) mask |= 0x40;
    return mask;
 }
+/// For point and spot lights' shadow rays: rtTerrainMask's terrain, and only
+/// instances that cast them (MaskShadow; ground cover doesn't).
+uint rtLocalShadowMask(float3 dir)
+{
+   return (rtTerrainMask(dir) & 0xF0) | 0x04;
+}
 #endif
 
 #endif

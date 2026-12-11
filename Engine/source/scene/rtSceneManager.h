@@ -41,6 +41,7 @@ class TSSkinMesh;
 class TSShapeInstance;
 class TerrainBlock;
 class DecalRoad;
+class GroundCover;
 class TSMaterialList;
 class Forest;
 class BaseMatInstance;
@@ -103,6 +104,7 @@ public:
    static bool smStaticScene;        ///< Keep still objects in a TLAS of their own, rebuilt only as needed.
    static F32 smStaticRecenter;      ///< Camera travel, in radii, that rebuilds the static TLAS around it.
    static F32 smFarRadius;           ///< Static objects out to here, at their lowest detail (the far ring).
+   static bool smGroundCover;        ///< Trace GroundCover billboards.
    static F32 smFarMinSize;          ///< Far objects whose radius over distance is less are left out.
    /// @}
 
@@ -421,6 +423,15 @@ private:
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
    /// A DecalRoad: its strip over the terrain, lifted a little off it.
    void _addDecalRoad(DecalRoad* road, U32 objectIndex);
+   /// A GroundCover's cells: their billboards as crossed quads.
+   void _addGroundCover(GroundCover* cover, U32 objectIndex);
+   struct CoverEntry
+   {
+      GFXAccelStructureRef blas;
+      HitData hit;
+      U32 generation = 0;       ///< The cell's when built.
+      U32 lastSeenFrame = 0;
+   };
    struct RoadEntry
    {
       GFXAccelStructureRef blas;
@@ -480,6 +491,7 @@ private:
    Map<TSMesh*, MeshEntry> mMeshes;
    Map<SimObjectId, TerrainEntry> mTerrains;
    Map<SimObjectId, RoadEntry> mRoads;
+   Map<const void*, CoverEntry> mCovers;  ///< By cell; keys are never dereferenced.
    Map<TSShapeInstance*, SkinMeshes> mSkins;  ///< Dropped when unseen for a while.
    Vector<U32> mTempTriMaterials;
    GFXAccelStructureRef mGroundQuad;

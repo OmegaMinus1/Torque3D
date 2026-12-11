@@ -150,7 +150,10 @@ protected:
 
 public:
 
-   GroundCoverCell() : mDirty(false) {}
+   GroundCoverCell() : mDirty(false), mGeneration(0) {}
+
+   /// Changes each time the cell is filled (ray tracing rebuilds then).
+   U32 mGeneration;
 
    ~GroundCoverCell() 
    {
@@ -1089,7 +1092,9 @@ GroundCoverCell* GroundCover::_generateCell( const Point2I& index,
       mFreeCellList.pop_back();
    }
 
+   static U32 sGeneration = 0;
    cell->mDirty = true;
+   cell->mGeneration = ++sGeneration;
    cell->mIndex = index;
    cell->mBounds = bounds;
 
@@ -1572,6 +1577,56 @@ void GroundCover::_updateCoverGrid( const Frustum &culler )
 
    // Store the new grid index.
    mGridIndex = index;
+}
+
+bool GroundCover::getRTCell( U32 i, const void*& key, U32& generation ) const
+{
+   if ( i >= mCellGrid.size() || !mCellGrid[i] || mCellGrid[i]->mBillboards.empty() )
+      return false;
+   key = mCellGrid[i];
+   generation = mCellGrid[i]->mGeneration;
+   return true;
+}
+
+void GroundCover::buildRTCell( U32 i, Vector<Point3F>& positions, Vector<Point2F>& uvs, Vector<U32>& indices ) const
+{
+   positions.clear();
+   uvs.clear();
+   indices.clear();
+   if ( i >= mCellGrid.size() || !mCellGrid[i] )
+      return;
+   const Vector<GroundCoverCell::Placement>& bbs = mCellGrid[i]->mBillboards;
+   positions.reserve( bbs.size() * 8 );
+   uvs.reserve( bbs.size() * 8 );
+   indices.reserve( bbs.size() * 12 );
+   // The corners as the foliage shader lays them: right -0.5..0.5, up 0..1,
+   // and their uvs in the type's rect.
+   static const F32 cornerRight[4] = { -0.5f, 0.5f, 0.5f, -0.5f };
+   static const F32 cornerUp[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+   static const Point2F uvCorner[4] = { Point2F( 0, 1 ), Point2F( 1, 1 ), Point2F( 1, 0 ), Point2F( 0, 0 ) };
+   for ( U32 b = 0; b < bbs.size(); b++ )
+   {
+      const GroundCoverCell::Placement& p = bbs[b];
+      const RectF& rect = mBillboardRects[ mClamp( (S32)p.type, 0, MAX_COVERTYPES - 1 ) ];
+      // Facing every way the camera might: two quads crossed at its rotation.
+      F32 s, c;
+      mSinCos( p.rotation, s, c );
+      const Point3F rights[2] = { Point3F( c, s, 0 ), Point3F( -s, c, 0 ) };
+      for ( U32 q = 0; q < 2; q++ )
+      {
+         const U32 base = positions.size();
+         for ( U32 k = 0; k < 4; k++ )
+         {
+            positions.push_back( p.point + rights[q] * ( cornerRight[k] * p.size.x ) +
+                                 Point3F( 0, 0, cornerUp[k] * p.size.y ) );
+            uvs.push_back( Point2F( rect.point.x + rect.extent.x * uvCorner[k].x,
+                                    rect.point.y + rect.extent.y * uvCorner[k].y ) );
+         }
+         const U32 tri[6] = { 0, 1, 2, 0, 2, 3 };
+         for ( U32 k = 0; k < 6; k++ )
+            indices.push_back( base + tri[k] );
+      }
+   }
 }
 
 void GroundCover::prepRenderImage( SceneRenderState *state )

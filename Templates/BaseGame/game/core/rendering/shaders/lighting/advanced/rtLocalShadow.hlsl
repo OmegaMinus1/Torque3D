@@ -133,6 +133,11 @@ uint rtTerrainMask(float3 dir)
    if (climb < 1.0) mask |= 0x40;
    return mask;
 }
+/// Only instances that cast point and spot lights' shadows (MaskShadow).
+uint rtLocalShadowMask(float3 dir)
+{
+   return (rtTerrainMask(dir) & 0xF0) | 0x04;
+}
 #endif
 
 // How much of the light at @a lightPos reaches @a position (0 or 1), with @a normal the surface's.
@@ -155,7 +160,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    // Both structures: the one rebuilt every frame first (it holds the terrain, which ends most blocked rays),
    // then the static part.
    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, rtTerrainMask(ray.Direction), ray);
+   query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), ray);
    while (query.Proceed())
    {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -166,7 +171,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
       return 0.0;
    // The same query object again: a second would double its traversal state.
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(ray.Direction), ray);
+   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), ray);
    while (query.Proceed())
    {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
