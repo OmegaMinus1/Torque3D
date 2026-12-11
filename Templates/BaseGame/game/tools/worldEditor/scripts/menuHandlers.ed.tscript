@@ -967,6 +967,25 @@ function updateRecentLevelsListing()
 function EditorViewMenu::onMenuSelect( %this )
 {
    %this.checkItem( 1, EWorldEditor.renderOrthoGrid );
+
+   %canTrace = isFunction( "isRayTracingSupported" ) && isRayTracingSupported() && isObject( RTPathTracePostFX );
+   %this.enableItem( 3, %canTrace );
+   %this.checkItem( 3, %canTrace && RTPathTracePostFX.isEnabled() );
+
+   %wide = EWorldEditor.wideProjection;
+   %this.checkItem( 5, %wide $= "off" || %wide $= "" );
+   %this.checkItem( 6, %wide $= "panini" );
+   %this.checkItem( 7, %wide $= "cylindrical" );
+   %this.checkItem( 8, %wide $= "stereographic" );
+}
+
+// The editor viewport's wide view: a projection (off, panini, cylindrical,
+// stereographic) and how many degrees across. Picking and the gizmos follow it.
+function EditorSetWideView( %projection, %fov )
+{
+   EWorldEditor.wideProjection = %projection;
+   if ( %fov !$= "" )
+      EWorldEditor.wideFov = %fov;
 }
 
 //////////////////////////////////////////////////////////////////////////

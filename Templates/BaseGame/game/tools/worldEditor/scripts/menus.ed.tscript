@@ -220,6 +220,13 @@ function EditorGui::buildMenus(%this)
          
       item[ 0 ] = "Visibility Layers" TAB "Alt V" TAB "VisibilityDropdownToggle();";
       item[ 1 ] = "Show Grid in Ortho Views" TAB %cmdCtrl @ "-Shift-Alt G" TAB "EditorGui.toggleOrthoGrid();";
+      item[ 2 ] = "-";
+      item[ 3 ] = "Path Traced View" TAB "" TAB "togglePathTrace();";
+      item[ 4 ] = "-";
+      item[ 5 ] = "Wide View: Off" TAB "" TAB "EditorSetWideView(\"off\");";
+      item[ 6 ] = "Wide View: Panini 140" TAB "" TAB "EditorSetWideView(\"panini\", 140);";
+      item[ 7 ] = "Wide View: Cylindrical 180" TAB "" TAB "EditorSetWideView(\"cylindrical\", 180);";
+      item[ 8 ] = "Wide View: Stereographic 200" TAB "" TAB "EditorSetWideView(\"stereographic\", 200);";
    };
    %this.menuBar.insert(%viewMenu);
       
@@ -360,6 +367,9 @@ function EditorGui::buildMenus(%this)
       item[3] = "Make Selected a Mesh" TAB "" TAB "AssetBrowser.setupCreateNewAsset(\"ShapeAsset\", AssetBrowser.selectedModule, \"makeSelectedAMesh\");";
       item[4] = "-";
       item[5] = "Project Importer" TAB "" TAB "ProjectImporter::beginProjectImport();";
+      item[6] = "-";
+      item[7] = "Terrain Shapes..." TAB "" TAB "TerrainShapesWindow::open();";
+      item[8] = "Forest Scatter..." TAB "" TAB "ForestScatterWindow::open();";
    };
    %this.menuBar.insert(%toolsMenu);
       

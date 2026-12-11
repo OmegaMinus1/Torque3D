@@ -1,0 +1,392 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+// Tools > Terrain Shapes and Tools > Forest Scatter: windows over
+// TerrainBlock::shapeHill / shapePlateau / shapeRoad / shapeRiver / shapeLake
+// and Forest::scatter. Each Apply is one step in the editor's undo (Ctrl Z).
+//
+// Points are world "x y" pairs, typed or added with "Add Point": that takes
+// the terrain brush's place while the Terrain Editor is open, and otherwise
+// where the middle of the view meets the ground.
+
+//-----------------------------------------------------------------------------
+// Shared helpers
+//-----------------------------------------------------------------------------
+
+/// The terrain the tools work on: the Terrain Editor's, else the level's first.
+function EditorToolTerrain()
+{
+   if ( isObject( ETerrainEditor ) )
+   {
+      %t = ETerrainEditor.getActiveTerrain();
+      if ( isObject( %t ) )
+         return %t;
+   }
+   return getWord( trim( parseMissionGroupForIds( "TerrainBlock", "" ) ), 0 );
+}
+
+/// A world "x y" to work at: the terrain brush while the Terrain Editor is
+/// open, else where the middle of the view meets the ground; "" if neither.
+function EditorToolPickPoint()
+{
+   %terrain = EditorToolTerrain();
+   if ( isObject( ETerrainEditor ) && ETerrainEditor.isAwake() && isObject( %terrain ) )
+   {
+      %grid = ETerrainEditor.getBrushPos();
+      %pos = %terrain.getPosition();
+      %sq = %terrain.squareSize;
+      return mFloatLength( getWord( %pos, 0 ) + getWord( %grid, 0 ) * %sq, 2 ) SPC
+             mFloatLength( getWord( %pos, 1 ) + getWord( %grid, 1 ) * %sq, 2 );
+   }
+
+   %cam = LocalClientConnection.getCameraObject();
+   if ( !isObject( %cam ) )
+      %cam = LocalClientConnection.getControlObject();
+   if ( !isObject( %cam ) )
+      return "";
+   %xfm = %cam.getTransform();
+   %start = getWords( %xfm, 0, 2 );
+   %end = VectorAdd( %start, VectorScale( MatrixMulVector( %xfm, "0 1 0" ), 5000 ) );
+   %hit = containerRayCast( %start, %end, $TypeMasks::TerrainObjectType | $TypeMasks::StaticShapeObjectType );
+   if ( %hit $= "" )
+      return "";
+   return mFloatLength( getWord( %hit, 1 ), 2 ) SPC mFloatLength( getWord( %hit, 2 ), 2 );
+}
+
+/// Builds a tool window: a column of labelled rows under EditorGui.
+function EditorToolWindow( %name, %title, %height )
+{
+   %win = new GuiWindowCtrl( %name )
+   {
+      profile = "ToolsGuiWindowProfile";
+      text = %title;
+      position = "300 120";
+      extent = "300" SPC %height;
+      minExtent = "300 100";
+      canMove = "1";
+      canClose = "1";
+      canMinimize = "0";
+      canMaximize = "0";
+      canCollapse = "0";
+      resizeWidth = "0";
+      resizeHeight = "0";
+      closeCommand = %name @ ".setVisible(false);";
+   };
+   %win.rowY = 28;
+   EditorGui.add( %win );
+   return %win;
+}
+
+/// Adds a label and a control on one row of a tool window.
+function EditorToolRow( %win, %label, %ctrl, %ctrlWidth )
+{
+   %win.lastLabel = new GuiTextCtrl()
+   {
+      profile = "ToolsGuiTextProfile";
+      text = %label;
+      position = "10" SPC ( %win.rowY + 2 );
+      extent = "120 18";
+   };
+   %win.add( %win.lastLabel );
+   if ( %ctrlWidth $= "" )
+      %ctrlWidth = 150;
+   %ctrl.position = "135" SPC %win.rowY;
+   %ctrl.extent = %ctrlWidth SPC 20;
+   %win.add( %ctrl );
+   %win.rowY += 26;
+   return %ctrl;
+}
+
+function EditorToolEdit( %value, %name )
+{
+   return new GuiTextEditCtrl( %name ) { profile = "ToolsGuiTextEditProfile"; text = %value; };
+}
+
+function EditorToolButton( %win, %text, %command, %x, %width )
+{
+   %win.add( new GuiButtonCtrl()
+   {
+      profile = "ToolsGuiButtonProfile";
+      text = %text;
+      command = %command;
+      position = %x SPC %win.rowY;
+      extent = %width SPC 22;
+   } );
+}
+
+function EditorToolStatus( %win, %name )
+{
+   %win.add( new GuiTextCtrl( %name )
+   {
+      profile = "ToolsGuiTextProfile";
+      text = "";
+      position = "10" SPC %win.rowY;
+      extent = "280 18";
+   } );
+   %win.rowY += 22;
+}
+
+//-----------------------------------------------------------------------------
+// Terrain Shapes
+//-----------------------------------------------------------------------------
+
+function TerrainShapesWindow::open()
+{
+   if ( !isObject( TerrainShapesWindow ) )
+      TerrainShapesWindow::build();
+   TerrainShapesWindow.setVisible( true );
+   TerrainShapesWindow.selectWindow();
+}
+
+function TerrainShapesWindow::build()
+{
+   %win = EditorToolWindow( TerrainShapesWindow, "Terrain Shapes", 262 );
+
+   %kind = EditorToolRow( %win, "Shape", new GuiPopUpMenuCtrl( TerrainShapesKind )
+   {
+      profile = "ToolsGuiPopUpMenuProfile";
+      command = "TerrainShapesWindow::onKind();";
+   } );
+   %kind.add( "Hill", 0 );
+   %kind.add( "Hollow", 1 );
+   %kind.add( "Plateau", 2 );
+   %kind.add( "Road", 3 );
+   %kind.add( "River", 4 );
+   %kind.add( "Lake", 5 );
+
+   EditorToolRow( %win, "Radius (m)", EditorToolEdit( 30, TerrainShapesSize ), 60 );
+   %win.sizeLabel = %win.lastLabel;
+   EditorToolRow( %win, "Height (m)", EditorToolEdit( 12, TerrainShapesAmount ), 60 );
+   %win.amountLabel = %win.lastLabel;
+
+   EditorToolRow( %win, "Points (x y ...)", EditorToolEdit( "", TerrainShapesPoints ) );
+   EditorToolButton( %win, "Add Point", "TerrainShapesWindow::addPoint();", 135, 72 );
+   EditorToolButton( %win, "Clear", "TerrainShapesPoints.setText(\"\");", 213, 72 );
+   %win.rowY += 28;
+   EditorToolStatus( %win, TerrainShapesHint );
+   EditorToolStatus( %win, TerrainShapesStatus );
+   EditorToolButton( %win, "Apply", "TerrainShapesWindow::apply();", 135, 150 );
+
+   %kind.setSelected( 0 );
+}
+
+/// Each shape's own defaults and what its numbers mean.
+function TerrainShapesWindow::onKind()
+{
+   %kind = TerrainShapesKind.getText();
+   switch$ ( %kind )
+   {
+      case "Hill":    %size = 30; %amount = 12;  %hint = "Raises the ground at the first point.";
+      case "Hollow":  %size = 20; %amount = 6;   %hint = "Lowers the ground at the first point.";
+      case "Plateau": %size = 40; %amount = 4;   %hint = "Levels above the ground at the first point.";
+      case "Road":    %size = 3;  %amount = "";  %hint = "Levels a road along two or more points.";
+      case "River":   %size = 4;  %amount = "2.5"; %hint = "Cuts a bed along the points, source first.";
+      case "Lake":    %size = 35; %amount = 3;   %hint = "Digs a lake at the first point, with water.";
+   }
+   TerrainShapesSize.setText( %size );
+   TerrainShapesAmount.setText( %amount );
+   TerrainShapesAmount.setActive( %amount !$= "" );
+   TerrainShapesHint.setText( %hint );
+   TerrainShapesStatus.setText( "" );
+
+   %line = %kind $= "Road" || %kind $= "River";
+   TerrainShapesWindow.sizeLabel.setText( %line ? "Half width (m)" : "Radius (m)" );
+   TerrainShapesWindow.amountLabel.setText( %kind $= "Plateau" ? "Rise (m)" : ( %kind $= "Hill" || %kind $= "Hollow" ? "Height (m)" : "Depth (m)" ) );
+}
+
+function TerrainShapesWindow::addPoint()
+{
+   %p = EditorToolPickPoint();
+   if ( %p $= "" )
+   {
+      TerrainShapesStatus.setText( "No ground under the brush or the view's middle." );
+      return;
+   }
+   TerrainShapesPoints.setText( trim( TerrainShapesPoints.getText() SPC %p ) );
+   TerrainShapesStatus.setText( "Added " @ %p );
+}
+
+function TerrainShapesWindow::apply()
+{
+   %terrain = EditorToolTerrain();
+   if ( !isObject( %terrain ) )
+   {
+      TerrainShapesStatus.setText( "The level has no terrain." );
+      return;
+   }
+   %kind = TerrainShapesKind.getText();
+   %size = TerrainShapesSize.getText();
+   %amount = TerrainShapesAmount.getText();
+   %points = trim( TerrainShapesPoints.getText() );
+   if ( %points $= "" )
+   {
+      %points = EditorToolPickPoint();
+      TerrainShapesPoints.setText( %points );
+   }
+   %count = getWordCount( %points ) / 2;
+   %line = %kind $= "Road" || %kind $= "River";
+   if ( %count < ( %line ? 2 : 1 ) )
+   {
+      TerrainShapesStatus.setText( %line ? "A " @ %kind @ " needs two points or more." : "Add a point first." );
+      return;
+   }
+   %center = getWords( %points, 0, 1 );
+
+   switch$ ( %kind )
+   {
+      case "Hill":    %ok = %terrain.shapeHill( %center, %size, %amount );
+      case "Hollow":  %ok = %terrain.shapeHill( %center, %size, -%amount );
+      case "Plateau": %ok = %terrain.shapePlateau( %center, %size, %amount );
+      case "Road":    %ok = %terrain.shapeRoad( %points, %size );
+      case "River":   %ok = %terrain.shapeRiver( %points, %size, %amount );
+      case "Lake":
+         %level = %terrain.shapeLake( %center, %size, %amount );
+         %ok = %level != 0;
+         if ( %ok )
+         {
+            if ( isObject( EditorTree ) )
+               EditorTree.buildVisibleTree( true );
+            TerrainShapesStatus.setText( "Lake water at " @ mFloatLength( %level, 2 ) @ " m. Ctrl Z undoes it." );
+            EWorldEditor.isDirty = true;
+            return;
+         }
+   }
+   if ( %ok )
+   {
+      EWorldEditor.isDirty = true;
+      TerrainShapesStatus.setText( %kind @ " done. Ctrl Z undoes it." );
+   }
+   else
+      TerrainShapesStatus.setText( "Nothing changed: is it on the terrain?" );
+}
+
+//-----------------------------------------------------------------------------
+// Forest Scatter
+//-----------------------------------------------------------------------------
+
+function ForestScatterWindow::open()
+{
+   if ( !isObject( ForestScatterWindow ) )
+      ForestScatterWindow::build();
+   ForestScatterWindow::fillItems();
+   ForestScatterWindow.setVisible( true );
+   ForestScatterWindow.selectWindow();
+}
+
+function ForestScatterWindow::build()
+{
+   %win = EditorToolWindow( ForestScatterWindow, "Forest Scatter", 420 );
+   EditorToolRow( %win, "Forest item", new GuiPopUpMenuCtrl( ForestScatterItem ) { profile = "ToolsGuiPopUpMenuProfile"; } );
+   EditorToolRow( %win, "Per hectare", EditorToolEdit( 40, ForestScatterDensity ), 60 );
+   EditorToolRow( %win, "Smallest size", EditorToolEdit( "0.8", ForestScatterSizeMin ), 60 );
+   EditorToolRow( %win, "Largest size", EditorToolEdit( "1.3", ForestScatterSizeMax ), 60 );
+   EditorToolRow( %win, "Steepest (degrees)", EditorToolEdit( 30, ForestScatterSlope ), 60 );
+   EditorToolRow( %win, "Lowest ground (m)", EditorToolEdit( -10000, ForestScatterLow ), 60 );
+   EditorToolRow( %win, "Highest ground (m)", EditorToolEdit( 10000, ForestScatterHigh ), 60 );
+   EditorToolRow( %win, "Out of water", new GuiCheckBoxCtrl( ForestScatterDry ) { profile = "ToolsGuiCheckBoxProfile"; text = ""; } );
+   ForestScatterDry.setStateOn( true );
+   EditorToolRow( %win, "Seed", EditorToolEdit( 1, ForestScatterSeed ), 60 );
+   EditorToolRow( %win, "Whole terrain", new GuiCheckBoxCtrl( ForestScatterAll ) { profile = "ToolsGuiCheckBoxProfile"; text = ""; } );
+   EditorToolRow( %win, "Else around (x y)", EditorToolEdit( "", ForestScatterCenter ) );
+   EditorToolRow( %win, "Radius (m)", EditorToolEdit( 50, ForestScatterRadius ), 60 );
+   EditorToolButton( %win, "Pick Point", "ForestScatterWindow::pick();", 135, 150 );
+   %win.rowY += 28;
+   EditorToolStatus( %win, ForestScatterStatus );
+   EditorToolButton( %win, "Scatter", "ForestScatterWindow::apply();", 135, 150 );
+}
+
+/// Lists every forest item datablock, keeping the one picked if it's still there.
+function ForestScatterWindow::fillItems()
+{
+   %keep = ForestScatterItem.getText();
+   ForestScatterItem.clear();
+   %n = 0;
+   foreach ( %db in DataBlockGroup )
+      if ( %db.isMemberOfClass( "ForestItemData" ) )
+         ForestScatterItem.add( %db.getName(), %n++ );
+   ForestScatterItem.sort();
+   %id = ForestScatterItem.findText( %keep );
+   ForestScatterItem.setSelected( %id >= 0 ? %id : 1 );
+   if ( %n == 0 )
+      ForestScatterStatus.setText( "No forest items: add some in the Forest Editor." );
+}
+
+function ForestScatterWindow::pick()
+{
+   %p = EditorToolPickPoint();
+   ForestScatterCenter.setText( %p );
+   ForestScatterStatus.setText( %p $= "" ? "No ground under the brush or the view's middle." : "" );
+}
+
+function ForestScatterWindow::apply()
+{
+   %forest = getWord( trim( parseMissionGroupForIds( "Forest", "" ) ), 0 );
+   if ( !isObject( %forest ) )
+   {
+      ForestScatterStatus.setText( "No Forest in the level: open the Forest Editor first." );
+      return;
+   }
+   %data = ForestScatterItem.getText();
+   if ( !isObject( %data ) )
+   {
+      ForestScatterStatus.setText( "Pick a forest item." );
+      return;
+   }
+
+   if ( ForestScatterAll.isStateOn() )
+   {
+      %terrain = EditorToolTerrain();
+      if ( !isObject( %terrain ) )
+      {
+         ForestScatterStatus.setText( "The level has no terrain." );
+         return;
+      }
+      %box = %terrain.getWorldBox();
+      %min = getWords( %box, 0, 1 );
+      %max = getWords( %box, 3, 4 );
+   }
+   else
+   {
+      %c = ForestScatterCenter.getText();
+      if ( %c $= "" )
+      {
+         %c = EditorToolPickPoint();
+         ForestScatterCenter.setText( %c );
+      }
+      if ( %c $= "" )
+      {
+         ForestScatterStatus.setText( "Pick a point, or tick Whole terrain." );
+         return;
+      }
+      %r = ForestScatterRadius.getText();
+      %min = ( getWord( %c, 0 ) - %r ) SPC ( getWord( %c, 1 ) - %r );
+      %max = ( getWord( %c, 0 ) + %r ) SPC ( getWord( %c, 1 ) + %r );
+   }
+
+   %placed = %forest.scatter( %data, %min, %max, ForestScatterDensity.getText(),
+                              ForestScatterSizeMin.getText(), ForestScatterSizeMax.getText(),
+                              ForestScatterSlope.getText(), ForestScatterLow.getText(), ForestScatterHigh.getText(),
+                              ForestScatterDry.isStateOn(), ForestScatterSeed.getText() );
+   if ( %placed > 0 )
+      EWorldEditor.isDirty = true;
+   ForestScatterStatus.setText( "Placed " @ %placed @ ( %placed > 0 ? ". Ctrl Z undoes it." : ": the rules left no room." ) );
+}
