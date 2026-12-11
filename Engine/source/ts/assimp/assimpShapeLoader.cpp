@@ -58,6 +58,9 @@
 #endif
 // assimp include files.
 #include <assimp/cimport.h>
+#include <array>
+#include <map>
+#include <vector>
 #include <assimp/scene.h>
 #include <assimp/postprocess.h>
 #include <assimp/types.h>
@@ -201,6 +204,206 @@ void debugSceneMetaData(const aiScene* scene) {
    }
 }
 
+//-----------------------------------------------------------------------------
+// Repairs to what a file gives (ported from BasicV's loader)
+
+namespace
+{
+   // Normals a file scrambled: an exporter or reader that skips the normals' own index (FBX's IndexToDirect,
+   // Collada's NORMAL offset) puts them on the wrong corners, and the surface shades in blocks. Against its own
+   // triangle a scrambled corner's normal faces away about half the time and often lies sideways (|cos| < 0.3).
+   // Triangles wound against good normals face away but are never sideways, and low-poly shapes smoothed on purpose
+   // (rocks, buildings) stay under 10% away: both are left alone, as is a mesh over 90% away (wound the other way).
+   // A mesh over 15% both ways gets its normals rebuilt from its faces: area-weighted, across faces within 60 degrees
+   // of each other (creases stay sharp), joined over UV seams by position. faceSign is -1 when the import's
+   // processing leaves triangles wound against their normals (Torque flips the winding by default).
+   // Returns the share of corners that faced away (0 when nothing was done).
+   F32 repairScrambledNormals(aiMesh* m, F32 faceSign)
+   {
+      if (!m->mNormals || !m->mVertices || m->mNumFaces == 0)
+         return 0.0f;
+
+      std::vector<aiVector3D> fn(m->mNumFaces, aiVector3D(0, 0, 0));
+      U32 away = 0, sideways = 0, corners = 0;
+      for (U32 t = 0; t < m->mNumFaces; t++)
+      {
+         const aiFace& f = m->mFaces[t];
+         if (f.mNumIndices != 3)
+            continue;
+         const aiVector3D& a = m->mVertices[f.mIndices[0]];
+         fn[t] = ((m->mVertices[f.mIndices[1]] - a) ^ (m->mVertices[f.mIndices[2]] - a)) * faceSign;
+         if (fn[t].SquareLength() <= 0.0f)
+            continue;
+         const aiVector3D fu = aiVector3D(fn[t]).Normalize();
+         for (U32 k = 0; k < 3; k++)
+         {
+            aiVector3D n = m->mNormals[f.mIndices[k]];
+            if (n.SquareLength() <= 0.0f)
+               continue;
+            corners++;
+            const F32 c = fu * n.Normalize();
+            if (c < -0.1f)
+               away++;
+            if (mFabs(c) < 0.3f)
+               sideways++;
+         }
+      }
+      if (corners == 0)
+         return 0.0f;
+      const F32 share = F32(away) / F32(corners), side = F32(sideways) / F32(corners);
+      if (share <= 0.15f || side <= 0.15f || share > 0.9f)
+         return 0.0f;
+
+      // each vertex's own faces, then every face at its position (UV seams joined) within 60 degrees of those
+      std::vector<aiVector3D> own(m->mNumVertices, aiVector3D(0, 0, 0));
+      std::map<std::array<F32, 3>, std::vector<U32> > at;
+      for (U32 t = 0; t < m->mNumFaces; t++)
+      {
+         const aiFace& f = m->mFaces[t];
+         if (f.mNumIndices != 3)
+            continue;
+         for (U32 k = 0; k < 3; k++)
+         {
+            own[f.mIndices[k]] += fn[t];
+            const aiVector3D& p = m->mVertices[f.mIndices[k]];
+            at[{ { p.x, p.y, p.z } }].push_back(t);
+         }
+      }
+      for (U32 v = 0; v < m->mNumVertices; v++)
+      {
+         const aiVector3D& p = m->mVertices[v];
+         auto it = at.find({ { p.x, p.y, p.z } });
+         if (it == at.end() || own[v].SquareLength() <= 0.0f)
+            continue;
+         const aiVector3D mine = aiVector3D(own[v]).Normalize();
+         aiVector3D sum(0, 0, 0);
+         for (U32 t : it->second)
+            if (fn[t].SquareLength() > 0.0f && (aiVector3D(fn[t]).Normalize() * mine) > 0.5f)
+               sum += fn[t];
+         m->mNormals[v] = sum.SquareLength() > 0.0f ? sum.Normalize() : mine;
+      }
+
+      // the tangents were worked out from the old normals: make them perpendicular to the new ones again
+      if (m->mTangents && m->mBitangents)
+      {
+         for (U32 v = 0; v < m->mNumVertices; v++)
+         {
+            const aiVector3D& n = m->mNormals[v];
+            aiVector3D t = m->mTangents[v] - n * (n * m->mTangents[v]);
+            if (t.SquareLength() > 0.0f)
+            {
+               const F32 hand = ((n ^ m->mTangents[v]) * m->mBitangents[v]) < 0.0f ? -1.0f : 1.0f;
+               m->mTangents[v] = t.Normalize();
+               m->mBitangents[v] = (n ^ m->mTangents[v]) * hand;
+            }
+         }
+      }
+      return share;
+   }
+
+   aiMatrix4x4 nodeGlobal(const aiNode* n)
+   {
+      aiMatrix4x4 g = n->mTransformation;
+      for (const aiNode* p = n->mParent; p; p = p->mParent)
+         g = p->mTransformation * g;
+      return g;
+   }
+
+   // A skin whose bone offsets carry a frame the bones don't: every bone at rest gives (nearly) the same matrix C,
+   // not the identity, and the bones sit inside the bind-pose mesh, not inside the skinned one (an FBX exported for
+   // Unreal, Z-up: the axis conversion lands in the bone offsets, not on the bones). C turns the skinned mesh away
+   // from its bones, so a joint turned by an animation pivots round the wrong point. C is taken out of the offsets:
+   // at rest the skinned mesh is its bind pose, round its bones. Left alone: a skin whose C puts the mesh round its
+   // bones, and one whose bones differ at rest. True when it changed the offsets.
+   bool unturnSkin(aiScene* scene)
+   {
+      Vector<aiBone*> bones;
+      Vector<aiMatrix4x4> jointMats;
+      Vector<aiVector3D> jointPos;
+      aiVector3D lo(F32_MAX, F32_MAX, F32_MAX), hi(-F32_MAX, -F32_MAX, -F32_MAX);
+      for (U32 i = 0; i < scene->mNumMeshes; i++)
+      {
+         aiMesh* m = scene->mMeshes[i];
+         if (!m->HasBones())
+            continue;
+         for (U32 v = 0; v < m->mNumVertices; v++)
+         {
+            const aiVector3D& p = m->mVertices[v];
+            lo.x = getMin(lo.x, p.x); lo.y = getMin(lo.y, p.y); lo.z = getMin(lo.z, p.z);
+            hi.x = getMax(hi.x, p.x); hi.y = getMax(hi.y, p.y); hi.z = getMax(hi.z, p.z);
+         }
+         for (U32 b = 0; b < m->mNumBones; b++)
+         {
+            aiBone* bone = m->mBones[b];
+            const aiNode* node = scene->mRootNode->FindNode(bone->mName);
+            if (!node)
+               return false;
+            const aiMatrix4x4 g = nodeGlobal(node);
+            bones.push_back(bone);
+            jointMats.push_back(g * bone->mOffsetMatrix);
+            jointPos.push_back(aiVector3D(g.a4, g.b4, g.c4));
+         }
+      }
+      if (bones.empty() || lo.x > hi.x)
+         return false;
+      const F32 size = getMax(hi.x - lo.x, getMax(hi.y - lo.y, hi.z - lo.z));
+      if (!(size > 0.0f))
+         return false;
+
+      // rotation within ~1 degree, translation within 1% of the size
+      auto near = [&](const aiMatrix4x4& x, const aiMatrix4x4& y)
+      {
+         for (U32 r = 0; r < 3; r++)
+         {
+            for (U32 c = 0; c < 3; c++)
+               if (mFabs(x[r][c] - y[r][c]) > 0.02f)
+                  return false;
+            if (mFabs(x[r][3] - y[r][3]) > 0.01f * size)
+               return false;
+         }
+         return true;
+      };
+      const aiMatrix4x4 c = jointMats[0];
+      if (near(c, aiMatrix4x4()))
+         return false;
+      for (U32 i = 0; i < jointMats.size(); i++)
+         if (!near(jointMats[i], c))
+            return false;
+
+      // the joints in the bind-pose mesh's box, and in the skinned rest mesh's box (both grown by 5% of the size)
+      aiVector3D tlo(F32_MAX, F32_MAX, F32_MAX), thi(-F32_MAX, -F32_MAX, -F32_MAX);
+      for (U32 i = 0; i < 8; i++)
+      {
+         const aiVector3D p = c * aiVector3D(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);
+         tlo.x = getMin(tlo.x, p.x); tlo.y = getMin(tlo.y, p.y); tlo.z = getMin(tlo.z, p.z);
+         thi.x = getMax(thi.x, p.x); thi.y = getMax(thi.y, p.y); thi.z = getMax(thi.z, p.z);
+      }
+      const F32 g = 0.05f * size;
+      auto inside = [&](const aiVector3D& l, const aiVector3D& h)
+      {
+         U32 n = 0;
+         for (U32 i = 0; i < jointPos.size(); i++)
+         {
+            const aiVector3D& p = jointPos[i];
+            n += (p.x >= l.x - g && p.x <= h.x + g && p.y >= l.y - g && p.y <= h.y + g && p.z >= l.z - g && p.z <= h.z + g);
+         }
+         return n;
+      };
+      const U32 inBind = inside(lo, hi), inTurned = inside(tlo, thi);
+      if (inBind * 10 < jointPos.size() * 9 || inBind <= inTurned)
+         return false;
+
+      aiMatrix4x4 ci = c;
+      ci.Inverse();
+      for (U32 i = 0; i < bones.size(); i++)
+      {
+         // a bone shared by several meshes' bone lists is a separate aiBone in each: each is fixed once
+         bones[i]->mOffsetMatrix = bones[i]->mOffsetMatrix * ci;
+      }
+      return true;
+   }
+}
+
 void AssimpShapeLoader::enumerateScene()
 {
    TSShapeLoader::updateProgress(TSShapeLoader::Load_ReadFile, "Reading File");
@@ -259,6 +462,23 @@ void AssimpShapeLoader::enumerateScene()
 
    Con::printf("[ASSIMP] Mesh Count: %d", mScene->mNumMeshes);
    Con::printf("[ASSIMP] Material Count: %d", mScene->mNumMaterials);
+
+   // Repairs to what the file gives ($Assimp::RepairImport = false turns them off). The scene is the importer's
+   // own, so it can be changed in place.
+   if (Con::getBoolVariable("$Assimp::RepairImport", true))
+   {
+      aiScene* scene = const_cast<aiScene*>(mScene);
+      const F32 faceSign = (opts.convertLeftHanded != opts.reverseWindingOrder) ? -1.0f : 1.0f;
+      for (U32 i = 0; i < scene->mNumMeshes; i++)
+      {
+         const F32 share = repairScrambledNormals(scene->mMeshes[i], faceSign);
+         if (share > 0.0f)
+            Con::warnf("[ASSIMP] Mesh '%s': its normals didn't match its faces (%.0f%% faced away): rebuilt from the faces",
+               scene->mMeshes[i]->mName.C_Str(), share * 100.0f);
+      }
+      if (unturnSkin(scene))
+         Con::warnf("[ASSIMP] The skin's bone offsets turned the mesh away from its bones: the turn was taken out");
+   }
 
 #ifdef TORQUE_DEBUG
    debugSceneMetaData(mScene);
