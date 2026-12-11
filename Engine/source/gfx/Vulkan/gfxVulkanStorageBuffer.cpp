@@ -55,7 +55,7 @@ static VkDeviceAddress storageAddress(VkDevice device, VkBuffer buffer)
 
 GFXStorageBuffer* GFXVulkanDevice::createStorageBuffer(const void* data, U32 size)
 {
-   if (!mRayTracingCaps.bufferDeviceAddress || !data || !size)
+   if (!mRayTracingCaps.bufferDeviceAddress || !size)
       return NULL;
 
    VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
@@ -77,6 +77,8 @@ GFXStorageBuffer* GFXVulkanDevice::createStorageBuffer(const void* data, U32 siz
    }
    buffer->mSize = size;
    buffer->mAddress = storageAddress(mDevice, buffer->mBuffer);
+   if (!data)
+      return buffer;
 
    // The upload command buffer is submitted ahead of the frame's main one,
    // and ends with a barrier that makes its copies visible to all of it.
@@ -111,8 +113,9 @@ void GFXVulkanDevice::storageBufferBarrier()
    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
    // (acceleration structure builds read their vertices as shader reads; draws
    // read the vertex buffers compute skinning wrote as vertex attributes)
+   // (compute passes that write what the one before wrote: storage writes)
    barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT |
-                           VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT;
+                           VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
    VkDependencyInfo dep = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
    dep.memoryBarrierCount = 1;
    dep.pMemoryBarriers = &barrier;

@@ -1354,6 +1354,8 @@ void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weigh
    }
 }
 
+#ifndef PT_STAGE
+
 // The whole path tracer in one kernel: each thread its pixel's samples, each
 // path to its end.
 [numthreads(8, 8, 1)]
@@ -1388,3 +1390,119 @@ void main(uint3 id : SV_DispatchThreadID)
    }
    ptStore(id.xy, tp, done, (float)samplesNow, sum, weightSum, albedoSum, albedoHits, guideSum);
 }
+
+#else
+
+// The path tracer in passes ($RTPathTrace::split): for each sample, the
+// camera rays (PT_STAGE 1), each bounce (2, ptBounceNow), then the light
+// into the averages (3). One kernel holding a whole path, its state live
+// across every trace, needs so many registers that few threads run at
+// once, and ray tracing waits on memory most of the time; these each hold
+// one step, the paths kept between them in a storage buffer.
+uniform uint2 ptState;      // the buffer's address: 8 slots of ptPixels float4s
+uniform int ptPixels;
+uniform int ptSample;       // the frame's sample this pass works on
+uniform int ptBounceNow;
+
+uint64_t ptSlot(uint pix, uint slot)
+{
+   return rtAddress(ptState) + (uint64_t(slot) * (uint)ptPixels + pix) * 16;
+}
+
+float4 ptLoad(uint pix, uint slot)
+{
+   return vk::RawBufferLoad<float4>(ptSlot(pix, slot), 16);
+}
+
+void ptSave(uint pix, uint slot, float4 v)
+{
+   vk::RawBufferStore<float4>(ptSlot(pix, slot), v, 16);
+}
+
+PTPath ptLoadPath(uint pix, bool firstHit)
+{
+   PTPath p = (PTPath)0;
+   float4 v = ptLoad(pix, 5);
+   const uint flags = asuint(v.x);
+   p.alive = (flags & 1u) != 0;
+   if (!p.alive && !firstHit)
+      return p;
+   p.primaryMiss = (flags & 2u) != 0;
+   p.ndiff = (flags >> 8) & 0xFFu;
+   p.nglos = (flags >> 16) & 0xFFu;
+   p.inWater = int(flags >> 24) - 1;
+   p.skyShade = v.y;
+   v = ptLoad(pix, 0);
+   p.o = v.xyz;
+   p.tMin = v.w;
+   v = ptLoad(pix, 1);
+   p.d = v.xyz;
+   p.coneStart = v.w;
+   v = ptLoad(pix, 2);
+   p.thr = v.xyz;
+   p.spread = v.w;
+   v = ptLoad(pix, 3);
+   p.rad = v.xyz;
+   p.w = v.w;
+   v = ptLoad(pix, 4);
+   p.scatter = v.xyz;
+   p.fogClear = v.w;
+   if (firstHit)
+   {
+      v = ptLoad(pix, 6);
+      p.albedo = v.xyz;
+      p.albedoHits = v.w;
+      p.guide = ptLoad(pix, 7);
+   }
+   return p;
+}
+
+void ptSavePath(uint pix, PTPath p, bool firstHit)
+{
+   ptSave(pix, 0, float4(p.o, p.tMin));
+   ptSave(pix, 1, float4(p.d, p.coneStart));
+   ptSave(pix, 2, float4(p.thr, p.spread));
+   ptSave(pix, 3, float4(p.rad, p.w));
+   ptSave(pix, 4, float4(p.scatter, p.fogClear));
+   const uint flags = (p.alive ? 1u : 0u) | (p.primaryMiss ? 2u : 0u) | (min(p.ndiff, 255u) << 8) |
+                      (min(p.nglos, 255u) << 16) | (uint(p.inWater + 1) << 24);
+   ptSave(pix, 5, float4(asfloat(flags), p.skyShade, 0, 0));
+   if (firstHit)
+   {
+      ptSave(pix, 6, float4(p.albedo, p.albedoHits));
+      ptSave(pix, 7, p.guide);
+   }
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   int2 tp;
+   uint pix, smpBase;
+   float done;
+   if (!ptPixel(id.xy, tp, pix, done, smpBase))
+      return;
+   const uint smp = smpBase + (uint)ptSample;
+#if PT_STAGE == 1
+   ptSavePath(pix, ptCamera(id.xy, pix, smp), true);
+#elif PT_STAGE == 2
+   PTPath p = ptLoadPath(pix, false);
+   if (!p.alive)
+      return;
+   p.alive = ptBounce(p, (uint)ptBounceNow, pix, smp);
+   ptSavePath(pix, p, ptBounceNow == 0);
+#else
+   // The samples the pixel holds: the frame's earlier ones are in already.
+   if (rotateScale > 1)
+      done += (float)ptSample;
+   else if (ptSample > 0 || samplesDone > 0)
+      done = countTex[tp].x;
+   const PTPath p = ptLoadPath(pix, true);
+   float3 sum = 0;
+   float weightSum = 0;
+   ptFinish(p, sum, weightSum);
+   ptStore(id.xy, tp, done, 1.0, sum, weightSum, p.albedo, p.albedoHits, p.guide);
+#endif
+}
+
+#endif

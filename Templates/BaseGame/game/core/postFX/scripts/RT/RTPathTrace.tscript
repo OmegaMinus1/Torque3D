@@ -19,6 +19,9 @@
 //    $RTPathTrace::cacheBounce       from this bounce on (1: where the first bounce lands), a path's
 //                                    diffuse light comes from the GI volume's probes and only its
 //                                    glossy lobe goes on (default 0: every bounce traced)
+//    $RTPathTrace::split             trace in passes (camera rays, each bounce, the averages), the
+//                                    paths kept in a buffer between them: more threads run at once
+//                                    (default true; false: one kernel)
 //    $RTPathTrace::resolution        full, half or quarter: traced smaller, upscaled along the raster's depth
 //    $RTPathTrace::rotate            with half or quarter, once still: one pixel of each block a frame at full
 //                                    resolution, shown from stillSamples a pixel (default true)
@@ -54,6 +57,25 @@
 singleton ShaderData( RTPathTraceShader )
 {
    DXComputeShaderFile = "./rtPathTraceC.hlsl";
+};
+
+// $RTPathTrace::split: the path tracer in passes.
+singleton ShaderData( RTPathTraceCameraShader )
+{
+   DXComputeShaderFile = "./rtPathTraceC.hlsl";
+   defines = "PT_STAGE=1";
+};
+
+singleton ShaderData( RTPathTraceBounceShader )
+{
+   DXComputeShaderFile = "./rtPathTraceC.hlsl";
+   defines = "PT_STAGE=2";
+};
+
+singleton ShaderData( RTPathTraceFinishShader )
+{
+   DXComputeShaderFile = "./rtPathTraceC.hlsl";
+   defines = "PT_STAGE=3";
 };
 
 // The camera rays alone, for timing ($RTPathTrace::debug 9 and 10).
@@ -136,6 +158,7 @@ $RTPathTrace::reproject = true;
 $RTPathTrace::moveHistory = 32;
 $RTPathTrace::objectHistory = 8;
 $RTPathTrace::cacheBounce = 0;
+$RTPathTrace::split = true;
 $RTPathTrace::stillFrames = 8;
 $RTPathTrace::stillSamples = 8;
 $RTPathTrace::bounces = 6;

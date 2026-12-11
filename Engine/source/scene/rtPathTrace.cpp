@@ -54,6 +54,7 @@ bool RTPathTrace::smReproject = true;
 S32 RTPathTrace::smMoveHistory = 32;
 S32 RTPathTrace::smObjectHistory = 8;
 S32 RTPathTrace::smCacheBounce = 0;
+bool RTPathTrace::smSplit = true;
 S32 RTPathTrace::smStillFrames = 8;
 S32 RTPathTrace::smStillSamples = 8;
 S32 RTPathTrace::smBounces = 6;
@@ -110,6 +111,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
+         { "$RTPathTrace::split", TypeBool, &RTPathTrace::smSplit, "Trace in passes: every pixel's camera ray, then each bounce of every path, then the averages, the paths kept in a buffer between them. Each pass holds less, so more threads run at once than in the one kernel that takes each path to its end (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::objectHistory", TypeS32, &RTPathTrace::smObjectHistory, "With reproject: the most samples a pixel keeps near something else that moved, or in its shadow from the sun, so its shadow and light catch up soon (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
@@ -193,7 +195,10 @@ void RTPathTrace::_release()
    mFilter[0] = mFilter[1] = NULL;
    _releaseRotate();
    mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
+   mCamera = mBounce = mFinish = Pass();
    mSamplers = NULL;
+   mPaths = NULL;
+   mPathPixels = 0;
    mShadersFailed = false;
    mSamples = 0;
 }
@@ -280,6 +285,10 @@ bool RTPathTrace::_initShaders()
       // Optional: the path tracer runs without it.
       if (!_initPass(mBench, "RTPathTraceBenchShader"))
          mBench = Pass();
+      // Optional too: without them it traces in one kernel.
+      if (!_initPass(mCamera, "RTPathTraceCameraShader") || !_initPass(mBounce, "RTPathTraceBounceShader") ||
+          !_initPass(mFinish, "RTPathTraceFinishShader"))
+         mCamera = mBounce = mFinish = Pass();
       // s0 material textures, s2 the skylight's cubemap.
       GFXStateBlockDesc desc;
       desc.samplersDefined = true;
@@ -291,8 +300,23 @@ bool RTPathTrace::_initShaders()
       return true;
    }
    mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
+   mCamera = mBounce = mFinish = Pass();
    mShadersFailed = true;
    return false;
+}
+
+bool RTPathTrace::_sizePaths(U32 pixels)
+{
+   if (mPaths && mPathPixels == pixels)
+      return true;
+   mPaths = NULL;
+   mPathPixels = 0;
+   // Every path's state each sample's camera pass writes before it is read.
+   mPaths = GFX->createStorageBuffer(NULL, pixels * 8 * 16);
+   if (!mPaths)
+      return false;
+   mPathPixels = pixels;
+   return true;
 }
 
 void RTPathTrace::_releaseRotate()
@@ -783,75 +807,98 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFXTextureObject* giDistance = RTGI::get()->getDistanceAtlas();
          GFXTextureObject* giOffsets = RTGI::get()->getOffsets();
          const bool gi = smCacheBounce > 0 && giIrradiance && giDistance && giOffsets;
-         Pass& p = RTPathTrace::smDebug >= 9 && mBench.shader ? mBench : mTrace;
-         GFX->setShader(p.shader);
-         GFXShaderConstBuffer* c = p.consts;
-         setView(p.shader, c, traced, viewportParam);
-         c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
-         c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
-         c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
-         setMatrix(p.shader, c, "$cameraToWorld", cameraToWorld);
-         setMatrix(p.shader, c, "$screenToCamera", screenToCamera);
-         c->setSafe(p.shader->getShaderConstHandle("$sunDir"), toSun);
-         c->setSafe(p.shader->getShaderConstHandle("$sunColor"), sunColor);
-         c->setSafe(p.shader->getShaderConstHandle("$sunShadows"), (S32)(sun && sun->getCastShadows()));
-         c->setSafe(p.shader->getShaderConstHandle("$sunRadius"), mDegToRad(mClampF(smSunRadius, 0.0f, 20.0f)));
-         c->setSafe(p.shader->getShaderConstHandle("$ambientColor"), Point3F(ambient.red, ambient.green, ambient.blue));
-         c->setSafe(p.shader->getShaderConstHandle("$skylightIdx"), skylightIdx);
-         c->setSafe(p.shader->getShaderConstHandle("$pixelSpread"), pixelSpread);
-         c->setSafe(p.shader->getShaderConstHandle("$samplesDone"), (S32)samples);
-         c->setSafe(p.shader->getShaderConstHandle("$samplesNow"), (S32)samplesNow);
-         c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
-         c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
-         c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
-         c->setSafe(p.shader->getShaderConstHandle("$benchOpaque"), (S32)(RTPathTrace::smDebug == 10));
-         c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
-         c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
-         if (gi)
-            RTGI::get()->setVolumeConsts(p.shader, c);
-         c->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
-         c->setSafe(p.shader->getShaderConstHandle("$rasterScale"), shrink);
-         // The camera's columns: right, forward, up.
-         c->setSafe(p.shader->getShaderConstHandle("$camEye"), cameraToWorld.getPosition());
-         c->setSafe(p.shader->getShaderConstHandle("$camRight"), cameraToWorld.getRightVector());
-         c->setSafe(p.shader->getShaderConstHandle("$camFwd"), cameraToWorld.getForwardVector());
-         c->setSafe(p.shader->getShaderConstHandle("$camUp"), cameraToWorld.getUpVector());
-         c->setSafe(p.shader->getShaderConstHandle("$camEye0"), prevCamera.getPosition());
-         c->setSafe(p.shader->getShaderConstHandle("$camRight0"), prevCamera.getRightVector());
-         c->setSafe(p.shader->getShaderConstHandle("$camFwd0"), prevCamera.getForwardVector());
-         c->setSafe(p.shader->getShaderConstHandle("$camUp0"), prevCamera.getUpVector());
-         c->setSafe(p.shader->getShaderConstHandle("$lens"), lens);
-         c->setSafe(p.shader->getShaderConstHandle("$bokeh"), bokeh);
-         c->setSafe(p.shader->getShaderConstHandle("$proj"), proj);
-         c->setSafe(p.shader->getShaderConstHandle("$shutter"), shutter);
-         c->setSafe(p.shader->getShaderConstHandle("$tracing"), tracing);
-         mLights.setConsts(p.shader, c);
-         c->setSafe(p.shader->getShaderConstHandle("$fogParams"), fog);
-         c->setSafe(p.shader->getShaderConstHandle("$fogColor"), fogColor);
-         c->setSafe(p.shader->getShaderConstHandle("$godRays"), godRays);
-         c->setSafe(p.shader->getShaderConstHandle("$ptDebug"), (S32)smDebug);
-         c->setSafe(p.shader->getShaderConstHandle("$ptSampler"), (S32)(dStricmp(smSampler, "hash") != 0));
-         c->setSafe(p.shader->getShaderConstHandle("$foliage"), mClampF(smFoliage, 0.0f, 1.0f));
-         c->setSafe(p.shader->getShaderConstHandle("$waterCount"), (S32)waterCount);
-         if (waterCount > 0)
+         // The passes' constants (all the same, but for the split passes'
+         // own).
+         auto setConsts = [&](Pass& p)
          {
-            c->setSafe(p.shader->getShaderConstHandle("$waterBox"), waterBox);
-            c->setSafe(p.shader->getShaderConstHandle("$waterSurf"), waterSurf);
-            c->setSafe(p.shader->getShaderConstHandle("$waterColor"), waterColor);
-            c->setSafe(p.shader->getShaderConstHandle("$waterOptics"), waterOptics);
-            c->setSafe(p.shader->getShaderConstHandle("$waterRiver"), waterRiver);
-            c->setSafe(p.shader->getShaderConstHandle("$rippleMat"), rippleMat);
-            c->setSafe(p.shader->getShaderConstHandle("$rippleScale"), rippleScale);
-            c->setSafe(p.shader->getShaderConstHandle("$foamScale"), foamScale);
-            c->setSafe(p.shader->getShaderConstHandle("$foamParams"), foamParams);
-            if (riverSlices > 0)
+            GFXShaderConstBuffer* c = p.consts;
+            setView(p.shader, c, traced, viewportParam);
+            c->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
+            c->setSafe(p.shader->getShaderConstHandle("$camForward"), forward);
+            c->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);
+            setMatrix(p.shader, c, "$cameraToWorld", cameraToWorld);
+            setMatrix(p.shader, c, "$screenToCamera", screenToCamera);
+            c->setSafe(p.shader->getShaderConstHandle("$sunDir"), toSun);
+            c->setSafe(p.shader->getShaderConstHandle("$sunColor"), sunColor);
+            c->setSafe(p.shader->getShaderConstHandle("$sunShadows"), (S32)(sun && sun->getCastShadows()));
+            c->setSafe(p.shader->getShaderConstHandle("$sunRadius"), mDegToRad(mClampF(smSunRadius, 0.0f, 20.0f)));
+            c->setSafe(p.shader->getShaderConstHandle("$ambientColor"), Point3F(ambient.red, ambient.green, ambient.blue));
+            c->setSafe(p.shader->getShaderConstHandle("$skylightIdx"), skylightIdx);
+            c->setSafe(p.shader->getShaderConstHandle("$pixelSpread"), pixelSpread);
+            c->setSafe(p.shader->getShaderConstHandle("$samplesDone"), (S32)samples);
+            c->setSafe(p.shader->getShaderConstHandle("$samplesNow"), (S32)samplesNow);
+            c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
+            c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
+            c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
+            c->setSafe(p.shader->getShaderConstHandle("$benchOpaque"), (S32)(RTPathTrace::smDebug == 10));
+            c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
+            c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
+            if (gi)
+               RTGI::get()->setVolumeConsts(p.shader, c);
+            c->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
+            c->setSafe(p.shader->getShaderConstHandle("$rasterScale"), shrink);
+            // The camera's columns: right, forward, up.
+            c->setSafe(p.shader->getShaderConstHandle("$camEye"), cameraToWorld.getPosition());
+            c->setSafe(p.shader->getShaderConstHandle("$camRight"), cameraToWorld.getRightVector());
+            c->setSafe(p.shader->getShaderConstHandle("$camFwd"), cameraToWorld.getForwardVector());
+            c->setSafe(p.shader->getShaderConstHandle("$camUp"), cameraToWorld.getUpVector());
+            c->setSafe(p.shader->getShaderConstHandle("$camEye0"), prevCamera.getPosition());
+            c->setSafe(p.shader->getShaderConstHandle("$camRight0"), prevCamera.getRightVector());
+            c->setSafe(p.shader->getShaderConstHandle("$camFwd0"), prevCamera.getForwardVector());
+            c->setSafe(p.shader->getShaderConstHandle("$camUp0"), prevCamera.getUpVector());
+            c->setSafe(p.shader->getShaderConstHandle("$lens"), lens);
+            c->setSafe(p.shader->getShaderConstHandle("$bokeh"), bokeh);
+            c->setSafe(p.shader->getShaderConstHandle("$proj"), proj);
+            c->setSafe(p.shader->getShaderConstHandle("$shutter"), shutter);
+            c->setSafe(p.shader->getShaderConstHandle("$tracing"), tracing);
+            mLights.setConsts(p.shader, c);
+            c->setSafe(p.shader->getShaderConstHandle("$fogParams"), fog);
+            c->setSafe(p.shader->getShaderConstHandle("$fogColor"), fogColor);
+            c->setSafe(p.shader->getShaderConstHandle("$godRays"), godRays);
+            c->setSafe(p.shader->getShaderConstHandle("$ptDebug"), (S32)smDebug);
+            c->setSafe(p.shader->getShaderConstHandle("$ptSampler"), (S32)(dStricmp(smSampler, "hash") != 0));
+            c->setSafe(p.shader->getShaderConstHandle("$foliage"), mClampF(smFoliage, 0.0f, 1.0f));
+            c->setSafe(p.shader->getShaderConstHandle("$waterCount"), (S32)waterCount);
+            if (waterCount > 0)
             {
-               c->setSafe(p.shader->getShaderConstHandle("$riverLeft"), riverLeft);
-               c->setSafe(p.shader->getShaderConstHandle("$riverRight"), riverRight);
+               c->setSafe(p.shader->getShaderConstHandle("$waterBox"), waterBox);
+               c->setSafe(p.shader->getShaderConstHandle("$waterSurf"), waterSurf);
+               c->setSafe(p.shader->getShaderConstHandle("$waterColor"), waterColor);
+               c->setSafe(p.shader->getShaderConstHandle("$waterOptics"), waterOptics);
+               c->setSafe(p.shader->getShaderConstHandle("$waterRiver"), waterRiver);
+               c->setSafe(p.shader->getShaderConstHandle("$rippleMat"), rippleMat);
+               c->setSafe(p.shader->getShaderConstHandle("$rippleScale"), rippleScale);
+               c->setSafe(p.shader->getShaderConstHandle("$foamScale"), foamScale);
+               c->setSafe(p.shader->getShaderConstHandle("$foamParams"), foamParams);
+               if (riverSlices > 0)
+               {
+                  c->setSafe(p.shader->getShaderConstHandle("$riverLeft"), riverLeft);
+                  c->setSafe(p.shader->getShaderConstHandle("$riverRight"), riverRight);
+               }
+            }
+            rt->setHitTableConsts(p.shader, c);
+         };
+         const U32 pathPixels = U32(viewportParam.z) * U32(viewportParam.w);
+         const bool split = smSplit && mCamera.shader && RTPathTrace::smDebug < 9 && _sizePaths(pathPixels);
+         Pass& p = RTPathTrace::smDebug >= 9 && mBench.shader ? mBench : mTrace;
+         if (split)
+         {
+            Pass* passes[3] = { &mCamera, &mBounce, &mFinish };
+            for (U32 i = 0; i < 3; i++)
+            {
+               setConsts(*passes[i]);
+               const U64 address = mPaths->getAddress();
+               passes[i]->consts->setSafe(passes[i]->shader->getShaderConstHandle("$ptState"),
+                                          Point2I((S32)(U32)address, (S32)(U32)(address >> 32)));
+               passes[i]->consts->setSafe(passes[i]->shader->getShaderConstHandle("$ptPixels"), (S32)pathPixels);
             }
          }
-         rt->setHitTableConsts(p.shader, c);
-         GFX->setShaderConstBuffer(c);
+         else
+         {
+            GFX->setShader(p.shader);
+            setConsts(p);
+            GFX->setShaderConstBuffer(p.consts);
+         }
          GFX->setTexture(2, skylightIdx >= 0 ? skySpecular : NULL);
          for (U32 i = 0; i < MaxWater; i++)
          {
@@ -867,7 +914,29 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setTexture(0, gi ? giIrradiance : NULL);
          GFX->setTexture(1, gi ? giDistance : NULL);
          GFX->setStorageTexture(4, gi ? giOffsets : NULL);
-         GFX->dispatch(traceGroups.x, traceGroups.y, 1);
+         if (split)
+         {
+            // Each sample: its camera rays, every bounce, its light into the
+            // averages.
+            auto run = [&](Pass& pass, S32 sample, S32 bounce)
+            {
+               GFX->setShader(pass.shader);
+               pass.consts->setSafe(pass.shader->getShaderConstHandle("$ptSample"), sample);
+               pass.consts->setSafe(pass.shader->getShaderConstHandle("$ptBounceNow"), bounce);
+               GFX->setShaderConstBuffer(pass.consts);
+               GFX->dispatch(traceGroups.x, traceGroups.y, 1);
+               GFX->storageBufferBarrier();
+            };
+            for (U32 k = 0; k < samplesNow; k++)
+            {
+               run(mCamera, (S32)k, 0);
+               for (S32 b = 0; b <= (S32)tracing.x; b++)
+                  run(mBounce, (S32)k, b);
+               run(mFinish, (S32)k, 0);
+            }
+         }
+         else
+            GFX->dispatch(traceGroups.x, traceGroups.y, 1);
          GFX->setTexture(15, NULL);
          GFX->setTexture(0, NULL);
          GFX->setTexture(1, NULL);

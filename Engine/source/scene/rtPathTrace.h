@@ -34,6 +34,9 @@
 #endif
 #ifndef _GFXSTATEBLOCK_H_
 #include "gfx/gfxStateBlock.h"
+#ifndef _GFXACCELSTRUCTURE_H_
+#include "gfx/gfxAccelStructure.h"
+#endif
 #endif
 #ifndef _MATTEXTURETARGET_H_
 #include "materials/matTextureTarget.h"
@@ -89,6 +92,10 @@ public:
    static S32 smMoveHistory;
    static S32 smObjectHistory;
    static S32 smCacheBounce;
+   /// Trace in passes: the camera rays, each bounce, then the averages, the
+   /// paths kept in a storage buffer between them (mPaths), instead of one
+   /// kernel taking each path to its end.
+   static bool smSplit;
    static S32 smStillFrames;    ///< Frames unchanged before rotating starts.
    static S32 smStillSamples;   ///< Samples a pixel the rotating picture has before it shows.
    static S32 smBounces;
@@ -166,6 +173,12 @@ private:
    Pass mFill;
    Pass mReproject;
    Pass mBench;               ///< The camera rays alone, for timing (debug 9, 10).
+   Pass mCamera;              ///< smSplit: the camera rays.
+   Pass mBounce;              ///< smSplit: one bounce of every path.
+   Pass mFinish;              ///< smSplit: a sample's light into the averages.
+   GFXStorageBufferRef mPaths;   ///< smSplit: 8 float4 slots of mPathPixels each.
+   U32 mPathPixels = 0;
+   bool _sizePaths(U32 pixels);
    bool mShadersFailed;
    GFXStateBlockRef mSamplers;
 

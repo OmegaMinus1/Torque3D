@@ -865,7 +865,8 @@ public:
    virtual U32 getBindlessIndex( GFXCubemap *cubemap ) const { return U32_MAX; }
 
    /// Copies @a size bytes into a new device-local buffer that shaders read
-   /// by address. The copy lands before the next frame's work. NULL on
+   /// by address. The copy lands before the next frame's work. @a data NULL:
+   /// the buffer's contents are undefined (shaders write it first). NULL on
    /// devices without getRayTracingCaps().bufferDeviceAddress.
    virtual GFXStorageBuffer* createStorageBuffer( const void *data, U32 size ) { return NULL; }
 
