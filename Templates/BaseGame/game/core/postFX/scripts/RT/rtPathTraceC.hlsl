@@ -803,7 +803,10 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix
    }
    if (sigma <= 0.0 || clear <= 0.0)
       return 0;
-   const bool lit = sunShadows == 0 || ptVisible(p, sunDir, PT_FAR, ptSunMask(sunDir));
+   // Without ground cover: it shades only the air within a hand's breadth
+   // of the ground, and rays from the air toward the sun cross whole
+   // fields of it.
+   const bool lit = sunShadows == 0 || ptVisible(p, sunDir, PT_FAR, rtLocalShadowMask(sunDir));
    if (sky)
    {
       if (lit)
