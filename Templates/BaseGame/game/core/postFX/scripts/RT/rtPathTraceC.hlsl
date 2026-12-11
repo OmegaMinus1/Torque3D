@@ -220,6 +220,14 @@ float4 viewDir(float3 fwd, float3 rgt, float3 upv, float sx, float sy)
    return float4(d, ok);
 }
 
+// Past the first bounce, rays and the shadow rays from where they land leave
+// out ground cover (and decal roads and decals, which share its mask: thin
+// layers on the ground, the ground under them taken instead). Indirect light
+// that far down a path barely shows the difference, and near the ground those
+// rays run sideways through whole fields of cut-out cards, most of a path
+// traced frame's time in a grassy level.
+static bool ptSkipCover = false;
+
 bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneStart, float spread,
                   out RTHitInput hit, out float hitT)
 {
@@ -232,8 +240,9 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    // Blended surfaces stop the ray; the bounce loop takes them by alpha.
    rtAcceptTranslucent = true;
    // All but shadow-only instances (the first person shape, as the raster
-   // leaves it out of the view).
-   RT_TRACE_CLOSEST(RAY_FLAG_NONE, 0xFB, ray, h);
+   // leaves it out of the view); deep in a path, opaque, shadow casting and
+   // terrain only (ptSkipCover).
+   RT_TRACE_CLOSEST(RAY_FLAG_NONE, ptSkipCover ? 0xF5 : 0xFB, ray, h);
    rtAcceptTranslucent = false;
    hit = (RTHitInput)0;
    hitT = tMax;
@@ -263,7 +272,8 @@ bool visible(float3 origin, float3 dir, float dist)
    // which differs every sample.
    rtTranslucentShadowSeed = (asuint(origin.x) * 73856093u ^ asuint(origin.y) * 19349663u ^
                               asuint(origin.z) * 83492791u ^ asuint(dir.x) * 2654435761u) | 1u;
-   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(dir), ray, h);
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
+                ptSkipCover ? rtLocalShadowMask(dir) : rtTerrainMask(dir), ray, h);
    rtTranslucentShadowSeed = 0;
    return !h.hit;
 }
@@ -779,6 +789,7 @@ void main(uint3 id : SV_DispatchThreadID)
          if (max(thr.x, max(thr.y, thr.z)) <= 0.0)
             break;
          const uint dim = 32 + bounce * 16;
+         ptSkipCover = bounce >= 2;
          RTHitInput hit;
          float hitT;
          bool found = traceClosest(o, d, tMin, PT_FAR, coneStart, spread, hit, hitT);
