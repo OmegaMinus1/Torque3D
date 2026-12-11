@@ -45,7 +45,7 @@
 //                first turn starts over from it)
 //    PT_REPROJECT  the camera moved: each pixel takes the average of where
 //                its surface (the raster's depth) was in last frame's view,
-//                where the first hits there match it in distance and normal,
+//                where the raster saw the same surface there then,
 //                its samples capped (historyCap) so new ones count; the rest
 //                start over. Reads the last frame's set, writes this one's.
 //    PT_UPSCALE  the resolve, from a picture traced at half or quarter
@@ -70,12 +70,12 @@ Texture2D<float4> deferredTex : register(t4);
 Texture2D<float4> prevAccumTex : register(t0);
 Texture2D<float4> prevGuideTex : register(t1);
 Texture2D<float4> prevAlbedoTex : register(t2);
-Texture2D<float> prevCountTex : register(t3);
+Texture2D<float4> prevCountTex : register(t3);     // samples, the raster's distance then
 Texture2D<float4> deferredTex : register(t4);
 RWTexture2D<float4> accumOut : register(u0);
 RWTexture2D<float4> guideOut : register(u1);
 RWTexture2D<float4> albedoOut : register(u2);
-RWTexture2D<float> countOut : register(u3);
+RWTexture2D<float4> countOut : register(u3);
 uniform float4x4 prevWorldToScreen;
 uniform float3 prevEye;
 uniform float4 fullViewport;
@@ -87,7 +87,7 @@ Texture2D<float4> guideTex : register(t1);    // normal, distance (w -1 for the 
 Texture2D<float4> albedoTex : register(t2);
 Texture2D<float4> accumTex : register(t3);    // resolve: the average, for its coverage
 RWTexture2D<float4> outTex : register(u0);
-Texture2D<float> countTex : register(t6);     // resolve/upscale: each pixel's samples (not rotating)
+Texture2D<float4> countTex : register(t6);    // resolve/upscale: each pixel's samples (not rotating) in x
 #endif
 
 uniform int stepSize;
@@ -239,7 +239,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float coverage = demodulated != 0 ? accumTex.Load(int3(tp, 0)).a : c.a;
    // A pixel filled while it waits for its turn holds its coverage as a
    // fraction already.
-   const float n = rotateScale > 1 ? pixelSamples(int2(id.xy)) : countTex.Load(int3(tp, 0));
+   const float n = rotateScale > 1 ? pixelSamples(int2(id.xy)) : countTex.Load(int3(tp, 0)).x;
    outTex[tp] = float4(rgb, saturate(n > 0.0 ? coverage / n : coverage));
 
 #elif defined(PT_UPSCALE)
@@ -289,7 +289,7 @@ void main(uint3 id : SV_DispatchThreadID)
          // divided by one colour and multiplied by another blows out.
          const float4 c = colorTex.Load(int3(lq, 0));
          color += w * (demodulated != 0 && !sky ? c.rgb * albedoOf(lq) : c.rgb);
-         coverage += w * (demodulated != 0 ? accumTex.Load(int3(lq, 0)).a : c.a) / max(countTex.Load(int3(lq, 0)), 1.0);
+         coverage += w * (demodulated != 0 ? accumTex.Load(int3(lq, 0)).a : c.a) / max(countTex.Load(int3(lq, 0)).x, 1.0);
          wsum += w;
       }
    }
@@ -328,43 +328,30 @@ void main(uint3 id : SV_DispatchThreadID)
 #elif defined(PT_REPROJECT)
    float along;
    const float3 dir = pixelRay(id.xy, along);
-   // The raster's surface at this traced pixel's centre.
+   // The raster's surface at this traced pixel's centre, looked up in last
+   // frame's view; history there is kept where the raster saw the same
+   // surface then (its distance from that eye matches). Raster against
+   // raster: the traced first hits average cards and the ground behind
+   // them in grass, and see water over its bed, where they'd never match.
    const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id.xy) + 0.5) * float(upScale)),
                          int2(fullViewport.xy), int2(fullViewport.xy + fullViewport.zw) - 1);
-   const float4 gb = deferredTex.Load(int3(fp, 0));
-   const float depth = gbufferDepth(gb);
-   const bool rasterSky = isSky(depth);
-   const float3 N = gbufferNormal(gb);
+   const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
+   const bool sky = isSky(depth);
+   const float dist = depth * nearFar.y / along;
+   float4 clip;
+   float expect = 0.0;
+   if (sky)
+      clip = mul(prevWorldToScreen, float4(dir, 0.0));
+   else
+   {
+      const float3 P = eyePosWorld + dir * dist;
+      clip = mul(prevWorldToScreen, float4(P, 1.0));
+      expect = length(P - prevEye);
+   }
    float4 acc = 0, alb = 0, gd = 0;
    float cnt = 0, wsum = 0;
-   // Two tries: the raster's surface, then (where the traced picture saw
-   // something else first, water over its bed, glass) the traced one's own
-   // last distance here. The first whose surroundings match is taken.
-   [unroll]
-   for (int attempt = 0; attempt < 2 && wsum <= 0.0; attempt++)
+   if (clip.w > 1e-6)
    {
-      bool sky = rasterSky;
-      float dist = depth * nearFar.y / along;
-      if (attempt == 1)
-      {
-         const float4 own = prevGuideTex.Load(int3(tp, 0));
-         if (prevCountTex.Load(int3(tp, 0)) <= 0.0 || (own.w >= 0.0) == !rasterSky && abs(own.w - dist) < 0.05 * dist + 0.1)
-            break;   // nothing there, or the same surface as the first try
-         sky = own.w < 0.0;
-         dist = own.w;
-      }
-      float4 clip;
-      float expect = 0.0;
-      if (sky)
-         clip = mul(prevWorldToScreen, float4(dir, 0.0));
-      else
-      {
-         const float3 P = eyePosWorld + dir * dist;
-         clip = mul(prevWorldToScreen, float4(P, 1.0));
-         expect = length(P - prevEye);
-      }
-      if (clip.w <= 1e-6)
-         continue;
       const float2 ndc = clip.xy / clip.w;
       const float2 pp = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * viewport.zw - 0.5;
       const int2 p0 = int2(floor(pp));
@@ -377,14 +364,11 @@ void main(uint3 id : SV_DispatchThreadID)
             if (any(q < 0) || any(q >= int2(viewport.zw)))
                continue;
             const int3 lq = int3(q + int2(viewport.xy), 0);
-            const float n = prevCountTex.Load(lq);
+            const float4 then = prevCountTex.Load(lq);
+            const float n = then.x;
             if (n <= 0.0)
                continue;
-            const float4 g = prevGuideTex.Load(lq);
-            // The normal is the raster's: checked only on the first try.
-            const bool ok = sky ? g.w < 0.0
-                                : g.w >= 0.0 && abs(g.w - expect) < 0.05 * expect + 0.1 &&
-                                  (attempt == 1 || dot(g.xyz, N) > 0.7);
+            const bool ok = sky ? then.y < 0.0 : then.y >= 0.0 && abs(then.y - expect) < 0.03 * expect + 0.05;
             if (!ok)
                continue;
             const float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y) + 1e-4;
@@ -392,12 +376,13 @@ void main(uint3 id : SV_DispatchThreadID)
             const float4 b = prevAlbedoTex.Load(lq);
             acc += w * float4(a.rgb, a.a / n);     // hits as a share, scaled back below
             alb += w * float4(b.rgb, b.a / n);
-            gd += w * g;
+            gd += w * prevGuideTex.Load(lq);
             cnt += w * n;
             wsum += w;
          }
       }
    }
+   const float here = sky ? -1.0 : dist;
    if (wsum > 0.0)
    {
       acc /= wsum;
@@ -407,14 +392,14 @@ void main(uint3 id : SV_DispatchThreadID)
       accumOut[tp] = float4(acc.rgb, acc.a * n);
       albedoOut[tp] = float4(alb.rgb, alb.a * n);
       guideOut[tp] = gd.w < 0.0 ? float4(0, 0, 0, -1) : float4(normalize(gd.xyz + float3(0, 0, 1e-6)), gd.w);
-      countOut[tp] = n;
+      countOut[tp] = float4(n, here, 0, 0);
    }
    else
    {
       accumOut[tp] = 0;
       albedoOut[tp] = 0;
       guideOut[tp] = float4(0, 0, 0, -1);
-      countOut[tp] = 0;
+      countOut[tp] = float4(0, here, 0, 0);
    }
 #endif
 }

@@ -171,7 +171,7 @@ private:
    GFXTexHandle mAlbedo;      ///< First hit: base colour.
    GFXTexHandle mFilter[2];
    GFXTexHandle mOut;
-   GFXTexHandle mCount;       ///< Each pixel's samples in the average.
+   GFXTexHandle mCount;       ///< Each pixel's samples in the average; the raster's distance there.
    /// Last frame's set, which reprojection reads (swapped with the above).
    GFXTexHandle mPrevAccum, mPrevGuide, mPrevAlbedo, mPrevCount;
    MatrixF mPrevWorldToScreen = MatrixF(true);

@@ -329,11 +329,11 @@ bool RTPathTrace::_sizeTextures(const Point2I& size, const Point2I& traced)
    ok = ok && mFilter[0].set(traced.x, traced.y, half4, &RTPathTraceTargetProfile, desc);
    ok = ok && mFilter[1].set(traced.x, traced.y, half4, &RTPathTraceTargetProfile, desc);
    ok = ok && mOut.set(size.x, size.y, half4, &RTPathTraceTargetProfile, desc);
-   ok = ok && mCount.set(traced.x, traced.y, GFXFormatR32F, &RTPathTraceTargetProfile, desc);
+   ok = ok && mCount.set(traced.x, traced.y, float4, &RTPathTraceTargetProfile, desc);
    ok = ok && mPrevAccum.set(traced.x, traced.y, float4, &RTPathTraceTargetProfile, desc);
    ok = ok && mPrevGuide.set(traced.x, traced.y, float4, &RTPathTraceTargetProfile, desc);
    ok = ok && mPrevAlbedo.set(traced.x, traced.y, half4, &RTPathTraceTargetProfile, desc);
-   ok = ok && mPrevCount.set(traced.x, traced.y, GFXFormatR32F, &RTPathTraceTargetProfile, desc);
+   ok = ok && mPrevCount.set(traced.x, traced.y, float4, &RTPathTraceTargetProfile, desc);
    if (!ok)
    {
       Con::errorf("RTPathTrace - couldn't create its %dx%d targets", size.x, size.y);
@@ -771,6 +771,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
          c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
          c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
+         c->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
+         c->setSafe(p.shader->getShaderConstHandle("$rasterScale"), shrink);
          // The camera's columns: right, forward, up.
          c->setSafe(p.shader->getShaderConstHandle("$camEye"), cameraToWorld.getPosition());
          c->setSafe(p.shader->getShaderConstHandle("$camRight"), cameraToWorld.getRightVector());
@@ -823,7 +825,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(1, guide);
          GFX->setStorageTexture(2, albedo);
          GFX->setStorageTexture(3, mCount);
+         GFX->setTexture(15, deferred);
          GFX->dispatch(traceGroups.x, traceGroups.y, 1);
+         GFX->setTexture(15, NULL);
          for (U32 i = 0; i < 4; i++)
             GFX->setStorageTexture(i, NULL);
          GFX->setTexture(2, NULL);
