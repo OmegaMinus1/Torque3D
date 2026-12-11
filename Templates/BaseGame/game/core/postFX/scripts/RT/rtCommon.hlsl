@@ -92,6 +92,24 @@ float3 pixelPosition(uint2 pixel, float depth, out float distance)
 // A hash for random numbers per pixel, frame and ray.
 // At quarter rate, the pixel of each 2x2 block traced in frame @a frame:
 // diagonal opposites in turn, so two frames cover the block's span.
+// Rotating pixels (RTPathTrace): one pixel of each scale x scale block a
+// frame, in Bayer order so each frame's are spread evenly. A pixel's turn
+// in its block, and the offset whose turn is k.
+uint rotatePhase(uint2 offset, uint scale)
+{
+   static const uint bayer2[4] = { 0, 2, 3, 1 };
+   static const uint bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+   return scale == 2 ? bayer2[offset.y * 2 + offset.x] : bayer4[offset.y * 4 + offset.x];
+}
+
+uint2 rotateOffset(uint k, uint scale)
+{
+   for (uint i = 0; i < scale * scale; i++)
+      if (rotatePhase(uint2(i % scale, i / scale), scale) == k)
+         return uint2(i % scale, i / scale);
+   return 0;
+}
+
 uint2 quarterRateOffset(uint frame)
 {
    const uint k = frame & 3u;

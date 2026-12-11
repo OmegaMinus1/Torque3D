@@ -38,6 +38,11 @@
 //                premultiplied by coverage, god rays over the sky added);
 //                alpha is how much of the pixel's samples met something
 //                (the raster's sky shows through the rest)
+//    PT_FILL     rotating pixels, before every pixel of a block has had its
+//                turn: the ones still waiting take the average, guide and
+//                base colour of the traced one in their block nearest them
+//                in the raster's depth (coverage as a fraction; their own
+//                first turn starts over from it)
 //    PT_UPSCALE  the resolve, from a picture traced at half or quarter
 //                resolution up to the view's: each pixel takes the traced
 //                ones around it weighted by how well their first hits match
@@ -51,16 +56,38 @@
 
 #include "rtCommon.hlsl"
 
+#ifdef PT_FILL
+RWTexture2D<float4> accumTex : register(u0);
+RWTexture2D<float4> guideTex : register(u1);
+RWTexture2D<float4> albedoTex : register(u2);
+Texture2D<float4> deferredTex : register(t4);
+#else
 Texture2D<float4> colorTex : register(t0);    // demod/resolve: the average; a-trous: the last step
 Texture2D<float4> guideTex : register(t1);    // normal, distance (w -1 for the sky)
 Texture2D<float4> albedoTex : register(t2);
 Texture2D<float4> accumTex : register(t3);    // resolve: the average, for its coverage
 RWTexture2D<float4> outTex : register(u0);
+#endif
 
 uniform int stepSize;
 uniform float sigmaL;
 uniform float totalSamples;
 uniform int demodulated;       // resolve: the input is divided by the base colour
+uniform int rotateScale;       // rotating pixels: the block's size (over 1), frames traced, samples a turn
+uniform int rotateFrames;
+uniform int samplesPerTurn;
+
+// With rotating pixels, the samples a pixel has had (0 if still waiting
+// for its first turn); otherwise totalSamples.
+float pixelSamples(int2 pixel)
+{
+   if (rotateScale <= 1)
+      return totalSamples;
+   const uint area = (uint)(rotateScale * rotateScale);
+   const uint k = rotatePhase(uint2(pixel) % (uint)rotateScale, (uint)rotateScale);
+   const uint turns = (uint)rotateFrames > k ? ((uint)rotateFrames - k - 1) / area + 1 : 0;
+   return float(turns * (uint)samplesPerTurn);
+}
 
 #ifdef PT_UPSCALE
 Texture2D<float4> deferredTex : register(t4);    // the raster's normal and depth, at the view's size
@@ -69,10 +96,12 @@ uniform float4 lowViewport;    // the traced view in the traced textures
 uniform int upScale;           // 2 or 4
 #endif
 
+#ifndef PT_FILL
 float3 albedoOf(int2 p)
 {
    return max(pow(abs(albedoTex.Load(int3(p, 0)).rgb), 2.2), 0.02);
 }
+#endif
 
 float luma(float3 c)
 {
@@ -91,7 +120,38 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
    const int2 tp = texel(id.xy);
 
-#if defined(PT_DEMOD)
+#if defined(PT_FILL)
+   if (pixelSamples(int2(id.xy)) > 0.0)
+      return;
+   const uint scale = (uint)rotateScale;
+   const int2 block = int2(id.xy) - int2(id.xy % scale);
+   const float dp = gbufferDepth(deferredTex.Load(int3(tp, 0)));
+   float best = -1.0;
+   int2 from = tp;
+   float fromSamples = 1.0;
+   for (uint i = 0; i < scale * scale; i++)
+   {
+      const int2 q = block + int2(i % scale, i / scale);
+      const float n = pixelSamples(q);
+      if (n <= 0.0 || !inViewport(uint2(q)))
+         continue;
+      const float dq = gbufferDepth(deferredTex.Load(int3(texel(q), 0)));
+      const float w = exp(-abs(dq - dp) / (0.02 * dp + 1e-4));
+      if (w > best)
+      {
+         best = w;
+         from = texel(q);
+         fromSamples = n;
+      }
+   }
+   if (best < 0.0)
+      return;
+   const float4 a = accumTex[from];
+   accumTex[tp] = float4(a.rgb, a.a / fromSamples);
+   guideTex[tp] = guideTex[from];
+   albedoTex[tp] = albedoTex[from];
+
+#elif defined(PT_DEMOD)
    const float4 c = colorTex.Load(int3(tp, 0));
    const bool sky = guideTex.Load(int3(tp, 0)).w < 0.0;
    float3 d = sky ? c.rgb : c.rgb / albedoOf(tp);
@@ -156,7 +216,10 @@ void main(uint3 id : SV_DispatchThreadID)
    const bool sky = guideTex.Load(int3(tp, 0)).w < 0.0;
    const float3 rgb = demodulated != 0 && !sky ? c.rgb * albedoOf(tp) : c.rgb;
    const float coverage = demodulated != 0 ? accumTex.Load(int3(tp, 0)).a : c.a;
-   outTex[tp] = float4(rgb, saturate(coverage / max(totalSamples, 1.0)));
+   // A pixel filled while it waits for its turn holds its coverage as a
+   // fraction already.
+   const float n = pixelSamples(int2(id.xy));
+   outTex[tp] = float4(rgb, saturate(n > 0.0 ? coverage / n : coverage));
 
 #elif defined(PT_UPSCALE)
    const float4 gb = deferredTex.Load(int3(tp, 0));

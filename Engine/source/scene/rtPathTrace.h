@@ -75,6 +75,10 @@ public:
    /// "full", "half" or "quarter": the resolution traced, upscaled to the
    /// view by the raster's depth, normals and texture detail.
    static const char* smResolution;
+   /// With half or quarter: trace one pixel of each 2x2 or 4x4 block a
+   /// frame in turn, at full resolution, in place of tracing small and
+   /// upscaling: a still view reaches full detail.
+   static bool smRotate;
    static S32 smBounces;
    static S32 smDiffuseBounces;
    static S32 smGlossyBounces;
@@ -147,6 +151,7 @@ private:
    Pass mAtrous;
    Pass mResolve;
    Pass mUpscale;
+   Pass mFill;
    bool mShadersFailed;
    GFXStateBlockRef mSamplers;
 
@@ -160,6 +165,7 @@ private:
 
    U32 mRenderedFrame;
    U32 mSamples;              ///< In the average.
+   U32 mRotateFrames = 0;     ///< Frames traced since the average started, rotating pixels.
    /// The picture is shown once the scene had nothing left to build; till
    /// then the raster's view stays, so nothing near the camera pops in.
    bool mShowing = false;

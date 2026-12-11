@@ -75,6 +75,8 @@ uniform float pixelSpread;      // radians a pixel covers
 
 uniform int samplesDone;        // in the average already
 uniform int samplesNow;         // to add this frame
+uniform int rotateScale;        // over 1: one pixel of each block this size a frame (threads run over the blocks)
+uniform int rotateFrame;        // frames traced so far, with rotateScale
 
 // The camera now and a frame ago (motion blur): eye, forward, right, up.
 uniform float3 camEye;
@@ -687,6 +689,15 @@ float godRaySkyShade(float3 o, float3 d, uint pix, uint smp)
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
+   // Rotating pixels: this frame's pixel of the thread's block, and the
+   // samples it has (a pixel's own: it has had a turn every scale^2 frames).
+   int done = samplesDone;
+   if (rotateScale > 1)
+   {
+      const uint area = (uint)(rotateScale * rotateScale);
+      id.xy = id.xy * (uint)rotateScale + rotateOffset((uint)rotateFrame % area, (uint)rotateScale);
+      done = ((uint)rotateFrame / area) * samplesNow;
+   }
    if (!inViewport(id.xy))
       return;
    const int2 tp = texel(id.xy);
@@ -709,7 +720,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
    for (int k = 0; k < samplesNow; k++)
    {
-      const uint smp = (uint)(samplesDone + k);
+      const uint smp = (uint)(done + k);
 
       // The moment in the shutter, then the camera at that moment, its basis
       // made square again.
@@ -1110,12 +1121,12 @@ void main(uint3 id : SV_DispatchThreadID)
    // The average over all samples (those that met nothing add only what the
    // air scattered, over the raster's sky), so premultiplied by how many met
    // something, which .a counts: the resolve's alpha.
-   const float4 prev = samplesDone > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
+   const float4 prev = done > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
    const float n = prev.a + weightSum;
-   accumTex[tp] = float4((prev.rgb * (float)samplesDone + sum) / (float)max(samplesDone + samplesNow, 1), n);
+   accumTex[tp] = float4((prev.rgb * (float)done + sum) / (float)max(done + samplesNow, 1), n);
    // .a counts the hits averaged; the guide's average shares it (its
    // normal renormalised), distance -1 where none has met anything yet.
-   const float4 prevAlbedo = samplesDone > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
+   const float4 prevAlbedo = done > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
    const float hits = prevAlbedo.a + albedoHits;
    if (hits > 0.0)
    {

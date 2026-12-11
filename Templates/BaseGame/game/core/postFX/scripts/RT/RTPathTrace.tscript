@@ -10,6 +10,7 @@
 //    $RTPathTrace::samplesPerFrame   samples added each frame (default 1)
 //    $RTPathTrace::maxSamples        where it stops (default 1024)
 //    $RTPathTrace::resolution        full, half or quarter: traced smaller, upscaled along the raster's depth
+//    $RTPathTrace::rotate            with half or quarter, one pixel of each block a frame at full resolution instead
 //    $RTPathTrace::bounces           in all (default 6); diffuseBounces and
 //                                    glossyBounces limit each kind
 //    $RTPathTrace::clamp             brightest light after the first bounce
@@ -62,6 +63,12 @@ singleton ShaderData( RTPathTraceResolveShader )
    defines = "PT_RESOLVE";
 };
 
+singleton ShaderData( RTPathTraceFillShader )
+{
+   DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";
+   defines = "PT_FILL";
+};
+
 singleton ShaderData( RTPathTraceUpscaleShader )
 {
    DXComputeShaderFile = "./rtPathTraceFilterC.hlsl";
@@ -100,6 +107,7 @@ singleton PostEffect( RTPathTracePostFX )
 $RTPathTrace::samplesPerFrame = 1;
 $RTPathTrace::maxSamples = 1024;
 $RTPathTrace::resolution = "full";
+$RTPathTrace::rotate = false;
 $RTPathTrace::bounces = 6;
 $RTPathTrace::diffuseBounces = 4;
 $RTPathTrace::glossyBounces = 6;

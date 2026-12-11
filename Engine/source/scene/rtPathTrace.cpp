@@ -46,6 +46,7 @@ bool RTPathTrace::smEnabled = false;
 S32 RTPathTrace::smSamplesPerFrame = 1;
 S32 RTPathTrace::smMaxSamples = 1024;
 const char* RTPathTrace::smResolution = "full";
+bool RTPathTrace::smRotate = false;
 S32 RTPathTrace::smBounces = 6;
 S32 RTPathTrace::smDiffuseBounces = 4;
 S32 RTPathTrace::smGlossyBounces = 6;
@@ -93,6 +94,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::enabled", TypeBool, &RTPathTrace::smEnabled, "The path traced view (RTPathTracePostFX shows it).\n@ingroup Rendering" },
          { "$RTPathTrace::samplesPerFrame", TypeS32, &RTPathTrace::smSamplesPerFrame, "Paths traced per pixel each frame, added to the picture so far (1-64; 1 by default). More converges sooner but each frame costs more.\n@ingroup Rendering" },
          { "$RTPathTrace::resolution", TypeString, &RTPathTrace::smResolution, "The resolution traced: full, half (a quarter of the rays) or quarter (a sixteenth). Below full the picture is traced small and upscaled to the view along the raster's depth and normals, its texture detail taken from the raster's base colour where the two see the same surface: lighting a little softer, each sample far sooner.\n@ingroup Rendering" },
+         { "$RTPathTrace::rotate", TypeBool, &RTPathTrace::smRotate, "With resolution half or quarter: trace one pixel of each 2x2 or 4x4 block a frame, in turn, at full resolution, instead of tracing small and upscaling. Frames cost the same; a still view gathers to full detail (each pixel a sample every 4 or 16 frames), while moving it shows one pixel a block, the rest filled from it (false by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
          { "$RTPathTrace::diffuseBounces", TypeS32, &RTPathTrace::smDiffuseBounces, "The most diffuse (matte) bounces a path makes, within $RTPathTrace::bounces (0-32; 4 by default).\n@ingroup Rendering" },
@@ -172,7 +174,7 @@ void RTPathTrace::_release()
    mTarget.setTexture(NULL);
    mAccum = mGuide = mAlbedo = mOut = NULL;
    mFilter[0] = mFilter[1] = NULL;
-   mTrace = mDemod = mAtrous = mResolve = mUpscale = Pass();
+   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = Pass();
    mSamplers = NULL;
    mShadersFailed = false;
    mSamples = 0;
@@ -253,7 +255,8 @@ bool RTPathTrace::_initShaders()
        _initPass(mDemod, "RTPathTraceDemodShader") &&
        _initPass(mAtrous, "RTPathTraceAtrousShader") &&
        _initPass(mResolve, "RTPathTraceResolveShader") &&
-       _initPass(mUpscale, "RTPathTraceUpscaleShader"))
+       _initPass(mUpscale, "RTPathTraceUpscaleShader") &&
+       _initPass(mFill, "RTPathTraceFillShader"))
    {
       // s0 material textures, s2 the skylight's cubemap.
       GFXStateBlockDesc desc;
@@ -265,7 +268,7 @@ bool RTPathTrace::_initShaders()
       mSamplers = GFX->createStateBlock(desc);
       return true;
    }
-   mTrace = mDemod = mAtrous = mResolve = mUpscale = Pass();
+   mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -324,7 +327,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const Point2I size(deferred->getWidth(), deferred->getHeight());
    // Traced at full, half or quarter resolution; below full, upscaled.
    const S32 scale = !dStricmp(smResolution, "quarter") ? 4 : !dStricmp(smResolution, "half") ? 2 : 1;
-   const Point2I traced((size.x + scale - 1) / scale, (size.y + scale - 1) / scale);
+   // Or one pixel of each scale x scale block a frame, at full resolution.
+   const S32 rotate = smRotate && scale > 1 ? scale : 0;
+   const S32 shrink = rotate ? 1 : scale;
+   const Point2I traced((size.x + shrink - 1) / shrink, (size.y + shrink - 1) / shrink);
    if (!_sizeTextures(size, traced))
       return;
    RectI viewport = deferredTarget->getViewport();
@@ -333,9 +339,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
    viewport.intersect(RectI(0, 0, size.x, size.y));
    const Point4F fullViewportParam(viewport.point.x, viewport.point.y, viewport.extent.x, viewport.extent.y);
    // The traced view: the view's rect scaled down.
-   const Point4F viewportParam(F32(viewport.point.x / scale), F32(viewport.point.y / scale),
-                               F32(getMax((viewport.extent.x + scale - 1) / scale, 1)),
-                               F32(getMax((viewport.extent.y + scale - 1) / scale, 1)));
+   const Point4F viewportParam(F32(viewport.point.x / shrink), F32(viewport.point.y / shrink),
+                               F32(getMax((viewport.extent.x + shrink - 1) / shrink, 1)),
+                               F32(getMax((viewport.extent.y + shrink - 1) / shrink, 1)));
 
    const PFXFrameState& frameState = PFXMGR->getFrameState();
    MatrixF cameraToWorld = frameState.worldToCamera;
@@ -532,7 +538,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         ambient.red, ambient.green, ambient.blue, (F32)skylightIdx, (F32)lightCount,
                         (F32)(sun && sun->getCastShadows()), (F32)waterCount,
                         fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
-                        godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale };
+                        godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale, (F32)rotate };
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -568,7 +574,16 @@ void RTPathTrace::_render(const SceneRenderState* state)
    mSignature = sig;
 
    const U32 maxSamples = (U32)mClamp(smMaxSamples, 1, 1 << 20);
-   const U32 samplesNow = mSamples < maxSamples ? getMin((U32)mClamp(smSamplesPerFrame, 1, 64), maxSamples - mSamples) : 0;
+   const U32 perFrame = (U32)mClamp(smSamplesPerFrame, 1, 64);
+   // Rotating, every turn takes the same samples (a pixel's count follows
+   // from its turns).
+   const U32 samplesNow = mSamples >= maxSamples ? 0 : rotate ? perFrame : getMin(perFrame, maxSamples - mSamples);
+   if (mSamples == 0)
+      mRotateFrames = 0;
+   const U32 rotateArea = rotate ? U32(rotate * rotate) : 1;
+   // Rotating, the threads run over the blocks.
+   const Point3I traceGroups(((S32)viewportParam.z + (rotate ? rotate : 1) * 8 - 1) / ((rotate ? rotate : 1) * 8),
+                            ((S32)viewportParam.w + (rotate ? rotate : 1) * 8 - 1) / ((rotate ? rotate : 1) * 8), 1);
    const Point3I groups(((S32)viewportParam.z + 7) / 8, ((S32)viewportParam.w + 7) / 8, 1);
 
    if (samplesNow > 0)
@@ -596,6 +611,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$pixelSpread"), pixelSpread);
          c->setSafe(p.shader->getShaderConstHandle("$samplesDone"), (S32)mSamples);
          c->setSafe(p.shader->getShaderConstHandle("$samplesNow"), (S32)samplesNow);
+         c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
+         c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
          // The camera's columns: right, forward, up.
          c->setSafe(p.shader->getShaderConstHandle("$camEye"), cameraToWorld.getPosition());
          c->setSafe(p.shader->getShaderConstHandle("$camRight"), cameraToWorld.getRightVector());
@@ -646,7 +663,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(0, mAccum);
          GFX->setStorageTexture(1, mGuide);
          GFX->setStorageTexture(2, mAlbedo);
-         GFX->dispatch(groups.x, groups.y, 1);
+         GFX->dispatch(traceGroups.x, traceGroups.y, 1);
          for (U32 i = 0; i < 3; i++)
             GFX->setStorageTexture(i, NULL);
          GFX->setTexture(2, NULL);
@@ -658,7 +675,33 @@ void RTPathTrace::_render(const SceneRenderState* state)
          }
          GFX->endGpuTimer();
       }
-      mSamples += samplesNow;
+      if (rotate)
+      {
+         // The most any pixel has: the first in turn's.
+         mRotateFrames++;
+         mSamples = ((mRotateFrames + rotateArea - 1) / rotateArea) * samplesNow;
+         if (mRotateFrames < rotateArea)
+         {
+            // Pixels still waiting for their first turn: from their block's.
+            Pass& p = mFill;
+            GFX->setShader(p.shader);
+            setView(p.shader, p.consts, traced, viewportParam);
+            p.consts->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
+            p.consts->setSafe(p.shader->getShaderConstHandle("$rotateFrames"), (S32)mRotateFrames);
+            p.consts->setSafe(p.shader->getShaderConstHandle("$samplesPerTurn"), (S32)samplesNow);
+            GFX->setShaderConstBuffer(p.consts);
+            GFX->setTexture(4, deferred);
+            GFX->setStorageTexture(0, mAccum);
+            GFX->setStorageTexture(1, mGuide);
+            GFX->setStorageTexture(2, mAlbedo);
+            GFX->dispatch(groups.x, groups.y, 1);
+            for (U32 i = 0; i < 3; i++)
+               GFX->setStorageTexture(i, NULL);
+            GFX->setTexture(4, NULL);
+         }
+      }
+      else
+         mSamples += samplesNow;
 
       // The denoiser, fewer steps as samples gather.
       const S32 steps = !smDenoise ? 0 : mSamples <= 64 ? 4 : mSamples <= 256 ? 3 : mSamples <= 512 ? 2 :
@@ -695,7 +738,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(0, NULL);
          GFX->setTexture(0, NULL);
       }
-      if (scale > 1)
+      if (shrink > 1)
       {
          // Up to the view: each pixel weighs the traced ones near it by how
          // well they match the raster's depth and normal there.
@@ -731,6 +774,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
          setView(p.shader, p.consts, size, viewportParam);
          p.consts->setSafe(p.shader->getShaderConstHandle("$totalSamples"), (F32)mSamples);
          p.consts->setSafe(p.shader->getShaderConstHandle("$demodulated"), (S32)(steps > 0));
+         p.consts->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$rotateFrames"), (S32)mRotateFrames);
+         p.consts->setSafe(p.shader->getShaderConstHandle("$samplesPerTurn"), (S32)perFrame);
          GFX->setShaderConstBuffer(p.consts);
          GFX->setTexture(0, steps > 0 ? mFilter[steps & 1].getPointer() : mAccum.getPointer());
          GFX->setTexture(1, mGuide);
