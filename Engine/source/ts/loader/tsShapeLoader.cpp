@@ -1159,6 +1159,14 @@ void TSShapeLoader::install()
    // to be allocated beforehand.
    shape->subShapeFirstTranslucentObject.setSize(shape->subShapeFirstObject.size());
 
+   // Optimize the meshes' triangle and vertex order ($TSShapeLoader::optimizeMeshes = false: as the file has them)
+   if (Con::getBoolVariable("$TSShapeLoader::optimizeMeshes", true))
+   {
+      for (U32 m = 0; m < appMeshes.size(); m++)
+         if (appMeshes[m])
+            appMeshes[m]->optimizeMeshOrder();
+   }
+
    // Construct TS sub-meshes
    shape->meshes.setSize(appMeshes.size());
    for (U32 m = 0; m < appMeshes.size(); m++)

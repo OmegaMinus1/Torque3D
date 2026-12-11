@@ -80,6 +80,10 @@ public:
    // Create a TSMesh object
    virtual TSMesh* constructTSMesh();
 
+   /// Reorder the triangles for the vertex cache and the vertices for fetching (meshoptimizer), moving every
+   /// per-vertex array, the skin's influences included, through the same remap. False if the mesh was left alone.
+   bool optimizeMeshOrder();
+
    virtual const char * getName(bool allowFixed=true) = 0;
 
    virtual MatrixF getMeshTransform(F32 time) = 0;

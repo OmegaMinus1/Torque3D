@@ -50,6 +50,7 @@
 #include "renderInstance/renderPassManager.h"
 #include "materials/customMaterialDefinition.h"
 #include "gfx/util/triListOpt.h"
+#include <meshoptimizer.h>
 #include "util/triRayCheck.h"
 
 #include "opcode/Opcode.h"
@@ -2684,20 +2685,24 @@ void TSMesh::disassemble()
       }
    }
 
-   // optimize triangle draw order during disassemble
+   // optimize triangle draw order during disassemble (meshoptimizer's vertex cache order; an imported mesh
+   // already has it, see AppMesh::optimizeMeshOrder, and keeps it)
    {
-      FrameTemp<TriListOpt::IndexType> tmpIdxs(mIndices.size());
+      Vector<U32> tmpIdxs;
       for ( S32 i = 0; i < mPrimitives.size(); i++ )
       {
          const TSDrawPrimitive& prim = mPrimitives[i];
 
          // only optimize triangle lists (strips and fans are assumed to be already optimized)
-         if ( (prim.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Triangles )
+         if ( (prim.matIndex & TSDrawPrimitive::TypeMask) == TSDrawPrimitive::Triangles && (prim.numElements % 3) == 0 &&
+              prim.numElements > 0 )
          {
-            TriListOpt::OptimizeTriangleOrdering(mVerts.size(), prim.numElements,
-				mIndices.address() + prim.start, tmpIdxs.address());
-            dCopyArray(mIndices.address() + prim.start, tmpIdxs.address(),
-               prim.numElements);
+            U32 vertCount = 0;
+            for ( S32 j = 0; j < prim.numElements; j++ )
+               vertCount = getMax( vertCount, mIndices[prim.start + j] + 1 );
+            tmpIdxs.setSize(prim.numElements);
+            meshopt_optimizeVertexCache(tmpIdxs.address(), mIndices.address() + prim.start, prim.numElements, vertCount);
+            dCopyArray(mIndices.address() + prim.start, tmpIdxs.address(), prim.numElements);
          }
       }
    }
