@@ -53,10 +53,9 @@ bool rtLightVisible(float3 origin, float3 toLight, float dist)
    ray.Direction = toLight;
    ray.TMin = 0.0;
    ray.TMax = max(dist - 0.05, 0.0);
-   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(toLight), ray);
-   RT_RESOLVE_ALPHA_TEST(query);
-   return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+   RTTraceHit h;
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(toLight), ray, h);
+   return !h.hit;
 }
 
 // A spot light's cookie at P, as spotLightP applies it: the light's colour

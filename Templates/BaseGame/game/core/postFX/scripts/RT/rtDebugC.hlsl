@@ -31,7 +31,11 @@
 //         black   neither
 
 Texture2D deferredTex : register(t0);
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> outTex : register(u0);
 
 uniform float2 targetSize;
@@ -77,18 +81,33 @@ void main(uint3 id : SV_DispatchThreadID)
    ray.TMin = nearFar.x / along;
    ray.TMax = nearFar.y / along;
 
+   // The closest hit of the two structures.
    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+   query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, 0xFF, ray);
+   query.Proceed();
+   bool rtHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+   float hitT = rtHit ? query.CommittedRayT() : 0.0;
+   uint hitPrimitive = rtHit ? query.CommittedPrimitiveIndex() : 0;
+   uint hitObject = rtHit ? query.CommittedInstanceID() : 0;
+   if (rtHit)
+      ray.TMax = hitT;
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
    query.Proceed();
-   const bool rtHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+   if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+   {
+      rtHit = true;
+      hitT = query.CommittedRayT();
+      hitPrimitive = query.CommittedPrimitiveIndex();
+      hitObject = query.CommittedInstanceID();
+   }
 
    if (debugMode == 0)
    {
       float3 color = 0;
       if (rtHit)
       {
-         const float facet = 0.75 + 0.25 * hashColor(query.CommittedPrimitiveIndex()).x;
-         color = hashColor(query.CommittedInstanceID()) * facet;
+         const float facet = 0.75 + 0.25 * hashColor(hitPrimitive).x;
+         color = hashColor(hitObject) * facet;
       }
       outTex[tp] = float4(color, 1.0);
       return;
@@ -102,7 +121,7 @@ void main(uint3 id : SV_DispatchThreadID)
    float3 color = 0;
    if (rtHit && rasterHit)
    {
-      const float rtDepth = query.CommittedRayT() * along / nearFar.y;
+      const float rtDepth = hitT * along / nearFar.y;
       color = abs(rtDepth - rasterDepth) <= 0.01 * rasterDepth ? float3(0.5, 0.5, 0.5) : float3(1, 1, 0);
    }
    else if (rtHit)

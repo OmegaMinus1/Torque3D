@@ -29,7 +29,11 @@
 #ifndef _RTLOCALSHADOW_HLSL_
 #define _RTLOCALSHADOW_HLSL_
 
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 Texture2D rtTextures[] : register(t0, space2);
 
 uniform uint2 rtInstances;
@@ -148,12 +152,25 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    ray.TMin = 0.0;
    ray.TMax = distance - 0.01;
    // Back faces are skipped, as for the sun: a ray starting just inside a mesh would meet its own.
+   // Both structures: the one rebuilt every frame first (it holds the terrain, which ends most blocked rays),
+   // then the static part.
    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
+   query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, rtTerrainMask(ray.Direction), ray);
+   while (query.Proceed())
+   {
+      if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+          rtShadowAlphaPasses(query.CandidateInstanceContributionToHitGroupIndex(), query.CandidatePrimitiveIndex(),
+                              query.CandidateTriangleBarycentrics()))
+         query.CommitNonOpaqueTriangleHit();
+   }
+   if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+      return 0.0;
+   // The same query object again: a second would double its traversal state.
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(ray.Direction), ray);
    while (query.Proceed())
    {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-          rtShadowAlphaPasses(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(),
+          rtShadowAlphaPasses(query.CandidateInstanceContributionToHitGroupIndex(), query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
    }

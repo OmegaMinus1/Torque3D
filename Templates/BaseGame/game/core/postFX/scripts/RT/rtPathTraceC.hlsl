@@ -52,7 +52,11 @@ SamplerState cubeSampler : register(s2);       // clamped, linear
 #define RT_SAMPLER materialSampler
 #include "rtScene.hlsl"
 
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> accumTex : register(u0);
 RWTexture2D<float4> guideTex : register(u1);
 RWTexture2D<float4> albedoTex : register(u2);
@@ -176,21 +180,20 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    ray.Direction = dir;
    ray.TMin = tMin;
    ray.TMax = tMax;
-   RayQuery<RAY_FLAG_NONE> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
-   RT_RESOLVE_ALPHA_TEST(query);
+   RTTraceHit h;
+   RT_TRACE_CLOSEST(RAY_FLAG_NONE, 0xFF, ray, h);
    hit = (RTHitInput)0;
    hitT = tMax;
-   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+   if (!h.hit)
       return false;
-   hitT = query.CommittedRayT();
-   hit.instanceIndex = query.CommittedInstanceIndex();
-   hit.geometryIndex = query.CommittedGeometryIndex();
-   hit.primitiveIndex = query.CommittedPrimitiveIndex();
-   hit.barycentrics = query.CommittedTriangleBarycentrics();
-   hit.worldToObject = query.CommittedWorldToObject3x4();
+   hitT = h.t;
+   hit.instanceIndex = h.instanceIndex;
+   hit.geometryIndex = h.geometryIndex;
+   hit.primitiveIndex = h.primitiveIndex;
+   hit.barycentrics = h.barycentrics;
+   hit.worldToObject = h.worldToObject;
    hit.position = origin + dir * hitT;
-   hit.frontFace = query.CommittedTriangleFrontFace();
+   hit.frontFace = h.frontFace;
    hit.coneWidth = coneStart + hitT * spread;
    return true;
 }
@@ -202,10 +205,9 @@ bool visible(float3 origin, float3 dir, float dist)
    ray.Direction = dir;
    ray.TMin = 0.0;
    ray.TMax = dist;
-   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(dir), ray);
-   RT_RESOLVE_ALPHA_TEST(query);
-   return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+   RTTraceHit h;
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(dir), ray, h);
+   return !h.hit;
 }
 
 // The light of the scene's surroundings along dir, as reflections see it:

@@ -275,12 +275,87 @@ bool rtCandidatePasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
 /// Runs a RayQuery that may meet non-opaque (alpha-tested) geometry to the
 /// end, committing the candidates whose alpha test passes. Use in place of
 /// a single q.Proceed() when the query isn't RAY_FLAG_FORCE_OPAQUE.
+///
+/// An instance's index in the hit tables is its
+/// InstanceContributionToHitGroupIndex: the scene is two structures
+/// (rtScene, rtDynamicScene), and InstanceIndex() counts within one.
 #define RT_RESOLVE_ALPHA_TEST(q) \
    while (q.Proceed()) \
    { \
       if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \
-          RT_CANDIDATE_PASSES(q.CandidateInstanceIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics())) \
+          RT_CANDIDATE_PASSES(q.CandidateInstanceContributionToHitGroupIndex(), q.CandidatePrimitiveIndex(), \
+                              q.CandidateTriangleBarycentrics())) \
          q.CommitNonOpaqueTriangleHit(); \
+   }
+
+/// A committed hit, from either structure.
+struct RTTraceHit
+{
+   bool hit;
+   float t;
+   uint instanceIndex;    ///< In the hit tables (rtLoadInstance).
+   uint instanceID;       ///< The object's index (CommittedInstanceID).
+   uint geometryIndex;
+   uint primitiveIndex;
+   float2 barycentrics;
+   float3x4 worldToObject;
+   bool frontFace;
+};
+
+#define RT_TAKE_HIT_(q, h) \
+   h.hit = true; \
+   h.t = q.CommittedRayT(); \
+   h.instanceIndex = q.CommittedInstanceContributionToHitGroupIndex(); \
+   h.instanceID = q.CommittedInstanceID(); \
+   h.geometryIndex = q.CommittedGeometryIndex(); \
+   h.primitiveIndex = q.CommittedPrimitiveIndex(); \
+   h.barycentrics = q.CommittedTriangleBarycentrics(); \
+   h.worldToObject = q.CommittedWorldToObject3x4(); \
+   h.frontFace = q.CommittedTriangleFrontFace();
+
+/// The closest hit of @a ray (a RayDesc) in both structures, into @a h (an
+/// RTTraceHit): RayQuery<FLAGS>, with alpha tests resolved. The dynamic
+/// structure goes first: it holds the terrain, which most rays meet, and
+/// its hit then bounds the larger static traversal. One query object traces
+/// both: a second would double its traversal state, which costs occupancy.
+#define RT_TRACE_CLOSEST(FLAGS, mask, ray, h) \
+   { \
+      RayDesc rtRay_ = ray; \
+      h = (RTTraceHit)0; \
+      RayQuery<FLAGS> rtQ_; \
+      rtQ_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, rtRay_); \
+      RT_RESOLVE_ALPHA_TEST(rtQ_); \
+      if (rtQ_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      { \
+         RT_TAKE_HIT_(rtQ_, h); \
+         rtRay_.TMax = h.t; \
+      } \
+      rtQ_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, rtRay_); \
+      RT_RESOLVE_ALPHA_TEST(rtQ_); \
+      if (rtQ_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      { \
+         RT_TAKE_HIT_(rtQ_, h); \
+      } \
+   }
+
+/// Any hit of @a ray in either structure into @a h (the first one a query
+/// commits, for occlusion): the dynamic structure first (terrain ends most
+/// blocked rays early), the static one only when it has none.
+#define RT_TRACE_ANY(FLAGS, mask, ray, h) \
+   { \
+      h = (RTTraceHit)0; \
+      RayQuery<FLAGS> rtQ_; \
+      rtQ_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, ray); \
+      RT_RESOLVE_ALPHA_TEST(rtQ_); \
+      if (rtQ_.CommittedStatus() != COMMITTED_TRIANGLE_HIT) \
+      { \
+         rtQ_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, ray); \
+         RT_RESOLVE_ALPHA_TEST(rtQ_); \
+      } \
+      if (rtQ_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      { \
+         RT_TAKE_HIT_(rtQ_, h); \
+      } \
    }
 
 RTSurface rtGetSurface(RTHitInput hit)

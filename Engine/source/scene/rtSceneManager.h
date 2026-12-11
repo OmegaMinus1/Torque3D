@@ -70,6 +70,17 @@ class GFXShaderConstBuffer;
 /// (rebuilt every $pref::Video::RT::skinRebuildInterval refits). The pose is
 /// the one the shape last rendered with, so it trails by up to a frame.
 ///
+/// The scene is two TLASes. The static one holds forest items and still
+/// TSStatics (no ambient animation, skin or morphs) within the radius plus
+/// staticRecenter of it, and is rebuilt only when the camera has moved
+/// staticRecenter times the radius from where it was built, or when a member
+/// moves, hides, changes shape or materials, or is added or removed. A member
+/// that moves is traced as dynamic until it has been still a while. The
+/// dynamic one holds everything else (players, vehicles, animated and skinned
+/// shapes, terrain, the ground plane) and is rebuilt every frame. Shaders
+/// trace both (rtScene and rtDynamicScene); an instance's index in the hit
+/// tables is its InstanceContributionToHitGroupIndex, static instances first.
+///
 /// Not covered yet: billboards.
 class RTSceneManager
 {
@@ -88,6 +99,8 @@ public:
    static U32 terrainCellSize();   ///< smTerrainCell as a power of two from 8 to 128.
    static S32 smSkinRebuildInterval; ///< Refits of a skinned BLAS between rebuilds.
    static bool smGpuSkinning;        ///< Skin the ray traced copies of skinned meshes with a compute shader.
+   static bool smStaticScene;        ///< Keep still objects in a TLAS of their own, rebuilt only as needed.
+   static F32 smStaticRecenter;      ///< Camera travel, in radii, that rebuilds the static TLAS around it.
    /// @}
 
    static RTSceneManager* get();
@@ -96,8 +109,17 @@ public:
    /// True if the device can trace and the master switch is on.
    static bool isActive();
 
-   /// The TLAS of the last frame, or NULL.
+   /// The TLAS rebuilt every frame (the dynamic part of the scene), or NULL.
    GFXAccelStructure* getTop() const { return mTop; }
+
+   /// The static part of the scene, or NULL (none yet, or staticScene off).
+   GFXAccelStructure* getStaticTop() const { return mStatic.valid ? mStaticTop.getPointer() : NULL; }
+
+   /// Binds both TLASes for shaders that trace: rtScene (static) and rtDynamicScene, at slots 0 and 1.
+   void bindScene() const;
+
+   /// Rebuilds the static TLAS next frame (after edits it can't see: forest item datablocks, mesh visibility).
+   void invalidateStatic() { mStatic.dirty = true; }
 
    /// True once this frame's TLAS and hit tables are built. Until then,
    /// getTop() and the hit tables are last frame's, which may name
@@ -137,6 +159,11 @@ public:
       U32 alphaMasks = 0;       ///< Baked alpha masks in the cache.
       U32 alphaTested = 0;      ///< Alpha tested materials last frame.
       U32 maskedMaterials = 0;  ///< Of those, the ones testing a mask.
+      F32 updateMs = 0.0f;      ///< CPU time of the last frame's update (gather, builds recorded, tables).
+      U32 staticInstances = 0;  ///< Of instances, the ones in the static TLAS.
+      U32 staticObjects = 0;
+      U32 staticRebuilds = 0;   ///< Since the scene manager started.
+      F32 staticBuildMs = 0.0f; ///< CPU time of the last static rebuild.
    };
    const Stats& getStats() const { return mStats; }
 
@@ -290,6 +317,76 @@ private:
    bool _onDeviceEvent(GFXDevice::GFXDeviceEventType evt);
    void _onMeshDestroyed(TSMesh* mesh);
    void _onTerrainUpdate(U32 flags, TerrainBlock* terrain, const Point2I& min, const Point2I& max);
+   void _onMaterialFlush() { mStatic.dirty = true; }
+
+   /// @name The static TLAS
+   /// @{
+
+   /// A material the tables hold, in table order: a material instance, or a texture (_addTextureMaterial).
+   struct MaterialKey
+   {
+      BaseMatInstance* material = NULL;
+      GFXTextureObject* texture = NULL;
+   };
+
+   /// Something the static TLAS was built from, checked every frame for changes: a scene object (a TSStatic
+   /// or a Forest), or a forest item datablock whose shape and materials its items use.
+   struct StaticMember
+   {
+      SimObjectPtr<SimObject> owner;
+      SimObjectId id = 0;
+      MatrixF transform;              ///< Scene objects: render transform, scale applied.
+      TSShapeInstance* shape = NULL;
+      TSMaterialList* materials = NULL;
+      Vector<BaseMatInstance*> matInsts;
+      const void* forestData = NULL;
+      U32 forestVersion = 0;
+      bool animated = false;          ///< TSStatic: plays an ambient animation.
+   };
+
+   struct StaticScene
+   {
+      bool valid = false;
+      bool dirty = false;
+      bool incomplete = false;        ///< Some BLAS weren't built yet: rebuild as the budget allows.
+      Point3F center = Point3F::Zero; ///< Camera position it was gathered around.
+      F32 radius = 0.0f;              ///< smRadius then.
+      F32 gatherRadius = 0.0f;        ///< What it holds: radius * (1 + smStaticRecenter).
+      S32 lodDrop = 0;
+      U32 candidateHash = 0;          ///< Of the static candidates within gatherRadius.
+      U32 candidateCount = 0;
+      Vector<GFXAccelInstance> instances;
+      Vector<GPUInstance> gpuInstances;
+      Vector<U32> slots;
+      Vector<MaterialKey> materials;
+      Vector<SimObjectId> objects;    ///< By custom index; static objects come first.
+      Vector<StaticMember> members;
+      Map<SimObjectId, bool> memberIds; ///< Scene objects only.
+      Vector<GFXAccelStructureRef> bottoms;   ///< Held while the TLAS names them (each once).
+      Vector<U32> bottomVersions;             ///< Their versions when it was built (compaction moves them).
+      Vector<GFXStorageBufferRef> buffers;    ///< The hit data its table entries point into.
+      Vector<GFXTexHandle> textures;          ///< Of texture materials.
+   };
+
+   /// True for a scene object that belongs in the static TLAS.
+   bool _isStaticCandidate(SceneObject* obj) const;
+   /// True if the static TLAS must be rebuilt this frame.
+   bool _staticNeedsRebuild(SceneManager* scene, const Point3F& camera, F32 radius);
+   /// Hash and count of the static candidates within @a box.
+   void _hashCandidates(SceneManager* scene, const Box3F& box, U32& outHash, U32& outCount) const;
+   /// Gathers and builds the static TLAS; leaves its tables as this frame's first entries.
+   void _buildStatic(SceneManager* scene, const Point3F& camera, F32 radius);
+   /// Puts the static TLAS's tables back as this frame's first entries.
+   void _restoreStatic();
+   StaticMember _makeMember(SimObject* owner, TSShapeInstance* shape) const;
+   bool _memberChanged(const StaticMember& member);
+
+   StaticScene mStatic;
+   GFXAccelStructureRef mStaticTop;
+   bool mGatheringStatic = false;
+   Map<SimObjectId, U32> mDynamicUntil;  ///< Static candidates that moved: traced as dynamic until this frame.
+   Vector<MaterialKey> mMaterialKeys;    ///< Parallel to mGpuMaterials.
+   /// @}
 
    void _update(SceneManager* scene, const SceneRenderState* state);
    void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex);

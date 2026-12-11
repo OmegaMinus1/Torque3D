@@ -352,6 +352,10 @@ protected:
 
    TSShape* getShape() const { return mShape; }
 
+   /// True if the shape has skinned meshes.
+
+   bool hasSkinMeshes() const { return mHasSkinMeshes; }
+
    TSMaterialList* getMaterialList() const { return mMaterialList; }
 
    /// Set the material list without taking ownership.

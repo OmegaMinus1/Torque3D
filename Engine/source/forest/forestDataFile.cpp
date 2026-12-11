@@ -60,7 +60,8 @@ void* Resource<ForestData>::create( const Torque::Path &path )
 U32 ForestData::smNextItemId = 1;
 
 ForestData::ForestData()
-   :  mIsDirty( false )
+   :  mIsDirty( false ),
+      mVersion( 0 )
 {
    ForestItemData::getReloadSignal().notify( this, &ForestData::_onItemReload );
 }
@@ -81,6 +82,7 @@ void ForestData::clear()
    mBuckets.clear();
 
    mIsDirty = true;
+   mVersion++;
 }
 
 bool ForestData::read( Stream &stream )
@@ -166,6 +168,7 @@ bool ForestData::read( Stream &stream )
 
    // Clear the dirty flag.
    mIsDirty = false;
+   mVersion++;
 
    return true;
 }
@@ -228,6 +231,7 @@ bool ForestData::write( const char *path )
 
    // Clear the dirty flag.
    mIsDirty = false;
+   mVersion++;
 
    return true;
 }
@@ -246,6 +250,7 @@ void ForestData::regenCells()
    }
 
    mIsDirty = true;
+   mVersion++;
 }
 
 ForestCell* ForestData::_findBucket( const Point2I &key ) const
@@ -272,6 +277,7 @@ ForestCell* ForestData::_findOrCreateBucket( const Point3F &pos )
       bucket = new ForestCell( RectF( key.x, key.y, BUCKET_DIM, BUCKET_DIM ) );
       mBuckets.insertUnique( key, bucket );     
       mIsDirty = true;
+      mVersion++;
    }
 
    return bucket;
@@ -324,6 +330,7 @@ const ForestItem& ForestData::addItem( ForestItemKey key,
    ForestCell *bucket = _findOrCreateBucket( xfm.getPosition() );
    
    mIsDirty = true;
+   mVersion++;
 
    return bucket->insertItem( key, data, xfm, scale );
 }
@@ -375,6 +382,7 @@ bool ForestData::removeItem( ForestItemKey key, const Point3F &keyPosition )
    }      
 
    mIsDirty = true;
+   mVersion++;
 
    return true;
 }

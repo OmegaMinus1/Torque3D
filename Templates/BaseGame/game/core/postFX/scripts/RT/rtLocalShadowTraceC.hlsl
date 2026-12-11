@@ -32,7 +32,11 @@
 #define RT_LOCAL_SLOTS 16
 
 Texture2D deferredTex : register(t0);
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> outMask0 : register(u0);
 RWTexture2D<float4> outMask1 : register(u1);
 RWTexture2D<float4> outMask2 : register(u2);
@@ -75,10 +79,9 @@ float visibility(float3 position, float3 normal, float distance, float3 lightPos
    ray.TMin = 0.0;
    ray.TMax = len - 0.01;
    // Back faces are skipped: a ray starting just inside a mesh would meet its own.
-   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(ray.Direction), ray);
-   RT_RESOLVE_ALPHA_TEST(query);
-   return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+   RTTraceHit h;
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(ray.Direction), ray, h);
+   return h.hit ? 0.0 : 1.0;
 }
 
 [numthreads(8, 8, 1)]

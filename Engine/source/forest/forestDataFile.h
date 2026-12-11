@@ -49,6 +49,9 @@ class ForestData
       /// needs to be saved before being destroyed.
       bool mIsDirty;
 
+      /// Counts changes to the items (anything that sets mIsDirty).
+      U32 mVersion;
+
       ///
       typedef HashTable<Point2I,ForestCell*> BucketTable;
 
@@ -83,6 +86,9 @@ class ForestData
       virtual ~ForestData();
 
       bool isDirty() const { return mIsDirty; }
+
+      /// Changes whenever items are added, removed, moved or cleared.
+      U32 getVersion() const { return mVersion; }
 
       /// Deletes all the data and resets the 
       /// file to an empty state.

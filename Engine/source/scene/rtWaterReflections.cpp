@@ -282,7 +282,7 @@ void RTWaterReflections::_dispatch(const Trace& t)
    mLights.setConsts(sh, c);
    RTSceneManager::get()->setHitTableConsts(sh, c);
    GFX->setShaderConstBuffer(c);
-   GFX->setAccelStructure(0, RTSceneManager::get()->getTop());
+   RTSceneManager::get()->bindScene();
    GFX->setTexture(2, skylightIdx >= 0 ? skySpecular : NULL);
    GFX->setTexture(3, skylightIdx >= 0 ? skyIrradiance : NULL);
    GFX->setTexture(4, gi ? giIrradiance : NULL);

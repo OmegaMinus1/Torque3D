@@ -56,7 +56,11 @@ SamplerState cubeSampler : register(s2);       // clamped, linear
 #include "rtGIVolume.hlsl"
 uniform int giEnabled;
 
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> outTex : register(u0);
 
 #include "rtLocalLights.hlsl"
@@ -109,10 +113,9 @@ bool sunVisible(float3 origin)
    ray.Direction = sunDir;
    ray.TMin = 0.0;
    ray.TMax = 1.0e5;
-   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
-   RT_RESOLVE_ALPHA_TEST(query);
-   return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+   RTTraceHit h;
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, ray, h);
+   return !h.hit;
 }
 
 float3 skyRadiance(float3 dir, float lod)
@@ -176,21 +179,20 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float sprea
    ray.Direction = dir;
    ray.TMin = tMin;
    ray.TMax = tMax;
-   RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
-   RT_RESOLVE_ALPHA_TEST(query);
+   RTTraceHit h;
+   RT_TRACE_CLOSEST(RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, ray, h);
    hit = (RTHitInput)0;
    hitT = tMax;
-   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+   if (!h.hit)
       return false;
-   hitT = query.CommittedRayT();
-   hit.instanceIndex = query.CommittedInstanceIndex();
-   hit.geometryIndex = query.CommittedGeometryIndex();
-   hit.primitiveIndex = query.CommittedPrimitiveIndex();
-   hit.barycentrics = query.CommittedTriangleBarycentrics();
-   hit.worldToObject = query.CommittedWorldToObject3x4();
+   hitT = h.t;
+   hit.instanceIndex = h.instanceIndex;
+   hit.geometryIndex = h.geometryIndex;
+   hit.primitiveIndex = h.primitiveIndex;
+   hit.barycentrics = h.barycentrics;
+   hit.worldToObject = h.worldToObject;
    hit.position = origin + dir * hitT;
-   hit.frontFace = query.CommittedTriangleFrontFace();
+   hit.frontFace = h.frontFace;
    hit.coneWidth = startWidth + hitT * spread;
    return true;
 }
@@ -208,12 +210,11 @@ float4 debugView(uint2 pixel)
       ray.Direction = dir;
       ray.TMin = nearFar.x / along;
       ray.TMax = nearFar.y / along;
-      RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
-      q.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
-      q.Proceed();
-      if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+      RTTraceHit h;
+      RT_TRACE_CLOSEST(RAY_FLAG_FORCE_OPAQUE, 0xFF, ray, h);
+      if (!h.hit)
          return 0;
-      return q.CommittedTriangleFrontFace() ? float4(1, 0, 0, 1) : float4(0, 1, 0, 1);
+      return h.frontFace ? float4(1, 0, 0, 1) : float4(0, 1, 0, 1);
    }
    RTHitInput hit;
    float hitT;

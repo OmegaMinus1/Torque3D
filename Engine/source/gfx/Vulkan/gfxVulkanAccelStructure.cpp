@@ -331,6 +331,7 @@ void GFXVulkanDevice::_beginAccelFrame(FrameSlot& frame)
             onAccelMemory(true, -saved, 0);
             GFXVulkanAccelStructure::releaseStorage(accel->mBottom);
             accel->mBottom = smaller;
+            accel->mVersion++;
          }
       }
       mPendingCompactions.erase(i);
@@ -632,7 +633,11 @@ void GFXVulkanDevice::buildTopAccel(GFXAccelStructure* top, const GFXAccelInstan
 
    VkCommandBuffer cmd = getCommandBuffer();
    endRendering();
-   GFXVulkanAccelStructure::TopSlot& slot = accel->mTop[mFrameSlot];
+   // The slot after the one built last: frames still in flight trace that one (or ones built before it, for a
+   // structure rebuilt every frame), never this. A structure kept across frames (rebuilt now and then) is
+   // traced from its last slot until it is rebuilt.
+   const U32 slotIndex = accel->mTopCurrent >= 0 ? (U32)(accel->mTopCurrent + 1) % FramesInFlight : mFrameSlot;
+   GFXVulkanAccelStructure::TopSlot& slot = accel->mTop[slotIndex];
 
    VkAccelerationStructureGeometryKHR geom = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
    geom.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
@@ -699,7 +704,9 @@ void GFXVulkanDevice::buildTopAccel(GFXAccelStructure* top, const GFXAccelInstan
             rec.transform.matrix[r][c] = m[r * 4 + c];
       rec.instanceCustomIndex = in.customIndex & 0xFFFFFF;
       rec.mask = in.mask;
-      rec.instanceShaderBindingTableRecordOffset = 0;
+      // Unused by ray queries' hit shading as an SBT offset; it carries the instance's index in the caller's
+      // tables (read as InstanceContributionToHitGroupIndex), for scenes split over several structures.
+      rec.instanceShaderBindingTableRecordOffset = in.hitGroupOffset & 0xFFFFFF;
       // Torque's winding is the opposite of what Vulkan's ray facing test
       // calls front, so facing is flipped: rays hitting a surface from
       // outside see a front face, as the rasteriser does.
@@ -730,7 +737,7 @@ void GFXVulkanDevice::buildTopAccel(GFXAccelStructure* top, const GFXAccelInstan
    // Then every shader that traces it.
    accelBarrier(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
 
-   accel->mTopCurrent = (S32)mFrameSlot;
+   accel->mTopCurrent = (S32)slotIndex;
    accel->mPrimitiveCount = written;
    mAccelFrameStats.topInstancesLastFrame += written;
    mAccelFrameStats.buildCpuMsLastFrame += msSince(started);

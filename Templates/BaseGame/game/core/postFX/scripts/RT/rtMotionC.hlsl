@@ -32,7 +32,11 @@
 #include "rtCommon.hlsl"
 #include "rtMotion.hlsl"
 
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 Texture2D deferredTex : register(t0);
 RWTexture2D<float4> outTex : register(u0);
 
@@ -65,7 +69,7 @@ void main(uint3 id : SV_DispatchThreadID)
    {
       float distance;
       const float3 position = pixelPosition(id.xy, depth, distance);
-      prevPosition = rtPreviousPosition(rtScene, position, distance);
+      prevPosition = rtPreviousPosition(rtDynamicScene, position, distance);
       expected = dot(prevPosition - prevEyePos, prevCamForward) / nearFar.y;
    }
    const float4 clip = mul(prevWorldToScreen, float4(prevPosition, 1.0));

@@ -29,7 +29,11 @@
 #include "rtScene.hlsl"
 
 Texture2D deferredTex : register(t0);
+// The scene is two structures (RTSceneManager): the static part, rebuilt only
+// when the camera has gone far or something in it changed, and the part
+// rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
 RaytracingAccelerationStructure rtScene : register(t0, space1);
+RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> outTex : register(u0);
 
 uniform float3 sunDir;           // toward the sun
@@ -62,12 +66,10 @@ bool occluded(float3 origin, float3 dir, float tMax, out float hitT)
    ray.Direction = dir;
    ray.TMin = 0.0;
    ray.TMax = tMax;
-   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(dir), ray);
-   RT_RESOLVE_ALPHA_TEST(query);
-   const bool hit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-   hitT = hit ? query.CommittedRayT() : tMax;
-   return hit;
+   RTTraceHit h;
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(dir), ray, h);
+   hitT = h.hit ? h.t : tMax;
+   return h.hit;
 }
 
 // How much what lies within tMax occludes an AO ray, by the hit's distance,
@@ -85,14 +87,14 @@ float aoOcclusion(float3 origin, float3 dir, float tMax)
    ray.Direction = dir;
    ray.TMin = 0.0;
    ray.TMax = tMax;
-   RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_FORCE_OPAQUE> query;
-   query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtTerrainMask(dir), ray);
-   query.Proceed();
-   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+   RTTraceHit h;
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_FORCE_OPAQUE,
+                rtTerrainMask(dir), ray, h);
+   if (!h.hit)
       return 0.0;
    // Near hits count fully, ones at the edge of the radius fade out.
-   const float f = query.CommittedRayT() / tMax;
-   const float weight = rtIsAlphaTested(query.CommittedInstanceIndex(), query.CommittedPrimitiveIndex()) ? aoFoliageOpacity : 1.0;
+   const float f = h.t / tMax;
+   const float weight = rtIsAlphaTested(h.instanceIndex, h.primitiveIndex) ? aoFoliageOpacity : 1.0;
    return (1.0 - f * f) * weight;
 }
 

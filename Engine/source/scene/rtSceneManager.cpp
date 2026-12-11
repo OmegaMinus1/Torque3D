@@ -22,6 +22,8 @@
 
 #include "platform/platform.h"
 #include "scene/rtSceneManager.h"
+
+#include <chrono>
 #include "ts/tsDualQuat.h"
 
 #include "scene/sceneManager.h"
@@ -57,6 +59,8 @@ S32 RTSceneManager::smSkinRebuildInterval = 30;
 S32 RTSceneManager::smTerrainStep = 1;
 bool RTSceneManager::smTerrainSlopeCull = true;
 bool RTSceneManager::smGpuSkinning = true;
+bool RTSceneManager::smStaticScene = true;
+F32 RTSceneManager::smStaticRecenter = 0.25f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
 S32 RTSceneManager::smAlphaMaskSize = 512;
@@ -93,6 +97,15 @@ MODULE_BEGIN( RTSceneManager )
       Con::addVariable( "$pref::Video::RT::gpuSkinning", TypeBool, &RTSceneManager::smGpuSkinning,
          "Skin the ray traced copies of skinned meshes with a compute shader (SkinComputeShader) that writes the "
          "positions their acceleration structures are built from, instead of on the CPU.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::staticScene", TypeBool, &RTSceneManager::smStaticScene,
+         "Keep still objects (forest items, TSStatics without animation, skin or morphs) in a TLAS of their own, "
+         "rebuilt only when the camera has moved staticRecenter radii or one of them changes; everything else "
+         "goes in a TLAS rebuilt every frame. Off, every object is gathered and built every frame.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::staticRecenter", TypeF32, &RTSceneManager::smStaticRecenter,
+         "How far the camera moves, in radii, before the static TLAS is gathered again around it. It holds "
+         "objects within the radius plus this much, so the radius stays covered in between.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::terrainSlopeCull", TypeBool, &RTSceneManager::smTerrainSlopeCull,
          "Sort terrain triangles by slope so shadow and AO rays skip those they climb away from.\n"
@@ -154,6 +167,7 @@ RTSceneManager::RTSceneManager()
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
    TSMesh::getDestroySignal().notify(this, &RTSceneManager::_onMeshDestroyed);
    TerrainBlock::smUpdateSignal.notify(this, &RTSceneManager::_onTerrainUpdate);
+   MATMGR->getFlushSignal().notify(this, &RTSceneManager::_onMaterialFlush);
 }
 
 RTSceneManager::~RTSceneManager()
@@ -162,13 +176,22 @@ RTSceneManager::~RTSceneManager()
    GFXDevice::getDeviceEventSignal().remove(this, &RTSceneManager::_onDeviceEvent);
    TSMesh::getDestroySignal().remove(this, &RTSceneManager::_onMeshDestroyed);
    TerrainBlock::smUpdateSignal.remove(this, &RTSceneManager::_onTerrainUpdate);
+   if (MaterialManager* materials = MaterialManager::instanceOrNull())
+      materials->getFlushSignal().remove(this, &RTSceneManager::_onMaterialFlush);
    clear();
 }
 
 void RTSceneManager::clear()
 {
    if (GFX)
+   {
       GFX->setAccelStructure(0, NULL);
+      GFX->setAccelStructure(1, NULL);
+   }
+   mStatic = StaticScene();
+   mStaticTop = NULL;
+   mDynamicUntil.clear();
+   mMaterialKeys.clear();
    mMeshes.clear();
    mTerrains.clear();
    mSkins.clear();
@@ -216,6 +239,9 @@ bool RTSceneManager::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
 
 void RTSceneManager::_onMeshDestroyed(TSMesh* mesh)
 {
+   // The static TLAS keeps the structures and hit data it names until it's rebuilt.
+   if (mStatic.valid && mMeshes.contains(mesh))
+      mStatic.dirty = true;
    mMeshes.erase(mesh);
    for (Map<TSShapeInstance*, SkinMeshes>::Iterator it = mSkins.begin(); it != mSkins.end(); ++it)
       it->value.erase(mesh);
@@ -272,6 +298,12 @@ bool RTSceneManager::isTracedView(const SceneRenderState* state) const
 void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
 {
    PROFILE_SCOPE(RTSceneManager_update);
+   struct Timer
+   {
+      F32& out;
+      std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+      ~Timer() { out = std::chrono::duration<F32, std::milli>(std::chrono::steady_clock::now() - start).count(); }
+   } timer{ mStats.updateMs };
 
    mInstances.clear();
    mInstanceObjects.clear();
@@ -301,7 +333,21 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    const Point3F camera = state->getCameraPosition();
    const F32 radius = getMax(smRadius, 1.0f);
    Box3F box(camera - Point3F(radius, radius, radius), camera + Point3F(radius, radius, radius));
+   mMaterialKeys.clear();
 
+   // The static part: kept, or gathered again. Its tables come first.
+   if (!smStaticScene)
+   {
+      if (mStatic.valid)
+         mStatic = StaticScene();
+      mDynamicUntil.clear();
+   }
+   else if (_staticNeedsRebuild(scene, camera, radius))
+      _buildStatic(scene, camera, radius);
+   else
+      _restoreStatic();
+
+   // The dynamic part: everything in the radius the static part doesn't hold.
    Vector<SceneObject*> found;
    scene->getContainer()->findObjectList(box, 0xFFFFFFFF, &found);
 
@@ -309,6 +355,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    {
       SceneObject* obj = found[i];
       if (obj->isHidden() || !obj->isClientObject())
+         continue;
+      if (mStatic.valid && mStatic.memberIds.contains(obj->getId()))
          continue;
       const U32 before = mInstances.size();
       const U32 objectIndex = mInstanceObjects.size();
@@ -370,11 +418,14 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    if (!mTop)
       return;
    GFX->buildTopAccel(mTop, mInstances.address(), mInstances.size());
-   GFX->setAccelStructure(0, mTop);
+   bindScene();
    _bakeAlphaMasks();
    _uploadHitTables();
 
-   mStats.instances = mInstances.size();
+   mStats.staticInstances = mStatic.valid ? mStatic.instances.size() : 0;
+   mStats.staticObjects = mStatic.valid ? mStatic.objects.size() : 0;
+   mStats.instances = mStats.staticInstances + mInstances.size();
+   mStats.objects += mStats.staticObjects;
    mStats.movingObjects = mMovingObjects;
    mStats.meshBlas = 0;
    mStats.triangles = 0;
@@ -447,6 +498,266 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
                           box.maxExtents.x, box.maxExtents.y, box.maxExtents.z, 0.0f };
    for (U32 i = 0; i < 8; i++)
       mMovingBoxes.push_back(entry[i]);
+}
+
+//-----------------------------------------------------------------------------
+// The static TLAS
+//-----------------------------------------------------------------------------
+
+void RTSceneManager::bindScene() const
+{
+   GFX->setAccelStructure(0, mStatic.valid ? mStaticTop.getPointer() : NULL);
+   GFX->setAccelStructure(1, mTop);
+}
+
+bool RTSceneManager::_isStaticCandidate(SceneObject* obj) const
+{
+   if (obj->isHidden() || !obj->isClientObject() || mDynamicUntil.contains(obj->getId()))
+      return false;
+   if (dynamic_cast<Forest*>(obj))
+      return true;
+   TSStatic* ts = dynamic_cast<TSStatic*>(obj);
+   if (!ts)
+      return false;
+   TSShapeInstance* shape = ts->getShapeInstance();
+   if (!shape || !shape->getShape())
+      return false;
+   // Skinned meshes' hit vertices are written every frame; morphs and animation move them.
+   return !(ts->isAnimated() && ts->hasAnim()) && !shape->hasSkinMeshes() && !shape->getShape()->hasMorphs();
+}
+
+void RTSceneManager::_hashCandidates(SceneManager* scene, const Box3F& box, U32& outHash, U32& outCount) const
+{
+   Vector<SceneObject*> found;
+   scene->getContainer()->findObjectList(box, 0xFFFFFFFF, &found);
+   outHash = 0;
+   outCount = 0;
+   for (U32 i = 0; i < found.size(); i++)
+      if (_isStaticCandidate(found[i]))
+      {
+         // Order-independent: the container lists objects in no fixed order.
+         U32 h = found[i]->getId() * 0x9E3779B1u;
+         h ^= h >> 15;
+         outHash += h * 0x85EBCA77u;
+         outCount++;
+      }
+}
+
+RTSceneManager::StaticMember RTSceneManager::_makeMember(SimObject* owner, TSShapeInstance* shape) const
+{
+   StaticMember m;
+   m.owner = owner;
+   m.id = owner->getId();
+   m.shape = shape;
+   m.materials = shape ? shape->getMaterialList() : NULL;
+   if (m.materials)
+      for (U32 i = 0; i < m.materials->size(); i++)
+         m.matInsts.push_back(m.materials->getMaterialInst(i));
+   if (SceneObject* obj = dynamic_cast<SceneObject*>(owner))
+   {
+      m.transform = obj->getRenderTransform();
+      m.transform.scale(obj->getScale());
+   }
+   if (TSStatic* ts = dynamic_cast<TSStatic*>(owner))
+      m.animated = ts->isAnimated() && ts->hasAnim();
+   if (Forest* forest = dynamic_cast<Forest*>(owner))
+   {
+      const Resource<ForestData>& data = forest->getData();
+      m.forestData = data ? (const ForestData*)data : NULL;
+      m.forestVersion = data ? data->getVersion() : 0;
+   }
+   return m;
+}
+
+bool RTSceneManager::_memberChanged(const StaticMember& member)
+{
+   SimObject* owner = member.owner;
+   if (!owner)
+      return true;
+   TSShapeInstance* shape = NULL;
+   if (SceneObject* obj = dynamic_cast<SceneObject*>(owner))
+   {
+      if (obj->isHidden())
+         return true;
+      MatrixF now = obj->getRenderTransform();
+      now.scale(obj->getScale());
+      if (dMemcmp((const F32*)now, (const F32*)member.transform, 12 * sizeof(F32)) != 0)
+      {
+         // Moving: dynamic until it has been still a while (a few seconds).
+         mDynamicUntil.insert(member.id, mFrame + 180);
+         return true;
+      }
+      if (Forest* forest = dynamic_cast<Forest*>(obj))
+      {
+         const Resource<ForestData>& data = forest->getData();
+         return (data ? (const void*)(const ForestData*)data : NULL) != member.forestData ||
+                (data && data->getVersion() != member.forestVersion);
+      }
+      TSStatic* ts = dynamic_cast<TSStatic*>(obj);
+      if (!ts || (ts->isAnimated() && ts->hasAnim()) != member.animated)
+         return true;
+      shape = ts->getShapeInstance();
+   }
+   else if (TSForestItemData* itemData = dynamic_cast<TSForestItemData*>(owner))
+      shape = itemData->getShapeInstance();
+   if (shape != member.shape)
+      return true;
+   TSMaterialList* materials = shape ? shape->getMaterialList() : NULL;
+   if (materials != member.materials || (materials && materials->size() != member.matInsts.size()))
+      return true;
+   for (U32 i = 0; materials && i < materials->size(); i++)
+      if (materials->getMaterialInst(i) != member.matInsts[i])
+         return true;
+   return false;
+}
+
+bool RTSceneManager::_staticNeedsRebuild(SceneManager* scene, const Point3F& camera, F32 radius)
+{
+   bool rebuild = !mStatic.valid || mStatic.dirty || (mStatic.incomplete && _canBuild()) ||
+                  radius != mStatic.radius || smLodDrop != mStatic.lodDrop ||
+                  (camera - mStatic.center).len() > radius * getMax(smStaticRecenter, 0.0f);
+
+   // Objects that moved go back in once they've been still long enough.
+   for (Map<SimObjectId, U32>::Iterator it = mDynamicUntil.begin(); it != mDynamicUntil.end();)
+   {
+      Map<SimObjectId, U32>::Iterator next = it;
+      ++next;
+      if ((S32)(mFrame - it->value) >= 0)
+      {
+         SimObject* obj = Sim::findObject(it->key);
+         mDynamicUntil.erase(it);
+         rebuild = rebuild || obj != NULL;
+      }
+      it = next;
+   }
+   if (rebuild)
+      return true;
+
+   // Structures compacted since: the TLAS names storage that goes when this frame completes.
+   for (U32 i = 0; i < mStatic.bottoms.size(); i++)
+      if (mStatic.bottoms[i]->getVersion() != mStatic.bottomVersions[i])
+         return true;
+
+   for (U32 i = 0; i < mStatic.members.size(); i++)
+      if (_memberChanged(mStatic.members[i]))
+         return true;
+
+   // Objects added in range (or removed).
+   const F32 r = mStatic.gatherRadius;
+   U32 hash, count;
+   _hashCandidates(scene, Box3F(mStatic.center - Point3F(r, r, r), mStatic.center + Point3F(r, r, r)), hash, count);
+   return hash != mStatic.candidateHash || count != mStatic.candidateCount;
+}
+
+void RTSceneManager::_buildStatic(SceneManager* scene, const Point3F& camera, F32 radius)
+{
+   PROFILE_SCOPE(RTSceneManager_buildStatic);
+   const auto started = std::chrono::steady_clock::now();
+   const U32 pendingBefore = mStats.pendingBuilds;
+
+   mStatic = StaticScene();
+   mStatic.center = camera;
+   mStatic.radius = radius;
+   mStatic.lodDrop = smLodDrop;
+   mStatic.gatherRadius = radius * (1.0f + getMax(smStaticRecenter, 0.0f));
+   const F32 r = mStatic.gatherRadius;
+   const Box3F box(camera - Point3F(r, r, r), camera + Point3F(r, r, r));
+
+   mGatheringStatic = true;
+   Vector<SceneObject*> found;
+   scene->getContainer()->findObjectList(box, 0xFFFFFFFF, &found);
+   Map<SimObject*, bool> itemDatas;
+   for (U32 i = 0; i < found.size(); i++)
+   {
+      SceneObject* obj = found[i];
+      if (!_isStaticCandidate(obj))
+         continue;
+      const U32 objectIndex = mInstanceObjects.size();
+      const U32 before = mInstances.size();
+      mObjectGeometryBox = Box3F::Invalid;
+      if (TSStatic* ts = dynamic_cast<TSStatic*>(obj))
+      {
+         _addShape(obj, ts->getShapeInstance(), objectIndex);
+         mStatic.members.push_back(_makeMember(obj, ts->getShapeInstance()));
+      }
+      else if (Forest* forest = dynamic_cast<Forest*>(obj))
+      {
+         _addForest(forest, box, camera, r, objectIndex);
+         mStatic.members.push_back(_makeMember(obj, NULL));
+         // The item datablocks' shapes and materials.
+         Vector<ForestItemData*> datas;
+         if (forest->getData())
+            forest->getData()->getDatablocks(&datas);
+         for (U32 d = 0; d < datas.size(); d++)
+         {
+            TSForestItemData* itemData = dynamic_cast<TSForestItemData*>(datas[d]);
+            if (itemData && !itemDatas.contains(itemData))
+            {
+               itemDatas.insert(itemData, true);
+               mStatic.members.push_back(_makeMember(itemData, itemData->getShapeInstance()));
+            }
+         }
+      }
+      mStatic.memberIds.insert(obj->getId(), true);
+      if (mInstances.size() > before)
+      {
+         // Still: no motion, never a moving box.
+         mInstanceObjects.push_back(obj->getId());
+         const MatrixF identity(true);
+         for (U32 k = 0; k < 12; k++)
+            mObjectMotion.push_back(((const F32*)identity)[k]);
+      }
+   }
+   mGatheringStatic = false;
+   _hashCandidates(scene, box, mStatic.candidateHash, mStatic.candidateCount);
+
+   mStatic.incomplete = mStats.pendingBuilds > pendingBefore;
+   mStatic.instances = mInstances;
+   mStatic.gpuInstances = mGpuInstances;
+   mStatic.slots = mSlots;
+   mStatic.materials = mMaterialKeys;
+   mStatic.objects = mInstanceObjects;
+   Map<GFXAccelStructure*, bool> seen;
+   for (U32 i = 0; i < mInstances.size(); i++)
+      if (mInstances[i].bottom && !seen.contains(mInstances[i].bottom))
+      {
+         seen.insert(mInstances[i].bottom, true);
+         mStatic.bottoms.push_back(mInstances[i].bottom);
+         mStatic.bottomVersions.push_back(mInstances[i].bottom->getVersion());
+      }
+   for (U32 i = 0; i < mMaterialKeys.size(); i++)
+      if (mMaterialKeys[i].texture)
+         mStatic.textures.push_back(GFXTexHandle(mMaterialKeys[i].texture));
+
+   if (!mStaticTop)
+      mStaticTop = GFX->createTopAccel();
+   if (mStaticTop)
+      GFX->buildTopAccel(mStaticTop, mStatic.instances.address(), mStatic.instances.size());
+   mStatic.valid = mStaticTop != NULL;
+   mInstances.clear();
+   mStats.staticRebuilds++;
+   mStats.staticBuildMs = std::chrono::duration<F32, std::milli>(std::chrono::steady_clock::now() - started).count();
+}
+
+void RTSceneManager::_restoreStatic()
+{
+   PROFILE_SCOPE(RTSceneManager_restoreStatic);
+   mGpuInstances = mStatic.gpuInstances;
+   mSlots = mStatic.slots;
+   mInstanceObjects = mStatic.objects;
+   const MatrixF identity(true);
+   mObjectMotion.setSize(mStatic.objects.size() * 12);
+   for (U32 o = 0; o < mStatic.objects.size(); o++)
+      dMemcpy(mObjectMotion.address() + o * 12, (const F32*)identity, 12 * sizeof(F32));
+   // The materials again, in the same order (so the same indices): live edits show, and alpha masks stay in
+   // use. Every material instance here is checked each frame through its member.
+   for (U32 i = 0; i < mStatic.materials.size(); i++)
+   {
+      const MaterialKey& key = mStatic.materials[i];
+      const U32 index = key.material ? _addMaterial(key.material) : _addTextureMaterial(key.texture);
+      AssertFatal(index == i, "RTSceneManager::_restoreStatic - material order changed");
+      (void)index;
+   }
 }
 
 //-----------------------------------------------------------------------------
@@ -1405,9 +1716,13 @@ RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices,
 void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* hit, U32 materialBase, U32 kind,
                                    const Point2F& uvScale, U64 vertexAddress)
 {
+   // Its index in the hit tables, which hold the static TLAS's instances first.
    mInstances.push_back(inst);
+   mInstances.last().hitGroupOffset = mGpuInstances.size();
    if (!_wantsHitData())
       return;
+   if (mGatheringStatic && hit && hit->buffer)
+      mStatic.buffers.push_back(hit->buffer);
    GPUInstance gpu;
    dMemset(&gpu, 0, sizeof(gpu));
    if (hit && hit->buffer)
@@ -1494,6 +1809,9 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
    const U32 index = mGpuMaterials.size();
    mGpuMaterials.push_back(m);
    mMaterialIndex.insert(matInst, index);
+   MaterialKey key;
+   key.material = matInst;
+   mMaterialKeys.push_back(key);
    return index;
 }
 
@@ -1635,13 +1953,17 @@ U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse)
    const U32 index = mGpuMaterials.size();
    mGpuMaterials.push_back(m);
    mTextureMaterialIndex.insert(diffuse, index);
+   MaterialKey key;
+   key.texture = diffuse;
+   mMaterialKeys.push_back(key);
    return index;
 }
 
 void RTSceneManager::_uploadHitTables()
 {
    mHitTables = HitTables();
-   if (!_wantsHitData() || mGpuInstances.empty() || mGpuInstances.size() != mInstances.size())
+   const U32 staticCount = mStatic.valid ? mStatic.instances.size() : 0;
+   if (!_wantsHitData() || mGpuInstances.empty() || mGpuInstances.size() != staticCount + mInstances.size())
       return;
    // An empty table still gets an address, so the shader's reads stay in bounds.
    const U32 noMaterial = 0;
@@ -1713,7 +2035,8 @@ DefineEngineFunction( getRTStats, String, (), ,
       "pendingBuilds\t%u\tmovingObjects\t%u\ttriangles\t%llu\tterrainSlopeTriangles\t%llu/%llu/%llu/%llu\t"
       "terrainLevelCells\t%u/%u/%u/%u\t"
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
-      "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f\talphaMasks\t%u\talphaTested\t%u\tmaskedMaterials\t%u",
+      "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f\talphaMasks\t%u\talphaTested\t%u\tmaskedMaterials\t%u\t"
+      "updateMs\t%.3f\tstaticInstances\t%u\tstaticObjects\t%u\tstaticRebuilds\t%u\tstaticBuildMs\t%.3f",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
       scene.skinUpdates, scene.gpuSkins, scene.pendingBuilds, scene.movingObjects,
       (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
@@ -1721,7 +2044,8 @@ DefineEngineFunction( getRTStats, String, (), ,
       (unsigned long long)scene.terrainSlopeClass[3], scene.terrainLevelTiles[0], scene.terrainLevelTiles[1],
       scene.terrainLevelTiles[2], scene.terrainLevelTiles[3], accel.bottomCount, accel.bottomBytes / 1048576.0, accel.topBytes / 1048576.0,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
-      accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame, scene.alphaMasks, scene.alphaTested, scene.maskedMaterials);
+      accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame, scene.alphaMasks, scene.alphaTested, scene.maskedMaterials,
+      scene.updateMs, scene.staticInstances, scene.staticObjects, scene.staticRebuilds, scene.staticBuildMs);
 }
 
 DefineEngineFunction( getRTInstanceObject, S32, (S32 customIndex), ,
@@ -1745,4 +2069,13 @@ DefineEngineFunction( isRayTracingSupported, bool, (), ,
    "@ingroup Rendering" )
 {
    return GFX && GFX->getRayTracingCaps().accelerationStructures && GFX->getRayTracingCaps().rayQuery;
+}
+
+DefineEngineFunction( rtRebuildStaticScene, void, (), ,
+   "Gathers the static part of the ray tracing scene again next frame, for changes it doesn't notice by "
+   "itself (forest item datablocks, a shape's mesh visibility).\n"
+   "@ingroup Rendering" )
+{
+   if (RTSceneManager::isActive())
+      RTSceneManager::get()->invalidateStatic();
 }

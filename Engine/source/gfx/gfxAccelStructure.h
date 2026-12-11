@@ -59,6 +59,12 @@ public:
 
    /// Triangles (bottom) or instances (top) in the last build.
    virtual U32 getPrimitiveCount() const = 0;
+   /// Changes when a bottom-level structure moves to new storage (compaction): top-level structures built
+   /// before then name the old storage, which goes once the frame completes, and must be built again.
+   U32 getVersion() const { return mVersion; }
+protected:
+   U32 mVersion = 0;
+public:
 
    // GFXResource: the device keeps acceleration structures across resets.
    void zombify() override {}
@@ -141,6 +147,9 @@ struct GFXAccelInstance
    MatrixF transform;               ///< Object to world (scale included).
    GFXAccelStructure* bottom = NULL;
    U32 customIndex = 0;             ///< 24 bits, read as CommittedInstanceID().
+   /// 24 bits, read as CommittedInstanceContributionToHitGroupIndex(): free for the caller's own use with ray
+   /// queries (RTSceneManager puts the instance's index in its hit tables there).
+   U32 hitGroupOffset = 0;
    U8 mask = MaskAll;               ///< Tested against the ray's instance mask.
    /// Hit both faces of every triangle, even by rays that cull one side.
    /// Front faces are the ones raster draws (the device maps the winding).
