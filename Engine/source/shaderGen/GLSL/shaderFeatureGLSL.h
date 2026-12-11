@@ -566,6 +566,15 @@ public:
 /// @see HDRPostFx
 /// @see LightManager
 /// @see torque.glsl
+/// MFT_CoverageAlpha: colour times the surface's alpha, which becomes the output's.
+class CoverageAlphaGLSL : public ShaderFeatureGLSL
+{
+public:
+   void processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd ) override;
+   Material::BlendOp getBlendOp() override { return Material::None; }
+   String getName() override { return "Coverage Alpha"; }
+};
+
 class HDROutGLSL : public ShaderFeatureGLSL
 {
 protected:

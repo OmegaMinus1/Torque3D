@@ -2662,6 +2662,18 @@ void RenderTargetZeroHLSL::processPix( Vector<ShaderComponent*> &componentList, 
 // HDR Output
 //****************************************************************************
 
+void CoverageAlphaHLSL::processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd )
+{
+   Var *color = (Var*)LangElement::find( getOutputTargetVarName( ShaderFeature::DefaultTarget ) );
+   Var *surface = (Var*)LangElement::find( "surface" );
+   if ( !color || !surface )
+   {
+      output = NULL;
+      return;
+   }
+   output = new GenOp( "   @.rgb *= @.baseColor.a;\r\n   @.a = @.baseColor.a;\r\n", color, surface, color, surface );
+}
+
 HDROutHLSL::HDROutHLSL()
    : mTorqueDep(ShaderGen::smCommonShaderPath + String("/torque.hlsl" ))
 {

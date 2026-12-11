@@ -45,6 +45,17 @@ class Material;
 struct DecalRoadNodeList;
 
 
+/// DecalRoad's vertex: its alpha fades the road out at its ends.
+GFXDeclareVertexFormat( DecalRoadVertex )
+{
+   Point3F point;
+   Point3F normal;
+   Point3F tangent;
+   Point3F binormal;
+   Point2F texCoord;
+   GFXVertexColor color;
+};
+
 class DecalRoadUpdateEvent : public SimEvent
 {
    typedef SimEvent Parent;
@@ -252,6 +263,7 @@ protected:
    // static protected field set methods
    static bool ptSetBreakAngle( void *object, const char *index, const char *data );
    static bool ptSetTextureLength( void *object, const char *index, const char *data );
+   static bool ptSetEndFade( void *object, const char *index, const char *data );
   
 protected:
 
@@ -259,6 +271,9 @@ protected:
    F32 mBreakAngle;
    U32 mSegmentsPerBatch;
    F32 mTextureLength;
+   /// Metres over which the road fades in at its start and out at its end
+   /// (as its sides fade by its texture's alpha); below 0, its width there.
+   F32 mEndFade;
 
    BaseMatInstance* mMaterialInst;
 
@@ -286,7 +301,7 @@ protected:
    
    bool mLoadRenderData;
 
-   GFXVertexBufferHandle<GFXVertexPNTBT> mVB;
+   GFXVertexBufferHandle<DecalRoadVertex> mVB;
    GFXPrimitiveBufferHandle mPB;
 
    U32 mTriangleCount;

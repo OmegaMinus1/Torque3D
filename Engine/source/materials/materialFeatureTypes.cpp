@@ -25,6 +25,7 @@
 
 
 ImplementFeatureType( MFT_UseInstancing, U32(-1), -1, false );
+ImplementFeatureType( MFT_ForceVertColor, U32(-1), -1, false );
 
 ImplementFeatureType( MFT_VertTransform, MFG_Transform, 0, true );
 
@@ -72,6 +73,7 @@ ImplementFeatureType( MFT_Fog, MFG_PostProcess, 3.0f, true );
 ImplementFeatureType(MFT_DebugViz, MFG_PostProcess, 998.0f, true);
 
 ImplementFeatureType( MFT_HDROut, MFG_PostProcess, 999.0f, true );
+ImplementFeatureType( MFT_CoverageAlpha, MFG_PostProcess, 900.0f, false );
 
 ImplementFeatureType( MFT_ComplexityViz, MFG_PostProcess, 1000.0f, false );
 

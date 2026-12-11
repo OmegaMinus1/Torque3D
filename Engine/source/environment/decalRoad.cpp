@@ -37,6 +37,7 @@
 #include "terrain/terrData.h"
 #include "materials/materialDefinition.h"
 #include "materials/materialManager.h"
+#include "materials/materialFeatureTypes.h"
 #include "materials/baseMatInstance.h"
 #include "environment/nodeListManager.h"
 #include "lighting/lightQuery.h"
@@ -276,6 +277,7 @@ DecalRoad::DecalRoad()
  : mBreakAngle( 3.0f ),
    mSegmentsPerBatch( 10 ),
    mTextureLength( 5.0f ),
+   mEndFade( -1.0f ),
    mRenderPriority( 10 ),
    mLoadRenderData( true ),
    mTriangleCount(0),
@@ -293,6 +295,16 @@ DecalRoad::DecalRoad()
 
 DecalRoad::~DecalRoad()
 {   
+}
+
+GFXImplementVertexFormat( DecalRoadVertex )
+{
+   addElement( "POSITION", GFXDeclType_Float3 );
+   addElement( "NORMAL", GFXDeclType_Float3 );
+   addElement( "TANGENT", GFXDeclType_Float3 );
+   addElement( "BINORMAL", GFXDeclType_Float3 );
+   addElement( "TEXCOORD", GFXDeclType_Float2, 0 );
+   addElement( "COLOR", GFXDeclType_Color );
 }
 
 IMPLEMENT_CO_NETOBJECT_V1(DecalRoad);
@@ -317,6 +329,11 @@ void DecalRoad::initPersistFields()
 
       addField( "renderPriority", TypeS16, Offset( mRenderPriority, DecalRoad ),
          "DecalRoad(s) are rendered in descending renderPriority order." );
+
+      addProtectedField( "endFade", TypeF32, Offset( mEndFade, DecalRoad ), &DecalRoad::ptSetEndFade, &defaultProtectedGetFn,
+         "Metres over which the road fades in at its first node and out at its last, as its sides fade by its "
+         "texture's alpha, so it doesn't end in a hard edge. Below 0 (the default), the road's width there; "
+         "0, no fade." );
 
    endGroup( "DecalRoad" );
 
@@ -536,6 +553,8 @@ U32 DecalRoad::packUpdate(NetConnection * con, U32 mask, BitStream * stream)
 
       stream->write( mTextureLength );
 
+      stream->write( mEndFade );
+
       stream->write( mRenderPriority );
    }
 
@@ -627,6 +646,8 @@ void DecalRoad::unpackUpdate( NetConnection *con, BitStream *stream )
       stream->read( &mSegmentsPerBatch );
 
       stream->read( &mTextureLength );
+
+      stream->read( &mEndFade );
 
       stream->read( &mRenderPriority );
    }
@@ -1107,7 +1128,14 @@ void DecalRoad::_initMaterial()
    desc.setZReadWrite( true, false );
    mMaterialInst->addStateBlockDesc( desc );
 
-   mMaterialInst->init( MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexPNTBT>() );
+   // The vertices' alpha fades the road's ends.
+   FeatureSet features = MATMGR->getDefaultFeatures();
+   features.addFeature( MFT_ForceVertColor );
+   // Lit colour by coverage, so a road adds nothing where it's transparent:
+   // the default blend (PreMul) otherwise adds its lighting over all of it,
+   // a lighter patch ending in hard edges.
+   features.addFeature( MFT_CoverageAlpha );
+   mMaterialInst->init( features, getGFXVertexFormat<DecalRoadVertex>() );
 }
 
 void DecalRoad::_debugRender( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* )
@@ -1501,7 +1529,7 @@ void DecalRoad::_captureVerts()
    mPB.set( GFX, mTriangleCount * 3, 0, GFXBufferTypeStatic );
 
    // Lock the VertexBuffer
-   GFXVertexPNTBT *vertPtr = mVB.lock();
+   DecalRoadVertex *vertPtr = mVB.lock();
    if(!vertPtr) return;
    U32 vertIdx = 0;
 
@@ -1512,6 +1540,15 @@ void DecalRoad::_captureVerts()
    RoadBatch *batch = NULL;
    F32 texStart = 0.0f;
    F32 texEnd;
+
+   // The road's ends fade over endFade metres (its width there below 0):
+   // each vertex's alpha from its distance along the road to the nearer end.
+   F32 roadLen = 0.0f;
+   for ( U32 i = 0; i < clipperList.size(); i++ )
+      roadLen += ( mEdges[i+1].p1 - mEdges[i].p1 ).len();
+   const F32 fadeStart = mEndFade < 0.0f ? mEdges.first().width : mEndFade;
+   const F32 fadeEnd = mEndFade < 0.0f ? mEdges.last().width : mEndFade;
+   F32 segStart = 0.0f;
    
    for ( U32 i = 0; i < clipperList.size(); i++ )
    {   
@@ -1557,6 +1594,17 @@ void DecalRoad::_captureVerts()
          vertPtr[vertIdx].tangent = mCross( segFvec, clipper->mNormalList[j] );
          vertPtr[vertIdx].binormal = segFvec;
 
+         const F32 along = segStart + mClampF( uv.y, 0.0f, 1.0f ) * segLen;
+         F32 fade = 1.0f;
+         if ( fadeStart > 0.0f )
+            fade = getMin( fade, along / fadeStart );
+         if ( fadeEnd > 0.0f )
+            fade = getMin( fade, ( roadLen - along ) / fadeEnd );
+         // Smooth at both ends of the ramp.
+         fade = mClampF( fade, 0.0f, 1.0f );
+         fade = fade * fade * ( 3.0f - 2.0f * fade );
+         vertPtr[vertIdx].color.set( 255, 255, 255, (U8)( fade * 255.0f + 0.5f ) );
+
          mRTGeometry.positions.push_back( pos );
          mRTGeometry.normals.push_back( vertPtr[vertIdx].normal );
          mRTGeometry.uvs.push_back( vertPtr[vertIdx].texCoord );
@@ -1574,6 +1622,7 @@ void DecalRoad::_captureVerts()
       batch->endVert = vertIdx - 1;
 
       texStart = texEnd;
+      segStart += segLen;
    }   
 
    // Unlock the VertexBuffer, we are done filling it.
@@ -1759,6 +1808,14 @@ bool DecalRoad::ptSetBreakAngle( void *object, const char *index, const char *da
    road->setBreakAngle( val );
 
    // we already set the field
+   return false;
+}
+
+bool DecalRoad::ptSetEndFade( void *object, const char *index, const char *data )
+{
+   DecalRoad *road = static_cast<DecalRoad*>( object );
+   road->mEndFade = dAtof( data );
+   road->scheduleUpdate( DecalRoadMask | ReClipMask );
    return false;
 }
 

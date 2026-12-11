@@ -72,6 +72,10 @@ enum MaterialFeatureGroup
 /// If defined then this shader should use hardware mesh instancing.
 DeclareFeatureType( MFT_UseInstancing );
 
+/// Asks for MFT_DiffuseVertColor whatever the material's vertColor says,
+/// where the vertex format has a colour (a decal road's faded ends).
+DeclareFeatureType( MFT_ForceVertColor );
+
 /// The standard vertex transform.
 DeclareFeatureType( MFT_VertTransform );
 
@@ -153,6 +157,12 @@ DeclareFeatureType( MFT_Fog );
 /// renders to a HDR render target.  It converts the high
 /// dynamic range color into the correct HDR encoded format.
 DeclareFeatureType( MFT_HDROut );
+
+/// Translucent with the PreMul blend: the output's colour times the surface's alpha, and that
+/// alpha as the output's, after fog. Under the PreMul blend that is an
+/// exact lerp by coverage: nothing where the surface is transparent. Asked
+/// for by objects (decal roads), not set by materials.
+DeclareFeatureType( MFT_CoverageAlpha );
 
 DeclareFeatureType( MFT_DebugViz );
 

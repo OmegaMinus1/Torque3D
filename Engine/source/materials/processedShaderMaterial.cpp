@@ -518,12 +518,19 @@ void ProcessedShaderMaterial::_determineFeatures(  U32 stageNum,
    // color is present in vertex format, add diffuse vertex
    // color feature.
    
-   if (  mMaterial->mVertColor[ stageNum ] &&
+   // Or if the object asks for it (a decal road's faded ends).
+   if (  ( mMaterial->mVertColor[ stageNum ] || features.hasFeature( MFT_ForceVertColor ) ) &&
          mVertexFormat->hasColor() )
       fd.features.addFeature( MFT_DiffuseVertColor );
    
    if (mMaterial->mGlow[stageNum])
       fd.features.addFeature(MFT_GlowMask);
+
+   // Only the PreMul blend adds colour unscaled by alpha; LerpAlpha scales it
+   // itself, and the others (Add, Sub, ...) aren't coverage.
+   if ( features.hasFeature( MFT_CoverageAlpha ) && mMaterial->isTranslucent() &&
+        mMaterial->mTranslucentBlendOp == Material::PreMul )
+      fd.features.addFeature( MFT_CoverageAlpha );
 
    // Allow features to add themselves.
    for ( U32 i = 0; i < FEATUREMGR->getFeatureCount(); i++ )
