@@ -515,8 +515,11 @@ float3 rtDirectLight(RTSurface s, float3 V, float3 L, float3 lightColor, float b
 
    const float3 F = rtF_Schlick(f0, HdotV);
    const float D = rtD_GGX(NdotH, a);
-   const float G = rtV_SmithGGXCorrelated(NdotV, NdotL, a);
-   const float3 specular = D * G * F / (4.0 * NdotV * max(NdotL, 0.0) + 0.0001);
+   // The visibility term already holds the 1 / (4 NdotV NdotL) of Cook-Torrance
+   // (the raster's plain Smith G doesn't, so it divides): dividing again
+   // made edge-on surfaces (noisy foliage normals) glare white.
+   const float Vis = rtV_SmithGGXCorrelated(NdotV, NdotL, a);
+   const float3 specular = D * Vis * F;
    const float3 diffuse = s.baseColor * s.ao * (RT_PI * 0.5);
    const float3 kD = (1.0 - F) * (1.0 - s.metalness);
    return (kD * diffuse + specular) * lightColor * (NdotL * shadow * brightness);
