@@ -181,6 +181,15 @@ public:
    virtual void updateUnderwaterEffect( SceneRenderState *state );
    virtual bool isUnderwater( const Point3F &pnt ) const { return false; }
 
+   // For ray tracing: its colour and clarity, and how much it reflects.
+   const WaterFogData& getWaterFogData() const { return mWaterFogData; }
+   F32 getReflectivity() const { return mReflectivity; }
+   F32 getFresnelBias() const { return mFresnelBias; }
+   F32 getFresnelPower() const { return mFresnelPower; }
+   F32 getDepthGradientMax() const { return mDepthGradientMax; }
+   /// Its colour by depth (multiplies the base colour), or NULL.
+   GFXTexHandle getDepthGradient() { return getDepthGradientTex(); }
+
 protected:
       
    virtual void setShaderXForms( BaseMatInstance *mat ) {};

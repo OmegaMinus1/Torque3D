@@ -25,6 +25,11 @@
 
 #include "scene/rtSceneManager.h"
 #include "scene/sceneRenderState.h"
+#include "scene/sceneManager.h"
+#include "environment/waterObject.h"
+#include "environment/waterPlane.h"
+#include "T3D/objectTypes.h"
+#include "core/util/tAlignedArray.h"
 #include "renderInstance/renderPassManager.h"
 #include "renderInstance/renderBinManager.h"
 #include "renderInstance/renderProbeMgr.h"
@@ -45,6 +50,7 @@ S32 RTPathTrace::smGlossyBounces = 6;
 F32 RTPathTrace::smClamp = 10.0f;
 bool RTPathTrace::smDenoise = true;
 F32 RTPathTrace::smSunRadius = 0.27f;
+bool RTPathTrace::smWater = true;
 S32 RTPathTrace::smLights = 16;
 F32 RTPathTrace::smFov = 60.0f;
 F32 RTPathTrace::smFisheyeFov = 180.0f;
@@ -84,6 +90,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::clamp", TypeF32, &RTPathTrace::smClamp, "Brightest light a path finds after its first bounce (0 no limit).\n@ingroup Rendering" },
          { "$RTPathTrace::denoise", TypeBool, &RTPathTrace::smDenoise, "Blur the path traced view while its samples are few.\n@ingroup Rendering" },
          { "$RTPathTrace::sunRadius", TypeF32, &RTPathTrace::smSunRadius, "The sun's radius in degrees, for soft shadows.\n@ingroup Rendering" },
+         { "$RTPathTrace::water", TypeBool, &RTPathTrace::smWater, "Trace water surfaces (WaterPlane, WaterBlock): they reflect, refract and colour what is under them by their baseColor and waterFogDensity.\n@ingroup Rendering" },
          { "$RTPathTrace::lights", TypeS32, &RTPathTrace::smLights, "Point and spot lights, nearest the camera first (0-32).\n@ingroup Rendering" },
          { "$RTPathTrace::fov", TypeF32, &RTPathTrace::smFov, "Vertical field of view, degrees, for the \"perspective\" projection.\n@ingroup Rendering" },
          { "$RTPathTrace::fisheyeFov", TypeF32, &RTPathTrace::smFisheyeFov, "Degrees across the circle of the \"fisheye\" projection: 180 by default, a hemisphere.\n@ingroup Rendering" },
@@ -312,6 +319,59 @@ void RTPathTrace::_render(const SceneRenderState* state)
                                                          eye + Point3F(lightReach, lightReach, lightReach)),
                                          mClamp(smLights, 0, 32));
 
+   // Water: not in the ray tracing scene (the raster draws it over the top),
+   // so the shader meets its flat surface itself. Planes are endless; blocks
+   // end at their boxes. The nearest few.
+   const U32 MaxWater = 4;
+   AlignedArray<Point4F> waterBox(MaxWater, sizeof(Point4F));
+   AlignedArray<Point4F> waterSurf(MaxWater, sizeof(Point4F));
+   AlignedArray<Point4F> waterColor(MaxWater, sizeof(Point4F));
+   AlignedArray<Point4F> waterOptics(MaxWater, sizeof(Point4F));
+   GFXTexHandle waterGradient[MaxWater];
+   U32 waterCount = 0;
+   if (smWater)
+   {
+      Vector<SceneObject*> waters;
+      state->getSceneManager()->getContainer()->findObjectList(WaterObjectType, &waters);
+      Vector<F32> dist;
+      for (U32 i = 0; i < waters.size(); i++)
+      {
+         WaterObject* w = dynamic_cast<WaterObject*>(waters[i]);
+         if (!w || w->isHidden() || !w->isClientObject())
+            continue;
+         const bool endless = dynamic_cast<WaterPlane*>(w) != NULL;
+         const Box3F& b = w->getWorldBox();
+         const F32 d = endless ? 0.0f : b.getDistanceToPoint(eye);
+         // Keep the nearest: replace the farthest held once full.
+         U32 slot = waterCount;
+         if (waterCount == MaxWater)
+         {
+            slot = 0;
+            for (U32 k = 1; k < MaxWater; k++)
+               if (dist[k] > dist[slot])
+                  slot = k;
+            if (dist[slot] <= d)
+               continue;
+         }
+         else
+         {
+            waterCount++;
+            dist.push_back(0.0f);
+         }
+         dist[slot] = d;
+         const F32 big = 1.0e7f;
+         waterBox[slot] = endless ? Point4F(-big, -big, big, big) : Point4F(b.minExtents.x, b.minExtents.y,
+                                                                          b.maxExtents.x, b.maxExtents.y);
+         const WaterFogData& fog = w->getWaterFogData();
+         waterSurf[slot] = Point4F(w->getPosition().z, fog.density, fog.densityOffset, w->getReflectivity());
+         const LinearColorF c = LinearColorF(fog.color);
+         waterGradient[slot] = w->getDepthGradient();
+         waterColor[slot] = Point4F(c.red, c.green, c.blue, waterGradient[slot].isValid() ? 1.0f : 0.0f);
+         waterOptics[slot] = Point4F(w->getFresnelBias(), w->getFresnelPower(),
+                                     getMax(w->getDepthGradientMax(), 0.01f), 0.0f);
+      }
+   }
+
    LightInfo* sun = LIGHTMGR ? LIGHTMGR->getSpecialLight(LightManager::slSunLightType) : NULL;
    Point3F toSun = sun ? -sun->getDirection() : Point3F(0, 0, 1);
    toSun.normalizeSafe();
@@ -364,9 +424,17 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         proj.x, proj.y, proj.z, proj.w, shutter.x, shutter.z, tracing.x, tracing.y, tracing.z, tracing.w,
                         toSun.x, toSun.y, toSun.z, sunColor.x, sunColor.y, sunColor.z, smSunRadius,
                         ambient.red, ambient.green, ambient.blue, (F32)skylightIdx, (F32)lightCount,
-                        (F32)(sun && sun->getCastShadows()) };
+                        (F32)(sun && sun->getCastShadows()), (F32)waterCount };
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
+   for (U32 i = 0; i < waterCount; i++)
+      for (U32 k = 0; k < 4; k++)
+      {
+         sig.push_back(waterBox[i][k]);
+         sig.push_back(waterSurf[i][k]);
+         sig.push_back(waterColor[i][k]);
+         sig.push_back(waterOptics[i][k]);
+      }
    const RTSceneManager* rt = RTSceneManager::get();
    const RTSceneManager::Stats& stats = rt->getStats();
    const RTSceneManager::HitTables& tables = rt->getHitTables();
@@ -430,9 +498,19 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$shutter"), shutter);
          c->setSafe(p.shader->getShaderConstHandle("$tracing"), tracing);
          mLights.setConsts(p.shader, c);
+         c->setSafe(p.shader->getShaderConstHandle("$waterCount"), (S32)waterCount);
+         if (waterCount > 0)
+         {
+            c->setSafe(p.shader->getShaderConstHandle("$waterBox"), waterBox);
+            c->setSafe(p.shader->getShaderConstHandle("$waterSurf"), waterSurf);
+            c->setSafe(p.shader->getShaderConstHandle("$waterColor"), waterColor);
+            c->setSafe(p.shader->getShaderConstHandle("$waterOptics"), waterOptics);
+         }
          rt->setHitTableConsts(p.shader, c);
          GFX->setShaderConstBuffer(c);
          GFX->setTexture(2, skylightIdx >= 0 ? skySpecular : NULL);
+         for (U32 i = 0; i < MaxWater; i++)
+            GFX->setTexture(3 + i, i < waterCount ? waterGradient[i].getPointer() : NULL);
          GFX->setStorageTexture(0, mAccum);
          GFX->setStorageTexture(1, mGuide);
          GFX->setStorageTexture(2, mAlbedo);
@@ -440,6 +518,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          for (U32 i = 0; i < 3; i++)
             GFX->setStorageTexture(i, NULL);
          GFX->setTexture(2, NULL);
+         for (U32 i = 0; i < MaxWater; i++)
+            GFX->setTexture(3 + i, NULL);
          GFX->endGpuTimer();
       }
       mSamples += samplesNow;

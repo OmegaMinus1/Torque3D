@@ -90,6 +90,22 @@ uniform float4 proj;      // projection (0 the view's own, 1 fisheye, 2 spherica
 uniform float4 shutter;   // opens, closes (0 last frame's camera, 1 this one's), bokeh edge weight, -
 uniform float4 tracing;   // bounces in all, diffuse, glossy; the clamp (0 none)
 
+// Water (WaterPlane, WaterBlock): not in the scene's structures, so met here
+// as flat surfaces. Per body: its extent across the ground (min x, y, max x,
+// y); its surface height, fog density and offset, reflectivity; its colour
+// (linear) and whether it has a colour by depth; its Fresnel bias and power,
+// and the depth the colour ramp spans.
+#define PT_MAX_WATER 4
+uniform int waterCount;
+uniform float4 waterBox[PT_MAX_WATER];
+uniform float4 waterSurf[PT_MAX_WATER];
+uniform float4 waterColor[PT_MAX_WATER];
+uniform float4 waterOptics[PT_MAX_WATER];
+Texture2D waterGradient0 : register(t3);
+Texture2D waterGradient1 : register(t4);
+Texture2D waterGradient2 : register(t5);
+Texture2D waterGradient3 : register(t6);
+
 #define PT_VIEW 0
 #define PT_FISHEYE 1
 #define PT_SPHERICAL 2
@@ -261,6 +277,68 @@ float pdfGGX(float NdotH, float HdotV, float a)
    return rtD_GGX(NdotH, a) * NdotH / (4.0 * max(HdotV, 1e-4));
 }
 
+// The nearest water surface along the ray before tMax: its distance and body,
+// or -1.
+int traceWater(float3 o, float3 d, float tMin, float tMax, out float tw)
+{
+   int found = -1;
+   tw = tMax;
+   if (abs(d.z) < 1e-6)
+      return -1;
+   for (int i = 0; i < waterCount; i++)
+   {
+      const float t = (waterSurf[i].x - o.z) / d.z;
+      if (t <= tMin || t >= tw)
+         continue;
+      const float2 p = o.xy + d.xy * t;
+      if (all(p >= waterBox[i].xy) && all(p <= waterBox[i].zw))
+      {
+         tw = t;
+         found = i;
+      }
+   }
+   return found;
+}
+
+// The body p is under, or -1.
+int waterAround(float3 p)
+{
+   for (int i = 0; i < waterCount; i++)
+      if (p.z < waterSurf[i].x && all(p.xy >= waterBox[i].xy) && all(p.xy <= waterBox[i].zw))
+         return i;
+   return -1;
+}
+
+// What a stretch of water dist long lets through, and the light it scatters
+// toward the ray: its colour, lit by the sky and the sun overhead, thickening
+// as the raster's water fog does.
+float waterClear(int w, float dist)
+{
+   return exp(-waterSurf[w].y * max(dist - waterSurf[w].z, 0.0));
+}
+
+// The water's colour at a depth, as the raster's: the base colour times its
+// ramp, lit by the sky and the sun overhead.
+float3 waterGlow(int w, float depth)
+{
+   float3 c = waterColor[w].rgb;
+   if (waterColor[w].w > 0.0)
+   {
+      const float2 uv = float2(saturate(depth / waterOptics[w].z), 0.5);
+      float3 ramp;
+      if (w == 0)
+         ramp = waterGradient0.SampleLevel(cubeSampler, uv, 0).rgb;
+      else if (w == 1)
+         ramp = waterGradient1.SampleLevel(cubeSampler, uv, 0).rgb;
+      else if (w == 2)
+         ramp = waterGradient2.SampleLevel(cubeSampler, uv, 0).rgb;
+      else
+         ramp = waterGradient3.SampleLevel(cubeSampler, uv, 0).rgb;
+      c *= ramp;
+   }
+   return c * (ambientColor + sunColor * saturate(sunDir.z) / RT_PI);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -348,6 +426,7 @@ void main(uint3 id : SV_DispatchThreadID)
       uint ndiff = 0, nglos = 0;
       float coneStart = 0.0, spread = pixelSpread;
       bool primaryMiss = false;
+      int inWater = waterAround(o);   // the body the ray travels through, or -1
       const uint maxBounces = (uint)tracing.x;
       for (uint bounce = 0; bounce <= maxBounces; bounce++)
       {
@@ -358,7 +437,7 @@ void main(uint3 id : SV_DispatchThreadID)
          float hitT;
          bool found = traceClosest(o, d, tMin, PT_FAR, coneStart, spread, hit, hitT);
          RTSurface s = (RTSurface)0;
-         // Translucent things (glass, water drawn by the raster view): through.
+         // Translucent things (glass): through.
          for (uint skip = 0; found && skip < 8; skip++)
          {
             s = rtGetSurface(hit);
@@ -366,6 +445,85 @@ void main(uint3 id : SV_DispatchThreadID)
                break;
             found = traceClosest(hit.position + d * 0.001, d, 0.0, PT_FAR, hit.coneWidth, spread, hit, hitT);
          }
+
+         // Water on the way: its surface, met before what the ray hit.
+         float tw;
+         const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw);
+         // Under water, the stretch travelled dims the light behind it and
+         // adds the water's own colour.
+         if (inWater >= 0)
+         {
+            const float seg = water >= 0 ? tw : (found ? hitT : PT_FAR);
+            const float clear = waterClear(inWater, seg);
+            rad += thr * (1.0 - clear) * clampLight(waterGlow(inWater, seg), bounce);
+            thr *= clear;
+            if (!found && water < 0)
+               break;                                    // into the deep
+         }
+         if (water >= 0)
+         {
+            // A mirror-smooth surface, a little rippled: the sun's glint, then
+            // reflect or refract by Fresnel (Schlick, water's 0.02), scaled by
+            // the body's reflectivity.
+            RTSurface ws = (RTSurface)0;
+            ws.P = o + d * tw;
+            ws.Ng = float3(0, 0, d.z < 0.0 ? 1.0 : -1.0);
+            ws.N = ws.Ng;
+            ws.roughness = 0.08;
+            ws.ao = 1.0;
+            ws.valid = true;
+            const float3 V = -d;
+            if (bounce == 0 && k == 0)
+            {
+               guide = float4(ws.N, tw);
+               guideAlbedo = waterColor[water].rgb;
+            }
+            if (d.z < 0.0)
+               rad += thr * clampLight(directLight(ws, V, pix, smp, dim + 8), bounce);
+            if (bounce == maxBounces)
+               break;
+            // Ripples: the normal tipped a little by a GGX half-vector.
+            float3 t, b;
+            basis(ws.N, t, b);
+            const float a = 0.12;
+            const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
+            const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
+            const float st = sqrt(max(1.0 - ct * ct, 0.0));
+            const float phi = 2.0 * RT_PI * u2;
+            const float3 H = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + ws.N * ct);
+            const float cosI = saturate(dot(V, H));
+            const float eta = d.z < 0.0 ? 1.0 / 1.33 : 1.33;
+            const float3 R = refract(d, H, eta);
+            const bool total = dot(R, R) < 1e-6;
+            // The raster's Fresnel: its bias and power, times reflectivity.
+            const float F = total ? 1.0 : saturate((waterOptics[water].x + (1.0 - waterOptics[water].x) *
+                                                    pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w);
+            float3 next;
+            if (rnd(pix, smp, dim) < F)
+            {
+               next = reflect(d, H);
+               if (next.z * ws.Ng.z <= 0.0)
+                  next = reflect(d, ws.N);
+               nglos++;
+            }
+            else
+            {
+               next = normalize(R);
+               if (next.z * ws.Ng.z >= 0.0)
+                  next = normalize(refract(d, ws.N, eta));
+               // Through the surface: into the water, or out of it.
+               inWater = d.z < 0.0 ? water : -1;
+            }
+            if (nglos > (uint)tracing.z)
+               break;
+            coneStart = 0.0;
+            spread = 0.5 * spread + a;
+            o = ws.P + ws.Ng * (next.z * ws.Ng.z > 0.0 ? 0.002 : -0.002);
+            d = next;
+            tMin = 0.0;
+            continue;
+         }
+
          if (!found)
          {
             if (bounce == 0)
