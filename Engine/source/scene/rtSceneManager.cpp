@@ -1821,7 +1821,9 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
       m.alphaRef = mat->mAlphaRef / 255.0f;
       m.glowMul = mat->mGlowMul[0];
       m.flags = (mat->mInvertRoughness[0] ? MatInvertRoughness : 0) | (mat->mAlphaTest ? MatAlphaTest : 0) |
-                (mat->mGlow[0] ? MatGlow : 0) | (mat->mTranslucent ? MatTranslucent : 0);
+                (mat->mGlow[0] ? MatGlow : 0) |
+                // As the raster bins it: translucent with blend op None draws as an opaque cut-out (foliage).
+                (mat->isTranslucent() ? MatTranslucent : 0);
    }
    // The textures the material renders with, once it has been processed.
    if (MatInstance* inst = dynamic_cast<MatInstance*>(matInst))
