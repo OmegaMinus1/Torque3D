@@ -30,6 +30,8 @@
 #include "terrain/terrData.h"
 #include "terrain/terrFile.h"
 #include "environment/waterBlock.h"
+#include "T3D/objectTypes.h"
+#include "scene/sceneContainer.h"
 #include "util/undo.h"
 #include "console/engineAPI.h"
 #include "console/simSet.h"
@@ -207,6 +209,28 @@ namespace
       return best;
    }
 
+   /// Copies @a from's water look (ripples, foam, colours, reflection; the
+   /// WaterObject fields, not where it is) onto @a to, any water class.
+   void copyWaterLook( WaterObject* from, WaterObject* to )
+   {
+      AbstractClassRep* scene = SceneObject::getStaticClassRep();
+      const AbstractClassRep::FieldList& fields = WaterObject::getStaticClassRep()->mFieldList;
+      for ( const AbstractClassRep::Field& f : fields )
+      {
+         if ( f.type >= AbstractClassRep::ARCFirstCustomField || scene->findField( f.pFieldname ) )
+            continue;
+         for ( U32 i = 0; i < f.elementCount; i++ )
+         {
+            char index[8];
+            dSprintf( index, sizeof( index ), "%u", i );
+            const char* array = f.elementCount > 1 ? index : NULL;
+            const char* value = from->getDataField( f.pFieldname, array );
+            if ( value )
+               to->setDataField( f.pFieldname, array, value );
+         }
+      }
+   }
+
    void lineBounds( const Vector<Point3F>& line, F32 reach, Point2F* lo, Point2F* hi )
    {
       lo->set( F32_MAX, F32_MAX );
@@ -287,11 +311,13 @@ DefineEngineMethod( TerrainBlock, shapeRiver, bool, ( const char* points, F32 ha
       } );
 }
 
-DefineEngineMethod( TerrainBlock, shapeLake, F32, ( Point2F center, F32 radius, F32 depth, bool addWater ), ( true ),
+DefineEngineMethod( TerrainBlock, shapeLake, F32,
+   ( Point2F center, F32 radius, F32 depth, bool addWater, WaterObject* lookLike ), ( true, nullAsType<WaterObject*>() ),
    "Digs a lake: its water at the lowest of the ground round it (its rim, and the corners of its water's "
    "square) less 30 cm, so it never spills; a flat floor depth under the water out to half the radius, "
    "rising to the ground by radius. With addWater, a WaterBlock (named Lake...) fills it, added to the "
-   "MissionGroup. One undo step for the ground. Server object, world metres.\n"
+   "MissionGroup, looking like lookLike or else the level's first water (its ripples, colours and its "
+   "foam, which shows along the shore where the water is shallow). One undo step for the ground. Server object, world metres.\n"
    "@return the water's height, or 0 if it's off the terrain." )
 {
    if ( radius <= 0.0f || depth <= 0.0f )
@@ -335,6 +361,17 @@ DefineEngineMethod( TerrainBlock, shapeLake, F32, ( Point2F center, F32 radius, 
    if ( addWater )
    {
       WaterBlock* water = new WaterBlock;
+      if ( !lookLike )
+      {
+         Vector<SceneObject*> waters;
+         if ( object->getContainer() )
+            object->getContainer()->findObjectList( WaterObjectType, &waters );
+         for ( SceneObject* w : waters )
+            if ( !lookLike && w->isServerObject() )
+               lookLike = dynamic_cast<WaterObject*>( w );
+      }
+      if ( lookLike )
+         copyWaterLook( lookLike, water );
       MatrixF xfm( true );
       xfm.setPosition( Point3F( center.x, center.y, level ) );
       water->setTransform( xfm );
