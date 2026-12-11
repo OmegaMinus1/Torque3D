@@ -101,7 +101,7 @@ struct ShapeMorphs
       TSShapeInstance* si = object->getShapeInstance(); \
       return si ? si->getMorphWeight(ShapeMorphs::resolve(si, morph)) : 0.0f; \
    } \
-   DefineEngineMethod(ClassName, getMorphCount, S32, (), , "@brief How many morph targets the shape has.\n") \
+   DefineEngineMethod(ClassName, getMorphCount, S32, (), , "@brief How many morph targets (blend shapes) the shape has; 0 if none or no shape is loaded. They are numbered from 0, for getMorphName and setMorphWeight.\n") \
    { \
       return object->getShapeInstance() ? object->getShapeInstance()->getMorphCount() : 0; \
    } \

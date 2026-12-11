@@ -165,7 +165,8 @@ void WaterPlane::initPersistFields()
       addField( "fftChoppiness", TypeF32, Offset( mFFTSettings.choppiness, WaterPlane ),
          "Sideways movement of the surface: sharper crests and flatter troughs." );
       addField( "fftHeightScale", TypeF32, Offset( mFFTSettings.heightScale, WaterPlane ),
-         "Scales the waves' amplitude." );
+         "Scales the height of every wave, after the spectrum is worked out from the wind: 1 as the wind makes "
+         "them, 0.5 half as high. 1 by default." );
       addField( "fftPatchSizes", TypePoint4F, Offset( mFFTSettings.patchSizes, WaterPlane ),
          "The four cascades' tile sizes, metres, large to small; each holds the wavelengths between it and the last." );
       addField( "fftFoamBias", TypeF32, Offset( mFFTSettings.foamBias, WaterPlane ),

@@ -43,7 +43,7 @@
 using namespace DestructibleFracture;
 
 ImplementEnumType( PhysicsDestructibleFracture,
-   "How a PhysicsDestructible is cut.\n"
+   "How a PhysicsDestructible is cut into pieces: a solid box or a hollow sphere (PhysicsDestructibleData.fracture).\n"
    "@ingroup Physics\n\n" )
    { PhysicsDestructibleData::FractureBox, "Box", "A box (size: half extents) cut into Voronoi cells.\n" },
    { PhysicsDestructibleData::FractureShell, "Shell", "A hollow sphere (outerRadius, innerRadius) cut through its thickness.\n" },
@@ -90,13 +90,14 @@ void PhysicsDestructibleData::initPersistFields()
    docsURL;
    addGroup( "Fracture" );
       addField( "fracture", TYPEID<PhysicsDestructibleFracture>(), Offset( fracture, PhysicsDestructibleData ),
-         "Box or Shell." );
+         "The shape that's cut: Box (a solid box of half extents size) or Shell (a hollow sphere between "
+         "innerRadius and outerRadius). Box by default." );
       addField( "size", TypePoint3F, Offset( size, PhysicsDestructibleData ),
-         "Box: half extents, metres." );
+         "A Box's half extents in metres, x y z: the box is twice this across." );
       addField( "outerRadius", TypeF32, Offset( outerRadius, PhysicsDestructibleData ),
-         "Shell: outer radius, metres." );
+         "A Shell's outer radius in metres; 1 by default, at least 0.01." );
       addField( "innerRadius", TypeF32, Offset( innerRadius, PhysicsDestructibleData ),
-         "Shell: inner radius, metres (0 solid)." );
+         "A Shell's inner radius in metres: 0 makes a solid ball. 0.9 by default; kept below outerRadius." );
       addField( "impactDir", TypePoint3F, Offset( impactDir, PhysicsDestructibleData ),
          "Shell: the direction the pieces crowd toward, with focus." );
       addField( "focus", TypeF32, Offset( focus, PhysicsDestructibleData ),
@@ -109,7 +110,7 @@ void PhysicsDestructibleData::initPersistFields()
 
    addGroup( "Breaking" );
       addField( "density", TypeF32, Offset( density, PhysicsDestructibleData ),
-         "Kilograms per cubic metre." );
+         "Kilograms per cubic metre, which with each piece's volume gives its mass. 500 by default." );
       addField( "bondHealth", TypeF32, Offset( bondHealth, PhysicsDestructibleData ),
          "Damage the bond between two pieces takes before it breaks." );
       addField( "anchorBottom", TypeBool, Offset( anchorBottom, PhysicsDestructibleData ),
@@ -122,7 +123,7 @@ void PhysicsDestructibleData::initPersistFields()
       addField( "impactDamage", TypeF32, Offset( impactDamage, PhysicsDestructibleData ),
          "Impact damage per m/s past impactThreshold." );
       addField( "impactRadius", TypeF32, Offset( impactRadius, PhysicsDestructibleData ),
-         "How far impact damage reaches, metres." );
+         "How far, in metres from where a piece hit, impact damage reaches the bonds around it. 0.5 by default." );
    endGroup( "Breaking" );
 
    addGroup( "Rendering" );
@@ -135,13 +136,20 @@ void PhysicsDestructibleData::initPersistFields()
    endGroup( "Rendering" );
 
    addGroup( "Physics" );
-      addField( "restitution", TypeF32, Offset( restitution, PhysicsDestructibleData ), "Bounciness of the pieces." );
-      addField( "staticFriction", TypeF32, Offset( staticFriction, PhysicsDestructibleData ), "" );
-      addField( "dynamicFriction", TypeF32, Offset( dynamicFriction, PhysicsDestructibleData ), "" );
-      addField( "linearDamping", TypeF32, Offset( linearDamping, PhysicsDestructibleData ), "" );
-      addField( "angularDamping", TypeF32, Offset( angularDamping, PhysicsDestructibleData ), "" );
-      addField( "linearSleepThreshold", TypeF32, Offset( linearSleepThreshold, PhysicsDestructibleData ), "" );
-      addField( "angularSleepThreshold", TypeF32, Offset( angularSleepThreshold, PhysicsDestructibleData ), "" );
+      addField( "restitution", TypeF32, Offset( restitution, PhysicsDestructibleData ), "Bounciness of the pieces when they hit something: 0 none, 1 full. 0.1 by default." );
+      addField( "staticFriction", TypeF32, Offset( staticFriction, PhysicsDestructibleData ),
+         "Friction that keeps a resting piece from starting to slide. 0.6 by default." );
+      addField( "dynamicFriction", TypeF32, Offset( dynamicFriction, PhysicsDestructibleData ),
+         "Friction on a piece that is already sliding. 0.5 by default." );
+      addField( "linearDamping", TypeF32, Offset( linearDamping, PhysicsDestructibleData ),
+         "How quickly a piece's movement dies away on its own, 0 to 1. 0.05 by default." );
+      addField( "angularDamping", TypeF32, Offset( angularDamping, PhysicsDestructibleData ),
+         "How quickly a piece's spin dies away on its own, 0 to 1. 0.1 by default." );
+      addField( "linearSleepThreshold", TypeF32, Offset( linearSleepThreshold, PhysicsDestructibleData ),
+         "A piece moving slower than this (m/s), and spinning slower than angularSleepThreshold, goes to sleep "
+         "and stops being simulated until something touches it. 0.8 by default." );
+      addField( "angularSleepThreshold", TypeF32, Offset( angularSleepThreshold, PhysicsDestructibleData ),
+         "The spin (radians a second) below which a piece may go to sleep; see linearSleepThreshold. 1 by default." );
    endGroup( "Physics" );
 
    Parent::initPersistFields();
@@ -990,7 +998,7 @@ DefineEngineMethod( PhysicsDestructible, damage, void,
 }
 
 DefineEngineMethod( PhysicsDestructible, isBroken, bool, (), ,
-   "True once any bond has broken." )
+   "True once any bond between its pieces has broken; until then it is one whole object." )
 {
    return object->isBroken();
 }
@@ -1003,13 +1011,15 @@ DefineEngineMethod( PhysicsDestructible, getPieceCount, S32, (), ,
 }
 
 DefineEngineMethod( PhysicsDestructible, getChunkCount, S32, (), ,
-   "The smallest pieces it can break into." )
+   "How many pieces it was cut into: the smallest pieces it can break into (PhysicsDestructibleData.cells, "
+   "less any the cut left empty)." )
 {
    return object->getChunkCount();
 }
 
 DefineEngineMethod( PhysicsDestructible, getBondCount, S32, (), ,
-   "Bonds still holding." )
+   "How many bonds between touching pieces still hold. It falls as damage breaks them; 0 means every piece "
+   "is loose." )
 {
    return object->getBondCount();
 }
