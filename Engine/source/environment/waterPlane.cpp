@@ -1127,6 +1127,16 @@ void WaterPlane::setGridSize( U32 inSize )
    // GridSize must be at least 1
    inSize = getMax( inSize, (U32)1 );
 
+   // The grid, its border and horizon rows ((n + 1)^2 + 5n + 1 verts) take
+   // 16 bit indices: past 252 they wrap round and the border's triangles
+   // join the wrong verts (seams in the shading).
+   const U32 maxGridSize = 252;
+   if ( inSize > maxGridSize )
+   {
+      Con::warnf( "WaterPlane - gridSize %u is more than its 16 bit indices reach; using %u", inSize, maxGridSize );
+      inSize = maxGridSize;
+   }
+
    mGridSize = inSize;
    mGridSizeMinusOne = mGridSize - 1;
    mGenerateVB = true;
