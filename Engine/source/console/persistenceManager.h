@@ -38,12 +38,34 @@
 class PersistenceManager : public SimObject
 {
 public:
+   /// The value of a field written as an expression of globals and strings
+   /// ($Path @ "/file.ext"), worked out as the script would.
+   class ValueExpression
+   {
+      String mResult;
+      String mVariable;
+      bool mSimple;
+      void flushVariable();
+   public:
+      ValueExpression() : mSimple(true) {}
+      void add(const char* token, bool quoted);
+      bool isSimple() const { return mSimple; }
+      String result();
+   };
+
+   /// The field name of a line's name["key"] = ... (name and key joined, as
+   /// the console keeps it), or "" if the line names no such field.
+   String _keyedFieldName(S32 lineNumber, S32 tokenOffset, S32& nameStart);
+
    struct ParsedProperty
    {
       StringTableEntry name;
       const char*      value;
 
       U32 arrayPos;
+
+      /// For a field written name["key"], name; else NULL.
+      StringTableEntry keyBase;
 
       S32 startLine;
       S32 endLine;
@@ -60,6 +82,7 @@ public:
          value          = NULL;
 
          arrayPos       = 0;
+         keyBase        = NULL;
 
          startLine      = -1;
          endLine        = -1;
@@ -220,6 +243,11 @@ protected:
 
    // Attempts to look up the property in the ParsedObject
    S32 getPropertyIndex(ParsedObject* parsedObject, const char* fieldName, U32 arrayPos = 0);
+
+   /// A new dynamic field as name["key"] = "value"; when it is one of a keyed
+   /// family (CustomMaterial's sampler["..."], or a family the object's
+   /// declaration already uses), else "".
+   String _keyedNewProperty(SimObject* object, ParsedObject* parsedObject, const char* slotName, const char* value);
 
    // Attempts to look up the special array property in the ParsedObject
    // This is distinct from getPropertyIndex because while that assumes it's an array'd field

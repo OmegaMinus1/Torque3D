@@ -255,6 +255,109 @@ void PersistenceManager::saveObject()
    }
 }
 
+void PersistenceManager::ValueExpression::flushVariable()
+{
+   if (mVariable.isNotEmpty())
+      mResult += Con::getVariable(mVariable.c_str());
+   mVariable = String();
+}
+
+void PersistenceManager::ValueExpression::add(const char* token, bool quoted)
+{
+   if (!mSimple)
+      return;
+   if (quoted)
+   {
+      flushVariable();
+      mResult += token;
+      return;
+   }
+   if (token[0] == '$')
+   {
+      flushVariable();
+      mVariable = token;
+   }
+   else if (mVariable.isNotEmpty() && (dStrcmp(token, ":") == 0 || mVariable.endsWith(":")))
+      mVariable += token;   // $Name::Space, which the tokenizer splits at the colons
+   else if (dStrcmp(token, "@") == 0)
+      flushVariable();
+   else if (dStricmp(token, "SPC") == 0)
+      { flushVariable(); mResult += " "; }
+   else if (dStricmp(token, "TAB") == 0)
+      { flushVariable(); mResult += "\t"; }
+   else if (dStricmp(token, "NL") == 0)
+      { flushVariable(); mResult += "\n"; }
+   else
+      mSimple = false;     // a call, a number, a local: left as written
+}
+
+String PersistenceManager::ValueExpression::result()
+{
+   flushVariable();
+   return mResult;
+}
+
+String PersistenceManager::_keyedFieldName(S32 lineNumber, S32 tokenOffset, S32& nameStart)
+{
+   nameStart = -1;
+   if (lineNumber < 0 || lineNumber >= (S32)mLineBuffer.size())
+      return String();
+   const char* line = mLineBuffer[lineNumber];
+   const S32 len = dStrlen(line);
+   if (tokenOffset < 0 || tokenOffset >= len)
+      return String();
+
+   // The '=' after the token, and the name before it.
+   const char* eq = dStrchr(line + tokenOffset, '=');
+   if (!eq)
+      return String();
+   S32 end = eq - line;
+   while (end > 0 && dIsspace(line[end - 1]))
+      end--;
+   S32 start = end;
+   while (start > 0 && !dIsspace(line[start - 1]) && line[start - 1] != '{' && line[start - 1] != ';')
+      start--;
+   String text(line + start, end - start);
+
+   // name["key"] or name['key'], one key.
+   const S32 open = text.find('[');
+   if (open <= 0 || text.length() < (U32)open + 5 || !text.endsWith("]"))
+      return String();
+   const char quote = text[open + 1];
+   if ((quote != '"' && quote != '\'') || text[text.length() - 2] != quote)
+      return String();
+   String key = text.substr(open + 2, text.length() - open - 4);
+   if (key.find(quote) != String::NPos)
+      return String();
+
+   nameStart = start;
+   return text.substr(0, open) + key;
+}
+
+String PersistenceManager::_keyedNewProperty(SimObject* object, ParsedObject* parsedObject, const char* slotName, const char* value)
+{
+   StringTableEntry base = NULL;
+   if (parsedObject)
+   {
+      for (U32 i = 0; i < parsedObject->properties.size() && !base; i++)
+      {
+         StringTableEntry b = parsedObject->properties[i].keyBase;
+         if (b && dStrlen(slotName) > dStrlen(b) && dStrnicmp(slotName, b, dStrlen(b)) == 0)
+            base = b;
+      }
+   }
+   if (!base && dynamic_cast<CustomMaterial*>(object) && dStrlen(slotName) > 7 && dStrnicmp(slotName, "sampler", 7) == 0)
+      base = StringTable->insert("sampler");
+   if (!base)
+      return String();
+
+   const U32 baseLen = dStrlen(base);
+   String key(slotName + baseLen);
+   if (key.find('"') != String::NPos)
+      return String();
+   return String::ToString("%s[\"%s\"] = \"%s\";", String(slotName, baseLen).c_str(), key.c_str(), value);
+}
+
 void PersistenceManager::parseObject()
 {
    // We *should* already be in position but just in case...
@@ -438,8 +541,23 @@ void PersistenceManager::parseObject()
 
                ParsedProperty& prop = mCurrentObject->properties.last();
 
+               // A dynamic array field with a quoted key, name["key"]: the
+               // tokenizer splits it at the quotes (reading back from the '='
+               // it gives key]). Take the name from the line instead; the
+               // console keeps such a field as name and key joined.
+               const S32 nameLine = mParser.getCurrentLine();
+               S32 nameStart = -1;
+               String keyedName = _keyedFieldName(nameLine, mParser.getTokenLineOffset(), nameStart);
+               if (keyedName.isNotEmpty())
+               {
+                  variable = StringTable->insert(keyedName.c_str(), true);
+                  const char* line = mLineBuffer[nameLine];
+                  const char* open = dStrchr(line + nameStart, '[');
+                  prop.keyBase = StringTable->insert(String(line + nameStart, open - (line + nameStart)).c_str(), true);
+               }
+
                // Check to see if this is an array variable
-               if (dStrlen(variable) > 3 && variable[dStrlen(variable) - 1] == ']')
+               if (keyedName.isEmpty() && dStrlen(variable) > 3 && variable[dStrlen(variable) - 1] == ']')
                {
                   // The last character is a ']' which *should* mean
                   // there is also a corresponding '['
@@ -479,7 +597,7 @@ void PersistenceManager::parseObject()
 
                // Store the start position for this variable
                prop.startLine     = mParser.getCurrentLine();
-               prop.startPosition = mParser.getTokenLineOffset();
+               prop.startPosition = nameStart >= 0 ? nameStart : mParser.getTokenLineOffset();
 
                // Advance back to the '='
                mParser.advanceToken(true);
@@ -507,8 +625,13 @@ void PersistenceManager::parseObject()
                   // "this" TAB "that" TAB "other" becomes: this" TAB "that" TAB "other
                   String value;
                   bool wasQuoted = false;
+                  bool firstQuoted = mParser.tokenIsQuoted();
+                  U32 tokenCount = 0;
+                  ValueExpression expression;
                   while (!mParser.endOfFile() && !mParser.tokenICmp(";"))
                   {
+                     tokenCount++;
+                     expression.add(mParser.getToken(), mParser.tokenIsQuoted());
                      // Join tokens together (skipped first time through when string is empty)
                      if (value.length() > 0)
                      {
@@ -525,6 +648,12 @@ void PersistenceManager::parseObject()
                      mParser.advanceToken(true);
                   }
 
+                  // A value built of globals and strings ($path @ "/file.ext")
+                  // is kept as what it gives, so that a field that hasn't
+                  // changed matches the object and is left as written.
+                  if (tokenCount > 1 && expression.isSimple())
+                     value = expression.result();
+
                   // TODO: make sure this doesn't leak
                   prop.value = dStrdup(value.c_str());
 
@@ -535,8 +664,15 @@ void PersistenceManager::parseObject()
                   // Store the end position for this variable
                   prop.endLine     = mParser.getCurrentLine();
                   prop.endPosition = mParser.getTokenLineOffset();
-                  if (wasQuoted)
+
+                  // A value of one quoted token is replaced inside its quotes.
+                  // One of several tokens is replaced whole, from the opening
+                  // quote of the first (if it has one) to the closing quote of
+                  // the last, so the new value gets quotes of its own.
+                  if (wasQuoted && (tokenCount <= 1 || firstQuoted))
                      prop.endPosition -= 1;
+                  if (tokenCount > 1 && firstQuoted && !wasQuoted && prop.valuePosition > 0)
+                     prop.valuePosition -= 1;
 
                }
             }
@@ -1712,7 +1848,11 @@ void PersistenceManager::updateObject(SimObject* object, ParsedObject* parentObj
                continue;
          }
 
-         newLines.push_back(createNewProperty(entry->slotName, entry->value));
+         String keyed = _keyedNewProperty(object, parsedObject, entry->slotName, entry->value);
+         if (keyed.isNotEmpty())
+            newLines.push_back(keyed);
+         else
+            newLines.push_back(createNewProperty(entry->slotName, entry->value));
       }
    }
    

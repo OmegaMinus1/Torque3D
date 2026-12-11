@@ -772,20 +772,29 @@ void WaterObject::renderObject( ObjectRenderInst *ri, SceneRenderState *state, B
 
 void WaterObject::setCustomTextures( S32 matIdx, U32 pass, const WaterMatParams &paramHandles )
 {
+   // A sampler the shader doesn't have (its defines can compile one out)
+   // has no register: nothing is bound for it.
+   auto bind = [pass]( MaterialParameterHandle *handle, auto tex )
+   {
+      const S32 reg = handle ? handle->getSamplerRegister( pass ) : -1;
+      if ( reg >= 0 )
+         GFX->setTexture( reg, tex );
+   };
+
    // Always use the ripple texture.
-   GFX->setTexture( paramHandles.mRippleSamplerSC->getSamplerRegister(pass), getRippleTex() );
+   bind( paramHandles.mRippleSamplerSC, getRippleTex() );
 
    // Only above-water in advanced-lighting uses the foam texture.
    if ( matIdx == WaterMat )
    {
-      GFX->setTexture( paramHandles.mFoamSamplerSC->getSamplerRegister(pass), getFoamTex() );
-      GFX->setTexture( paramHandles.mDepthGradSamplerSC->getSamplerRegister(pass), getDepthGradientTex() );
+      bind( paramHandles.mFoamSamplerSC, getFoamTex() );
+      bind( paramHandles.mDepthGradSamplerSC, getDepthGradientTex() );
    }
 
    if ( ( matIdx == WaterMat || matIdx == BasicWaterMat ) && mCubemap )   
-      GFX->setTexture( paramHandles.mCubemapSamplerSC->getSamplerRegister(pass), mCubemap->mCubemap );
-   else if(paramHandles.mCubemapSamplerSC->getSamplerRegister(pass) != -1 )
-      GFX->setTexture( paramHandles.mCubemapSamplerSC->getSamplerRegister(pass), NULL );
+      bind( paramHandles.mCubemapSamplerSC, mCubemap->mCubemap );
+   else
+      bind( paramHandles.mCubemapSamplerSC, (GFXTextureObject*)NULL );
 }
 
 void WaterObject::drawUnderwaterFilter( SceneRenderState *state )
