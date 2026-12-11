@@ -263,7 +263,12 @@ private:
       /// Where the BLAS's second (opaque) geometry starts among the
       /// triangles, 0 for one geometry; the first holds the alpha-tested.
       U32 split = 0;
+      /// Its uvs per metre of surface in its own space (texture detail at a
+      /// hit follows it), 0 unknown.
+      F32 uvPerMetre = 0.0f;
    };
+   /// The uvs a metre of surface covers, over the triangles' areas.
+   static F32 _uvPerMetre(const Vector<Point3F>& positions, const Vector<U32>& indices, const Vector<Point2F>& uvs);
 
    struct MeshEntry
    {

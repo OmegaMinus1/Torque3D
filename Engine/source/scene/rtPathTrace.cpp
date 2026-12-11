@@ -56,6 +56,8 @@ F32 RTPathTrace::smGodRays = 1.0f;
 F32 RTPathTrace::smGodRaysEccentricity = 0.7f;
 F32 RTPathTrace::smGodRaysDensity = 0.0f;
 F32 RTPathTrace::smGodRaysReach = 1000.0f;
+S32 RTPathTrace::smDebug = 0;
+F32 RTPathTrace::smFoliage = 0.5f;
 S32 RTPathTrace::smLights = 16;
 F32 RTPathTrace::smFov = 60.0f;
 F32 RTPathTrace::smFisheyeFov = 180.0f;
@@ -100,6 +102,8 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::godRays", TypeF32, &RTPathTrace::smGodRays, "God rays: sunlight the air scatters toward the camera where the sun reaches it, traced (shafts through trees, shadows in haze); their strength, 0 off (1 by default). Under water, the water scatters.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysEccentricity", TypeF32, &RTPathTrace::smGodRaysEccentricity, "How much of the air's scattering goes forward (Henyey-Greenstein g, -1 to 1; 0.7 by default): higher, the shafts brighten looking toward the sun.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysDensity", TypeF32, &RTPathTrace::smGodRaysDensity, "The air's scattering per metre for god rays; 0 (the default) takes the level's fog density.\n@ingroup Rendering" },
+         { "$RTPathTrace::foliage", TypeF32, &RTPathTrace::smFoliage, "Light leaves and grass (alpha-tested and blended surfaces) let through to their other side, as a share of what they reflect diffusely (0-1; 0.5 by default): the glow under a canopy and of backlit leaves. 0 makes them opaque cards.\n@ingroup Rendering" },
+         { "$RTPathTrace::debug", TypeS32, &RTPathTrace::smDebug, "Show one part of the first hit's shading instead of the picture: 1 sun light on grey (light and shadow), 2 sun shadow alone, 3 local lights on grey, 4 albedo, 5 shading normal, 6 ambient occlusion. 0 (the default) off.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysReach", TypeF32, &RTPathTrace::smGodRaysReach, "How far along a camera ray god rays gather, in metres (1000 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::lights", TypeS32, &RTPathTrace::smLights, "Point and spot lights, nearest the camera first (0-32).\n@ingroup Rendering" },
          { "$RTPathTrace::fov", TypeF32, &RTPathTrace::smFov, "Vertical field of view, degrees, for the \"perspective\" projection.\n@ingroup Rendering" },
@@ -444,7 +448,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         ambient.red, ambient.green, ambient.blue, (F32)skylightIdx, (F32)lightCount,
                         (F32)(sun && sun->getCastShadows()), (F32)waterCount,
                         fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
-                        godRays.x, godRays.y, godRays.z, godRays.w };
+                        godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage };
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -521,6 +525,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          c->setSafe(p.shader->getShaderConstHandle("$fogParams"), fog);
          c->setSafe(p.shader->getShaderConstHandle("$fogColor"), fogColor);
          c->setSafe(p.shader->getShaderConstHandle("$godRays"), godRays);
+         c->setSafe(p.shader->getShaderConstHandle("$ptDebug"), (S32)smDebug);
+         c->setSafe(p.shader->getShaderConstHandle("$foliage"), mClampF(smFoliage, 0.0f, 1.0f));
          c->setSafe(p.shader->getShaderConstHandle("$waterCount"), (S32)waterCount);
          if (waterCount > 0)
          {

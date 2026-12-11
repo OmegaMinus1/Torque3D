@@ -103,6 +103,8 @@ uniform float3 fogColor;
 // reaches it. Strength (0 off), eccentricity (forward scatter, -1..1),
 // density (0: the fog's), the farthest they reach (m).
 uniform float4 godRays;
+uniform float foliage;          // light leaves and grass let through, of their diffuse
+uniform int ptDebug;            // $RTPathTrace::debug: one part of the first hit's shading
 
 #define PT_MAX_WATER 4
 uniform int waterCount;
@@ -247,6 +249,12 @@ float3 skyRadiance(float3 dir)
    return skySpecular.SampleLevel(cubeSampler, float4(dir, skylightIdx), 0).rgb;
 }
 
+// Leaves and grass: cut-outs (and blended cards) are thin, and let light through.
+bool isFoliage(RTSurface s)
+{
+   return (s.flags & (RT_MAT_ALPHA_TEST | RT_MAT_TRANSLUCENT)) != 0;
+}
+
 // The light reaching s from the sun and the local lights, leaving toward V.
 float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim)
 {
@@ -265,6 +273,13 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim)
       {
          const float shadow = sunShadows == 0 || visible(s.P + s.Ng * 0.02, L, PT_FAR) ? 1.0 : 0.0;
          light += rtDirectLight(s, V, L, sunColor, 1.0, shadow);
+      }
+      else if (foliage > 0.0 && isFoliage(s) && dot(s.Ng, L) < 0.0)
+      {
+         // Sun behind a leaf: what comes through it, diffusely.
+         const float shadow = sunShadows == 0 || visible(s.P - s.Ng * 0.02, L, PT_FAR) ? 1.0 : 0.0;
+         light += foliage * s.baseColor * s.ao * (1.0 - s.metalness) * (RT_PI * 0.5) * sunColor *
+                  (saturate(-dot(s.N, L)) * shadow);
       }
    }
    return light + rtLocalLights(s, V);
@@ -635,6 +650,33 @@ void main(uint3 id : SV_DispatchThreadID)
             guideAlbedo = s.baseColor;
          }
 
+         if (bounce == 0 && ptDebug > 0)
+         {
+            // One part of the shading alone, unfogged, no bounces.
+            RTSurface g = s;
+            g.baseColor = 0.5;
+            g.metalness = 0.0;
+            g.ao = 1.0;
+            const float3 local = rtLocalLights(g, V);
+            if (ptDebug == 1)
+               rad = directLight(g, V, pix, smp, dim + 8) - local;
+            else if (ptDebug == 2)
+            {
+               const float sh = dot(s.Ng, sunDir) > 0.0 && (sunShadows == 0 || visible(s.P + s.Ng * 0.02, sunDir, PT_FAR)) ? 1.0 : 0.0;
+               rad = sh;
+            }
+            else if (ptDebug == 3)
+               rad = local;
+            else if (ptDebug == 4)
+               rad = rtToLinear(s.baseColor);
+            else if (ptDebug == 5)
+               rad = rtToLinear(s.N * 0.5 + 0.5);
+            else
+               rad = s.ao;
+            fogClear = 1.0;
+            scatter = 0;
+            break;
+         }
          rad += thr * clampLight(s.emission + directLight(s, V, pix, smp, dim + 8), bounce);
          if (bounce == maxBounces)
             break;
@@ -652,6 +694,9 @@ void main(uint3 id : SV_DispatchThreadID)
          const float phi = 2.0 * RT_PI * u2;
          float3 L;
          const bool spec = rnd(pix, smp, dim) < pSpec;
+         // Leaves: part of the diffuse lobe goes through, to the other side.
+         const float pThrough = foliage > 0.0 && isFoliage(s) ? 0.5 : 0.0;
+         const bool through = !spec && rnd(pix, smp, dim + 4) < pThrough;
          if (spec)
          {
             const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
@@ -662,7 +707,31 @@ void main(uint3 id : SV_DispatchThreadID)
          else
          {
             const float st = sqrt(u1), ct = sqrt(max(1.0 - u1, 0.0));
-            L = t * (st * cos(phi)) + b * (st * sin(phi)) + s.N * ct;
+            L = t * (st * cos(phi)) + b * (st * sin(phi)) + s.N * (through ? -ct : ct);
+         }
+         if (through)
+         {
+            const float cosT = -dot(s.N, L);
+            if (cosT <= 0.0 || dot(s.Ng, L) >= 0.0)
+               break;
+            const float pdfT = (1.0 - pSpec) * pThrough * cosT / RT_PI;
+            thr *= foliage * s.baseColor * s.ao * (1.0 - s.metalness) / RT_PI * (cosT / pdfT);
+            ndiff++;
+            if (ndiff > (uint)tracing.y)
+               break;
+            if (bounce >= 2)
+            {
+               const float q = clamp(max(thr.x, max(thr.y, thr.z)), 0.05, 0.95);
+               if (rnd(pix, smp, dim + 3) > q)
+                  break;
+               thr /= q;
+            }
+            coneStart = hit.coneWidth;
+            spread = 0.5;
+            o = s.P - s.Ng * (0.002 + hitT * 1e-4);
+            d = normalize(L);
+            tMin = 0.0;
+            continue;
          }
          const float NdotL = dot(s.N, L);
          if (NdotL <= 0.0 || dot(s.Ng, L) <= 0.0)
@@ -671,7 +740,7 @@ void main(uint3 id : SV_DispatchThreadID)
          const float NdotV = clamp(dot(s.N, V), 1e-3, 1.0);
          const float NdotH = saturate(dot(s.N, H));
          const float HdotV = saturate(dot(H, V));
-         const float pdf = (1.0 - pSpec) * NdotL / RT_PI + pSpec * pdfGGX(NdotH, HdotV, a);
+         const float pdf = (1.0 - pSpec) * (1.0 - pThrough) * NdotL / RT_PI + pSpec * pdfGGX(NdotH, HdotV, a);
          if (pdf <= 1e-6)
             break;
          // The surface's reflectance: Lambert (the raster's diffuse colour,

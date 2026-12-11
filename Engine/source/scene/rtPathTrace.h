@@ -84,6 +84,8 @@ public:
    static F32 smGodRaysEccentricity;
    static F32 smGodRaysDensity; ///< 0: the fog's.
    static F32 smGodRaysReach;
+   static F32 smFoliage;            ///< Light leaves let through.
+   static S32 smDebug;              ///< Shows one part of the first hit's shading.
    static S32 smLights;
    static F32 smFov;            ///< "perspective", vertical degrees
    static F32 smFisheyeFov;     ///< degrees

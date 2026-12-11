@@ -1191,6 +1191,7 @@ RTSceneManager::MeshEntry* RTSceneManager::_getMeshBlas(TSMesh* mesh, S32 frame,
    {
       entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents);
       entry.hit.split = split;
+      entry.hit.uvPerMetre = _uvPerMetre(positions, indices, uvs);
       if (!entry.hit.buffer)
          entry.blas = NULL;
    }
@@ -1259,6 +1260,7 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
       if (hitData)
       {
          entry.hit = _makeHitData(entry.indices, mTempTriMaterials, entry.normals, entry.uvs, entry.restTangents);
+         entry.hit.uvPerMetre = _uvPerMetre(entry.positions, entry.indices, entry.uvs);
          mTempTriMaterials.clear();
          if (!entry.hit.buffer)
          {
@@ -1860,6 +1862,7 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
             triMaterials.setSize(geo.indices.size() / 3);
             dMemset(triMaterials.address(), 0, triMaterials.memSize());
             entry.hit = _makeHitData(geo.indices, triMaterials, geo.normals, geo.uvs, geo.tangents);
+            entry.hit.uvPerMetre = _uvPerMetre(geo.positions, geo.indices, geo.uvs);
             if (!entry.hit.buffer)
                entry.blas = NULL;
          }
@@ -1941,6 +1944,7 @@ void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
                triMaterials.setSize(indices.size() / 3);
                dMemset(triMaterials.address(), 0, triMaterials.memSize());
                entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents);
+               entry.hit.uvPerMetre = _uvPerMetre(positions, indices, uvs);
                if (!entry.hit.buffer)
                   entry.blas = NULL;
             }
@@ -1979,6 +1983,23 @@ void RTSceneManager::packHitVertex(U8* out, const Point3F& normal, const Point2F
    const bool none = tangent.x == 0.0f && tangent.y == 0.0f && tangent.z == 0.0f;
    for (U32 i = 0; i < 4; i++)
       out[20 + i] = none ? 0 : (U8)(S8)mRound(mClampF(t[i], -1.0f, 1.0f) * 127.0f);
+}
+
+F32 RTSceneManager::_uvPerMetre(const Vector<Point3F>& positions, const Vector<U32>& indices,
+                                const Vector<Point2F>& uvs)
+{
+   F64 uvArea = 0.0, area = 0.0;
+   for (U32 t = 0; t + 2 < indices.size(); t += 3)
+   {
+      const U32 a = indices[t], b = indices[t + 1], c = indices[t + 2];
+      if (a >= positions.size() || b >= positions.size() || c >= positions.size() ||
+          a >= uvs.size() || b >= uvs.size() || c >= uvs.size())
+         continue;
+      area += mCross(positions[b] - positions[a], positions[c] - positions[a]).len();
+      const Point2F du = uvs[b] - uvs[a], dv = uvs[c] - uvs[a];
+      uvArea += mFabs(du.x * dv.y - du.y * dv.x);
+   }
+   return area > 1e-8 && uvArea > 1e-12 ? (F32)mSqrt(uvArea / area) : 0.0f;
 }
 
 RTSceneManager::HitData RTSceneManager::_makeHitData(const Vector<U32>& indices, const Vector<U32>& triMaterials,
@@ -2036,8 +2057,16 @@ void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* 
    gpu.materialBase = materialBase;
    // The second geometry's first triangle, for a mesh split in two.
    gpu.kind = kind | ((hit ? hit->split : 0) << 8);
-   gpu.uvScale[0] = uvScale.x;
-   gpu.uvScale[1] = uvScale.y;
+   Point2F scale = uvScale;
+   // A mesh's uvs a metre, in the world: its own over the instance's scale.
+   if (scale.x == 0.0f && hit && hit->uvPerMetre > 0.0f)
+   {
+      const Point3F s = inst.transform.getScale();
+      const F32 size = getMax(getMax(mFabs(s.x), mFabs(s.y)), getMax(mFabs(s.z), 1e-4f));
+      scale.set(hit->uvPerMetre / size, hit->uvPerMetre / size);
+   }
+   gpu.uvScale[0] = scale.x;
+   gpu.uvScale[1] = scale.y;
    mGpuInstances.push_back(gpu);
 }
 
