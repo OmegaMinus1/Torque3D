@@ -166,6 +166,7 @@ struct RTSurface
    float3 N;              ///< World, normal mapped. Flip it with Ng.
    float3 Ng;             ///< World, the triangle's interpolated normal: which side the ray met.
    float3 baseColor;      ///< As the G-buffer's colour target holds it.
+   float alpha;           ///< Its opacity: the base colour's and diffuse texture's .w.
    float roughness;       ///< 0-1, as the G-buffer's matinfo.b holds it.
    float metalness;
    float ao;
@@ -366,6 +367,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.N = float3(0, 0, 1);
    s.Ng = s.N;
    s.baseColor = 0.5;
+   s.alpha = 1.0;
    s.roughness = 1.0;
    s.metalness = 0.0;
    s.ao = 1.0;
@@ -426,6 +428,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    if (mat.diffuseTex != RT_NO_TEXTURE)
       base *= rtSample(mat.diffuseTex, uv, hit.coneWidth, uvPerMetre);
    s.baseColor = base.rgb;
+   s.alpha = saturate(base.a);
    s.roughness = mat.roughness;
    s.metalness = mat.metalness;
    if (mat.ormTex != RT_NO_TEXTURE)

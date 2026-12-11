@@ -437,13 +437,18 @@ void main(uint3 id : SV_DispatchThreadID)
          float hitT;
          bool found = traceClosest(o, d, tMin, PT_FAR, coneStart, spread, hit, hitT);
          RTSurface s = (RTSurface)0;
-         // Translucent things (glass): through.
+         // Translucent things (glass, blended foliage): their alpha, the
+         // material's and its diffuse texture's .w at the hit's uv, is the
+         // chance the ray stops there; otherwise it goes on through. Over
+         // many samples a surface shows at its opacity, on every bounce.
          for (uint skip = 0; found && skip < 8; skip++)
          {
             s = rtGetSurface(hit);
-            if ((s.flags & RT_MAT_TRANSLUCENT) == 0)
+            if ((s.flags & RT_MAT_TRANSLUCENT) == 0 || rnd(pix, smp, 4096 + bounce * 8 + skip) < s.alpha)
                break;
+            const float travelled = hitT;
             found = traceClosest(hit.position + d * 0.001, d, 0.0, PT_FAR, hit.coneWidth, spread, hit, hitT);
+            hitT += travelled + 0.001;
          }
 
          // Water on the way: its surface, met before what the ray hit.
