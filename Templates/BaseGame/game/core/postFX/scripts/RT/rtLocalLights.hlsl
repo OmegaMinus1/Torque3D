@@ -106,53 +106,76 @@ float3 rtPointCookie(int i, float3 P)
    return cookie * max(cookie.r, max(cookie.g, cookie.b));
 }
 
-// The lights' light leaving surface s toward V, as pointLightP and
-// spotLightP compute it (lighting.hlsl's getDistanceAtt and
-// getSpotAngleAtt), with their cookies.
-// through: how much light a leaf lets through from behind (0 none).
+// Light i's light leaving surface s toward V, as pointLightP and spotLightP
+// compute it (lighting.hlsl's getDistanceAtt and getSpotAngleAtt), with its
+// cookie, before its shadow: false if it adds none. through: how much light
+// a leaf lets through from behind (0 none). The shadow ray to test, if
+// shadowed: from origin along Ln for dist.
+bool rtLocalLight(int i, RTSurface s, float3 V, float through, out float3 light, out bool shadowed,
+                  out float3 origin, out float3 Ln, out float dist)
+{
+   light = 0;
+   shadowed = false;
+   origin = s.P;
+   Ln = float3(0, 0, 1);
+   dist = 0.0;
+   const float4 pos = rtLightPos[i];
+   const float3 L = pos.xyz - s.P;
+   const float sqrDist = dot(L, L);
+   const float sqrRadius = pos.w * pos.w;
+   if (sqrDist >= sqrRadius)
+      return false;
+   dist = sqrt(sqrDist);
+   Ln = L / max(dist, 1e-4);
+   const bool behind = dot(s.N, Ln) <= 0.0;
+   if (behind && (through <= 0.0 || dot(s.Ng, Ln) >= 0.0))
+      return false;
+   const float f = saturate(1.0 - (sqrDist / sqrRadius) * (sqrDist / sqrRadius));
+   float attenuation = f * f / max(sqrDist, 1e-4);
+   if (rtLightDir[i].w > 0.5)
+   {
+      const float cd = max(dot(rtLightDir[i].xyz, -Ln), 0.0);
+      const float a = saturate((cd - rtLightSpot[i].x / (cd * 1.001)) / rtLightSpot[i].y);
+      attenuation *= a * a;
+   }
+   if (attenuation <= 0.0)
+      return false;
+   float4 color = rtLightColor[i];
+   if (rtLightSpot[i].z >= 0.0)
+   {
+      color.rgb *= rtLightDir[i].w > 0.5 ? rtSpotCookie(i, s.P) : rtPointCookie(i, s.P);
+      if (all(color.rgb <= 0.0))
+         return false;
+   }
+   shadowed = color.w > 0.5;
+   if (behind)
+   {
+      // Through a leaf, diffusely, as the path tracer takes the sun's.
+      origin = s.P - s.Ng * 0.02;
+      light = through * s.baseColor * s.ao * (1.0 - s.metalness) * (RT_PI * 0.5) * color.rgb *
+              (attenuation * saturate(-dot(s.N, Ln)));
+      return true;
+   }
+   origin = s.P + s.Ng * 0.02;
+   light = rtDirectLight(s, V, Ln, color.rgb, attenuation, 1.0);
+   return true;
+}
+
+// All the lights' light leaving surface s toward V. One shadow ray site for
+// them all: each place a shader traces from is inlined whole.
 float3 rtLocalLights(RTSurface s, float3 V, float through = 0.0)
 {
    float3 light = 0;
    for (int i = 0; i < rtLightCount; i++)
    {
-      const float4 pos = rtLightPos[i];
-      const float3 L = pos.xyz - s.P;
-      const float sqrDist = dot(L, L);
-      const float sqrRadius = pos.w * pos.w;
-      if (sqrDist >= sqrRadius)
+      float3 l, origin, Ln;
+      float dist;
+      bool shadowed;
+      if (!rtLocalLight(i, s, V, through, l, shadowed, origin, Ln, dist))
          continue;
-      const float dist = sqrt(sqrDist);
-      const float3 Ln = L / max(dist, 1e-4);
-      const bool behind = dot(s.N, Ln) <= 0.0;
-      if (behind && (through <= 0.0 || dot(s.Ng, Ln) >= 0.0))
+      if (shadowed && !rtLightVisible(origin, Ln, dist))
          continue;
-      const float f = saturate(1.0 - (sqrDist / sqrRadius) * (sqrDist / sqrRadius));
-      float attenuation = f * f / max(sqrDist, 1e-4);
-      if (rtLightDir[i].w > 0.5)
-      {
-         const float cd = max(dot(rtLightDir[i].xyz, -Ln), 0.0);
-         const float a = saturate((cd - rtLightSpot[i].x / (cd * 1.001)) / rtLightSpot[i].y);
-         attenuation *= a * a;
-      }
-      if (attenuation <= 0.0)
-         continue;
-      float4 color = rtLightColor[i];
-      if (rtLightSpot[i].z >= 0.0)
-      {
-         color.rgb *= rtLightDir[i].w > 0.5 ? rtSpotCookie(i, s.P) : rtPointCookie(i, s.P);
-         if (all(color.rgb <= 0.0))
-            continue;
-      }
-      if (behind)
-      {
-         // Through a leaf, diffusely, as the path tracer takes the sun's.
-         const float shadow = color.w > 0.5 && !rtLightVisible(s.P - s.Ng * 0.02, Ln, dist) ? 0.0 : 1.0;
-         light += through * s.baseColor * s.ao * (1.0 - s.metalness) * (RT_PI * 0.5) * color.rgb *
-                  (attenuation * saturate(-dot(s.N, Ln)) * shadow);
-         continue;
-      }
-      const float shadow = color.w > 0.5 && !rtLightVisible(s.P + s.Ng * 0.02, Ln, dist) ? 0.0 : 1.0;
-      light += rtDirectLight(s, V, Ln, color.rgb, attenuation, shadow);
+      light += l;
    }
    return light;
 }

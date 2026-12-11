@@ -325,7 +325,10 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    return true;
 }
 
-bool visible(float3 origin, float3 dir, float dist)
+// Whether nothing blocks the ray from origin along dir for dist, by mask.
+// Every shadow ray goes through here: each place a shader traces from is
+// inlined whole, traversal and alpha tests, and holds registers.
+bool ptVisible(float3 origin, float3 dir, float dist, uint mask)
 {
    RayDesc ray;
    ray.Origin = origin;
@@ -337,10 +340,15 @@ bool visible(float3 origin, float3 dir, float dist)
    // which differs every sample.
    rtTranslucentShadowSeed = (asuint(origin.x) * 73856093u ^ asuint(origin.y) * 19349663u ^
                               asuint(origin.z) * 83492791u ^ asuint(dir.x) * 2654435761u) | 1u;
-   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES,
-                ptSkipCover ? rtLocalShadowMask(dir) : rtTerrainMask(dir), ray, h);
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, ray, h);
    rtTranslucentShadowSeed = 0;
    return !h.hit;
+}
+
+// The mask toward the sun: deep in a path, without ground cover.
+uint ptSunMask(float3 dir)
+{
+   return ptSkipCover ? rtLocalShadowMask(dir) : rtTerrainMask(dir);
 }
 
 // The light of the scene's surroundings along dir, as reflections see it:
@@ -358,34 +366,74 @@ bool isFoliage(RTSurface s)
    return (s.flags & (RT_MAT_ALPHA_TEST | RT_MAT_TRANSLUCENT)) != 0;
 }
 
-// The light reaching s from the sun and the local lights, leaving toward V.
-float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim)
+// The light reaching s from the sun and the local lights, leaving toward V:
+// the sun first (i -1), then each light, all through one shadow ray site.
+// which: 0 all; one part alone, for $RTPathTrace::debug: 1 the sun, 2 the
+// sun's shadow alone (white lit), 3 the lights.
+float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int which = 0)
 {
    float3 light = 0;
-   if (dot(sunColor, sunColor) > 0.0)
+   const bool leaf = foliage > 0.0 && isFoliage(s);
+   const int first = which == 3 || dot(sunColor, sunColor) <= 0.0 ? 0 : -1;
+   const int count = which == 1 || which == 2 ? 0 : rtLightCount;
+   for (int i = first; i < count; i++)
    {
-      // A direction in the sun's small disc.
-      float3 t, b;
-      basis(sunDir, t, b);
-      const float u1 = rnd(pix, smp, dim), u2 = rnd(pix, smp, dim + 1);
-      const float ct = 1.0 - u1 * (1.0 - cos(sunRadius));
-      const float st = sqrt(max(1.0 - ct * ct, 0.0));
-      const float phi = 2.0 * RT_PI * u2;
-      const float3 L = normalize(sunDir * ct + t * (st * cos(phi)) + b * (st * sin(phi)));
-      if (dot(s.N, L) > 0.0 && dot(s.Ng, L) > 0.0)
+      float3 l, origin, L;
+      float dist;
+      bool shadowed;
+      uint mask;
+      if (i < 0)
       {
-         const float shadow = sunShadows == 0 || visible(s.P + s.Ng * 0.02, L, PT_FAR) ? 1.0 : 0.0;
-         light += rtDirectLight(s, V, L, sunColor, 1.0, shadow);
+         if (which == 2)
+         {
+            L = sunDir;
+            if (dot(s.Ng, L) <= 0.0)
+               continue;
+            l = 1.0;
+            origin = s.P + s.Ng * 0.02;
+         }
+         else
+         {
+            // A direction in the sun's small disc.
+            float3 t, b;
+            basis(sunDir, t, b);
+            const float u1 = rnd(pix, smp, dim), u2 = rnd(pix, smp, dim + 1);
+            const float ct = 1.0 - u1 * (1.0 - cos(sunRadius));
+            const float st = sqrt(max(1.0 - ct * ct, 0.0));
+            const float phi = 2.0 * RT_PI * u2;
+            L = normalize(sunDir * ct + t * (st * cos(phi)) + b * (st * sin(phi)));
+            const bool front = dot(s.N, L) > 0.0 && dot(s.Ng, L) > 0.0;
+            if (front)
+            {
+               l = rtDirectLight(s, V, L, sunColor, 1.0, 1.0);
+               origin = s.P + s.Ng * 0.02;
+            }
+            else if (leaf && dot(s.Ng, L) < 0.0)
+            {
+               // Sun behind a leaf: what comes through it, diffusely.
+               l = foliage * s.baseColor * s.ao * (1.0 - s.metalness) * (RT_PI * 0.5) * sunColor *
+                   saturate(-dot(s.N, L));
+               origin = s.P - s.Ng * 0.02;
+            }
+            else
+               continue;
+         }
+         shadowed = sunShadows != 0;
+         dist = PT_FAR;
+         mask = ptSunMask(L);
       }
-      else if (foliage > 0.0 && isFoliage(s) && dot(s.Ng, L) < 0.0)
+      else
       {
-         // Sun behind a leaf: what comes through it, diffusely.
-         const float shadow = sunShadows == 0 || visible(s.P - s.Ng * 0.02, L, PT_FAR) ? 1.0 : 0.0;
-         light += foliage * s.baseColor * s.ao * (1.0 - s.metalness) * (RT_PI * 0.5) * sunColor *
-                  (saturate(-dot(s.N, L)) * shadow);
+         if (!rtLocalLight(i, s, V, which == 0 && leaf ? foliage : 0.0, l, shadowed, origin, L, dist))
+            continue;
+         dist = max(dist - 0.05, 0.0);
+         mask = rtTerrainMask(L);
       }
+      if (shadowed && !ptVisible(origin, L, dist, mask))
+         continue;
+      light += l;
    }
-   return light + rtLocalLights(s, V, isFoliage(s) ? foliage : 0.0);
+   return light;
 }
 
 float luminance(float3 c)
@@ -692,16 +740,28 @@ float phaseHG(float cosa, float g)
 // to the sun. Averaged over the samples, shafts of light where the sun
 // gets through and shadow where it doesn't. Under water, the water is the
 // medium (its fog density, scattering more evenly).
-float3 godRayLight(float3 o, float3 d, float dist, int water, uint pix, uint smp)
+//
+// sky: the ray met nothing, over the raster's sky, whose colour already
+// holds the air's light, lit everywhere. Where air along the view is in
+// shadow, the sun's part of what it scatters is missing; then .x is how
+// much of the sky to dim (one sample along the ray: on average, the share
+// in shadow). The fog model gives the near air's share of the sky,
+// 1 - exp(-density x reach), and the phase function the sun's share of that
+// air's light against the skylight's.
+//
+// Both in one function: one shadow ray site.
+float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix, uint smp)
 {
    if (godRays.x <= 0.0 || dot(sunColor, sunColor) <= 0.0)
       return 0;
-   const float reach = min(dist, godRays.w);
+   if (sky && (sunShadows == 0 || water >= 0))
+      return 0;
+   const float reach = sky ? godRays.w : min(dist, godRays.w);
    if (reach <= 0.0)
       return 0;
    const float t = reach * rnd(pix, smp, 8000);
    const float3 p = o + d * t;
-   float sigma, clear, g;
+   float sigma, clear = 1.0, g = godRays.y;
    if (water >= 0)
    {
       sigma = waterSurf[water].y;
@@ -716,37 +776,24 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, uint pix, uint smp
    {
       const float density = godRays.z > 0.0 ? godRays.z : fogParams.x;
       sigma = density * max(1.0 - p.z * fogParams.z, 0.0);
-      clear = sceneFog(o, p);
-      g = godRays.y;
+      if (!sky)
+         clear = sceneFog(o, p);
    }
    if (sigma <= 0.0 || clear <= 0.0)
       return 0;
-   if (sunShadows != 0 && !visible(p, sunDir, PT_FAR))
+   const bool lit = sunShadows == 0 || ptVisible(p, sunDir, PT_FAR, ptSunMask(sunDir));
+   if (sky)
+   {
+      if (lit)
+         return 0;
+      const float airShare = 1.0 - exp(-sigma * godRays.w);
+      const float sun = luminance(sunColor) * phaseHG(dot(d, sunDir), godRays.y);
+      const float skyLight = luminance(ambientColor) / (4.0 * RT_PI);
+      return saturate(godRays.x * airShare * sun / max(sun + skyLight, 1e-6));
+   }
+   if (!lit)
       return 0;
    return sunColor * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
-}
-
-// Over the raster's sky: its colour already holds the air's light, lit
-// everywhere. Where air along the view is in shadow, the sun's part of
-// what it scatters is missing; this is how much of the sky to dim (one
-// sample along the ray: on average, the share in shadow). The fog model
-// gives the near air's share of the sky, 1 - exp(-density x reach), and
-// the phase function the sun's share of that air's light against the
-// skylight's.
-float godRaySkyShade(float3 o, float3 d, uint pix, uint smp)
-{
-   if (godRays.x <= 0.0 || dot(sunColor, sunColor) <= 0.0 || sunShadows == 0 || godRays.w <= 0.0)
-      return 0;
-   const float t = godRays.w * rnd(pix, smp, 8000);
-   const float3 p = o + d * t;
-   const float density = godRays.z > 0.0 ? godRays.z : fogParams.x;
-   const float sigma = density * max(1.0 - p.z * fogParams.z, 0.0);
-   if (sigma <= 0.0 || visible(p, sunDir, PT_FAR))
-      return 0;
-   const float airShare = 1.0 - exp(-sigma * godRays.w);
-   const float sun = luminance(sunColor) * phaseHG(dot(d, sunDir), godRays.y);
-   const float sky = luminance(ambientColor) / (4.0 * RT_PI);
-   return saturate(godRays.x * airShare * sun / max(sun + sky, 1e-6));
 }
 
 [numthreads(8, 8, 1)]
@@ -863,6 +910,7 @@ void main(uint3 id : SV_DispatchThreadID)
       bool primaryMiss = false;
       float fogClear = 1.0;            // what the fog lets through to the camera
       float3 scatter = 0;              // god rays: light the air scatters toward it
+      float skyShade = 0.0;            // over the raster's sky: how much of it the air's shadow dims
       int inWater = waterAround(o);   // the body the ray travels through, or -1
       const uint maxBounces = (uint)tracing.x;
       for (uint bounce = 0; bounce <= maxBounces; bounce++)
@@ -871,31 +919,50 @@ void main(uint3 id : SV_DispatchThreadID)
             break;
          const uint dim = 32 + bounce * 16;
          ptSkipCover = bounce >= 2;
+         const float3 V = -d;
          RTHitInput hit;
          float hitT;
-         bool found = traceClosest(o, d, tMin, PT_FAR, coneStart, spread, hit, hitT);
          RTSurface s = (RTSurface)0;
          // Translucent things (glass, blended foliage): their alpha, the
          // material's and its diffuse texture's .w at the hit's uv, is the
          // chance the ray stops there; otherwise it goes on through. Over
          // many samples a surface shows at its opacity, on every bounce.
-         for (uint skip = 0; found && skip < 8; skip++)
+         // The ray and the ones on through trace from the same place.
+         bool found;
          {
-            s = rtGetSurface(hit);
-            if ((s.flags & RT_MAT_TRANSLUCENT) == 0 || rnd(pix, smp, 4096 + bounce * 8 + skip) < s.alpha)
-               break;
-            const float travelled = hitT;
-            found = traceClosest(hit.position + d * 0.001, d, 0.0, PT_FAR, hit.coneWidth, spread, hit, hitT);
-            hitT += travelled + 0.001;
+            float3 ro = o;
+            float rMin = tMin, cone = coneStart, travelled = 0.0;
+            for (uint skip = 0; ; skip++)
+            {
+               found = traceClosest(ro, d, rMin, PT_FAR, cone, spread, hit, hitT);
+               if (!found)
+                  break;
+               s = rtGetSurface(hit);
+               if (skip == 8 || (s.flags & RT_MAT_TRANSLUCENT) == 0 || rnd(pix, smp, 4096 + bounce * 8 + skip) < s.alpha)
+                  break;
+               travelled += hitT + 0.001;
+               ro = hit.position + d * 0.001;
+               rMin = 0.0;
+               cone = hit.coneWidth;
+            }
+            hitT += travelled;
          }
 
          // Water on the way: its surface, met before what the ray hit.
          float tw;
          float3 wn;
          const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw, wn);
-         // The camera ray's own stretch: light scattered toward the camera on it.
+         // The camera ray's own stretch: light scattered toward the camera on
+         // it, or over the raster's sky, how much to dim it.
          if (bounce == 0)
-            scatter = w * godRayLight(o, d, water >= 0 ? tw : (found ? hitT : PT_FAR), inWater, pix, smp);
+         {
+            const bool sky = !found && water < 0 && !lensView;
+            const float3 g = godRayLight(o, d, water >= 0 ? tw : (found ? hitT : PT_FAR), inWater, sky, pix, smp);
+            if (sky)
+               skyShade = g.x;
+            else
+               scatter = w * g;
+         }
          // Under water, the stretch travelled dims the light behind it and
          // adds the water's own colour.
          if (inWater >= 0)
@@ -907,115 +974,72 @@ void main(uint3 id : SV_DispatchThreadID)
             if (!found && water < 0)
                break;                                    // into the deep
          }
+
+         // What the ray met, lit below in one place (each place that lights
+         // is inlined whole, shadow rays and all): water, foam on it, or a
+         // surface.
+         RTSurface sh;                  // the surface lit
+         bool lit = true;               // by the sun and the lights
+         float3 own = 0;                // its own light
+         bool foamHit = false;
+         int which = 0;                 // directLight's part (debug)
+         bool entering = false;
          if (water >= 0)
          {
             // A mirror-smooth surface, a little rippled: the sun's glint, then
             // reflect or refract by Fresnel (Schlick, water's 0.02), scaled by
             // the body's reflectivity.
-            RTSurface ws = (RTSurface)0;
-            ws.P = o + d * tw;
+            sh = (RTSurface)0;
+            sh.P = o + d * tw;
             // Facing the ray: from above, entering; from below, leaving.
-            const bool entering = dot(d, wn) < 0.0;
-            ws.Ng = entering ? wn : -wn;
-            float3 rn;
-            {
-               rn = waterNormal(water, ws.P, wn, coneStart + tw * spread);
-               ws.N = entering ? rn : -rn;
-               // Never facing away from the ray.
-               if (dot(ws.N, d) > 0.0)
-                  ws.N = normalize(ws.N - d * (dot(ws.N, d) + 1e-3));
-            }
+            entering = dot(d, wn) < 0.0;
+            sh.Ng = entering ? wn : -wn;
+            const float3 rn = waterNormal(water, sh.P, wn, coneStart + tw * spread);
+            sh.N = entering ? rn : -rn;
+            // Never facing away from the ray.
+            if (dot(sh.N, d) > 0.0)
+               sh.N = normalize(sh.N - d * (dot(sh.N, d) + 1e-3));
+            sh.roughness = 0.08;
+            sh.ao = 1.0;
+            sh.valid = true;
+            lit = entering;
+            float3 albedo = waterColor[water].rgb;
             // Foam near the shore, from above: a white diffuse film over the
             // part of the surface it covers, lit by the sun and the sky.
             if (entering)
             {
                const float under = found ? hitT - tw : 1.0e6;
-               const float4 foam = waterFoam(water, ws.P, under, rn.xy - wn.xy, coneStart + tw * spread);
+               const float4 foam = waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
                if (foam.a > 0.0 && rnd(pix, smp, dim + 3) < foam.a)
                {
-                  RTSurface fs = ws;
-                  fs.N = wn;
-                  fs.Ng = wn;
-                  fs.baseColor = foam.rgb;
-                  fs.roughness = 1.0;
-                  fs.metalness = 0.0;
-                  fs.alpha = 1.0;
-                  if (bounce == 0)
-                     fogClear = sceneFog(o, fs.P);
-                  if (bounce == 0)
-                  {
-                     albedoSum += fs.baseColor;
-                     albedoHits += 1.0;
-                     guideSum += float4(fs.N, tw);
-                  }
-                  rad += thr * clampLight(directLight(fs, -d, pix, smp, dim + 8) + fs.baseColor * skyRadiance(wn), bounce);
-                  break;
+                  foamHit = true;
+                  sh.N = wn;
+                  sh.Ng = wn;
+                  sh.baseColor = foam.rgb;
+                  sh.roughness = 1.0;
+                  sh.metalness = 0.0;
+                  sh.alpha = 1.0;
+                  // No diffuse sunlight (its occlusion 0): the sky lights
+                  // it, the sun adds a glint.
+                  sh.ao = 0.0;
+                  own = foam.rgb * skyRadiance(wn);
+                  albedo = foam.rgb;
                }
             }
-            ws.roughness = 0.08;
-            ws.ao = 1.0;
-            ws.valid = true;
-            const float3 V = -d;
-            if (bounce == 0)
-               fogClear = sceneFog(o, ws.P);
-            if (bounce == 0 && k == 0)
-            {
-               guide = float4(ws.N, tw);
-               guideAlbedo = waterColor[water].rgb;
-            }
             if (bounce == 0)
             {
-               albedoSum += waterColor[water].rgb;
+               fogClear = sceneFog(o, sh.P);
+               if (k == 0 && !foamHit)
+               {
+                  guide = float4(sh.N, tw);
+                  guideAlbedo = albedo;
+               }
+               albedoSum += albedo;
                albedoHits += 1.0;
-               guideSum += float4(ws.N, tw);
+               guideSum += float4(sh.N, tw);
             }
-            if (entering)
-               rad += thr * clampLight(directLight(ws, V, pix, smp, dim + 8), bounce);
-            if (bounce == maxBounces)
-               break;
-            // Ripples: the normal tipped a little by a GGX half-vector.
-            float3 t, b;
-            basis(ws.N, t, b);
-            const float a = 0.12;
-            const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
-            const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
-            const float st = sqrt(max(1.0 - ct * ct, 0.0));
-            const float phi = 2.0 * RT_PI * u2;
-            const float3 H = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + ws.N * ct);
-            const float cosI = saturate(dot(V, H));
-            const float eta = entering ? 1.0 / 1.33 : 1.33;
-            const float3 R = refract(d, H, eta);
-            const bool total = dot(R, R) < 1e-6;
-            // The raster's Fresnel: its bias and power, times reflectivity.
-            const float F = total ? 1.0 : saturate((waterOptics[water].x + (1.0 - waterOptics[water].x) *
-                                                    pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w);
-            float3 next;
-            if (rnd(pix, smp, dim) < F)
-            {
-               next = reflect(d, H);
-               if (dot(next, ws.Ng) <= 0.0)
-                  next = reflect(d, ws.N);
-               nglos++;
-            }
-            else
-            {
-               next = normalize(R);
-               if (dot(next, ws.Ng) >= 0.0)
-                  next = normalize(refract(d, ws.N, eta));
-               // Through the surface: into the water, or out of it.
-               inWater = entering ? water : -1;
-            }
-            if (nglos > (uint)tracing.z)
-               break;
-            coneStart = 0.0;
-            spread = 0.5 * spread + a;
-            o = ws.P + ws.Ng * (dot(next, ws.Ng) > 0.0 ? 0.002 : -0.002);
-            d = next;
-            tMin = 0.0;
-            continue;
          }
-
-         if (!found)
+         else if (!found)
          {
             if (bounce == 0)
             {
@@ -1027,47 +1051,48 @@ void main(uint3 id : SV_DispatchThreadID)
                rad += thr * clampLight(skyRadiance(d), bounce);
             break;
          }
-
-         // Both sides (open meshes, planes from below).
-         if (dot(s.Ng, d) > 0.0)
+         else
          {
-            s.Ng = -s.Ng;
-            s.N = -s.N;
-         }
-         if (dot(s.N, d) > 0.0)
-            s.N = normalize(s.N - d * (dot(s.N, d) + 1e-3));
-         const float3 V = -d;
-         if (bounce == 0)
-            fogClear = sceneFog(o, s.P);
-         if (bounce == 0 && k == 0)
-         {
-            guide = float4(s.N, hitT);
-            guideAlbedo = s.baseColor;
-         }
-         if (bounce == 0)
-         {
-            albedoSum += s.baseColor;
-            albedoHits += 1.0;
-            guideSum += float4(s.N, hitT);
-         }
-
-         if (bounce == 0 && ptDebug > 0)
-         {
-            // One part of the shading alone, unfogged, no bounces.
-            RTSurface g = s;
-            g.baseColor = 0.5;
-            g.metalness = 0.0;
-            g.ao = 1.0;
-            const float3 local = rtLocalLights(g, V);
-            if (ptDebug == 1)
-               rad = directLight(g, V, pix, smp, dim + 8) - local;
-            else if (ptDebug == 2)
+            // Both sides (open meshes, planes from below).
+            if (dot(s.Ng, d) > 0.0)
             {
-               const float sh = dot(s.Ng, sunDir) > 0.0 && (sunShadows == 0 || visible(s.P + s.Ng * 0.02, sunDir, PT_FAR)) ? 1.0 : 0.0;
-               rad = sh;
+               s.Ng = -s.Ng;
+               s.N = -s.N;
             }
-            else if (ptDebug == 3)
-               rad = local;
+            if (dot(s.N, d) > 0.0)
+               s.N = normalize(s.N - d * (dot(s.N, d) + 1e-3));
+            if (bounce == 0)
+            {
+               fogClear = sceneFog(o, s.P);
+               if (k == 0)
+               {
+                  guide = float4(s.N, hitT);
+                  guideAlbedo = s.baseColor;
+               }
+               albedoSum += s.baseColor;
+               albedoHits += 1.0;
+               guideSum += float4(s.N, hitT);
+            }
+            sh = s;
+            own = s.emission;
+            if (bounce == 0 && ptDebug > 0)
+            {
+               // One part of the shading alone, unfogged, no bounces: grey,
+               // plain, lit by one part; or what the surface is.
+               sh.baseColor = 0.5;
+               sh.metalness = 0.0;
+               sh.ao = 1.0;
+               own = 0;
+               lit = ptDebug <= 3;
+               which = ptDebug;
+            }
+         }
+
+         const float3 light = lit ? directLight(sh, V, pix, smp, dim + 8, which) : 0;
+         if (bounce == 0 && ptDebug > 0 && water < 0)
+         {
+            if (ptDebug <= 3)
+               rad = light;
             else if (ptDebug == 4)
                rad = rtToLinear(s.baseColor);
             else if (ptDebug == 5)
@@ -1078,7 +1103,57 @@ void main(uint3 id : SV_DispatchThreadID)
             scatter = 0;
             break;
          }
-         rad += thr * clampLight(s.emission + directLight(s, V, pix, smp, dim + 8), bounce);
+         if (lit)
+            rad += thr * clampLight(own + light, bounce);
+         if (foamHit)
+            break;
+
+         if (water >= 0)
+         {
+            if (bounce == maxBounces)
+               break;
+            // Ripples: the normal tipped a little by a GGX half-vector.
+            float3 t, b;
+            basis(sh.N, t, b);
+            const float a = 0.12;
+            const float u1 = rnd(pix, smp, dim + 1), u2 = rnd(pix, smp, dim + 2);
+            const float ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
+            const float st = sqrt(max(1.0 - ct * ct, 0.0));
+            const float phi = 2.0 * RT_PI * u2;
+            const float3 H = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + sh.N * ct);
+            const float cosI = saturate(dot(V, H));
+            const float eta = entering ? 1.0 / 1.33 : 1.33;
+            const float3 R = refract(d, H, eta);
+            const bool total = dot(R, R) < 1e-6;
+            // The raster's Fresnel: its bias and power, times reflectivity.
+            const float F = total ? 1.0 : saturate((waterOptics[water].x + (1.0 - waterOptics[water].x) *
+                                                    pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w);
+            float3 next;
+            if (rnd(pix, smp, dim) < F)
+            {
+               next = reflect(d, H);
+               if (dot(next, sh.Ng) <= 0.0)
+                  next = reflect(d, sh.N);
+               nglos++;
+            }
+            else
+            {
+               next = normalize(R);
+               if (dot(next, sh.Ng) >= 0.0)
+                  next = normalize(refract(d, sh.N, eta));
+               // Through the surface: into the water, or out of it.
+               inWater = entering ? water : -1;
+            }
+            if (nglos > (uint)tracing.z)
+               break;
+            coneStart = 0.0;
+            spread = 0.5 * spread + a;
+            o = sh.P + sh.Ng * (dot(next, sh.Ng) > 0.0 ? 0.002 : -0.002);
+            d = next;
+            tMin = 0.0;
+            continue;
+         }
+
          if (bounce == maxBounces)
             break;
 
@@ -1200,9 +1275,7 @@ void main(uint3 id : SV_DispatchThreadID)
       {
          // The raster's sky shows there, dimmed where the air on the way
          // is in shadow (coverage, no colour).
-         // (A miss ends the loop at the camera ray: o and d are still it.)
-         if (inWater < 0)
-            weightSum += godRaySkyShade(o, d, pix, smp);
+         weightSum += skyShade;
          continue;
       }
       rad = lerp(fogColor * w, rad, fogClear) + scatter;
