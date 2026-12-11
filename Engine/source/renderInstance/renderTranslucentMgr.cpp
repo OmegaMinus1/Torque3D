@@ -33,6 +33,7 @@
 #include "gfx/gfxDebugEvent.h"
 #include "renderInstance/renderParticleMgr.h"
 #include "math/util/matrixSet.h"
+#include "scene/rtPathTrace.h"
 
 #define HIGH_NUM ((U32(-1)/2) - 1)
 
@@ -138,6 +139,13 @@ void RenderTranslucentMgr::render( SceneRenderState *state )
    if(!mElementList.size())
       return;
 
+   // The path traced picture, composited just before this bin, has the
+   // translucent meshes already.
+   bool viewLens = true;
+   const bool traced = RTPathTrace::coversTranslucentBin( state, viewLens );
+   if ( traced && !viewLens )
+      return;
+
    GFXDEBUGEVENT_SCOPE(RenderTranslucentMgr_Render, ColorI::BLUE);
 
    // init loop data
@@ -213,6 +221,11 @@ void RenderTranslucentMgr::render( SceneRenderState *state )
          lastVB = NULL;    // no longer valid, null it
          lastPB = NULL;    // no longer valid, null it
 
+         j++;
+         continue;
+      }
+      else if ( baseRI->type == RenderPassManager::RIT_Translucent && traced )
+      {
          j++;
          continue;
       }

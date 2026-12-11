@@ -192,6 +192,16 @@ bool RTPathTrace::wantsPathTrace(const SceneRenderState* state) const
           RTSceneManager::get()->isTracedView(state);
 }
 
+bool RTPathTrace::coversTranslucentBin(const SceneRenderState* state, bool& viewLens)
+{
+   viewLens = true;
+   if (!smEnabled || !state->isDiffusePass() || !get()->wantsPathTrace(state))
+      return false;
+   viewLens = dStricmp(Con::getVariable("$RTPathTrace::projection"), "view") == 0 ||
+              !Con::getVariable("$RTPathTrace::projection")[0];
+   return true;
+}
+
 void RTPathTrace::_onBin(RenderBinManager* bin, const SceneRenderState* state, bool isBinStart)
 {
    if (isBinStart || !state->isDiffusePass())
