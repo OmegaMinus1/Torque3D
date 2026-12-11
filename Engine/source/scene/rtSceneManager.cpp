@@ -38,6 +38,7 @@
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
+#include "environment/waterObject.h"
 #include "T3D/convexShape.h"
 #include "environment/meshRoad.h"
 #include "T3D/fx/groundCover.h"
@@ -1865,10 +1866,26 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
       else
       {
          // Lifted off the terrain along its normals, so rays meet it first.
+         // Where it runs just under water (shore waves at the waterline),
+         // onto the water: the raster draws it over the water there.
+         Vector<SceneObject*> waters;
+         road->getContainer()->findObjectList(road->getWorldBox(), WaterObjectType, &waters);
          Vector<Point3F> lifted;
          lifted.setSize(geo.positions.size());
          for (U32 i = 0; i < lifted.size(); i++)
+         {
             lifted[i] = geo.positions[i] + geo.normals[i] * 0.03f;
+            for (U32 w = 0; w < waters.size(); w++)
+            {
+               WaterObject* water = dynamic_cast<WaterObject*>(waters[w]);
+               if (!water || !water->isClientObject() || !water->getWorldBox().isContained(
+                      Point3F(lifted[i].x, lifted[i].y, water->getWorldBox().minExtents.z)))
+                  continue;
+               const F32 level = water->getSurfaceHeight(Point2F(lifted[i].x, lifted[i].y)) + 0.03f;
+               if (lifted[i].z < level && level - lifted[i].z < 1.0f)
+                  lifted[i].z = level;
+            }
+         }
          // Decals are blended (or cut out): non-opaque, so each pass decides
          // by the material whether a ray stops there.
          GFXAccelGeometryDesc geom;
