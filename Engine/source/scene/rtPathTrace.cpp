@@ -55,6 +55,7 @@ S32 RTPathTrace::smMoveHistory = 32;
 S32 RTPathTrace::smObjectHistory = 8;
 S32 RTPathTrace::smCacheBounce = 0;
 bool RTPathTrace::smSplit = true;
+F32 RTPathTrace::smCoverReach = 3.0f;
 S32 RTPathTrace::smStillFrames = 8;
 S32 RTPathTrace::smStillSamples = 8;
 S32 RTPathTrace::smBounces = 6;
@@ -111,6 +112,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
+         { "$RTPathTrace::coverReach", TypeF32, &RTPathTrace::smCoverReach, "Metres along a diffuse first bounce ray within which it meets ground cover; past them it goes on without (0: all the way; 3 by default). Glossy rays see all of it; later bounces none.\n@ingroup Rendering" },
          { "$RTPathTrace::split", TypeBool, &RTPathTrace::smSplit, "Trace in passes: every pixel's camera ray, then each bounce of every path and its lighting by the sun and the lights, then the averages, the paths kept in a buffer between them. Each pass holds less, so more threads run at once than in the one kernel that takes each path to its end (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::objectHistory", TypeS32, &RTPathTrace::smObjectHistory, "With reproject: the most samples a pixel keeps near something else that moved, or in its shadow from the sun, so its shadow and light catch up soon (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
@@ -621,7 +623,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
                         godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale, (F32)autoRotate,
                         (F32)(dStricmp(smSampler, "hash") != 0),
-                     (F32)smCacheBounce};
+                     (F32)smCacheBounce, smCoverReach};
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -834,6 +836,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
             c->setSafe(p.shader->getShaderConstHandle("$benchOpaque"), (S32)(RTPathTrace::smDebug == 10));
             c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
             c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
+            c->setSafe(p.shader->getShaderConstHandle("$coverReach"), smCoverReach);
             if (gi)
                RTGI::get()->setVolumeConsts(p.shader, c);
             c->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
@@ -919,14 +922,25 @@ void RTPathTrace::_render(const SceneRenderState* state)
          {
             // Each sample: its camera rays, every bounce and its lighting,
             // its light into the averages.
+            // Timed by kind (PTSplit/Camera, Bounce, Light, Finish) and the
+            // bounces and their lighting by index (PTBounce/0.., PTLight/0..).
             auto run = [&](Pass& pass, S32 sample, S32 bounce)
             {
+               const char* kind = &pass == &mCamera ? "PTSplit/Camera" : &pass == &mBounce ? "PTSplit/Bounce" :
+                                  &pass == &mLight ? "PTSplit/Light" : "PTSplit/Finish";
+               const bool perBounce = &pass == &mBounce || &pass == &mLight;
+               GFX->beginGpuTimer(kind);
+               if (perBounce)
+                  GFX->beginGpuTimer(avar("%s/%d", &pass == &mBounce ? "PTBounce" : "PTLight", bounce));
                GFX->setShader(pass.shader);
                pass.consts->setSafe(pass.shader->getShaderConstHandle("$ptSample"), sample);
                pass.consts->setSafe(pass.shader->getShaderConstHandle("$ptBounceNow"), bounce);
                GFX->setShaderConstBuffer(pass.consts);
                GFX->dispatch(traceGroups.x, traceGroups.y, 1);
                GFX->storageBufferBarrier();
+               if (perBounce)
+                  GFX->endGpuTimer();
+               GFX->endGpuTimer();
             };
             for (U32 k = 0; k < samplesNow; k++)
             {

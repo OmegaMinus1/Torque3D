@@ -292,6 +292,12 @@ float4 viewDir(float3 fwd, float3 rgt, float3 upv, float sx, float sy)
 // rays run sideways through whole fields of cut-out cards, most of a path
 // traced frame's time in a grassy level.
 static bool ptSkipCover = false;
+// At the first bounce, diffuse rays see ground cover only this far
+// ($RTPathTrace::coverReach), and past it trace on without: the grass
+// around a point shades it, but rays from the ground cross whole fields of
+// cards, each an alpha test. Glossy rays (reflections) see all of it.
+uniform float coverReach;
+static float ptCoverReach = 1.0e30;
 
 bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneStart, float spread,
                   out RTHitInput hit, out float hitT)
@@ -306,8 +312,19 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    rtAcceptTranslucent = true;
    // All but shadow-only instances (the first person shape, as the raster
    // leaves it out of the view); deep in a path, opaque, shadow casting and
-   // terrain only (ptSkipCover).
-   RT_TRACE_CLOSEST(RAY_FLAG_NONE, ptSkipCover ? 0xF5 : 0xFB, ray, h);
+   // terrain only (ptSkipCover); past ptCoverReach, a second stretch without
+   // ground cover (one trace site for both).
+   const bool reach = !ptSkipCover && ptCoverReach < tMax;
+   if (reach)
+      ray.TMax = max(ptCoverReach, tMin);
+   for (uint seg = 0; seg < 2; seg++)
+   {
+      RT_TRACE_CLOSEST(RAY_FLAG_NONE, ptSkipCover || seg == 1 ? 0xF5 : 0xFB, ray, h);
+      if (h.hit || !reach)
+         break;
+      ray.TMin = ray.TMax;
+      ray.TMax = tMax;
+   }
    rtAcceptTranslucent = false;
    hit = (RTHitInput)0;
    hitT = tMax;
@@ -894,6 +911,7 @@ struct PTPath
    uint nglos;
    bool alive;
    bool primaryMiss;
+   bool diffuseRay;       // the ray left a diffuse lobe
    float skyShade;        // over the raster's sky: how much of it the air's shadow dims
    float3 albedo;         // the first hit's base colour (none: 0)
    float albedoHits;      // 1 if it met something
@@ -985,7 +1003,7 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
 // false when the path ends.
 bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 d, inout float tMin,
                   inout float coneStart, inout float spread, inout float3 thr, inout float3 rad, float w,
-                  inout uint ndiff, inout uint nglos, inout int inWater, inout bool primaryMiss,
+                  inout uint ndiff, inout uint nglos, inout int inWater, inout bool primaryMiss, inout bool diffuseRay,
                   inout float fogClear, inout float3 scatter, inout float skyShade,
                   inout float3 firstAlbedo, inout float firstHits, inout float4 firstGuide)
 {
@@ -995,6 +1013,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       return false;
    const uint dim = 32 + bounce * 16;
    ptSkipCover = bounce >= 2;
+   ptCoverReach = bounce == 1 && diffuseRay && coverReach > 0.0 ? coverReach : 1.0e30;
    const float3 V = -d;
    RTHitInput hit;
    float hitT;
@@ -1223,6 +1242,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          return false;
       coneStart = 0.0;
       spread = 0.5 * spread + a;
+      diffuseRay = false;
       o = sh.P + sh.Ng * (dot(next, sh.Ng) > 0.0 ? 0.002 : -0.002);
       d = next;
       tMin = 0.0;
@@ -1300,6 +1320,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       }
       coneStart = hit.coneWidth;
       spread = 0.5;
+      diffuseRay = true;
       o = s.P - s.Ng * (0.002 + hitT * 1e-4);
       d = normalize(L);
       tMin = 0.0;
@@ -1340,6 +1361,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    // bounces as it would in the raster's mips.
    coneStart = hit.coneWidth;
    spread = spec ? spread + a : 0.5;
+   diffuseRay = !spec;
    o = s.P + s.Ng * (0.002 + hitT * 1e-4);
    d = normalize(L);
    tMin = 0.0;
@@ -1349,7 +1371,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
 bool ptBounce(inout PTPath p, uint bounce, uint pix, uint smp)
 {
    return ptBounceBody(bounce, pix, smp, p.o, p.d, p.tMin, p.coneStart, p.spread, p.thr, p.rad, p.w,
-                       p.ndiff, p.nglos, p.inWater, p.primaryMiss, p.fogClear, p.scatter, p.skyShade,
+                       p.ndiff, p.nglos, p.inWater, p.primaryMiss, p.diffuseRay, p.fogClear, p.scatter, p.skyShade,
                        p.albedo, p.albedoHits, p.guide);
 }
 
@@ -1496,6 +1518,7 @@ PTPath ptLoadPath(uint pix, bool firstHit)
    if (!p.alive && !firstHit)
       return p;
    p.primaryMiss = (flags & 2u) != 0;
+   p.diffuseRay = (flags & 4u) != 0;
    p.ndiff = (flags >> 8) & 0xFFu;
    p.nglos = (flags >> 16) & 0xFFu;
    p.inWater = int(flags >> 24) - 1;
@@ -1532,7 +1555,7 @@ void ptSavePath(uint pix, PTPath p, bool firstHit)
    ptSave(pix, 2, float4(p.thr, p.spread));
    ptSave(pix, 3, float4(p.rad, p.w));
    ptSave(pix, 4, float4(p.scatter, p.fogClear));
-   const uint flags = (p.alive ? 1u : 0u) | (p.primaryMiss ? 2u : 0u) | (min(p.ndiff, 255u) << 8) |
+   const uint flags = (p.alive ? 1u : 0u) | (p.primaryMiss ? 2u : 0u) | (p.diffuseRay ? 4u : 0u) | (min(p.ndiff, 255u) << 8) |
                       (min(p.nglos, 255u) << 16) | (uint(p.inWater + 1) << 24);
    ptSave(pix, 5, float4(asfloat(flags), p.skyShade, 0, 0));
    if (firstHit)

@@ -96,6 +96,7 @@ public:
    /// paths kept in a storage buffer between them (mPaths), instead of one
    /// kernel taking each path to its end.
    static bool smSplit;
+   static F32 smCoverReach;     ///< Metres a diffuse first bounce ray meets ground cover (0 all the way).
    static S32 smStillFrames;    ///< Frames unchanged before rotating starts.
    static S32 smStillSamples;   ///< Samples a pixel the rotating picture has before it shows.
    static S32 smBounces;

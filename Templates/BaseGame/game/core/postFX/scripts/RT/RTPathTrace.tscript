@@ -19,6 +19,8 @@
 //    $RTPathTrace::cacheBounce       from this bounce on (1: where the first bounce lands), a path's
 //                                    diffuse light comes from the GI volume's probes and only its
 //                                    glossy lobe goes on (default 0: every bounce traced)
+//    $RTPathTrace::coverReach        metres a diffuse first bounce ray meets ground cover (default 3; 0: all
+//                                    the way); glossy rays see all of it, later bounces none
 //    $RTPathTrace::split             trace in passes (camera rays, each bounce and its lights, the averages), the
 //                                    paths kept in a buffer between them: more threads run at once
 //                                    (default true; false: one kernel)
@@ -165,6 +167,7 @@ $RTPathTrace::moveHistory = 32;
 $RTPathTrace::objectHistory = 8;
 $RTPathTrace::cacheBounce = 0;
 $RTPathTrace::split = true;
+$RTPathTrace::coverReach = 3;
 $RTPathTrace::stillFrames = 8;
 $RTPathTrace::stillSamples = 8;
 $RTPathTrace::bounces = 6;
