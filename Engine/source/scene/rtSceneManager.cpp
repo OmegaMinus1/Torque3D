@@ -385,6 +385,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mObjectMotion.clear();
    mMovingBoxes.clear();
    mMovingObjects = 0;
+   mMovingSelf = 0;
+   mMovingOthers = 0;
    mObjectTransforms.clear();
    mStats.instances = mStats.objects = mStats.pendingBuilds = mStats.skinUpdates = mStats.gpuSkins = 0;
    mStats.alphaTested = mStats.maskedMaterials = 0;
@@ -564,6 +566,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mStats.instances = mStats.staticInstances + mInstances.size();
    mStats.objects += mStats.staticObjects;
    mStats.movingObjects = mMovingObjects;
+   mStats.movingSelf = mMovingSelf;
+   mStats.movingOthers = mMovingOthers;
    mStats.meshBlas = 0;
    mStats.triangles = 0;
    for (Map<TSMesh*, MeshEntry>::Iterator it = mMeshes.begin(); it != mMeshes.end(); ++it)
@@ -596,7 +600,7 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
    MatrixF objToWorld = obj->getRenderTransform();
    objToWorld.scale(obj->getScale());
    MatrixF motion(true);
-   bool moved = false;
+   bool moved = false, movedVisibly = false;
    Map<SimObjectId, MatrixF>::Iterator prev = mPrevObjectTransforms.find(obj->getId());
    // Compared directly: prev * inverse(now) of a still object far from the
    // origin is identity only to within rounding, which would count it as moving.
@@ -607,6 +611,12 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
       motion = prev->value;
       motion.mul(worldToObj);
       moved = true;
+      // Past a millimetre or a ten thousandth in rotation: settling physics
+      // twitches below that every so often.
+      const F32* a = prev->value;
+      const F32* b = objToWorld;
+      for (U32 i = 0; i < 12 && !movedVisibly; i++)
+         movedVisibly = mFabs(a[i] - b[i]) > ((i & 3) == 3 ? 1e-3f : 1e-4f);
    }
    mObjectTransforms.insert(obj->getId(), objToWorld);
    const F32* m = motion;
@@ -618,6 +628,11 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
    if (!moved)
       return;
    mMovingObjects++;
+   ShapeBase* sb = dynamic_cast<ShapeBase*>(obj);
+   if (sb && sb->isFirstPerson())
+      mMovingSelf++;
+   else if (movedVisibly)
+      mMovingOthers++;
    if (mMovingObjects > MaxMovingBoxes)
       return;
    // From the transform the motion uses; the object's world box can lag it.
