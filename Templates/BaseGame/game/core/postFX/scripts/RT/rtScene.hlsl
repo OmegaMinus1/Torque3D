@@ -202,8 +202,16 @@ bool rtIsAlphaTested(uint instanceIndex, uint primitiveIndex)
    return (mat.flags & RT_MAT_ALPHA_TEST) != 0;
 }
 
+#ifdef RT_TRANSLUCENT_HITS
+/// Shaders that shade blended translucent surfaces themselves (the path
+/// tracer, by their alpha) set this for the rays that should stop at them.
+static bool rtAcceptTranslucent = false;
+#endif
+
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
-/// test keeps the surface there (or it has no alpha test). Only a mesh's
+/// test keeps the surface there (or it has no alpha test). Blended
+/// translucent surfaces (glass, decals) are passed through, unless the
+/// shader takes them (RT_TRANSLUCENT_HITS, rtAcceptTranslucent). Only a mesh's
 /// first geometry is non-opaque, so the primitive is the triangle.
 bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentrics)
 {
@@ -217,6 +225,15 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
       return true;
    const RTMaterial mat =
       rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + tri.w) * 4, 4));
+   if (mat.flags & RT_MAT_TRANSLUCENT)
+   {
+#ifdef RT_TRANSLUCENT_HITS
+      if (!rtAcceptTranslucent)
+         return false;
+#else
+      return false;
+#endif
+   }
    if ((mat.flags & RT_MAT_ALPHA_TEST) == 0)
       return true;
 

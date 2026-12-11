@@ -50,6 +50,7 @@ SamplerState materialSampler : register(s0);   // wrapping, linear
 SamplerState cubeSampler : register(s2);       // clamped, linear
 
 #define RT_SAMPLER materialSampler
+#define RT_TRANSLUCENT_HITS
 #include "rtScene.hlsl"
 
 // The scene is two structures (RTSceneManager): the static part, rebuilt only
@@ -201,7 +202,10 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    ray.TMin = tMin;
    ray.TMax = tMax;
    RTTraceHit h;
+   // Blended surfaces stop the ray; the bounce loop takes them by alpha.
+   rtAcceptTranslucent = true;
    RT_TRACE_CLOSEST(RAY_FLAG_NONE, 0xFF, ray, h);
+   rtAcceptTranslucent = false;
    hit = (RTHitInput)0;
    hitT = tMax;
    if (!h.hit)

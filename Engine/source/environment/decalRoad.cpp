@@ -1485,6 +1485,12 @@ void DecalRoad::_captureVerts()
    // PreprenderImage will not allocate a render instance while
    // mBatches.size() is zero.
    U32 numClippers = clipperList.size();
+   mRTGeometry.positions.clear();
+   mRTGeometry.normals.clear();
+   mRTGeometry.uvs.clear();
+   mRTGeometry.tangents.clear();
+   mRTGeometry.indices.clear();
+   mRTGeometry.version++;
    if ( numClippers == 0 )
       return;
 
@@ -1551,6 +1557,14 @@ void DecalRoad::_captureVerts()
          vertPtr[vertIdx].tangent = mCross( segFvec, clipper->mNormalList[j] );
          vertPtr[vertIdx].binormal = segFvec;
 
+         mRTGeometry.positions.push_back( pos );
+         mRTGeometry.normals.push_back( vertPtr[vertIdx].normal );
+         mRTGeometry.uvs.push_back( vertPtr[vertIdx].texCoord );
+         // The bitangent runs along the road; the tangent's w gives its side.
+         const Point3F t = vertPtr[vertIdx].tangent;
+         const F32 side = mDot( mCross( t, clipper->mNormalList[j] ), segFvec ) < 0.0f ? -1.0f : 1.0f;
+         mRTGeometry.tangents.push_back( Point4F( t.x, t.y, t.z, side ) );
+
          vertIdx++;
 
          // Expand the RoadBatch bounds to contain this vertex   
@@ -1599,6 +1613,8 @@ void DecalRoad::_captureVerts()
          curIdx++;
          idxBuff[curIdx] = clipper->mIndexList[poly->vertexStart + 2] + vertOffset;                
          curIdx++;
+         for ( U32 k = 0; k < 3; k++ )
+            mRTGeometry.indices.push_back( idxBuff[curIdx - 3 + k] );
       } 
 
       batch->endIndex = curIdx - 1;

@@ -40,6 +40,7 @@ class TSMesh;
 class TSSkinMesh;
 class TSShapeInstance;
 class TerrainBlock;
+class DecalRoad;
 class TSMaterialList;
 class Forest;
 class BaseMatInstance;
@@ -418,6 +419,15 @@ private:
                    F32 farRadius = 0.0f);
    void _addTerrain(TerrainBlock* terrain, const Point3F& camera, U32 objectIndex);
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
+   /// A DecalRoad: its strip over the terrain, lifted a little off it.
+   void _addDecalRoad(DecalRoad* road, U32 objectIndex);
+   struct RoadEntry
+   {
+      GFXAccelStructureRef blas;
+      HitData hit;
+      U32 version = U32_MAX;    ///< The road geometry's it was built from.
+      U32 lastSeenFrame = 0;
+   };
 
    /// @a materials numbers the mesh's material slots (may be NULL).
    MeshEntry* _getMeshBlas(TSMesh* mesh, S32 frame, TSMaterialList* materials);
@@ -469,6 +479,7 @@ private:
 
    Map<TSMesh*, MeshEntry> mMeshes;
    Map<SimObjectId, TerrainEntry> mTerrains;
+   Map<SimObjectId, RoadEntry> mRoads;
    Map<TSShapeInstance*, SkinMeshes> mSkins;  ///< Dropped when unseen for a while.
    Vector<U32> mTempTriMaterials;
    GFXAccelStructureRef mGroundQuad;

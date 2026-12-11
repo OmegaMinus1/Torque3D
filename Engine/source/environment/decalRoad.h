@@ -156,6 +156,20 @@ public:
 	DECLARE_CONOBJECT(DecalRoad);
    DECLARE_CATEGORY("Environment \t BackGround");
 
+   /// For ray tracing: what the vertex and index buffers hold, in world
+   /// space, kept on the CPU; the version counts rebuilds.
+   struct RTGeometry
+   {
+      Vector<Point3F> positions;
+      Vector<Point3F> normals;
+      Vector<Point2F> uvs;
+      Vector<Point4F> tangents;
+      Vector<U32> indices;
+      U32 version = 0;
+   };
+   const RTGeometry& getRTGeometry() const { return mRTGeometry; }
+   BaseMatInstance* getMaterialInst() const { return mMaterialInst; }
+
    // ConsoleObject
 	static void initPersistFields();
    static void consoleInit();
@@ -277,6 +291,7 @@ protected:
 
    U32 mTriangleCount;
    U32 mVertCount;
+   RTGeometry mRTGeometry;
 
    S32 mUpdateEventId;   
    DecalRoadUpdateEvent *mLastEvent;

@@ -37,6 +37,7 @@
 #include "T3D/shapeBase.h"
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
+#include "environment/decalRoad.h"
 #include "forest/forest.h"
 #include "forest/forestDataFile.h"
 #include "forest/ts/tsForestItemData.h"
@@ -206,6 +207,7 @@ void RTSceneManager::clear()
    mMaterialKeys.clear();
    mMeshes.clear();
    mTerrains.clear();
+   mRoads.clear();
    mSkins.clear();
    mGroundQuad = NULL;
    mTop = NULL;
@@ -340,6 +342,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       // Structures built without hit data are of no use to hit shading.
       mMeshes.clear();
       mTerrains.clear();
+   mRoads.clear();
       mSkins.clear();
       mHitDataSupported = hitData;
    }
@@ -397,6 +400,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          _addGroundPlane(obj, camera, objectIndex);
       else if (Forest* forest = dynamic_cast<Forest*>(obj))
          _addForest(forest, box, camera, radius, objectIndex);
+      else if (DecalRoad* road = dynamic_cast<DecalRoad*>(obj))
+         _addDecalRoad(road, objectIndex);
 
       if (mInstances.size() > before)
       {
@@ -435,6 +440,14 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       ++next;
       if (mFrame - it->value.lastSeenFrame > 300)
          mTerrains.erase(it);
+      it = next;
+   }
+   for (Map<SimObjectId, RoadEntry>::Iterator it = mRoads.begin(); it != mRoads.end();)
+   {
+      Map<SimObjectId, RoadEntry>::Iterator next = it;
+      ++next;
+      if (mFrame - it->value.lastSeenFrame > 300)
+         mRoads.erase(it);
       it = next;
    }
 
@@ -968,7 +981,8 @@ static bool isAlphaTested(TSMaterialList* materials, U32 slot)
       return false;
    BaseMatInstance* inst = materials->getMaterialInst(slot);
    Material* mat = inst ? dynamic_cast<Material*>(inst->getMaterial()) : NULL;
-   return mat && mat->mAlphaTest;
+   // Blended translucent ones too: each pass decides whether rays stop there.
+   return mat && (mat->mAlphaTest || mat->isTranslucent());
 }
 
 /// A mesh's strips and lists as one triangle list over @a vertCount vertices,
@@ -1785,6 +1799,66 @@ void RTSceneManager::_addGroundPlane(SceneObject* plane, const Point3F& camera, 
    const F32 square = getMax(ground->getSquareSize(), 0.001f);
    _pushInstance(inst, NULL, materialBase, KindPlane,
                  Point2F(ground->getScaleU() / square, -ground->getScaleV() / square));
+}
+
+void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
+{
+   const DecalRoad::RTGeometry& geo = road->getRTGeometry();
+   if (geo.indices.empty() || !road->getMaterialInst())
+      return;
+   RoadEntry& entry = mRoads[road->getId()];
+   entry.lastSeenFrame = mFrame;
+   if (entry.version != geo.version || !entry.blas)
+   {
+      if (!_canBuild())
+      {
+         mStats.pendingBuilds++;
+         if (!entry.blas)
+            return;
+      }
+      else
+      {
+         // Lifted off the terrain along its normals, so rays meet it first.
+         Vector<Point3F> lifted;
+         lifted.setSize(geo.positions.size());
+         for (U32 i = 0; i < lifted.size(); i++)
+            lifted[i] = geo.positions[i] + geo.normals[i] * 0.03f;
+         // Decals are blended (or cut out): non-opaque, so each pass decides
+         // by the material whether a ray stops there.
+         GFXAccelGeometryDesc geom;
+         geom.positions = lifted.address();
+         geom.vertexCount = lifted.size();
+         geom.indices = geo.indices.address();
+         geom.indexCount = geo.indices.size();
+         geom.opaque = !_wantsHitData();
+         entry.blas = GFX->createBottomAccel(&geom, 1);
+         entry.hit = HitData();
+         if (entry.blas && _wantsHitData())
+         {
+            Vector<U32> triMaterials;
+            triMaterials.setSize(geo.indices.size() / 3);
+            dMemset(triMaterials.address(), 0, triMaterials.memSize());
+            entry.hit = _makeHitData(geo.indices, triMaterials, geo.normals, geo.uvs, geo.tangents);
+            if (!entry.hit.buffer)
+               entry.blas = NULL;
+         }
+         entry.version = geo.version;
+         mBuildsThisFrame++;
+         if (!entry.blas)
+            return;
+      }
+   }
+
+   GFXAccelInstance inst;
+   inst.transform.identity();
+   inst.bottom = entry.blas;
+   inst.customIndex = objectIndex;
+   // Seen and reflected; a decal casts no shadow of its own.
+   inst.mask = GFXAccelInstance::MaskAlphaTest | GFXAccelInstance::MaskReflection;
+   const U32 materialBase = mSlots.size();
+   if (_wantsHitData())
+      mSlots.push_back(_addMaterial(road->getMaterialInst()));
+   _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
 }
 
 //-----------------------------------------------------------------------------
