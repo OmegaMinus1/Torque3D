@@ -35,6 +35,7 @@
 #include "ts/tsComputeSkin.h"
 #include "T3D/tsStatic.h"
 #include "T3D/shapeBase.h"
+#include "T3D/player.h"
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
@@ -434,7 +435,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       if (TSStatic* ts = dynamic_cast<TSStatic*>(obj))
          _addShape(obj, ts->getShapeInstance(), objectIndex);
       else if (ShapeBase* sb = dynamic_cast<ShapeBase*>(obj))
-         _addShape(obj, sb->getShapeInstance(), objectIndex);
+         _addShapeBase(sb, objectIndex);
       else if (TerrainBlock* terrain = dynamic_cast<TerrainBlock*>(obj))
          _addTerrain(terrain, camera, objectIndex);
       else if (dynamic_cast<GroundPlane*>(obj))
@@ -893,6 +894,43 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
    _addShapeInstance(objToWorld, shape, _addShapeMaterials(shape), objectIndex, far);
 }
 
+void RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
+{
+   if (!sb->getShapeInstance() || !sb->getShapeInstance()->getShape())
+      return;
+   // The shape being looked out of: drawn in first person only if its
+   // datablock says so, its shadow kept if it says that. Shadow only: the
+   // path tracer's view and bounce rays leave such instances out.
+   bool self = true;
+   U8 selfMask = 0;
+   if (sb->isFirstPerson())
+   {
+      const PlayerData* data = dynamic_cast<const PlayerData*>(sb->getDataBlock());
+      if (data && !data->renderFirstPerson)
+      {
+         self = data->firstPersonShadows;
+         selfMask = GFXAccelInstance::MaskShadow;
+      }
+   }
+   if (self)
+   {
+      mShapeMask = selfMask;
+      _addShape(sb, sb->getShapeInstance(), objectIndex);
+      mShapeMask = 0;
+   }
+   // Mounted images (weapons): where they are drawn, first person ones at the eye.
+   for (U32 i = 0; i < ShapeBase::MaxMountedImages; i++)
+   {
+      MatrixF mat;
+      TSShapeInstance* shapes[2] = { NULL, NULL };
+      if (!sb->getRTMountedImage(i, &mat, shapes[0], shapes[1]))
+         continue;
+      for (U32 s = 0; s < 2; s++)
+         if (shapes[s] && shapes[s]->getShape())
+            _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), objectIndex);
+   }
+}
+
 U32 RTSceneManager::_addShapeMaterials(TSShapeInstance* shape)
 {
    // The shape's material slots, as its primitives number them.
@@ -1020,6 +1058,8 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
          inst.cullDisable = doubleSided;
          inst.mask = (skin->alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
                      GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+         if (mShapeMask)
+            inst.mask = mShapeMask;
          _pushInstance(inst, &skin->hit, materialBase, KindMesh, Point2F(0.0f, 0.0f), skin->vertexAddress);
          continue;
       }
@@ -1038,6 +1078,8 @@ void RTSceneManager::_addShapeInstance(const MatrixF& objToWorld, TSShapeInstanc
       inst.cullDisable = doubleSided;
       inst.mask = (entry->alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
                   GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+      if (mShapeMask)
+         inst.mask = mShapeMask;
       _pushInstance(inst, &entry->hit, materialBase, KindMesh);
    }
 }

@@ -6210,6 +6210,22 @@ void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRend
    GFX->popWorldMatrix();
 }
 
+bool Player::getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape, TSShapeInstance *&extra )
+{
+   shape = extra = NULL;
+   MountedImage& image = mMountedImageList[imageSlot];
+   if ( !image.dataBlock )
+      return false;
+   const U32 imageShapeIndex = getImageShapeIndex( image );
+   shape = image.shapeInstance[imageShapeIndex];
+   if ( !shape )
+      return false;
+   _getMountedImageRenderTransform( imageSlot, imageShapeIndex, false, world );
+   if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape )
+      extra = mShapeFPInstance[imageSlot];
+   return true;
+}
+
 void Player::_getMountedImageRenderTransform( U32 imageSlot, U32 imageShapeIndex, bool shadowPass, MatrixF *outWorld )
 {
    MatrixF &world = *outWorld;

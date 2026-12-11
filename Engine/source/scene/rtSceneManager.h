@@ -42,6 +42,7 @@ class TSShapeInstance;
 class TerrainBlock;
 class DecalRoad;
 class DecalManager;
+class ShapeBase;
 class ConvexShape;
 class MeshRoad;
 class GroundCover;
@@ -421,6 +422,11 @@ private:
    void _update(SceneManager* scene, const SceneRenderState* state);
    /// @a far: in the far ring, at the shape's lowest mesh detail.
    void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex, bool far = false);
+   /// A ShapeBase, as the raster draws it: in first person its own shape
+   /// only casts shadows (or is left out), and its mounted images are there.
+   void _addShapeBase(ShapeBase* shape, U32 objectIndex);
+   /// Non-zero: the mask _addShapeInstance gives its instances.
+   U8 mShapeMask = 0;
    /// Records @a obj's motion since last frame for the object index just added.
    void _addObjectMotion(SceneObject* obj);
    /// @a materialBase is the shape's first slot, from _addShapeMaterials.

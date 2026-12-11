@@ -3002,6 +3002,16 @@ void ShapeBase::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneR
    GFX->popWorldMatrix();
 }
 
+bool ShapeBase::getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape, TSShapeInstance *&extra )
+{
+   extra = NULL;
+   shape = getImageShapeInstance( imageSlot );
+   if ( !shape )
+      return false;
+   getRenderImageTransform( imageSlot, world );
+   return true;
+}
+
 void ShapeBase::_renderBoundingBox( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat )
 {
    // If we got an override mat then this some

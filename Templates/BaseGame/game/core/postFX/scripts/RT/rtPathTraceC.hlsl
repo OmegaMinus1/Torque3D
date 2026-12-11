@@ -231,7 +231,9 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    RTTraceHit h;
    // Blended surfaces stop the ray; the bounce loop takes them by alpha.
    rtAcceptTranslucent = true;
-   RT_TRACE_CLOSEST(RAY_FLAG_NONE, 0xFF, ray, h);
+   // All but shadow-only instances (the first person shape, as the raster
+   // leaves it out of the view).
+   RT_TRACE_CLOSEST(RAY_FLAG_NONE, 0xFB, ray, h);
    rtAcceptTranslucent = false;
    hit = (RTHitInput)0;
    hitT = tMax;

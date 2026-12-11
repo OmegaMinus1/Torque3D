@@ -1859,6 +1859,11 @@ public:
 
    /// Virtualize this so other classes may override it for custom reasons.
    virtual void renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state );
+
+   /// What renderMountedImage() draws in the diffuse pass, for the ray
+   /// tracing scene: the image's shape and, in first person, any shape
+   /// mounted with it (a player's arms), at @a world. False if none.
+   virtual bool getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape, TSShapeInstance *&extra );
    /// @}
 
    /// Control object scoping

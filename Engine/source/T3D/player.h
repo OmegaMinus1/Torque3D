@@ -847,6 +847,7 @@ public:
    bool getViewModelSegments( Vector<Point3F> &segments, Vector<F32> &radii ) override;
    virtual void renderConvex( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );   
    void renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state ) override;
+   bool getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape, TSShapeInstance *&extra ) override;
 protected:
    static void  afx_consoleInit();
    void         afx_init();
