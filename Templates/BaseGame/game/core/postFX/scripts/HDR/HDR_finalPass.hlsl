@@ -79,6 +79,18 @@ float3 Tonemap(float3 x)
       x *= (nL / L);                  	    	                           
    }  
         
+   //AgX
+   else if (g_fTonemapMode == 6.0)
+   {
+      x = TO_AgX(x);
+   }
+
+   //Khronos PBR Neutral
+   else if (g_fTonemapMode == 7.0)
+   {
+      x = TO_PBRNeutral(x);
+   }
+
    //Linear Tonemap  
    else if (g_fTonemapMode == 5.0)
    {  

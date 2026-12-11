@@ -278,6 +278,10 @@ function HDRPostFX::setShaderConsts( %this )
       %tonemapMode = 4;	  
  else if($PostFX::HDRPostFX::tonemapMode $= "Linear")
       %tonemapMode = 5;
+   else if($PostFX::HDRPostFX::tonemapMode $= "AgX")
+      %tonemapMode = 6;
+   else if($PostFX::HDRPostFX::tonemapMode $= "PBR Neutral")
+      %tonemapMode = 7;
    
    %combinePass.setShaderConst( "$g_fTonemapMode", %tonemapMode );
    
@@ -426,7 +430,7 @@ function HDRPostFX::populatePostFXSettings(%this)
    PostEffectEditorInspector.endGroup();
    
    PostEffectEditorInspector.startGroup("HDR - Tonemapping");
-   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::tonemapMode", "Tonemapping Mode", "list", "", $PostFX::HDRPostFX::tonemapMode, "ACES,Filmic Helji,Hable U2,Reinhard,Linear");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::tonemapMode", "Tonemapping Mode", "list", "", $PostFX::HDRPostFX::tonemapMode, "ACES,Filmic Helji,Hable U2,Reinhard,Linear,AgX,PBR Neutral");
    PostEffectEditorInspector.addField("$PostFX::HDRPostFX::whitePoint", "White Point", "float", "", $PostFX::HDRPostFX::whitePoint, " 2");
    PostEffectEditorInspector.endGroup();
     
