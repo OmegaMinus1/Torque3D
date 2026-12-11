@@ -41,6 +41,7 @@ class TSSkinMesh;
 class TSShapeInstance;
 class TerrainBlock;
 class DecalRoad;
+class ConvexShape;
 class GroundCover;
 class TSMaterialList;
 class Forest;
@@ -432,6 +433,7 @@ private:
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
    /// A DecalRoad: its strip over the terrain, lifted a little off it.
    void _addDecalRoad(DecalRoad* road, U32 objectIndex);
+   void _addConvexShape(ConvexShape* brush, U32 objectIndex);
    /// A GroundCover's cells: their billboards as crossed quads.
    void _addGroundCover(GroundCover* cover, U32 objectIndex);
    struct CoverEntry
@@ -447,6 +449,7 @@ private:
       HitData hit;
       U32 version = U32_MAX;    ///< The road geometry's it was built from.
       U32 lastSeenFrame = 0;
+      bool alphaTest = false;   ///< ConvexShapes: some material cut out or blended
    };
 
    /// @a materials numbers the mesh's material slots (may be NULL).
@@ -500,6 +503,7 @@ private:
    Map<TSMesh*, MeshEntry> mMeshes;
    Map<SimObjectId, TerrainEntry> mTerrains;
    Map<SimObjectId, RoadEntry> mRoads;
+   Map<SimObjectId, RoadEntry> mBrushes;   ///< ConvexShapes
    Map<const void*, CoverEntry> mCovers;  ///< By cell; keys are never dereferenced.
    Map<TSShapeInstance*, SkinMeshes> mSkins;  ///< Dropped when unseen for a while.
    Vector<U32> mTempTriMaterials;

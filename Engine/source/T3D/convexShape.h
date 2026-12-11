@@ -244,6 +244,15 @@ public:
 
    /// @}
 
+   /// The ray tracing scene's view: the faces as a triangle list in object
+   /// space, each triangle with its material (getRTMaterial's numbering).
+   void getRTGeometry( Vector< Point3F >& positions, Vector< Point3F >& normals, Vector< Point4F >& tangents,
+                       Vector< Point2F >& uvs, Vector< U32 >& indices, Vector< U32 >& triMaterials ) const;
+   U32 getRTMaterialCount() const { return mSurfaceBuffers.size(); }
+   BaseMatInstance* getRTMaterial( U32 index ) const;
+   /// Changes when the geometry or materials do.
+   U32 getRTVersion() const { return mRTVersion; }
+
    StringTableEntry getMaterial() const { return mMaterialAssetRef.getAssetId(); }
    String getMaterialName() const { return String( mMaterialAssetRef.getAssetId() ); }
    void setMaterial( StringTableEntry assetId ) { mMaterialAssetRef = assetId; }
@@ -292,6 +301,8 @@ protected:
    Vector< surfaceBuffers > mSurfaceBuffers;
 
    Convex* mConvexList;
+
+   U32 mRTVersion;
 
    PhysicsBody* mPhysicsRep;
 

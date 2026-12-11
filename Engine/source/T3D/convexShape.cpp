@@ -276,6 +276,7 @@ ConvexShape::ConvexShape()
    //mVertCount( 0 ),
    //mPrimCount( 0 ),
    mPhysicsRep( NULL ),
+   mRTVersion( 0 ),
    mNormalLength( 0.3f )
 {   
    mNetFlags.set( Ghostable | ScopeAlways );
@@ -1241,8 +1242,44 @@ void ConvexShape::getSurfaceLineList( S32 surfId, Vector< Point3F > &lineList )
    lineList.push_back( pointList[ face.points[ face.winding.first() ] ] );
 }
 
+BaseMatInstance* ConvexShape::getRTMaterial( U32 index ) const
+{
+   if ( index > 0 && index - 1 < (U32)mSurfaceTextures.size() && mSurfaceTextures[index - 1].materialInst )
+      return mSurfaceTextures[index - 1].materialInst;
+   return mMaterialInst;
+}
+
+void ConvexShape::getRTGeometry( Vector< Point3F >& positions, Vector< Point3F >& normals, Vector< Point4F >& tangents,
+                                 Vector< Point2F >& uvs, Vector< U32 >& indices, Vector< U32 >& triMaterials ) const
+{
+   positions.clear(); normals.clear(); tangents.clear(); uvs.clear(); indices.clear(); triMaterials.clear();
+   const Vector< ConvexShape::Face >& faceList = mGeometry.faces;
+   const Vector< Point3F >& pointList = mGeometry.points;
+   for ( S32 f = 0; f < faceList.size(); f++ )
+   {
+      const ConvexShape::Face& face = faceList[f];
+      const U32 matID = f < mSurfaceUVs.size() && mSurfaceUVs[f].matID >= 0 &&
+                        (U32)mSurfaceUVs[f].matID < (U32)mSurfaceBuffers.size() ? mSurfaceUVs[f].matID : 0;
+      for ( S32 j = 0; j < face.triangles.size(); j++ )
+      {
+         for ( U32 k = 0; k < 3; k++ )
+         {
+            const U32 p = face.triangles[j][k];
+            indices.push_back( positions.size() );
+            positions.push_back( pointList[ face.points[p] ] );
+            normals.push_back( face.normal );
+            uvs.push_back( face.texcoords[p] );
+            // Drawn with the bitangent cross(N, T): the opposite of cross(T, N).
+            tangents.push_back( Point4F( face.tangent.x, face.tangent.y, face.tangent.z, -1.0f ) );
+         }
+         triMaterials.push_back( matID );
+      }
+   }
+}
+
 void ConvexShape::_updateMaterial()
-{   
+{
+   mRTVersion++;   
    //update our custom surface materials
    for (U32 i = 0; i<mSurfaceTextures.size(); i++)
    {
@@ -1306,6 +1343,7 @@ void ConvexShape::_updateMaterial()
 
 void ConvexShape::_updateGeometry( bool updateCollision )
 {
+   mRTVersion++;
    mPlanes.clear();
 
    for ( S32 i = 0; i < mSurfaces.size(); i++ )   

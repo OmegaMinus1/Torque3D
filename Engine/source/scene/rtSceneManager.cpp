@@ -38,6 +38,7 @@
 #include "T3D/groundPlane.h"
 #include "terrain/terrData.h"
 #include "environment/decalRoad.h"
+#include "T3D/convexShape.h"
 #include "T3D/fx/groundCover.h"
 #include "scene/rtPathTrace.h"
 #include "forest/forest.h"
@@ -220,6 +221,7 @@ void RTSceneManager::clear()
    mMeshes.clear();
    mTerrains.clear();
    mRoads.clear();
+   mBrushes.clear();
    mCovers.clear();
    mSkins.clear();
    mGroundQuad = NULL;
@@ -356,6 +358,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       mMeshes.clear();
       mTerrains.clear();
    mRoads.clear();
+   mBrushes.clear();
    mCovers.clear();
       mSkins.clear();
       mHitDataSupported = hitData;
@@ -416,6 +419,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          _addForest(forest, box, camera, radius, objectIndex);
       else if (DecalRoad* road = dynamic_cast<DecalRoad*>(obj))
          _addDecalRoad(road, objectIndex);
+      else if (ConvexShape* brush = dynamic_cast<ConvexShape*>(obj))
+         _addConvexShape(brush, objectIndex);
       else if (GroundCover* cover = dynamic_cast<GroundCover*>(obj))
       {
          if (smGroundCover)
@@ -476,6 +481,14 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       ++next;
       if (mFrame - it->value.lastSeenFrame > 300)
          mRoads.erase(it);
+      it = next;
+   }
+   for (Map<SimObjectId, RoadEntry>::Iterator it = mBrushes.begin(); it != mBrushes.end();)
+   {
+      Map<SimObjectId, RoadEntry>::Iterator next = it;
+      ++next;
+      if (mFrame - it->value.lastSeenFrame > 300)
+         mBrushes.erase(it);
       it = next;
    }
 
@@ -1889,6 +1902,76 @@ void RTSceneManager::_addDecalRoad(DecalRoad* road, U32 objectIndex)
    const U32 materialBase = mSlots.size();
    if (_wantsHitData())
       mSlots.push_back(_addMaterial(road->getMaterialInst()));
+   _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
+}
+
+void RTSceneManager::_addConvexShape(ConvexShape* brush, U32 objectIndex)
+{
+   if (!brush->getRTMaterial(0))
+      return;
+   RoadEntry& entry = mBrushes[brush->getId()];
+   entry.lastSeenFrame = mFrame;
+   if (entry.version != brush->getRTVersion() || !entry.blas)
+   {
+      if (!_canBuild())
+      {
+         mStats.pendingBuilds++;
+         if (!entry.blas)
+            return;
+      }
+      else
+      {
+         Vector<Point3F> positions, normals;
+         Vector<Point4F> tangents;
+         Vector<Point2F> uvs;
+         Vector<U32> indices, triMaterials;
+         brush->getRTGeometry(positions, normals, tangents, uvs, indices, triMaterials);
+         entry.version = brush->getRTVersion();
+         entry.blas = NULL;
+         entry.hit = HitData();
+         if (indices.empty())
+            return;
+         // Cut-out or blended materials make it non-opaque, each pass then
+         // deciding by the material (with hit data to read it).
+         entry.alphaTest = false;
+         for (U32 m = 0; m < brush->getRTMaterialCount(); m++)
+         {
+            BaseMatInstance* inst = brush->getRTMaterial(m);
+            Material* mat = inst ? dynamic_cast<Material*>(inst->getMaterial()) : NULL;
+            entry.alphaTest |= mat && (mat->mAlphaTest || mat->isTranslucent());
+         }
+         entry.alphaTest &= _wantsHitData();
+         GFXAccelGeometryDesc geom;
+         geom.positions = positions.address();
+         geom.vertexCount = positions.size();
+         geom.indices = indices.address();
+         geom.indexCount = indices.size();
+         geom.opaque = !entry.alphaTest;
+         entry.blas = GFX->createBottomAccel(&geom, 1);
+         if (entry.blas && _wantsHitData())
+         {
+            entry.hit = _makeHitData(indices, triMaterials, normals, uvs, tangents);
+            entry.hit.uvPerMetre = _uvPerMetre(positions, indices, uvs);
+            if (!entry.hit.buffer)
+               entry.blas = NULL;
+         }
+         mBuildsThisFrame++;
+         if (!entry.blas)
+            return;
+      }
+   }
+
+   GFXAccelInstance inst;
+   inst.transform = brush->getRenderTransform();
+   inst.transform.scale(brush->getScale());
+   inst.bottom = entry.blas;
+   inst.customIndex = objectIndex;
+   inst.mask = (entry.alphaTest ? GFXAccelInstance::MaskAlphaTest : GFXAccelInstance::MaskOpaque) |
+               GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+   const U32 materialBase = mSlots.size();
+   if (_wantsHitData())
+      for (U32 m = 0; m < brush->getRTMaterialCount(); m++)
+         mSlots.push_back(_addMaterial(brush->getRTMaterial(m)));
    _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindMesh);
 }
 
