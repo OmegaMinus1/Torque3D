@@ -369,6 +369,28 @@ struct RTTraceHit
    h.worldToObject = q.CommittedWorldToObject3x4(); \
    h.frontFace = q.CommittedTriangleFrontFace();
 
+/// Each RT_TRACE_* site declares its own query object unless the shader
+/// defines RT_SHARED_QUERIES: then all closest hit traces share one, and all
+/// occlusion traces another (their flags RAY_FLAG_NONE and
+/// RT_SHARED_ANY_FLAGS, whatever the site asks). A query's traversal stack
+/// takes shared memory for every thread of the group, so a shader that
+/// traces from many places otherwise holds a stack per place, and fewer of
+/// its groups fit on the GPU at once.
+#ifdef RT_SHARED_QUERIES
+#define RT_SHARED_ANY_FLAGS (RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES)
+static RayQuery<RAY_FLAG_NONE> rtSharedClosestQ_;
+static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
+#define RT_DECLARE_CLOSEST_(FLAGS)
+#define RT_CLOSEST_Q_ rtSharedClosestQ_
+#define RT_DECLARE_ANY_(FLAGS)
+#define RT_ANY_Q_ rtSharedAnyQ_
+#else
+#define RT_DECLARE_CLOSEST_(FLAGS) RayQuery<FLAGS> rtQc_;
+#define RT_CLOSEST_Q_ rtQc_
+#define RT_DECLARE_ANY_(FLAGS) RayQuery<FLAGS> rtQa_;
+#define RT_ANY_Q_ rtQa_
+#endif
+
 /// The closest hit of @a ray (a RayDesc) in both structures, into @a h (an
 /// RTTraceHit): RayQuery<FLAGS>, with alpha tests resolved. The dynamic
 /// structure goes first: it holds the terrain, which most rays meet, and
@@ -378,19 +400,19 @@ struct RTTraceHit
    { \
       RayDesc rtRay_ = ray; \
       h = (RTTraceHit)0; \
-      RayQuery<FLAGS> rtQ_; \
-      rtQ_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, rtRay_); \
-      RT_RESOLVE_ALPHA_TEST(rtQ_); \
-      if (rtQ_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      RT_DECLARE_CLOSEST_(FLAGS) \
+      RT_CLOSEST_Q_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, rtRay_); \
+      RT_RESOLVE_ALPHA_TEST(RT_CLOSEST_Q_); \
+      if (RT_CLOSEST_Q_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
       { \
-         RT_TAKE_HIT_(rtQ_, h); \
+         RT_TAKE_HIT_(RT_CLOSEST_Q_, h); \
          rtRay_.TMax = h.t; \
       } \
-      rtQ_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, rtRay_); \
-      RT_RESOLVE_ALPHA_TEST(rtQ_); \
-      if (rtQ_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      RT_CLOSEST_Q_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, rtRay_); \
+      RT_RESOLVE_ALPHA_TEST(RT_CLOSEST_Q_); \
+      if (RT_CLOSEST_Q_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
       { \
-         RT_TAKE_HIT_(rtQ_, h); \
+         RT_TAKE_HIT_(RT_CLOSEST_Q_, h); \
       } \
    }
 
@@ -400,17 +422,17 @@ struct RTTraceHit
 #define RT_TRACE_ANY(FLAGS, mask, ray, h) \
    { \
       h = (RTTraceHit)0; \
-      RayQuery<FLAGS> rtQ_; \
-      rtQ_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, ray); \
-      RT_RESOLVE_ALPHA_TEST(rtQ_); \
-      if (rtQ_.CommittedStatus() != COMMITTED_TRIANGLE_HIT) \
+      RT_DECLARE_ANY_(FLAGS) \
+      RT_ANY_Q_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, ray); \
+      RT_RESOLVE_ALPHA_TEST(RT_ANY_Q_); \
+      if (RT_ANY_Q_.CommittedStatus() != COMMITTED_TRIANGLE_HIT) \
       { \
-         rtQ_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, ray); \
-         RT_RESOLVE_ALPHA_TEST(rtQ_); \
+         RT_ANY_Q_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, ray); \
+         RT_RESOLVE_ALPHA_TEST(RT_ANY_Q_); \
       } \
-      if (rtQ_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      if (RT_ANY_Q_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
       { \
-         RT_TAKE_HIT_(rtQ_, h); \
+         RT_TAKE_HIT_(RT_ANY_Q_, h); \
       } \
    }
 

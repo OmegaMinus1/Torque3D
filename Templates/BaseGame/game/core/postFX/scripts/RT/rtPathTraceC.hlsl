@@ -51,6 +51,7 @@ SamplerState cubeSampler : register(s2);       // clamped, linear
 
 #define RT_SAMPLER materialSampler
 #define RT_TRANSLUCENT_HITS
+#define RT_SHARED_QUERIES
 #include "rtScene.hlsl"
 
 // The scene is two structures (RTSceneManager): the static part, rebuilt only
