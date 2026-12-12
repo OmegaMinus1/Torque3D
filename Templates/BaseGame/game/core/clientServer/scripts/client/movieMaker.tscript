@@ -212,40 +212,12 @@ function movieMakerProgress()
    $MovieMaker::progress = schedule( 2000, 0, movieMakerProgress );
 }
 
-/// The HUD and dialogs over the view stay out of the movie.
+/// The HUD and dialogs over the view stay out of the movie: the view alone is drawn.
 function movieMakerHideHud( %hide )
 {
-   %view = $MovieMaker::view;
-   if ( %hide )
-   {
-      $MovieMaker::hidden = "";
-      for ( %i = 0; isObject( %view ) && %i < %view.getCount(); %i++ )
-      {
-         %ctrl = %view.getObject( %i );
-         if ( %ctrl.isVisible() )
-         {
-            %ctrl.setVisible( false );
-            $MovieMaker::hidden = $MovieMaker::hidden SPC %ctrl.getId();
-         }
-      }
-      for ( %i = 0; %i < Canvas.getCount(); %i++ )
-      {
-         %ctrl = Canvas.getObject( %i );
-         if ( %ctrl != %view && %ctrl.isVisible() )
-         {
-            %ctrl.setVisible( false );
-            $MovieMaker::hidden = $MovieMaker::hidden SPC %ctrl.getId();
-         }
-      }
-      return;
-   }
-   for ( %i = 0; %i < getWordCount( $MovieMaker::hidden ); %i++ )
-   {
-      %ctrl = getWord( $MovieMaker::hidden, %i );
-      if ( isObject( %ctrl ) )
-         %ctrl.setVisible( true );
-   }
-   $MovieMaker::hidden = "";
+   if ( isObject( $MovieMaker::view ) )
+      $MovieMaker::view.renderChildren = !%hide;
+   Canvas.renderDialogs = !%hide;
 }
 
 /// The end of a render: the take played out, F8, or a failure.
