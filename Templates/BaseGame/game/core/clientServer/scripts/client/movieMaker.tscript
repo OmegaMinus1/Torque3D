@@ -12,6 +12,8 @@
 // smoothly at $pref::MovieMaker::fps. F8 during a render stops it there; the
 // frames so far are kept. Takes and movies go to $pref::MovieMaker::folder.
 //
+// movieMakerRenderTake( "take001.rec", seconds ) renders a saved take again, from the console.
+//
 // Rendering time: about (samples x one sample's trace time) a frame, so a
 // minute of film at 24 fps and 16 samples is 1440 frames of 16 samples each.
 //-----------------------------------------------------------------------------
@@ -139,6 +141,36 @@ function movieMakerStop()
 }
 
 /// Replays the take with the path traced view.
+/// Render a saved take (a .rec in $pref::MovieMaker::folder or a path), from the main menu or a
+/// level. %seconds, its length, only sizes the progress shown; %view is the play view (PlayGui).
+function movieMakerRenderTake( %file, %seconds, %view )
+{
+   if ( $MovieMaker::rendering || movieMakerIsRecording() )
+      return;
+   if ( !isFile( %file ) && isFile( $pref::MovieMaker::folder @ "/" @ %file ) )
+      %file = $pref::MovieMaker::folder @ "/" @ %file;
+   if ( %view $= "" )
+      %view = "PlayGui";
+   if ( !isFile( %file ) || !isObject( %view ) )
+   {
+      error( "MovieMaker: no take " @ %file @ " or no view " @ %view );
+      return;
+   }
+   $MovieMaker::view = %view;
+   $MovieMaker::take = %file;
+   $MovieMaker::seconds = %seconds;
+   $MovieMaker::rendering = true;
+   movieMakerHoldF8( true );
+   echo( "MovieMaker: rendering the take " @ %file );
+   if ( isObject( ServerConnection ) )
+   {
+      disconnect();
+      schedule( 1000, 0, movieMakerReplay );
+   }
+   else
+      movieMakerReplay();
+}
+
 function movieMakerReplay()
 {
    new GameConnection( ServerConnection );
@@ -224,7 +256,9 @@ function movieMakerProgress()
       return;
    %elapsed = ( getRealTime() - $MovieMaker::renderStart ) / 1000;
    %done = getVideoCaptureFrames();
-   %text = "Rendering " @ fileBase( $MovieMaker::take ) @ ": frame " @ %done @ " of about " @ $MovieMaker::frames;
+   %text = "Rendering " @ fileBase( $MovieMaker::take ) @ ": frame " @ %done;
+   if ( $MovieMaker::frames > 0 )
+      %text = %text @ " of about " @ $MovieMaker::frames;
    if ( %done > 0 && $MovieMaker::frames > %done )
       %text = %text @ ", about " @ mCeil( %elapsed / %done * ( $MovieMaker::frames - %done ) / 60 ) @ " min left";
    Canvas.setWindowTitle( %text @ "  (F8 stops)" );
