@@ -1117,9 +1117,9 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
             sh.roughness = 1.0;
             sh.metalness = 0.0;
             sh.alpha = 1.0;
-            // No diffuse sunlight (its occlusion 0): the sky lights
-            // it, the sun adds a glint.
-            sh.ao = 0.0;
+            // A diffuse film: the sun lights it as it does the
+            // ground, the sky adds its share.
+            sh.ao = 1.0;
             own = foam.rgb * skyRadiance(wn);
             albedo = foam.rgb;
          }
