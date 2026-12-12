@@ -1,5 +1,36 @@
 # Torque3D
 
+## This fork: Vulkan renderer for Linux
+
+This is [OmegaMinus1/Torque3D](https://github.com/OmegaMinus1/Torque3D), a fork of [TorqueGameEngines/Torque3D](https://github.com/TorqueGameEngines/Torque3D). The branch [`vulkan/m0-shader-prep`](https://github.com/OmegaMinus1/Torque3D/tree/vulkan/m0-shader-prep) adds a Vulkan renderer, which on Linux is built and used by default. OpenGL is still built alongside it, and the engine falls back to OpenGL on machines without a Vulkan driver.
+
+* **What works, and what doesn't yet:** [`Engine/source/gfx/Vulkan/STATUS.md`](Engine/source/gfx/Vulkan/STATUS.md) compares the backend with D3D11 and GL, call by call, and records what has been measured.
+* **Tested on:** AMD on Linux (RADV). NVIDIA and Intel runs come next; Windows builds of the Vulkan renderer are not verified yet, so it stays off there.
+* **Build it on Linux:** see [Building on Linux](#building-on-linux) below; check the [requirements](#requirements-for-this-fork) first.
+* **Demo levels and test harness:** a separate repository, private, by invitation only. Ask the fork's owner for access.
+
+This fork follows upstream Torque3D's roadmap and doesn't open pull requests against it unless the maintainers ask.
+
+## Requirements for this fork
+
+**To build (Linux):**
+* A 64-bit x86 Linux distribution. Tested on Ubuntu 26.04 (GCC 15, CMake 4.2); Debian, Fedora and Arch package lists are below.
+* CMake 3.21 or newer and a C++17 compiler (GCC or Clang).
+* An internet connection for the first configure, which fetches vcpkg and the libraries it builds (Vulkan headers, the DXC shader compiler, audio libraries). Allow a few GB of disk for the build folder.
+
+**To run on Vulkan:**
+* A Vulkan 1.3 driver with dynamic rendering, synchronization2 and timeline semaphores: recent Mesa (RADV for AMD, ANV for Intel) or NVIDIA's own driver. Without one the game falls back to OpenGL.
+
+**For ray tracing and the path traced view** (optional, turned off when missing):
+* A GPU and driver with `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`: for example AMD RX 6000 or newer, NVIDIA RTX 20 series or newer, Intel Arc.
+* Verified so far on an AMD RX 7600S (RADV) only; NVIDIA runs start this month.
+
+**Windows and macOS:** they build as upstream does, on D3D11 or OpenGL. The Vulkan renderer stays off on Windows until its build is verified.
+
+---
+
+*Below: upstream Torque3D's own README, with this fork's Linux build steps.*
+
 MIT Licensed Open Source version of [Torque3D](https://torque3d.org) from [GarageGames](http://www.garagegames.com)
 
 [![GitHub tag](https://img.shields.io/github/tag/TorqueGameEngines/Torque3D.svg)](https://github.com/TorqueGameEngines/Torque3D/tags)
@@ -18,16 +49,6 @@ MIT Licensed Open Source version of [Torque3D](https://torque3d.org) from [Garag
 [![MacOSX Build](https://github.com/TorqueGameEngines/Torque3D/actions/workflows/build-macos-clang.yml/badge.svg)](https://github.com/TorqueGameEngines/Torque3D/actions/workflows/build-macos-clang.yml)
 
 
-
-## This fork: Vulkan renderer for Linux
-
-This is [OmegaMinus1/Torque3D](https://github.com/OmegaMinus1/Torque3D), a fork of [TorqueGameEngines/Torque3D](https://github.com/TorqueGameEngines/Torque3D). The branch [`vulkan/m0-shader-prep`](https://github.com/OmegaMinus1/Torque3D/tree/vulkan/m0-shader-prep) adds a Vulkan renderer, which on Linux is built and used by default. OpenGL is still built alongside it, and the engine falls back to OpenGL on machines without a Vulkan driver.
-
-* **What works, and what doesn't yet:** [`Engine/source/gfx/Vulkan/STATUS.md`](Engine/source/gfx/Vulkan/STATUS.md) compares the backend with D3D11 and GL, call by call, and records what has been measured.
-* **Tested on:** AMD on Linux (RADV). NVIDIA and Intel runs come next; Windows builds of the Vulkan renderer are not verified yet, so it stays off there.
-* **Demo levels and test harness:** a separate repository, private, by invitation only. Ask the fork's owner for access.
-
-This fork follows upstream Torque3D's roadmap and doesn't open pull requests against it unless the maintainers ask.
 
 ## More Information
 
