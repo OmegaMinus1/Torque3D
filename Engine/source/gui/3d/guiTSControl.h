@@ -133,6 +133,7 @@ protected:
    /// @name Wide view
    /// @{
    U32 mWideProjection;
+   F32 mLetterbox;         ///< the view's aspect (width / height) within the control, black bars around it; 0 fills it
    F32 mWideFov;           ///< horizontal field of view in degrees; 0 uses the camera's
    F32 mPaniniDistance;
    F32 mWideQuality;       ///< scales the resolution of the views that are fused
@@ -180,6 +181,7 @@ public:
 
    void onPreRender() override;
    void _internalRender(RectI guiViewport, RectI renderViewport, Frustum &frustum);
+   RectI _letterboxRect(const RectI& full) const;
    void onRender(Point2I offset, const RectI &updateRect) override;
    virtual bool processCameraQuery(CameraQuery *query);
 

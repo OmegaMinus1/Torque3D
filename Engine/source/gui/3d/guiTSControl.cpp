@@ -180,6 +180,7 @@ GuiTSCtrl::GuiTSCtrl()
 
    mWideProjection = WideOff;
    mWideFov = 0.0f;
+   mLetterbox = 0.0f;
    mPaniniDistance = 1.0f;
    mWideQuality = 1.0f;
    mWideSkipEffects = "VignettePostFX ChromaticAberrationPostFX CameraMotionBlurPostFX";
@@ -215,6 +216,15 @@ void GuiTSCtrl::initPersistFields()
          "Indicates how this control should render its contents." );
 
    endGroup( "Rendering" );
+
+   addGroup( "Letterbox" );
+
+      addFieldV( "letterbox", TypeRangedF32, Offset( mLetterbox, GuiTSCtrl ), &CommonValidators::PositiveFloat,
+         "Render the 3D view at this aspect ratio (width / height, for example 2.39 for a cinema frame), centred in "
+         "the control with black bars filling the rest. 0 (the default) fills the control. The path traced view "
+         "traces only the letterboxed picture. Child controls still lay out over the whole control." );
+
+   endGroup( "Letterbox" );
 
    addGroup( "Wide View" );
 
@@ -524,6 +534,26 @@ void GuiTSCtrl::_internalRender(RectI guiViewport, RectI renderViewport, Frustum
 
 //-----------------------------------------------------------------------------
 
+// The largest rect of mLetterbox's aspect centred in `full`.
+RectI GuiTSCtrl::_letterboxRect(const RectI& full) const
+{
+   RectI inner = full;
+   if (mLetterbox <= 0.0f || full.extent.y <= 0)
+      return inner;
+   const F32 aspect = F32(full.extent.x) / F32(full.extent.y);
+   if (aspect > mLetterbox)
+   {
+      inner.extent.x = getMax(S32(full.extent.y * mLetterbox + 0.5f), 1);
+      inner.point.x += (full.extent.x - inner.extent.x) / 2;
+   }
+   else
+   {
+      inner.extent.y = getMax(S32(full.extent.x / mLetterbox + 0.5f), 1);
+      inner.point.y += (full.extent.y - inner.extent.y) / 2;
+   }
+   return inner;
+}
+
 void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
 {
    // Save the current transforms so we can restore
@@ -582,6 +612,7 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
 
    // Set up the appropriate render style
    Point2I renderSize = getExtent();
+   RectI letterRect(0, 0, 0, 0);
    Frustum frustum;
 
    mLastCameraQuery.currentEye = -1;
@@ -740,6 +771,17 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
    }
    else
    {
+      // A letterbox (mLetterbox): the view at that aspect, centred; bars drawn after.
+      Point2I viewOffset = offset;
+      RectI viewRect = updateRect;
+      if (mLetterbox > 0.0f)
+      {
+         letterRect = _letterboxRect(RectI(offset, getExtent()));
+         viewOffset = letterRect.point;
+         renderSize = letterRect.extent;
+         viewRect.intersect(letterRect);
+      }
+
       // set up the camera and viewport stuff:
       F32 wwidth;
       F32 wheight;
@@ -766,10 +808,10 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
       F32 hscale = wwidth * 2.0f / renderWidth;
       F32 vscale = wheight * 2.0f / renderHeight;
 
-      F32 left = (updateRect.point.x - offset.x) * hscale - wwidth;
-      F32 right = (updateRect.point.x + updateRect.extent.x - offset.x) * hscale - wwidth;
-      F32 top = wheight - vscale * (updateRect.point.y - offset.y);
-      F32 bottom = wheight - vscale * (updateRect.point.y + updateRect.extent.y - offset.y);
+      F32 left = (viewRect.point.x - viewOffset.x) * hscale - wwidth;
+      F32 right = (viewRect.point.x + viewRect.extent.x - viewOffset.x) * hscale - wwidth;
+      F32 top = wheight - vscale * (viewRect.point.y - viewOffset.y);
+      F32 bottom = wheight - vscale * (viewRect.point.y + viewRect.extent.y - viewOffset.y);
 
       frustum.set(mLastCameraQuery.ortho, left, right, top, bottom, mLastCameraQuery.nearPlane, mLastCameraQuery.farPlane);
 
@@ -786,9 +828,9 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
       const bool wide = mWideProjection != WideOff && !mLastCameraQuery.ortho &&
          !(screenShotMode && gScreenShot->getTiles() > 1);
       mWideActive = false;
-      if (!wide || !_renderWide(RectI(offset, getExtent()), updateRect))
+      if (viewRect.isValidRect() && (!wide || !_renderWide(RectI(viewOffset, renderSize), viewRect)))
       {
-         RectI tempRect = updateRect;
+         RectI tempRect = viewRect;
          _internalRender(tempRect, tempRect, frustum);
       }
    }
@@ -799,6 +841,26 @@ void GuiTSCtrl::onRender(Point2I offset, const RectI &updateRect)
    GFX->setActiveRenderTarget(origTarget);
    GFX->setCurrentRenderStyle(origStyle);
    GFX->setClipRect(updateRect);
+
+   // The letterbox's bars, over whatever the window held there.
+   if (letterRect.isValidRect())
+   {
+      const RectI full(offset, getExtent());
+      GFXDrawUtil* draw = GFX->getDrawUtil();
+      if (letterRect.point.y > full.point.y)
+      {
+         draw->drawRectFill(RectI(full.point.x, full.point.y, full.extent.x, letterRect.point.y - full.point.y), ColorI::BLACK);
+         const S32 bottom = letterRect.point.y + letterRect.extent.y;
+         draw->drawRectFill(RectI(full.point.x, bottom, full.extent.x, full.point.y + full.extent.y - bottom), ColorI::BLACK);
+      }
+      if (letterRect.point.x > full.point.x)
+      {
+         draw->drawRectFill(RectI(full.point.x, full.point.y, letterRect.point.x - full.point.x, full.extent.y), ColorI::BLACK);
+         const S32 right = letterRect.point.x + letterRect.extent.x;
+         draw->drawRectFill(RectI(right, full.point.y, full.point.x + full.extent.x - right, full.extent.y), ColorI::BLACK);
+      }
+   }
+
    renderGui(offset, updateRect);
 
    if (shouldRenderChildControls())
