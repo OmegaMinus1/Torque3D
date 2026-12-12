@@ -717,7 +717,7 @@ float waterClear(int w, float dist)
 }
 
 // The water's colour at a depth, as the raster's: the base colour times its
-// ramp, lit by the sky and the sun overhead.
+// ramp, lit by the ambient light.
 float3 waterGlow(int w, float depth)
 {
    float3 c = waterColor[w].rgb;
@@ -735,7 +735,10 @@ float3 waterGlow(int w, float depth)
          ramp = waterGradient3.SampleLevel(cubeSampler, uv, 0).rgb;
       c *= ramp;
    }
-   return c * (ambientColor + sunColor * saturate(sunDir.z) / RT_PI);
+   // Lit by the ambient light only, as the raster's underwater fog: the sun
+   // overhead on top made the colour near white, so the water faded what
+   // it held toward white rather than toward its colour.
+   return c * ambientColor;
 }
 
 // What the scene's fog lets through from p to the eye, as the raster's fog
