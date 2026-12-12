@@ -22,7 +22,7 @@
 if ( $pref::MovieMaker::fps $= "" )          $pref::MovieMaker::fps = 24;          // frames a second
 if ( $pref::MovieMaker::samples $= "" )      $pref::MovieMaker::samples = 16;      // paths a pixel a frame
 if ( $pref::MovieMaker::aspect $= "" )       $pref::MovieMaker::aspect = 2.39;     // letterbox width / height (0 none)
-if ( $pref::MovieMaker::shutterAngle $= "" ) $pref::MovieMaker::shutterAngle = 180; // motion blur, degrees of a frame
+if ( $pref::MovieMaker::shutterAngle $= "" ) $pref::MovieMaker::shutterAngle = 90;  // motion blur, degrees of a frame (180 the film look)
 if ( $pref::MovieMaker::encoder $= "" )      $pref::MovieMaker::encoder = "THEORA"; // THEORA (an .ogv) or PNG (a frame folder)
 if ( $pref::MovieMaker::folder $= "" )       $pref::MovieMaker::folder = "movies";
 
