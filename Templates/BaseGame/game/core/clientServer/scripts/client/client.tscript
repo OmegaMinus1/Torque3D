@@ -13,6 +13,7 @@ function initClient()
    exec( "./connectionToServer." @ $TorqueScriptFileExtension );
    exec( "./levelDownload." @ $TorqueScriptFileExtension );
    exec( "./levelLoad." @ $TorqueScriptFileExtension );
+   exec( "./movieMaker." @ $TorqueScriptFileExtension );
    exec( "data/defaults." @ $TorqueScriptFileExtension );
 
    moduleExec("initClient");

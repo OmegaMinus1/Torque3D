@@ -1,0 +1,293 @@
+//-----------------------------------------------------------------------------
+// Movie maker
+//
+// F6 records a take while you play: the run is saved as a demo (the game's own
+// recording of what the server sent), with ray traced lighting on where the
+// device can ray trace, so the game runs at full speed.
+//
+// F8 stops the take and renders it: the level replays from the demo with the
+// path traced view, letterboxed, at a fixed frame rate. Game time stands still
+// on each frame until it has $pref::MovieMaker::samples paths a pixel
+// ($RTPathTrace::captureSamples), so however slow the trace, the movie plays
+// smoothly at $pref::MovieMaker::fps. F8 during a render stops it there; the
+// frames so far are kept. Takes and movies go to $pref::MovieMaker::folder.
+//
+// Rendering time: about (samples x one sample's trace time) a frame, so a
+// minute of film at 24 fps and 16 samples is 1440 frames of 16 samples each.
+//-----------------------------------------------------------------------------
+
+// Defaults; saved with the client prefs once set.
+if ( $pref::MovieMaker::fps $= "" )          $pref::MovieMaker::fps = 24;          // frames a second
+if ( $pref::MovieMaker::samples $= "" )      $pref::MovieMaker::samples = 16;      // paths a pixel a frame
+if ( $pref::MovieMaker::aspect $= "" )       $pref::MovieMaker::aspect = 2.39;     // letterbox width / height (0 none)
+if ( $pref::MovieMaker::shutterAngle $= "" ) $pref::MovieMaker::shutterAngle = 180; // motion blur, degrees of a frame
+if ( $pref::MovieMaker::encoder $= "" )      $pref::MovieMaker::encoder = "THEORA"; // THEORA (an .ogv) or PNG (a frame folder)
+if ( $pref::MovieMaker::folder $= "" )       $pref::MovieMaker::folder = "movies";
+
+function movieMakerRecordKey( %val ) { if ( %val ) movieMakerRecord(); }
+function movieMakerStopKey( %val )   { if ( %val ) movieMakerStop(); }
+// Its own map, pushed now: maps pushed later (the World Editor's, where F8 drops the camera at
+// the player) come first.
+if ( !isObject( MovieMakerMap ) )
+   new ActionMap( MovieMakerMap );
+MovieMakerMap.bind( keyboard, "f6", movieMakerRecordKey );
+MovieMakerMap.bind( keyboard, "f8", movieMakerStopKey );
+MovieMakerMap.push();
+
+function movieMakerIsRecording()
+{
+   return isObject( ServerConnection ) && ServerConnection.isDemoRecording();
+}
+
+/// A line of text over the view while recording.
+function movieMakerLabel( %text )
+{
+   %view = $MovieMaker::view;
+   if ( %text $= "" )
+   {
+      if ( isObject( MovieMakerLabel ) )
+         MovieMakerLabel.delete();
+      return;
+   }
+   if ( !isObject( MovieMakerLabel ) && isObject( %view ) )
+   {
+      %label = new GuiTextCtrl( MovieMakerLabel )
+      {
+         profile = "GuiTextProfile";
+         position = "12 10";
+         extent = "900 22";
+      };
+      %view.add( %label );
+   }
+   if ( isObject( MovieMakerLabel ) )
+      MovieMakerLabel.setText( %text );
+   echo( "MovieMaker: " @ %text );
+}
+
+/// F6: record a take.
+function movieMakerRecord()
+{
+   if ( $MovieMaker::rendering || movieMakerIsRecording() )
+      return;
+   %view = Canvas.getContent();
+   if ( !isObject( ServerConnection ) || ServerConnection.isDemoPlaying() || !isObject( %view ) ||
+        !%view.isMemberOfClass( "GuiTSCtrl" ) )
+   {
+      warn( "MovieMaker: F6 records while you play a level." );
+      return;
+   }
+   $MovieMaker::view = %view;
+
+   %folder = $pref::MovieMaker::folder;
+   createPath( %folder @ "/" );
+   for ( %i = 1; %i < 1000; %i++ )
+   {
+      %file = %folder @ "/take" @ ( %i < 10 ? "00" : ( %i < 100 ? "0" : "" ) ) @ %i @ ".rec";
+      if ( !isFile( %file ) )
+         break;
+   }
+   if ( %i == 1000 )
+   {
+      warn( "MovieMaker: " @ %folder @ " has 999 takes; move some out." );
+      return;
+   }
+
+   // Ray traced lighting while you play, where the device has it.
+   $MovieMaker::rtWasOn = $pref::Video::RT::enable;
+   if ( isRayTracingSupported() )
+      setRTLighting( true );
+
+   ServerConnection.startRecording( %file );
+   if ( !ServerConnection.isDemoRecording() )
+   {
+      setRTLighting( $MovieMaker::rtWasOn );
+      warn( "MovieMaker: could not record to " @ %file );
+      return;
+   }
+   $MovieMaker::take = %file;
+   $MovieMaker::recordStart = getRealTime();
+   movieMakerLabel( "REC  " @ fileBase( %file ) @ "    F8 stops and renders" );
+}
+
+/// F8: stop the take and render it, or stop a render under way.
+function movieMakerStop()
+{
+   if ( $MovieMaker::rendering )
+   {
+      movieMakerFinish( true );
+      return;
+   }
+   if ( !movieMakerIsRecording() )
+      return;
+   ServerConnection.stopRecording();
+   $MovieMaker::seconds = ( getRealTime() - $MovieMaker::recordStart ) / 1000;
+   movieMakerLabel( "" );
+   if ( !$MovieMaker::rtWasOn )
+      setRTLighting( false );
+   echo( "MovieMaker: saved " @ $MovieMaker::take @ " (" @ mFloor( $MovieMaker::seconds ) @ " s); rendering it" );
+
+   // Leave the level, then replay the take.
+   $MovieMaker::rendering = true;
+   disconnect();
+   schedule( 1000, 0, movieMakerReplay );
+}
+
+/// Replays the take with the path traced view.
+function movieMakerReplay()
+{
+   new GameConnection( ServerConnection );
+   RootGroup.add( ServerConnection );
+   // Client-side groups the demo's objects need; a demo skips the mission load.
+   clientStartMission();
+   if ( !ServerConnection.playDemo( $MovieMaker::take ) )
+   {
+      error( "MovieMaker: could not play " @ $MovieMaker::take );
+      ServerConnection.delete();
+      $MovieMaker::rendering = false;
+      return;
+   }
+   activatePackage( MovieMakerRender );
+   Canvas.setContent( $MovieMaker::view );
+   movieMakerHideHud( true );
+
+   // The look: letterboxed, path traced at full resolution, a fresh average a frame.
+   %view = $MovieMaker::view;
+   $MovieMaker::saved = %view.letterbox TAB $RTPathTrace::captureSamples TAB $RTPathTrace::resolution TAB
+                        $RTPathTrace::rotate TAB $RTPathTrace::shutterAngle TAB
+                        ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) TAB $pref::Video::RT::enable;
+   %view.letterbox = $pref::MovieMaker::aspect;
+   if ( isRayTracingSupported() )
+   {
+      $RTPathTrace::captureSamples = $pref::MovieMaker::samples;
+      $RTPathTrace::resolution = "full";
+      $RTPathTrace::rotate = false;
+      $RTPathTrace::shutterAngle = $pref::MovieMaker::shutterAngle;
+      setRTLighting( true );
+      togglePathTrace( true );
+   }
+   else
+      warn( "MovieMaker: this device can't ray trace; the movie is rendered by the raster." );
+
+   // The capture starts once the take's camera is in, so it opens on the scene.
+   $MovieMaker::waitStart = getRealTime();
+   movieMakerStartCapture();
+}
+
+function movieMakerStartCapture()
+{
+   if ( !$MovieMaker::rendering )
+      return;
+   if ( !isObject( ServerConnection ) || !isObject( ServerConnection.getControlObject() ) )
+   {
+      if ( getRealTime() - $MovieMaker::waitStart > 60000 )
+      {
+         error( "MovieMaker: the take never showed a camera; stopping." );
+         movieMakerFinish( true );
+         return;
+      }
+      schedule( 50, 0, movieMakerStartCapture );
+      return;
+   }
+   %folder = $pref::MovieMaker::folder;
+   $MovieMaker::movie = %folder @ "/" @ fileBase( $MovieMaker::take ) @ "_" @ $pref::MovieMaker::fps @ "fps";
+   $MovieMaker::frames = mCeil( $MovieMaker::seconds * $pref::MovieMaker::fps );
+   $MovieMaker::renderStart = getRealTime();
+   createPath( $pref::MovieMaker::encoder $= "PNG" ? $MovieMaker::movie @ "/" : %folder @ "/" );
+   startVideoCapture( Canvas, $MovieMaker::movie, $pref::MovieMaker::encoder, $pref::MovieMaker::fps );
+   echo( "MovieMaker: rendering about " @ $MovieMaker::frames @ " frames to " @ $MovieMaker::movie );
+   movieMakerProgress();
+}
+
+/// Progress in the window's title (the picture itself is what's recorded).
+function movieMakerProgress()
+{
+   if ( !$MovieMaker::rendering )
+      return;
+   %elapsed = ( getRealTime() - $MovieMaker::renderStart ) / 1000;
+   %done = getVideoCaptureFrames();
+   %text = "Rendering " @ fileBase( $MovieMaker::take ) @ ": frame " @ %done @ " of about " @ $MovieMaker::frames;
+   if ( %done > 0 && $MovieMaker::frames > %done )
+      %text = %text @ ", about " @ mCeil( %elapsed / %done * ( $MovieMaker::frames - %done ) / 60 ) @ " min left";
+   Canvas.setWindowTitle( %text @ "  (F8 stops)" );
+   $MovieMaker::progress = schedule( 2000, 0, movieMakerProgress );
+}
+
+/// The HUD and dialogs over the view stay out of the movie.
+function movieMakerHideHud( %hide )
+{
+   %view = $MovieMaker::view;
+   if ( %hide )
+   {
+      $MovieMaker::hidden = "";
+      for ( %i = 0; isObject( %view ) && %i < %view.getCount(); %i++ )
+      {
+         %ctrl = %view.getObject( %i );
+         if ( %ctrl.isVisible() )
+         {
+            %ctrl.setVisible( false );
+            $MovieMaker::hidden = $MovieMaker::hidden SPC %ctrl.getId();
+         }
+      }
+      for ( %i = 0; %i < Canvas.getCount(); %i++ )
+      {
+         %ctrl = Canvas.getObject( %i );
+         if ( %ctrl != %view && %ctrl.isVisible() )
+         {
+            %ctrl.setVisible( false );
+            $MovieMaker::hidden = $MovieMaker::hidden SPC %ctrl.getId();
+         }
+      }
+      return;
+   }
+   for ( %i = 0; %i < getWordCount( $MovieMaker::hidden ); %i++ )
+   {
+      %ctrl = getWord( $MovieMaker::hidden, %i );
+      if ( isObject( %ctrl ) )
+         %ctrl.setVisible( true );
+   }
+   $MovieMaker::hidden = "";
+}
+
+/// The end of a render: the take played out, F8, or a failure.
+function movieMakerFinish( %stopped )
+{
+   if ( !$MovieMaker::rendering )
+      return;
+   $MovieMaker::rendering = false;
+   cancel( $MovieMaker::progress );
+   stopVideoCapture();
+   deactivatePackage( MovieMakerRender );
+
+   %saved = $MovieMaker::saved;
+   if ( isObject( $MovieMaker::view ) && %saved !$= "" )
+      $MovieMaker::view.letterbox = getField( %saved, 0 );
+   if ( %saved !$= "" )
+   {
+      $RTPathTrace::captureSamples = getField( %saved, 1 );
+      $RTPathTrace::resolution = getField( %saved, 2 );
+      $RTPathTrace::rotate = getField( %saved, 3 );
+      $RTPathTrace::shutterAngle = getField( %saved, 4 );
+      if ( isObject( RTPathTracePostFX ) && !getField( %saved, 5 ) )
+         togglePathTrace( false );
+      if ( isRayTracingSupported() )
+         setRTLighting( getField( %saved, 6 ) );
+   }
+   $MovieMaker::saved = "";
+   movieMakerHideHud( false );
+   Canvas.setWindowTitle( $appName );
+
+   %secs = mFloor( ( getRealTime() - $MovieMaker::renderStart ) / 1000 );
+   %where = $MovieMaker::movie @ ( $pref::MovieMaker::encoder $= "THEORA" ? ".ogv" : "/" );
+   echo( "MovieMaker: " @ ( %stopped ? "stopped; the frames so far are in " : "done: " ) @ %where @
+         " (" @ mFloor( %secs / 60 ) @ " min " @ ( %secs % 60 ) @ " s)" );
+   if ( isObject( ServerConnection ) )
+      disconnect();
+}
+
+package MovieMakerRender
+{
+   function demoPlaybackComplete()
+   {
+      movieMakerFinish( false );
+   }
+};
