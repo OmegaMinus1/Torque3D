@@ -702,7 +702,7 @@ function page({ title, rel, body, side, crumbs, internal }) {
 <header class="top"><a class="brand" href="${rel}index.html">Torque3D<span>${internal ? 'internal' : 'script reference'}</span></a>
 <nav class="topnav"><a href="${rel}categories.html">Categories</a><a href="${rel}classes.html">Classes</a><a href="${rel}functions.html">Functions</a><a href="${rel}enums.html">Enums</a><a href="${rel}variables.html">Variables</a>${SHIPPED ? `<a href="${rel}shipped.html">Shipped</a>` : ''}</nav>
 <input class="search" type="search" placeholder="Search (/)" aria-label="Search the reference" data-rel="${rel}"><div class="results" hidden></div></header>
-<div class="layout">${side ? `<aside class="side">${side}</aside>` : ''}<main class="content">${crumbs ? `<p class="crumbs">${crumbs}</p>` : ''}${body}</main></div>
+<div class="layout">${side ? `<aside class="side">${side}</aside>` : ''}<main class="content">${crumbs ? `<p class="crumbs">${crumbs}</p>` : ''}${body}<p class="forknote">${forkLine()}</p></main></div>
 </body></html>
 `;
 }
@@ -771,6 +771,9 @@ const SOURCE = (() => {
   const scriptsInRepo = OPT.scripts && !path.relative(REPO, OPT.scripts).startsWith('..') ? path.relative(REPO, OPT.scripts).split(path.sep).join('/') : null;
   return { url: url.replace(/\/$/, ''), ref, pushed, scriptsInRepo };
 })();
+// Whose engine these pages describe: the repository they were built from, when there is one.
+const forkRepo = () => SOURCE ? `<a href="${esc(SOURCE.url)}">${esc(SOURCE.url.replace(/^https:\/\/(www\.)?github\.com\//, ''))}</a>` : 'a Torque3D fork';
+const forkLine = () => `Unofficial reference for ${forkRepo()}, not the official Torque3D documentation.`;
 // A link to a file under the script folder (and a line), or '' when there is no repository to link to.
 const srcUrl = (rel, line) => SOURCE && SOURCE.scriptsInRepo != null ?
   `${SOURCE.url}/blob/${SOURCE.ref}/${(SOURCE.scriptsInRepo ? SOURCE.scriptsInRepo + '/' : '') + rel.split('/').map(encodeURIComponent).join('/')}${line ? '#L' + line : ''}` : '';
@@ -1011,6 +1014,7 @@ const N = {
   const ver = [ENGINE.appName, ENGINE.version].filter(Boolean).join(' ');
   const card = (n, label, href) => `<a class="card" href="${href}"><b class="big">${n}</b><span>${label}</span></a>`;
   const body = `<h1>${TITLE}</h1><p class="lede">Every class, function, variable and enum that the engine gives TorqueScript, from the engine's own export${ver ? ` (${esc(ver)}` + (ENGINE.exportedAt ? `, exported ${esc(ENGINE.exportedAt)}` : '') + ')' : ''}. Press <kbd>/</kbd> to search.</p>
+<div class="note"><strong>Unofficial.</strong> These pages describe ${forkRepo()}${SOURCE ? `, built from commit <a href="${esc(SOURCE.url + '/tree/' + SOURCE.ref)}"><code>${esc(SOURCE.ref.slice(0, 10))}</code></a>` : ''}: upstream Torque3D plus this fork's additions (the Vulkan renderer, ray and path tracing, and more), which upstream does not have. They are not the official Torque3D documentation, which is at <a href="https://docs.torque3d.org/">docs.torque3d.org</a> and <a href="https://reference.torque3d.org/">reference.torque3d.org</a>.</div>
 <div class="cards">${card(N.classes, 'classes', 'classes.html')}${card(N.methods, 'methods', 'classes.html')}${card(N.fields, 'fields', 'classes.html')}${card(N.callbacks, 'callbacks', 'classes.html')}${card(N.functions, 'functions', 'functions.html')}${card(N.enums, 'enums', 'enums.html')}${card(N.variables, 'variables', 'variables.html')}</div>
 <h2>Categories</h2><div class="cards">${CAT_LIST.map(c => `<a class="card" href="cat/${c.slug}.html"><b>${esc(c.name)}</b><span>${plural(catCount(c), 'item')}</span></a>`).join('')}</div>
 <h2>Where to start</h2><p>The <a href="classes.html">class tree</a> shows how the classes derive from each other${ROOTS.length ? ` (the roots include ${ROOTS.slice(0, 3).map(c => `<a href="${c.url}"><code>${esc(c.name)}</code></a>`).join(', ')})` : ''}. A class page lists its own fields, methods and callbacks, and links to what it inherits.</p>${SHIPPED ? `<p>To write a post effect, shader or custom material, start from a working one: <a href="shipped.html">Shipped shaders and effects</a> lists the ${SHIPPED.objects.length} the template declares, with links to their scripts and shader files.</p>` : ''}
