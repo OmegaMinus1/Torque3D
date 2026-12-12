@@ -1035,6 +1035,32 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
       d = normalize(fp - o);
    }
 
+   // A first person weapon moves with the camera, so the shutter shouldn't
+   // smear it: what lies within reach of the frame's own camera ray (the
+   // weapon and arms; a wall at arm's length) is seen along that ray,
+   // unblurred. One short ray, only while the shutter is open.
+   if (shutter.x < 1.0 && proj.x == PT_VIEW && lens.z <= 0.0)
+   {
+      const float3 fwd1 = normalize(camFwd);
+      float3 rgt1 = normalize(camRight);
+      const float3 up1 = normalize(cross(rgt1, fwd1));
+      rgt1 = normalize(cross(fwd1, up1));
+      float4 vp = mul(screenToCamera, float4(sx, sy, 0.5, 1.0));
+      vp.xyz /= vp.w;
+      const float3 c = normalize(vp.xyz);
+      const float3 d1 = normalize(rgt1 * c.x + fwd1 * c.y + up1 * c.z);
+      const float t1 = nearFar.x / max(c.y, 1e-4);
+      ptSkipCover = false;
+      ptCoverReach = 1.0e30;
+      RTHitInput nh;
+      float nt;
+      if (traceClosest(camEye, d1, t1, 1.5, 0.0, 0.0, nh, nt))
+      {
+         o = camEye;
+         d = d1;
+         tMin = t1;
+      }
+   }
 
    PTPath p = (PTPath)0;
    p.o = o;
