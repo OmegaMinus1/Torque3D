@@ -151,6 +151,7 @@ function movieMakerReplay()
       ServerConnection.delete();
       $MovieMaker::rendering = false;
       movieMakerHoldF8( false );
+      disconnect();
       return;
    }
    activatePackage( MovieMakerRender );
@@ -273,8 +274,9 @@ function movieMakerFinish( %stopped )
    %where = $MovieMaker::movie @ ( $pref::MovieMaker::encoder $= "THEORA" ? ".ogv" : "/" );
    echo( "MovieMaker: " @ ( %stopped ? "stopped; the frames so far are in " : "done: " ) @ %where @
          " (" @ mFloor( %secs / 60 ) @ " min " @ ( %secs % 60 ) @ " s)" );
-   if ( isObject( ServerConnection ) )
-      disconnect();
+   // Back to the main menu. Always: when the take plays out, the engine has already deleted the
+   // replay's connection, and leaving it there kept the empty view and the movement keys.
+   disconnect();
 }
 
 package MovieMakerRender
