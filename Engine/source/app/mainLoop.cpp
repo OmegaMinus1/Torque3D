@@ -119,9 +119,10 @@ void processTimeEvent(S32 elapsedTime)
 {
    PROFILE_START(ProcessTimeEvent);
 
-   // If recording a video and not playinb back a journal, override the elapsedTime
+   // If recording a video and not playing back a journal, game time moves a frame's worth once
+   // each frame is captured, and holds still while a frame waits to be ready (see VideoCapture).
    if (VIDCAP->isRecording() && !Journal::IsPlaying())
-      elapsedTime = VIDCAP->getMsPerFrame();   
+      elapsedTime = VIDCAP->stepTime();
    
    // cap the elapsed time to one second
    // if it's more than that we're probably in a bad catch-up situation

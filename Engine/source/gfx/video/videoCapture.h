@@ -35,6 +35,10 @@
 #include "core/util/str.h"
 #endif
 
+#ifndef _TSIGNAL_H_
+#include "core/util/tSignal.h"
+#endif
+
 #ifndef _GFXTEXTUREHANDLE_H_
 #include "gfx/gfxTextureHandle.h"
 #endif
@@ -149,6 +153,15 @@ private:
    /// Tur if we're waiting for a canvas to bre created before capturing
    bool mWaitingForCanvas;
 
+   /// The current frame was captured: the next step of game time moves on to the next frame.
+   bool mFrameTaken;
+
+   /// Real time (ms) the current frame has been held waiting to be ready, 0 if not held.
+   U32 mHoldStart;
+
+   /// Asks the frame ready listeners whether the current frame may be captured.
+   bool isFrameReady();
+
    /// Vector with bitmaps to delete
    Vector< GBitmap* > mBitmapDeleteList;
 
@@ -187,6 +200,25 @@ public:
 
    /// Returns the number of milliseconds per frame
    S32 getMsPerFrame();
+
+   /// Frames captured so far in this capture.
+   U32 getFrameCount() const { return mIsRecording ? (U32)mNextFramePosition : 0; }
+
+   /// Game time (ms) the main loop advances this step while recording: a frame's worth once the
+   /// current frame has been captured, else 0, so a frame that isn't ready yet holds still.
+   S32 stepTime();
+
+   /// Listeners clear `ready` to hold the current frame: game time stands still and nothing is
+   /// captured until every listener lets it go (as the path tracer does until a frame has its
+   /// samples). A frame held longer than kMaxHoldMs is captured as it is.
+   typedef Signal<void(bool& ready)> FrameReadySignal;
+   static FrameReadySignal& getFrameReadySignal() { static FrameReadySignal sSignal; return sSignal; }
+
+   /// Triggered when a capture begins and whenever game time moves on to the next frame.
+   typedef Signal<void()> FrameAdvanceSignal;
+   static FrameAdvanceSignal& getFrameAdvanceSignal() { static FrameAdvanceSignal sSignal; return sSignal; }
+
+   static const U32 kMaxHoldMs = 600000;
 
    /// Sets the video farme grabber (cannot record without one).
    void setFrameGrabber( VideoFrameGrabber* grabber ) { mFrameGrabber = grabber; }

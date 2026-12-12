@@ -64,6 +64,8 @@ VideoCapture::VideoCapture() :
    mMsPerFrame(1000.0f / mFrameRate),
    mResolution(0,0),
    mWaitingForCanvas(false),
+   mFrameTaken(false),
+   mHoldStart(0),
    mEncoderName("THEORA"),
    mMsPerFrameError(0),
    mFileName("")
@@ -133,6 +135,39 @@ void VideoCapture::begin( GuiCanvas* canvas )
    // We're now recording
    mIsRecording = true;
    mNextFramePosition = 0.0f;
+   mFrameTaken = false;
+   mHoldStart = 0;
+   getFrameAdvanceSignal().trigger();
+}
+
+bool VideoCapture::isFrameReady()
+{
+   bool ready = true;
+   getFrameReadySignal().trigger(ready);
+   if (ready)
+   {
+      mHoldStart = 0;
+      return true;
+   }
+   const U32 now = Platform::getRealMilliseconds();
+   if (mHoldStart == 0)
+      mHoldStart = getMax(now, 1u);
+   else if (now - mHoldStart > kMaxHoldMs)
+   {
+      Con::warnf("VideoCapture: a frame was held over %u s waiting to be ready; captured as it is.", kMaxHoldMs / 1000);
+      mHoldStart = 0;
+      return true;
+   }
+   return false;
+}
+
+S32 VideoCapture::stepTime()
+{
+   if (!mFrameTaken)
+      return 0;
+   mFrameTaken = false;
+   getFrameAdvanceSignal().trigger();
+   return getMsPerFrame();
 }
 
 void VideoCapture::end()
@@ -154,6 +189,11 @@ void VideoCapture::end()
 
 void VideoCapture::capture()
 {   
+   // A frame not ready yet (game time holds still meanwhile, see stepTime) isn't captured.
+   if (!isFrameReady())
+      return;
+   mFrameTaken = true;
+
    // If this is the first frame, capture and encode it right away   
    if (mNextFramePosition == 0.0f)
    {
@@ -315,6 +355,14 @@ void VideoFrameGrabber::_onTextureEvent(GFXTexCallbackCode code)
 ///----------------------------------------------------------------------
 //WLE - Vince
 //Changing the resolution to Point2I::Zero instead of the Point2I(0,0) better to use constants.
+DefineEngineFunction( getVideoCaptureFrames, S32, (),,
+   "Frames captured so far by the video capture under way (0 when none is).\n"
+   "@see startVideoCapture\n"
+   "@ingroup Rendering\n" )
+{
+   return (S32)VIDCAP->getFrameCount();
+}
+
 DefineEngineFunction( startVideoCapture, void, 
    ( GuiCanvas *canvas, const char *filename, const char *encoder, F32 framerate, Point2I resolution ),
    ( "THEORA", 30.0f, Point2I::Zero ),
