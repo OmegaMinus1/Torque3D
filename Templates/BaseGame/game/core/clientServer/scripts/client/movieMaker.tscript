@@ -166,6 +166,10 @@ function movieMakerReplay()
    // Full speed with the window out of focus too (the default sleeps 200 ms a frame there).
    $MovieMaker::bgSleep = $platform::backgroundSleepTime;
    $platform::backgroundSleepTime = 1;
+   // Silent: the clock holds on each frame, so sounds would stutter (and the movie has none).
+   $MovieMaker::volume = isObject( AudioChannelMaster ) ? sfxGetMasterVolume() : "";
+   if ( $MovieMaker::volume !$= "" )
+      sfxSetMasterVolume( 0 );
    if ( isRayTracingSupported() )
    {
       $RTPathTrace::captureSamples = $pref::MovieMaker::samples;
@@ -259,6 +263,9 @@ function movieMakerFinish( %stopped )
    if ( $MovieMaker::bgSleep !$= "" )
       $platform::backgroundSleepTime = $MovieMaker::bgSleep;
    $MovieMaker::bgSleep = "";
+   if ( $MovieMaker::volume !$= "" && isObject( AudioChannelMaster ) )
+      sfxSetMasterVolume( $MovieMaker::volume );
+   $MovieMaker::volume = "";
    movieMakerHideHud( false );
    Canvas.setWindowTitle( $appName );
 
