@@ -157,6 +157,10 @@ function movieMakerReplay()
    activatePackage( MovieMakerRender );
    Canvas.setContent( $MovieMaker::view );
    movieMakerHideHud( true );
+   // The take plays alone: the game's keys and mouse (pushed by the view as it wakes) would act on
+   // the replay, switching weapons or the camera. F8 and the console stay, on the global map.
+   if ( isObject( moveMap ) )
+      moveMap.pop();
 
    // The look: letterboxed, path traced at full resolution, a fresh average a frame.
    %view = $MovieMaker::view;
