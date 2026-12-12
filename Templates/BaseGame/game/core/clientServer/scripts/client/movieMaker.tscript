@@ -26,13 +26,18 @@ if ( $pref::MovieMaker::folder $= "" )       $pref::MovieMaker::folder = "movies
 
 function movieMakerRecordKey( %val ) { if ( %val ) movieMakerRecord(); }
 function movieMakerStopKey( %val )   { if ( %val ) movieMakerStop(); }
-// Its own map, pushed now: maps pushed later (the World Editor's, where F8 drops the camera at
-// the player) come first.
-if ( !isObject( MovieMakerMap ) )
-   new ActionMap( MovieMakerMap );
-MovieMakerMap.bind( keyboard, "f6", movieMakerRecordKey );
-MovieMakerMap.bind( keyboard, "f8", movieMakerStopKey );
-MovieMakerMap.push();
+// F6 is free in the game and the editors. F8 is taken (the FPS game and the World Editor drop the
+// camera at the player with it), so the movie maker holds it only while a take or a render runs:
+// the global map comes before every other.
+GlobalActionMap.bind( keyboard, "f6", movieMakerRecordKey );
+
+function movieMakerHoldF8( %hold )
+{
+   if ( %hold )
+      GlobalActionMap.bind( keyboard, "f8", movieMakerStopKey );
+   else
+      GlobalActionMap.unbind( keyboard, "f8" );
+}
 
 function movieMakerIsRecording()
 {
@@ -106,6 +111,7 @@ function movieMakerRecord()
    }
    $MovieMaker::take = %file;
    $MovieMaker::recordStart = getRealTime();
+   movieMakerHoldF8( true );
    movieMakerLabel( "REC  " @ fileBase( %file ) @ "    F8 stops and renders" );
 }
 
@@ -144,6 +150,7 @@ function movieMakerReplay()
       error( "MovieMaker: could not play " @ $MovieMaker::take );
       ServerConnection.delete();
       $MovieMaker::rendering = false;
+      movieMakerHoldF8( false );
       return;
    }
    activatePackage( MovieMakerRender );
@@ -227,6 +234,7 @@ function movieMakerFinish( %stopped )
       return;
    $MovieMaker::rendering = false;
    cancel( $MovieMaker::progress );
+   movieMakerHoldF8( false );
    stopVideoCapture();
    deactivatePackage( MovieMakerRender );
 
