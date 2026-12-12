@@ -6,6 +6,7 @@ This is [OmegaMinus1/Torque3D](https://github.com/OmegaMinus1/Torque3D), a fork 
 
 * **What works, and what doesn't yet:** [`Engine/source/gfx/Vulkan/STATUS.md`](Engine/source/gfx/Vulkan/STATUS.md) compares the backend with D3D11 and GL, call by call, and records what has been measured.
 * **Tested on:** AMD on Linux (RADV). NVIDIA and Intel runs come next; Windows builds of the Vulkan renderer are not verified yet, so it stays off there.
+* **Script documentation (unofficial):** [basv.dev/Torque3D/Docs/Unofficial](https://basv.dev/Torque3D/Docs/Unofficial/), a reference for every class, function and global the scripts can reach, generated from this fork with `exportScriptAPI()` and `Tools/docgen`.
 * **Build it on Linux:** see [Building on Linux](#building-on-linux) below; check the [requirements](#requirements-for-this-fork) first.
 * **Demo levels and test harness:** a separate repository, private, by invitation only. Ask the fork's owner for access.
 
