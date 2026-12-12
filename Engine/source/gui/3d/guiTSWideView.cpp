@@ -447,12 +447,16 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
    // coordinate while y > 0).
    F32 x0 = F32_MAX, y0 = F32_MAX, x1 = -F32_MAX, y1 = -F32_MAX;
    F32 farthest = n;
+   // Room around the guessed bounds, in pixels, in proportion to the view.
+   const F32 margin = mMax(8.0f, 0.04f * F32(size.y));
    for (U32 i = 0; i < radii.size(); i++)
    {
       Point3F a, b;
       worldToCam.mulP(segments[2 * i], &a);
       worldToCam.mulP(segments[2 * i + 1], &b);
-      const F32 r = radii[i];
+      // Padded: the mesh around a bone (a sleeve, a stock) reaches past the capsule guessed for
+      // it, and a clipped edge shows.
+      const F32 r = radii[i] * 1.5f + 0.02f;
       // In pieces about as long as the radius, so a long bone's boxes hug it.
       const U32 pieces = mClamp(S32(mCeil((b - a).len() / mMax(r, 0.001f))), 1, 8);
       for (U32 k = 0; k < pieces; k++)
@@ -472,15 +476,16 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
          bx0 = mMin(bx0, sx); bx1 = mMax(bx1, sx);
          by0 = mMin(by0, sy); by1 = mMax(by1, sy);
       }
-      // Off the screen on either axis (an upper arm below it, beside the eye), it isn't seen.
-      if (bx1 < 0.0f || bx0 > size.x || by1 < 0.0f || by0 > size.y)
+      // Well off the screen on either axis (an upper arm below it, beside the eye), it isn't
+      // seen. Just off it, its mesh can still reach in: as arms lower out of view their bones
+      // leave first, and dropping them blinked the arms out for the last frames.
+      if (bx1 < -margin || bx0 > size.x + margin || by1 < -margin || by0 > size.y + margin)
          continue;
       farthest = mMax(farthest, hi.y);
       x0 = mMin(x0, bx0); x1 = mMax(x1, bx1);
       y0 = mMin(y0, by0); y1 = mMax(y1, by1);
       }
    }
-   const F32 margin = 8.0f;
    const S32 rx0 = mClamp(S32(mFloor(x0 - margin)), 0, size.x), rx1 = mClamp(S32(mCeil(x1 + margin)), 0, size.x);
    const S32 ry0 = mClamp(S32(mFloor(y0 - margin)), 0, size.y), ry1 = mClamp(S32(mCeil(y1 + margin)), 0, size.y);
    if (x0 > x1 || rx1 - rx0 < 2 || ry1 - ry0 < 2)
@@ -530,7 +535,7 @@ bool GuiTSCtrl::_renderWideViewModel(ShapeBase *obj, const Point2I &size, const 
    Frustum frustum;
    frustum.set(false,
       -right + 2.0f * right * ox / size.x, -right + 2.0f * right * (ox + alloc.x) / size.x,
-      top - 2.0f * top * oy / size.y, top - 2.0f * top * (oy + alloc.y) / size.y, n, mMin(f, farthest + 0.5f));
+      top - 2.0f * top * oy / size.y, top - 2.0f * top * (oy + alloc.y) / size.y, n, mMin(f, farthest + 1.5f));
    const RectI rect(Point2I::Zero, alloc);
 
    const MatrixF savedModelview = mSaveModelview;
