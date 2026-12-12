@@ -93,8 +93,10 @@ bool ClientProcessList::doBacklogged( SimTime timeDelta )
    if ( connection )
    {
       // If the connection to the server is backlogged
-      // the simulation is frozen.
-      if ( connection->mMoveList->isBacklogged() )
+      // the simulation is frozen. Not while a demo plays back: the server's
+      // acknowledgements come only from the recorded blocks, which are read
+      // on each tick, so a frozen playback would never catch up.
+      if ( !connection->isPlayingBack() && connection->mMoveList->isBacklogged() )
       {
          #ifdef TORQUE_DEBUG   
          if ( !backlogged )
