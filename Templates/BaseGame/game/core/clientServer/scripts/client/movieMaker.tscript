@@ -273,8 +273,9 @@ function movieMakerHideHud( %hide )
    Canvas.renderDialogs = !%hide;
 }
 
-/// The end of a render: the take played out, F8, or a failure.
-function movieMakerFinish( %stopped )
+/// The end of a render: the take played out, F8, a failure, or the game closing (%exiting: the
+/// settings go back before the prefs are saved, and the rest is left to the shutdown).
+function movieMakerFinish( %stopped, %exiting )
 {
    if ( !$MovieMaker::rendering )
       return;
@@ -282,7 +283,8 @@ function movieMakerFinish( %stopped )
    cancel( $MovieMaker::progress );
    movieMakerHoldF8( false );
    stopVideoCapture();
-   deactivatePackage( MovieMakerRender );
+   if ( !%exiting )
+      deactivatePackage( MovieMakerRender );
 
    %saved = $MovieMaker::saved;
    if ( isObject( $MovieMaker::view ) && %saved !$= "" )
@@ -314,7 +316,8 @@ function movieMakerFinish( %stopped )
          " (" @ mFloor( %secs / 60 ) @ " min " @ ( %secs % 60 ) @ " s)" );
    // Back to the main menu. Always: when the take plays out, the engine has already deleted the
    // replay's connection, and leaving it there kept the empty view and the movement keys.
-   disconnect();
+   if ( !%exiting )
+      disconnect();
 }
 
 package MovieMakerRender
@@ -322,5 +325,12 @@ package MovieMakerRender
    function demoPlaybackComplete()
    {
       movieMakerFinish( false );
+   }
+
+   // Closing the game mid-render: the muted volume and the render's settings would be saved.
+   function onExit()
+   {
+      movieMakerFinish( true, true );
+      Parent::onExit();
    }
 };
