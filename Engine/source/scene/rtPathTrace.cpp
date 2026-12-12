@@ -43,6 +43,7 @@
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
 #include "core/module.h"
+#include "gfx/video/videoCapture.h"
 
 bool RTPathTrace::smEnabled = false;
 S32 RTPathTrace::smSamplesPerFrame = 1;
@@ -85,6 +86,7 @@ F32 RTPathTrace::smCatsEye = 0.0f;
 F32 RTPathTrace::smEdgeWeight = 0.0f;
 F32 RTPathTrace::smShutterAngle = 0.0f;
 bool RTPathTrace::smResetOnAnimation = false;
+S32 RTPathTrace::smCaptureSamples = 0;
 RTPathTrace* RTPathTrace::smInstance = NULL;
 
 GFX_ImplementTextureProfile( RTPathTraceTargetProfile,
@@ -143,14 +145,19 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::edgeWeight", TypeF32, &RTPathTrace::smEdgeWeight, "-1 soft edged bokeh, 0 even, 1 bright rimmed.\n@ingroup Rendering" },
          { "$RTPathTrace::shutterAngle", TypeF32, &RTPathTrace::smShutterAngle, "Motion blur, degrees of a frame (0 none).\n@ingroup Rendering" },
          { "$RTPathTrace::resetOnAnimation", TypeBool, &RTPathTrace::smResetOnAnimation, "Start the path traced view over whenever a skinned mesh in the ray tracing scene animates (off: animation blurs into it).\n@ingroup Rendering" },
+         { "$RTPathTrace::captureSamples", TypeS32, &RTPathTrace::smCaptureSamples, "While a video is captured (startVideoCapture) with the path traced view on: each frame starts over and holds, game time standing still, until every pixel has this many samples (or maxSamples), then is captured, so a slow trace still makes a smooth video at its frame rate. With shutterAngle, motion blur spans from the frame captured before. 0 (the default): frames are captured as they come.\n@ingroup Rendering" },
       };
       for (U32 i = 0; i < sizeof(vars) / sizeof(vars[0]); i++)
          Con::addVariable(vars[i].name, vars[i].type, vars[i].addr, vars[i].doc);
       RTPathTrace::get();
+      VideoCapture::getFrameReadySignal().notify(&RTPathTrace::_onCaptureReady);
+      VideoCapture::getFrameAdvanceSignal().notify(&RTPathTrace::_onCaptureAdvance);
    }
 
    MODULE_SHUTDOWN
    {
+      VideoCapture::getFrameReadySignal().remove(&RTPathTrace::_onCaptureReady);
+      VideoCapture::getFrameAdvanceSignal().remove(&RTPathTrace::_onCaptureAdvance);
       RTPathTrace::shutdown();
    }
 
@@ -212,6 +219,38 @@ bool RTPathTrace::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
    return true;
 }
 
+// A captured video's frame waits for captureSamples while the path traced view is up and tracing.
+void RTPathTrace::_onCaptureReady(bool& ready)
+{
+   RTPathTrace* pt = smInstance;
+   if (smCaptureSamples <= 0 || !pt || !smEnabled || !pt->mWanted || pt->mShadersFailed ||
+       !RTSceneManager::isActive())
+      return;
+   // Not traced in the last few frames (the effect is off, or the view went away): don't wait on it.
+   if (RTSceneManager::get()->getFrame() - pt->mRenderedFrame > 4)
+      return;
+   // Still the raster while the scene's acceleration structures settle: wait for the trace.
+   if (!pt->mShowing)
+   {
+      ready = false;
+      return;
+   }
+   const U32 want = (U32)(smMaxSamples > 0 ? getMin(smCaptureSamples, smMaxSamples) : smCaptureSamples);
+   if (pt->getSamples() < want)
+      ready = false;
+}
+
+// The next frame starts its average over; its shutter opens at the camera of the one just captured.
+void RTPathTrace::_onCaptureAdvance()
+{
+   RTPathTrace* pt = smInstance;
+   if (smCaptureSamples <= 0 || !pt)
+      return;
+   pt->mCaptureCamera = pt->mPrevCamera;
+   pt->mCaptureCameraValid = pt->mPrevCameraValid;
+   pt->reset();
+}
+
 bool RTPathTrace::wantsPathTrace(const SceneRenderState* state) const
 {
    if (!smEnabled || mShadersFailed || !RTSceneManager::isActive() || !GFX->supportsCompute())
@@ -240,7 +279,8 @@ void RTPathTrace::_onBin(RenderBinManager* bin, const SceneRenderState* state, b
       return;
    if (mRenderedFrame == RTSceneManager::get()->getFrame())
       return;
-   if (!wantsPathTrace(state))
+   mWanted = wantsPathTrace(state);
+   if (!mWanted)
    {
       mTarget.setTexture(NULL);
       mShowing = false;
@@ -598,11 +638,14 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const Point4F proj((F32)projection, (F32)mapping, mDegToRad(mClampF(smFisheyeFov, 1.0f, 360.0f)),
                       getMax(smOrthoWidth, 0.01f));
    const F32 shutterOpen = 1.0f - mClampF(smShutterAngle, 0.0f, 360.0f) / 360.0f;
-   const Point4F shutter(mPrevCameraValid ? shutterOpen : 1.0f, 1.0f, mClampF(smEdgeWeight, -1.0f, 1.0f), 0.0f);
+   // A held video frame (captureSamples) opens its shutter where the frame captured before was.
+   const bool captureHold = smCaptureSamples > 0 && VIDCAP->isRecording();
+   const bool shutterValid = captureHold ? mCaptureCameraValid : mPrevCameraValid;
+   const Point4F shutter(shutterValid ? shutterOpen : 1.0f, 1.0f, mClampF(smEdgeWeight, -1.0f, 1.0f), 0.0f);
    const S32 bounces = mClamp(smBounces, 0, 32);
    const Point4F tracing((F32)bounces, (F32)mClamp(smDiffuseBounces, 0, 32),
                          (F32)mClamp(smGlossyBounces, 0, 32), getMax(smClamp, 0.0f));
-   const MatrixF& prevCamera = mPrevCameraValid ? mPrevCamera : cameraToWorld;
+   const MatrixF& prevCamera = !shutterValid ? cameraToWorld : captureHold ? mCaptureCamera : mPrevCamera;
 
    // What the average saw: a change in any of it starts over.
    Vector<F32> sig;

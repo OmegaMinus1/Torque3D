@@ -126,9 +126,13 @@ public:
    static F32 smEdgeWeight;
    static F32 smShutterAngle;   ///< degrees
    static bool smResetOnAnimation; ///< Skinned meshes animating start the average over.
+   static S32 smCaptureSamples;    ///< While a video is captured, samples a pixel each frame waits for (0 none).
    /// @}
 
    static RTPathTrace* get();
+   /// Video capture's listeners (captureSamples): hold a frame for its samples; start the next over.
+   static void _onCaptureReady(bool& ready);
+   static void _onCaptureAdvance();
    static void shutdown();
 
    bool wantsPathTrace(const SceneRenderState* state) const;
@@ -210,10 +214,16 @@ private:
    /// The picture is shown once the scene had nothing left to build; till
    /// then the raster's view stays, so nothing near the camera pops in.
    bool mShowing = false;
+   bool mWanted = false;      ///< The last frame wanted the path traced view (wantsPathTrace).
    S32 mLastReset;
    Vector<F32> mSignature;    ///< What the average saw; a change restarts it.
    MatrixF mPrevCamera;       ///< Last frame's, for motion blur.
    bool mPrevCameraValid;
+   /// While a video capture holds each frame for its samples: the camera of the frame captured
+   /// before, where the shutter opens (the last frame rendered is this one, held).
+   MatrixF mCaptureCamera = MatrixF(true);
+   bool mCaptureCameraValid = false;
+
 
    RTLocalLights mLights;
 
