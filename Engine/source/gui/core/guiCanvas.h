@@ -117,6 +117,7 @@ protected:
    bool        mAlwaysHandleMouseButtons;
 
    bool        mDisplayWindow;
+   bool        mRenderDialogs;   ///< draw the dialogs over the content control
 
    /// @}
 

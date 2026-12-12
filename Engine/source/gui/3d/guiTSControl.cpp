@@ -181,6 +181,7 @@ GuiTSCtrl::GuiTSCtrl()
    mWideProjection = WideOff;
    mWideFov = 0.0f;
    mLetterbox = 0.0f;
+   mRenderChildren = true;
    mPaniniDistance = 1.0f;
    mWideQuality = 1.0f;
    mWideSkipEffects = "VignettePostFX ChromaticAberrationPostFX CameraMotionBlurPostFX";
@@ -223,6 +224,8 @@ void GuiTSCtrl::initPersistFields()
          "Render the 3D view at this aspect ratio (width / height, for example 2.39 for a cinema frame), centred in "
          "the control with black bars filling the rest. 0 (the default) fills the control. The path traced view "
          "traces only the letterboxed picture. Child controls still lay out over the whole control." );
+      addField( "renderChildren", TypeBool, Offset( mRenderChildren, GuiTSCtrl ),
+         "Draw the child controls (a HUD) over the view. Off shows the view alone, as for a movie." );
 
    endGroup( "Letterbox" );
 

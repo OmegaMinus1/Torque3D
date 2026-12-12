@@ -133,6 +133,7 @@ protected:
    /// @name Wide view
    /// @{
    U32 mWideProjection;
+   bool mRenderChildren;   ///< child controls (a HUD) draw over the view
    F32 mLetterbox;         ///< the view's aspect (width / height) within the control, black bars around it; 0 fills it
    F32 mWideFov;           ///< horizontal field of view in degrees; 0 uses the camera's
    F32 mPaniniDistance;
@@ -247,7 +248,7 @@ public:
 
    static const U32& getFrameCount() { return smFrameCount; }
 
-   bool shouldRenderChildControls() { return mRenderStyle == RenderStyleStandard; }
+   bool shouldRenderChildControls() { return mRenderChildren && mRenderStyle == RenderStyleStandard; }
 
    /// Wide view mapping, shared by the renderer and project(): a direction in camera space
    /// (x right, y forward, z up) for projection coordinates, and back. wideEdgeFor() gives the

@@ -162,6 +162,7 @@ GuiCanvas::GuiCanvas(): GuiControl(),
                         mLastRenderMs(0),
                         mPlatformWindow(NULL),
                         mDisplayWindow(true),
+                        mRenderDialogs(true),
                         mMenuBarCtrl(NULL),
                         mMenuBackground(NULL),
                         mConstrainMouse(false)
@@ -213,6 +214,7 @@ void GuiCanvas::initPersistFields()
    addProtectedField( "numFences", TypeS32, Offset( mNumFences, GuiCanvas ), &setProtectedNumFences, &defaultProtectedGetFn, "The number of GFX fences to use." );
 
    addField("displayWindow", TypeBool, Offset(mDisplayWindow, GuiCanvas), "Controls if the canvas window is rendered or not." );
+   addField("renderDialogs", TypeBool, Offset(mRenderDialogs, GuiCanvas), "Draw the dialogs pushed over the content control. Off draws the content alone, as for a movie." );
    endGroup("Canvas Rendering");
 
    addGroup("KeyboardMode Callbacks");
@@ -1991,6 +1993,10 @@ void GuiCanvas::renderFrame(bool preRenderOnly, bool bufferSwap /* = true */)
       // Render active GUI Dialogs
       for(iterator i = begin(); i != end(); i++)
       {
+         // Without dialogs (renderDialogs off), only the content: the first control.
+         if (!mRenderDialogs && i != begin())
+            break;
+
          // Get the control
          GuiControl *contentCtrl = static_cast<GuiControl*>(*i);
          
