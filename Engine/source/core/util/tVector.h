@@ -355,10 +355,11 @@ template<class T> inline U32 Vector<T>::setSize(U32 size)
 
 template<class T> inline void Vector<T>::increment()
 {
+   // Full: grow by half again (at least a block), not by one block, so a long run of
+   // push_backs copies the array a few dozen times rather than once every 16 items.
    if(mElementCount == mArraySize)
-      resize(mElementCount + 1);
-   else
-      mElementCount++;
+      reserve(mElementCount + (mElementCount / 2 > (U32)VectorBlockSize ? mElementCount / 2 : (U32)VectorBlockSize));
+   mElementCount++;
    constructInPlace(&mArray[mElementCount - 1]);
 }
 
