@@ -178,7 +178,7 @@ private:
    Pass mBounce;              ///< smSplit: one bounce of every path.
    Pass mLight;               ///< smSplit: the sun and the lights at what a bounce met.
    Pass mFinish;              ///< smSplit: a sample's light into the averages.
-   GFXStorageBufferRef mPaths;   ///< smSplit: 12 float4 slots of mPathPixels each.
+   GFXStorageBufferRef mPaths;   ///< smSplit: 8 float4 slots of mPathPixels each.
    U32 mPathPixels = 0;
    bool _sizePaths(U32 pixels);
    bool mShadersFailed;

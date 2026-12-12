@@ -315,7 +315,7 @@ bool RTPathTrace::_sizePaths(U32 pixels)
    mPathPixels = 0;
    // Every path's state and light record, which each sample's camera pass
    // writes before they are read.
-   mPaths = GFX->createStorageBuffer(NULL, pixels * 12 * 16);
+   mPaths = GFX->createStorageBuffer(NULL, pixels * 8 * 16);
    if (!mPaths)
       return false;
    mPathPixels = pixels;

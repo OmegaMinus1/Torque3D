@@ -822,9 +822,9 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix
 }
 
 #ifdef PT_STAGE
-// The passes' storage buffer (see the passes below): slots 0-7 the paths,
-// 8-11 each path's light record.
-uniform uint2 ptState;      // the buffer's address: 12 slots of ptPixels float4s
+// The passes' storage buffer (see the passes below): slots 0-4 the paths,
+// 5-7 each path's light record.
+uniform uint2 ptState;      // the buffer's address: 8 slots of ptPixels float4s
 uniform int ptPixels;
 uniform int ptSample;       // the frame's sample this pass works on
 uniform int ptBounceNow;
@@ -844,10 +844,18 @@ void ptSave(uint pix, uint slot, float4 v)
    vk::RawBufferStore<float4>(ptSlot(pix, slot), v, 16);
 }
 
+// A half, rounded to the nearest: the conversion may cut toward zero
+// (RADV does), which repacked each pass darkens the picture.
+uint ptHalf(float x)
+{
+   const uint h = f32tof16(x);
+   return abs(f16tof32(h + 1u) - x) < abs(x - f16tof32(h)) ? h + 1u : h;
+}
+
 // Two halves in a float.
 float ptPack2(float a, float b)
 {
-   return asfloat(f32tof16(a) | (f32tof16(b) << 16));
+   return asfloat(ptHalf(a) | (ptHalf(b) << 16));
 }
 
 float2 ptUnpack2(float v)
@@ -856,23 +864,60 @@ float2 ptUnpack2(float v)
    return float2(f16tof32(u & 0xFFFFu), f16tof32(u >> 16));
 }
 
-// A unit vector in two halves (octahedral).
-float ptPackDir(float3 n)
+// A unit vector as a point on the octahedron, unfolded.
+float2 ptOct(float3 n)
 {
    n /= abs(n.x) + abs(n.y) + abs(n.z);
    float2 e = n.xy;
    if (n.z < 0.0)
       e = (1.0 - abs(n.yx)) * (e >= 0.0 ? 1.0 : -1.0);
+   return e;
+}
+
+// A unit vector in two halves (octahedral).
+float ptPackDir(float3 n)
+{
+   const float2 e = ptOct(n);
    return ptPack2(e.x, e.y);
 }
 
-float3 ptUnpackDir(float v)
+float3 ptUnOct(float2 e)
 {
-   const float2 e = ptUnpack2(v);
    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
    const float t = saturate(-n.z);
    n.xy += n.xy >= 0.0 ? -t : t;
    return normalize(n);
+}
+
+float3 ptUnpackDir(float v)
+{
+   return ptUnOct(ptUnpack2(v));
+}
+
+// Three halves and a fourth in two floats (light, kept under the halves'
+// top).
+float2 ptPack4h(float3 c, float w)
+{
+   c = min(c, 65000.0);
+   return float2(ptPack2(c.r, c.g), ptPack2(c.b, w));
+}
+
+float4 ptUnpack4h(float2 v)
+{
+   return float4(ptUnpack2(v.x), ptUnpack2(v.y));
+}
+
+// A colour in [0, 1] as three bytes and a fourth.
+float ptPack4b(float3 c, float w)
+{
+   const uint4 b = uint4(saturate(float4(c, w)) * 255.0 + 0.5);
+   return asfloat(b.x | (b.y << 8) | (b.z << 16) | (b.w << 24));
+}
+
+float4 ptUnpack4b(float v)
+{
+   const uint u = asuint(v);
+   return float4(u & 0xFFu, (u >> 8) & 0xFFu, (u >> 16) & 0xFFu, u >> 24) * (1.0 / 255.0);
 }
 
 // A bounce's light record, for the light pass (PT_STAGE 4) to light what
@@ -884,10 +929,9 @@ float3 ptUnpackDir(float v)
 void ptSaveLight(uint pix, uint bounce, uint mode, int which, RTSurface s, float3 V, float3 thr, float3 own)
 {
    const uint bits = mode | (uint(which) << 2) | (isFoliageFlags(s.flags) ? 32u : 0u) | ((bounce + 1u) << 8);
-   ptSave(pix, 8, float4(s.P, asfloat(bits)));
-   ptSave(pix, 9, float4(ptPackDir(s.N), ptPackDir(s.Ng), ptPackDir(V), ptPack2(s.roughness, s.metalness)));
-   ptSave(pix, 10, float4(thr, ptPack2(own.r, own.g)));
-   ptSave(pix, 11, float4(s.baseColor, ptPack2(own.b, s.ao)));
+   ptSave(pix, 5, float4(s.P, asfloat(bits)));
+   ptSave(pix, 6, float4(ptPackDir(s.N), ptPackDir(s.Ng), ptPackDir(V), ptPack2(s.roughness, s.metalness)));
+   ptSave(pix, 7, float4(ptPack4h(thr, own.r), ptPack2(own.g, own.b), ptPack4b(s.baseColor, s.ao)));
 }
 #if PT_STAGE == 2
 #define PT_DEFER_LIGHT
@@ -1515,8 +1559,8 @@ void main(uint3 id : SV_DispatchThreadID)
 PTPath ptLoadPath(uint pix, bool firstHit)
 {
    PTPath p = (PTPath)0;
-   float4 v = ptLoad(pix, 5);
-   const uint flags = asuint(v.x);
+   const float4 v3 = ptLoad(pix, 3);
+   const uint flags = asuint(v3.z);
    p.alive = (flags & 1u) != 0;
    if (!p.alive && !firstHit)
       return p;
@@ -1525,47 +1569,47 @@ PTPath ptLoadPath(uint pix, bool firstHit)
    p.ndiff = (flags >> 8) & 0xFFu;
    p.nglos = (flags >> 16) & 0xFFu;
    p.inWater = int(flags >> 24) - 1;
-   p.skyShade = v.y;
-   v = ptLoad(pix, 0);
+   const float4 scatter = ptUnpack4h(v3.xy);
+   p.scatter = scatter.rgb;
+   p.skyShade = scatter.w;
+   float4 v = ptLoad(pix, 0);
    p.o = v.xyz;
    p.tMin = v.w;
    v = ptLoad(pix, 1);
-   p.d = v.xyz;
-   p.coneStart = v.w;
-   v = ptLoad(pix, 2);
-   p.thr = v.xyz;
+   p.d = ptUnOct(v.xy);
+   p.coneStart = v.z;
    p.spread = v.w;
-   v = ptLoad(pix, 3);
-   p.rad = v.xyz;
-   p.w = v.w;
-   v = ptLoad(pix, 4);
-   p.scatter = v.xyz;
-   p.fogClear = v.w;
+   v = ptLoad(pix, 2);
+   const float4 thr = ptUnpack4h(v.xy), rad = ptUnpack4h(v.zw);
+   p.thr = thr.rgb;
+   p.w = thr.w;
+   p.rad = rad.rgb;
+   p.fogClear = rad.w;
    if (firstHit)
    {
-      v = ptLoad(pix, 6);
-      p.albedo = v.xyz;
-      p.albedoHits = v.w;
-      p.guide = ptLoad(pix, 7);
+      v = ptLoad(pix, 4);
+      const float4 albedo = ptUnpack4h(v.xy);
+      p.albedo = albedo.rgb;
+      p.albedoHits = albedo.w;
+      // (The normals' sum, kept as its direction: about that times the hits.)
+      p.guide = float4(ptUnpackDir(v.z) * p.albedoHits, v.w);
    }
    return p;
 }
 
+// Its state, in five of the buffer's eight slots per pixel (the light
+// record has the other three): halves for colours, the direction in two
+// full floats.
 void ptSavePath(uint pix, PTPath p, bool firstHit)
 {
    ptSave(pix, 0, float4(p.o, p.tMin));
-   ptSave(pix, 1, float4(p.d, p.coneStart));
-   ptSave(pix, 2, float4(p.thr, p.spread));
-   ptSave(pix, 3, float4(p.rad, p.w));
-   ptSave(pix, 4, float4(p.scatter, p.fogClear));
+   ptSave(pix, 1, float4(ptOct(p.d), p.coneStart, p.spread));
+   ptSave(pix, 2, float4(ptPack4h(p.thr, p.w), ptPack4h(p.rad, p.fogClear)));
    const uint flags = (p.alive ? 1u : 0u) | (p.primaryMiss ? 2u : 0u) | (p.diffuseRay ? 4u : 0u) | (min(p.ndiff, 255u) << 8) |
                       (min(p.nglos, 255u) << 16) | (uint(p.inWater + 1) << 24);
-   ptSave(pix, 5, float4(asfloat(flags), p.skyShade, 0, 0));
+   ptSave(pix, 3, float4(ptPack4h(p.scatter, p.skyShade), asfloat(flags), 0));
    if (firstHit)
-   {
-      ptSave(pix, 6, float4(p.albedo, p.albedoHits));
-      ptSave(pix, 7, p.guide);
-   }
+      ptSave(pix, 4, float4(ptPack4h(p.albedo, p.albedoHits), ptPackDir(p.guide.xyz), p.guide.w));
 }
 
 [numthreads(8, 8, 1)]
@@ -1579,7 +1623,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const uint smp = smpBase + (uint)ptSample;
 #if PT_STAGE == 1
    ptSavePath(pix, ptCamera(id.xy, pix, smp), true);
-   ptSave(pix, 8, 0);                                   // no light record yet
+   ptSave(pix, 5, 0);                                   // no light record yet
 #elif PT_STAGE == 2
    PTPath p = ptLoadPath(pix, false);
    if (!p.alive)
@@ -1589,12 +1633,12 @@ void main(uint3 id : SV_DispatchThreadID)
 #elif PT_STAGE == 4
    // The sun and the lights at what this bounce met, if it met something
    // to light.
-   const float4 r0 = ptLoad(pix, 8);
+   const float4 r0 = ptLoad(pix, 5);
    const uint bits = asuint(r0.w);
    const uint mode = bits & 3u;
    if (mode == 0 || (bits >> 8) != (uint)ptBounceNow + 1u)
       return;
-   const float4 r1 = ptLoad(pix, 9), r2 = ptLoad(pix, 10), r3 = ptLoad(pix, 11);
+   const float4 r1 = ptLoad(pix, 6), r2 = ptLoad(pix, 7);
    RTSurface s = (RTSurface)0;
    s.P = r0.xyz;
    s.N = ptUnpackDir(r1.x);
@@ -1602,19 +1646,22 @@ void main(uint3 id : SV_DispatchThreadID)
    const float2 rm = ptUnpack2(r1.w);
    s.roughness = rm.x;
    s.metalness = rm.y;
-   s.baseColor = r3.rgb;
-   const float2 ownB = ptUnpack2(r3.w);
-   s.ao = ownB.y;
+   const float4 base = ptUnpack4b(r2.w);
+   s.baseColor = base.rgb;
+   s.ao = base.w;
    s.flags = (bits & 32u) != 0 ? RT_MAT_ALPHA_TEST : 0u;
    s.alpha = 1.0;
    s.valid = true;
-   const float3 own = float3(ptUnpack2(r2.w), ownB.x);
+   const float4 thrOwn = ptUnpack4h(r2.xy);
+   const float3 own = float3(thrOwn.w, ptUnpack2(r2.z));
    const uint bounce = (uint)ptBounceNow;
    ptSkipCover = bounce >= 2;
    const float3 light = directLight(s, ptUnpackDir(r1.z), pix, smp, 32 + bounce * 16 + 8, int((bits >> 2) & 7u));
-   float4 rad = ptLoad(pix, 3);
-   rad.rgb = mode == 2 ? light : rad.rgb + r2.xyz * clampLight(own + light, bounce);
-   ptSave(pix, 3, rad);
+   float4 v = ptLoad(pix, 2);
+   float4 rad = ptUnpack4h(v.zw);
+   rad.rgb = mode == 2 ? light : rad.rgb + thrOwn.rgb * clampLight(own + light, bounce);
+   v.zw = ptPack4h(rad.rgb, rad.w);
+   ptSave(pix, 2, v);
 #else
    // The samples the pixel holds: the frame's earlier ones are in already.
    if (rotateScale > 1)
