@@ -145,9 +145,31 @@ protected:
 
    void makeBitmap() override
    {
-      // Frames are the back buffer's size; mResolution isn't applied.
-      if (mLast)
+      if (!mLast)
+         return;
+      // Frames go out at the encoder's size (mResolution), which can be larger than the back buffer:
+      // Theora rounds both sides up to a multiple of 16 and reads rows that wide, so a narrower
+      // frame shears and is read past its end. The edge pixels repeat into the extra columns and rows.
+      const U32 srcW = mLast->getWidth(), srcH = mLast->getHeight();
+      const U32 outW = mResolution.x > 0 ? (U32)mResolution.x : srcW;
+      const U32 outH = mResolution.y > 0 ? (U32)mResolution.y : srcH;
+      if (outW == srcW && outH == srcH)
+      {
          pushNewBitmap(new GBitmap(*mLast));
+         return;
+      }
+      GBitmap* out = new GBitmap(outW, outH, false, mLast->getFormat());
+      const U32 bpp = mLast->getBytesPerPixel();
+      const U32 copyW = getMin(srcW, outW);
+      for (U32 y = 0; y < outH; y++)
+      {
+         const U8* src = mLast->getAddress(0, getMin(y, srcH - 1));
+         U8* dst = out->getAddress(0, y);
+         dMemcpy(dst, src, copyW * bpp);
+         for (U32 x = copyW; x < outW; x++)
+            dMemcpy(dst + x * bpp, src + (copyW - 1) * bpp, bpp);
+      }
+      pushNewBitmap(out);
    }
 
    void releaseTextures() override
