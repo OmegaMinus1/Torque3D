@@ -1525,6 +1525,15 @@ void DecalRoad::_captureVerts()
 
    mBatches.clear();
 
+   // The ray tracing copy, sized once: Vector grows 16 items at a time, so pushing a long
+   // road's vertices one by one reallocates thousands of times (minutes on a big level).
+   mRTGeometry.positions.reserve( mVertCount );
+   mRTGeometry.normals.reserve( mVertCount );
+   mRTGeometry.uvs.reserve( mVertCount );
+   mRTGeometry.tangents.reserve( mVertCount );
+   mRTGeometry.fades.reserve( mVertCount );
+   mRTGeometry.indices.reserve( mTriangleCount * 3 );
+
    // Allocate the VertexBuffer and PrimitiveBuffer
    mVB.set( GFX, mVertCount, GFXBufferTypeStatic );
    mPB.set( GFX, mTriangleCount * 3, 0, GFXBufferTypeStatic );
@@ -1583,17 +1592,20 @@ void DecalRoad::_captureVerts()
       // Loop through each ClippedPolyList        
       for ( U32 j = 0; j < clipper->mVertexList.size(); j++ )
       {
-         // Add each vert to the VertexBuffer
-         Point3F pos = clipper->mVertexList[j].point;
-         vertPtr[vertIdx].point = pos;
-         vertPtr[vertIdx].normal = clipper->mNormalList[j];                     
-                  
-         Point2F uv = quadToSquare.transform( Point2F(pos.x,pos.y) );
-         vertPtr[vertIdx].texCoord.x = uv.x;
-         vertPtr[vertIdx].texCoord.y = -(( texEnd - texStart ) * uv.y + texStart);   
+         // Each vert is built here and written to the VertexBuffer once: the buffer is mapped
+         // GPU memory, where reading back (even a read-modify-write of one field) is very slow.
+         DecalRoadVertex v;
+         const Point3F pos = clipper->mVertexList[j].point;
+         const Point3F& normal = clipper->mNormalList[j];
+         v.point = pos;
+         v.normal = normal;
 
-         vertPtr[vertIdx].tangent = mCross( segFvec, clipper->mNormalList[j] );
-         vertPtr[vertIdx].binormal = segFvec;
+         Point2F uv = quadToSquare.transform( Point2F(pos.x,pos.y) );
+         v.texCoord.x = uv.x;
+         v.texCoord.y = -(( texEnd - texStart ) * uv.y + texStart);
+
+         v.tangent = mCross( segFvec, normal );
+         v.binormal = segFvec;
 
          const F32 along = segStart + mClampF( uv.y, 0.0f, 1.0f ) * segLen;
          F32 fade = 1.0f;
@@ -1604,14 +1616,16 @@ void DecalRoad::_captureVerts()
          // Smooth at both ends of the ramp.
          fade = mClampF( fade, 0.0f, 1.0f );
          fade = fade * fade * ( 3.0f - 2.0f * fade );
-         vertPtr[vertIdx].color.set( 255, 255, 255, (U8)( fade * 255.0f + 0.5f ) );
+         v.color.set( 255, 255, 255, (U8)( fade * 255.0f + 0.5f ) );
+
+         vertPtr[vertIdx] = v;
 
          mRTGeometry.positions.push_back( pos );
-         mRTGeometry.normals.push_back( vertPtr[vertIdx].normal );
-         mRTGeometry.uvs.push_back( vertPtr[vertIdx].texCoord );
+         mRTGeometry.normals.push_back( normal );
+         mRTGeometry.uvs.push_back( v.texCoord );
          // The bitangent runs along the road; the tangent's w gives its side.
-         const Point3F t = vertPtr[vertIdx].tangent;
-         const F32 side = mDot( mCross( t, clipper->mNormalList[j] ), segFvec ) < 0.0f ? -1.0f : 1.0f;
+         const Point3F t = v.tangent;
+         const F32 side = mDot( mCross( t, normal ), segFvec ) < 0.0f ? -1.0f : 1.0f;
          mRTGeometry.tangents.push_back( Point4F( t.x, t.y, t.z, side ) );
          mRTGeometry.fades.push_back( fade );
 
@@ -1658,14 +1672,13 @@ void DecalRoad::_captureVerts()
 
          AssertFatal( poly->vertexCount == 3, "Got non-triangle poly!" );
 
-         idxBuff[curIdx] = clipper->mIndexList[poly->vertexStart] + vertOffset;         
-         curIdx++;
-         idxBuff[curIdx] = clipper->mIndexList[poly->vertexStart + 1] + vertOffset;            
-         curIdx++;
-         idxBuff[curIdx] = clipper->mIndexList[poly->vertexStart + 2] + vertOffset;                
-         curIdx++;
+         // Written only: the buffer is mapped GPU memory, slow to read back.
          for ( U32 k = 0; k < 3; k++ )
-            mRTGeometry.indices.push_back( idxBuff[curIdx - 3 + k] );
+         {
+            const U16 idx = clipper->mIndexList[poly->vertexStart + k] + vertOffset;
+            idxBuff[curIdx++] = idx;
+            mRTGeometry.indices.push_back( idx );
+         }
       } 
 
       batch->endIndex = curIdx - 1;

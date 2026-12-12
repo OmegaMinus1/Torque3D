@@ -2671,14 +2671,19 @@ void MeshRoad::_generateVerts()
       slice.texCoordV = texCoordV;
    }
 
-   // Make Vertex Buffers
+   // Make Vertex Buffers. Each is filled in memory, then copied to the GPU buffer in one write:
+   // the ray tracing copy reads the vertices back, and the GPU buffer is mapped GPU memory,
+   // very slow to read.
+   Vector<GFXVertexPNTT> stagingVerts;
+   Vector<U16> stagingIdx;
    GFXVertexPNTT *pVert = NULL;
    U32 vertCounter = 0;
 
    // Top Buffers...
 
    mVB[Top].set( GFX, mVertCount[Top], GFXBufferTypeStatic );   
-   pVert = mVB[Top].lock(); 
+   stagingVerts.setSize( mVertCount[Top] );
+   pVert = stagingVerts.address(); 
    vertCounter = 0;
    
    for ( U32 i = 0; i < sliceCount; i++ )
@@ -2768,13 +2773,15 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( vertCounter == mVertCount[Top], "MeshRoad, wrote incorrect number of verts in mVB[Top]!" );
 
-   _captureRTVerts( Top, pVert - vertCounter, vertCounter );
+   _captureRTVerts( Top, stagingVerts.address(), vertCounter );
+   dMemcpy( mVB[Top].lock(), stagingVerts.address(), vertCounter * sizeof( GFXVertexPNTT ) );
    mVB[Top].unlock();
 
    // Bottom Buffer...
 
    mVB[Bottom].set( GFX, mVertCount[Bottom], GFXBufferTypeStatic );   
-   pVert = mVB[Bottom].lock(); 
+   stagingVerts.setSize( mVertCount[Bottom] );
+   pVert = stagingVerts.address(); 
    vertCounter = 0;
 
    for ( U32 i = 0; i < sliceCount; i++ )
@@ -2852,13 +2859,15 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( vertCounter == mVertCount[Bottom], "MeshRoad, wrote incorrect number of verts in mVB[Bottom]!" );
 
-   _captureRTVerts( Bottom, pVert - vertCounter, vertCounter );
+   _captureRTVerts( Bottom, stagingVerts.address(), vertCounter );
+   dMemcpy( mVB[Bottom].lock(), stagingVerts.address(), vertCounter * sizeof( GFXVertexPNTT ) );
    mVB[Bottom].unlock();
 
    // Side Buffers...
 
    mVB[Side].set( GFX, mVertCount[Side], GFXBufferTypeStatic );   
-   pVert = mVB[Side].lock(); 
+   stagingVerts.setSize( mVertCount[Side] );
+   pVert = stagingVerts.address(); 
    vertCounter = 0;
 
    if(numProfSide)
@@ -2965,7 +2974,8 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( vertCounter == mVertCount[Side], "MeshRoad, wrote incorrect number of verts in mVB[Side]!" );
 
-   _captureRTVerts( Side, pVert - vertCounter, vertCounter );
+   _captureRTVerts( Side, stagingVerts.address(), vertCounter );
+   dMemcpy( mVB[Side].lock(), stagingVerts.address(), vertCounter * sizeof( GFXVertexPNTT ) );
    mVB[Side].unlock();
 
    // Make Primitive Buffers   
@@ -2978,7 +2988,8 @@ void MeshRoad::_generateVerts()
 
    mPB[Top].set( GFX, mTriangleCount[Top] * 3, mTriangleCount[Top], GFXBufferTypeStatic );
 
-   mPB[Top].lock(&pIdx);     
+   stagingIdx.setSize( mTriangleCount[Top] * 3 );
+   pIdx = stagingIdx.address();     
    curIdx = 0; 
    offset = 0;
 
@@ -3065,14 +3076,20 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( curIdx == mTriangleCount[Top] * 3, "MeshRoad, wrote incorrect number of indices in mPB[Top]!" );
 
-   _captureRTIndices( Top, pIdx, curIdx );
-   mPB[Top].unlock();
+   _captureRTIndices( Top, stagingIdx.address(), curIdx );
+   {
+      U16* gpuIdx;
+      mPB[Top].lock( &gpuIdx );
+      dMemcpy( gpuIdx, stagingIdx.address(), curIdx * sizeof( U16 ) );
+      mPB[Top].unlock();
+   }
 
    // Bottom Primitive Buffer
 
    mPB[Bottom].set( GFX, mTriangleCount[Bottom] * 3, mTriangleCount[Bottom], GFXBufferTypeStatic );
 
-   mPB[Bottom].lock(&pIdx);     
+   stagingIdx.setSize( mTriangleCount[Bottom] * 3 );
+   pIdx = stagingIdx.address();     
    curIdx = 0; 
    offset = 0;
 
@@ -3152,14 +3169,20 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( curIdx == mTriangleCount[Bottom] * 3, "MeshRoad, wrote incorrect number of indices in mPB[Bottom]!" );
 
-   _captureRTIndices( Bottom, pIdx, curIdx );
-   mPB[Bottom].unlock();
+   _captureRTIndices( Bottom, stagingIdx.address(), curIdx );
+   {
+      U16* gpuIdx;
+      mPB[Bottom].lock( &gpuIdx );
+      dMemcpy( gpuIdx, stagingIdx.address(), curIdx * sizeof( U16 ) );
+      mPB[Bottom].unlock();
+   }
 
    // Side Primitive Buffer
 
    mPB[Side].set( GFX, mTriangleCount[Side] * 3, mTriangleCount[Side], GFXBufferTypeStatic );
 
-   mPB[Side].lock(&pIdx);     
+   stagingIdx.setSize( mTriangleCount[Side] * 3 );
+   pIdx = stagingIdx.address();     
    curIdx = 0; 
    offset = 4 * numProfSide;
 
@@ -3237,8 +3260,13 @@ void MeshRoad::_generateVerts()
 
    AssertFatal( curIdx == mTriangleCount[Side] * 3, "MeshRoad, wrote incorrect number of indices in mPB[Side]!" );
 
-   _captureRTIndices( Side, pIdx, curIdx );
-   mPB[Side].unlock();
+   _captureRTIndices( Side, stagingIdx.address(), curIdx );
+   {
+      U16* gpuIdx;
+      mPB[Side].lock( &gpuIdx );
+      dMemcpy( gpuIdx, stagingIdx.address(), curIdx * sizeof( U16 ) );
+      mPB[Side].unlock();
+   }
 }
 
 const MeshRoadNode& MeshRoad::getNode( U32 idx )
