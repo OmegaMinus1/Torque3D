@@ -50,6 +50,7 @@
 #include "scene/sceneContainer.h"
 #include "collision/collision.h"
 #include "T3D/objectTypes.h"
+#include "lighting/shadowMap/shadowMapPass.h"
 
 namespace
 {
@@ -517,7 +518,7 @@ void WorldEditor::bubbleRender(const RectI &ctrlRect, const RectI &updateRect)
    if (mBubbleTex.isNull() || mBubbleTex.getWidth() != size.x || mBubbleTex.getHeight() != size.y)
    {
       mBubbleTex.set(size.x, size.y, GFXFormatR8G8B8A8, &GFXRenderTargetSRGBProfile, avar("%s() - bubble view", __FUNCTION__), 1, 0);
-      mBubbleDepth.set(size.x, size.y, GFXFormatD24S8, &GFXRenderTargetProfile, avar("%s() - bubble view depth", __FUNCTION__), 1, 0);
+      mBubbleDepth.set(size.x, size.y, GFXFormatD24S8, &GFXZTargetProfile, avar("%s() - bubble view depth", __FUNCTION__), 1, 0);
       mBubbleTarget = GFX->allocRenderToTextureTarget();
       mBubbleTarget->attachTexture(GFXTextureTarget::DepthStencil, mBubbleDepth);
       mBubbleTarget->attachTexture(GFXTextureTarget::Color0, mBubbleTex);
@@ -557,6 +558,10 @@ void WorldEditor::bubbleRender(const RectI &ctrlRect, const RectI &updateRect)
    Frustum frustum;
    frustum.set(true, -halfW, halfW, mBubbleHalf, -mBubbleHalf, nearPlane, farPlane);
    const RectI texRect(0, 0, size.x, size.y);
+   // No shadow maps for the bubble: an editor side view needs none, and the sun's split culling assumes a
+   // perspective frustum (it asserts on an orthographic one). The main view's maps are already drawn.
+   const bool savedNoShadows = ShadowMapPass::smDisableShadows;
+   ShadowMapPass::smDisableShadows = true;
    {
       GFXTransformSaver saver;
       GFX->pushActiveRenderTarget();
@@ -568,6 +573,7 @@ void WorldEditor::bubbleRender(const RectI &ctrlRect, const RectI &updateRect)
       GFX->endField();
       GFX->popActiveRenderTarget();
    }
+   ShadowMapPass::smDisableShadows = savedNoShadows;
 
    mExtraViewPass = false;
    mDisplayType = savedDisplay;
