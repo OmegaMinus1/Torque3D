@@ -163,6 +163,9 @@ function movieMakerReplay()
                         $RTPathTrace::rotate TAB $RTPathTrace::shutterAngle TAB
                         ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) TAB $pref::Video::RT::enable;
    %view.letterbox = $pref::MovieMaker::aspect;
+   // Full speed with the window out of focus too (the default sleeps 200 ms a frame there).
+   $MovieMaker::bgSleep = $platform::backgroundSleepTime;
+   $platform::backgroundSleepTime = 1;
    if ( isRayTracingSupported() )
    {
       $RTPathTrace::captureSamples = $pref::MovieMaker::samples;
@@ -253,6 +256,9 @@ function movieMakerFinish( %stopped )
          setRTLighting( getField( %saved, 6 ) );
    }
    $MovieMaker::saved = "";
+   if ( $MovieMaker::bgSleep !$= "" )
+      $platform::backgroundSleepTime = $MovieMaker::bgSleep;
+   $MovieMaker::bgSleep = "";
    movieMakerHideHud( false );
    Canvas.setWindowTitle( $appName );
 
