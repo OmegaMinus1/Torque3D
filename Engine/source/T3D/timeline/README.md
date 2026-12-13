@@ -2,7 +2,7 @@
 
 Named sequences of keys and clips, saved in the level, that run on the server: doors that open when you walk in,
 lights that dim, an event at a time. The design, and what comes after this first step, is in [DESIGN.md](DESIGN.md).
-This is step T1, the runtime. The editor panel (T2), cutscene cameras (T3), sub-timelines and waits (T4), and
+Steps T1, the runtime, and T2, the editor panel, are done. Cutscene cameras (T3), sub-timelines and waits (T4), and
 animation, path and scene tracks (T5) are still to come.
 
 ## A timeline in a level
@@ -85,7 +85,37 @@ forwards again, so a door half closed opens again.
 ## autoPlay
 
 `autoPlay = "1"` plays a timeline on the first server tick after it's added, which is when its level loads. The editor
-will set `$Timeline::noAutoPlay` so levels don't play while being edited (step T2).
+sets `$Timeline::noAutoPlay` while it is open, so timelines added while editing don't play.
+
+## The editor panel
+
+View > Timeline, or Shift T, shows a strip along the bottom of the World Editor's 3D view. (T and K were already
+taken by the Object Editor.) Pick a timeline from its list, or press New. A new timeline goes into the level's root
+scene and is saved with the level.
+
+- **Add track** makes a track for each selected object: a Light track for a light, an Object track for anything else
+  in the scene. An object without a name is targeted by its persistent id.
+- **Key here**, or Shift K, keys each selected object at the playhead, making its track if it has none. An Object key
+  holds the position, rotation and scale; a Light key the brightness, colour and radius or range. A key already at
+  that time is replaced.
+- Click the ruler to scrub. Click a key or clip to select it, Shift-click to add to the selection, or drag a box.
+  Drag the selection in time; it snaps to 10 ms, and Alt-drag copies. The wheel zooms, Shift-wheel scrolls in time,
+  Ctrl-wheel scrolls the tracks, and a right-drag pans. A right-drag on the ruler sets the loop region.
+- The row above the tracks edits the selected key's time, value and ease, or a clip's time and the rest of it.
+- The box at the right of a track's label mutes it. Delete keys, or Delete with the panel focused, deletes the
+  selected keys and clips.
+- Play previews from the playhead in real time, and Loop repeats the loop region, or the whole timeline.
+
+Scrubbing and Play move the editor's real objects to their values at the playhead, so a scene can be set by eye.
+Previews don't fire clips. Stop puts every object back as it was before the preview, and so do hiding the panel,
+closing the editor and saving the level, so a preview never edits the level.
+
+Every change is one undo in the editor's Edit menu: a key, a drag, a field edit, a mute, a track added or deleted, and
+a timeline made, copied, renamed or deleted. Deleted tracks and timelines are held aside, so undo brings back the
+same objects.
+
+The panel doesn't yet show keys in the Inspector, take objects dragged from the scene tree, or make Field and Events
+tracks; those are made in the level file or from script for now.
 
 ## How it runs
 
@@ -108,3 +138,9 @@ The T1 test plays timelines at fixed steps in an empty level. It checks:
 
 31 checks, all passing on Vulkan with no validation errors. Fifty timelines of three tracks cost 0.155 ms a tick,
 measured from script, so that includes 50 script calls a tick that normal ticking doesn't make.
+
+The T2 test opens the World Editor on an empty level and works the panel through its script functions: Key here for an
+object and a light, a track for an unnamed object, scrubbing, Play, restoring on Stop, on hiding the panel and on
+closing the editor, that previews fire no clips, drags of keys and clips with undo and redo, Alt-drag copies, deleting
+keys and tracks, editing a key's fields, muting, new, copy, rename and delete of timelines with undo, and that an
+autoPlay timeline doesn't play in the editor. 54 checks, all passing on Vulkan with no validation errors.
