@@ -93,9 +93,9 @@ object where they were. Per timeline you choose:
 - **Who sees it:** every client, or only the client whose object fired the trigger.
 - **Letterbox:** black bars, drawn by a small client GUI turned on through `commandToClient`.
 - **Locked input:** the player's moves are ignored while the camera is taken.
-- **Skipping:** allowed or not. A skip (Escape or the "use" key) sends `serverCmdTimelineSkip`. That jumps to the end
-  with every track's last value applied and every event clip that hadn't fired yet fired in order. Skipping never
-  leaves a door half open or a sound clip half started.
+- **Skipping:** allowed or not. A skip (Enter, since Escape is the game's pause menu) sends
+  `serverCmdTimelineSkip`. That jumps to the end with every track's last value applied and every event clip that
+  hadn't fired yet fired in order. Skipping never leaves a door half open or a sound clip half started.
 
 ## 5. Networking
 
