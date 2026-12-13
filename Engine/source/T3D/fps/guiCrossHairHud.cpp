@@ -134,8 +134,14 @@ void GuiCrossHairHud::onRender(Point2I offset, const RectI &updateRect)
    if (!control || !(control->getTypeMask() & ObjectMask) || !conn->isFirstPerson())
       return;
 
-   // Parent render.
-   Parent::onRender(offset,updateRect);
+   // Parent render. Without an image (none set yet, or "") a crosshair draws
+   // nothing: the bitmap control would draw its placeholder outline box.
+   if (mBitmap.isNull() && mBitmapAssetRef.notNull())
+      mBitmap = getBitmap();
+   if (mBitmap)
+      Parent::onRender(offset,updateRect);
+   else
+      renderChildControls(offset, updateRect);
 
    // Get control camera info
    MatrixF cam;
