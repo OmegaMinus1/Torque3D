@@ -52,6 +52,8 @@ public:
    const char* getName() const override { return "ambient"; }
    F32 getStart() const override { return mStart; }
    F32 getEnd() const override { return mEnd; }
+   /// an ambient sequence loops, as a TSStatic or ShapeBase plays it
+   U32 getFlags() const override { return TSShape::Cyclic; }
 };
 
 /// Imports Maya ASCII (.ma) scenes: MayaAscii reads the file, this turns the result into a TSShape
