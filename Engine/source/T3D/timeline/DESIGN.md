@@ -28,6 +28,7 @@ for ever, and can play backwards.
 | Camera | position, look and field of view keys, eased: the cutscene camera | a server `Camera` the clients look through, and `GameConnection::setControlCameraFov` |
 | Object | position, rotation and scale keys for one object | `SceneObject::setTransform` / `setScale`; networked as a move is now |
 | Animation | clips: play a sequence on a shape (thread, speed, blend) | `ShapeBase` threads; `TSStatic`'s ambient sequence |
+| Path | clips: an object follows a `Path` (see 1a) | `SimPath` and its `Marker`s; the Object and Animation tracks' code |
 | Light | brightness, colour and range keys | `LightBase` fields, sent to clients through its existing update |
 | Field | keys for one plain number, colour or point field of an object | `setDataField` plus `inspectPostApply`; script and command fields can't be chosen (see 6) |
 | Scene | time of day, fog, wind, the sky's brightness, a PostFX preset blend | `TimeOfDay`, `LevelInfo`, `ScatterSky`, PostFX |
@@ -39,6 +40,28 @@ for ever, and can play backwards.
 Between keys, each value eases: linear, smooth (in and out), or a step. The default is smooth. Rotations ease along the
 shortest way (quaternion slerp). Camera and object positions can follow a curve through their keys (Catmull-Rom, as
 `CameraSpline` does) instead of straight lines.
+
+## 1a. Path tracks: walking a creature along a path
+
+The case is a creature that roars, then walks off across the plain: an animation clip, then a path clip.
+
+- A path clip names a `Path` in the level (its `Marker`s, as `PathCamera` and `PathShape` use) and a speed in metres a
+  second, or a length in time. The speed can change along the path, read from each marker's `msToNext`, or eased with
+  speed keys on the clip.
+- The object is placed on the curve through the markers (Catmull-Rom, or straight between them as a marker's
+  `smoothingType` says) and **turns to face along it**. Turning is eased, with a most degrees a second, so a corner
+  is a turn and not a snap. Optional banking for flyers, and a pitch that follows the slope or stays upright.
+- **Feet in step.** A path clip names a sequence (`walk`, `run`) and that sequence's ground speed: the distance one
+  cycle covers, found from the shape's ground transform when it has one, or typed. The sequence plays at
+  `speed / groundSpeed`, so the feet don't slide when the speed changes. Above a speed you set, it switches to a
+  second sequence (walk to run) with a blend.
+- **Ground.** "Stick to the ground" drops each point onto the terrain or the objects below, so a path can be drawn
+  roughly over hills.
+- A path clip can start where the object is: it walks to the path's first marker, then follows it.
+- At its end the object stays where it stopped, facing along the path, and the next clip (an idle, another roar)
+  carries on from there. Played backwards, it walks the path back.
+- In the editor, scrubbing a path clip walks the object along the path. Selecting the clip shows the path and its
+  markers in the view, to edit with the existing path tools.
 
 ## 2. Sub-timelines (nesting)
 
@@ -164,7 +187,8 @@ Each step gets its own commits, a test, and a README section.
    undo.
 3. **T3, cutscenes.** Camera tracks with curves and field of view, letterbox, locked input, skip, audience.
 4. **T4, nesting and waits.** Sub-timelines, inline and alongside, retargeting, and Wait tracks.
-5. **T5, more tracks.** Animation and Scene tracks, the level's script, and Script clips.
+5. **T5, more tracks.** Animation, Path and Scene tracks, the level's script, and Script clips. The path test walks a
+   shape around a closed path at two speeds and checks its position, heading and sequence rate at fixed ticks.
 6. **T6, the port.** The `timeline.*` commands and the event, plus the MCP README.
 
 A running timeline costs a few runners a tick: the test checks that 50 runners stay under 0.1 ms a tick.
