@@ -1224,8 +1224,15 @@ void TSShapeLoader::install()
       for (S32 m = 0; m < shape->meshes.size(); m++)
          if (shape->meshes[m])
             targets += (U32)shape->meshes[m]->mMorphTargets.size();
-      Con::printf("[morph] %d morph targets (%d on meshes), %d weight tracks", shape->morphNames.size(), targets,
-         shape->morphTracks.size());
+      S32 moving = 0;
+      for (S32 t = 0; t < shape->morphTracks.size(); t++)
+      {
+         const Vector<F32>& w = shape->morphTracks[t].weights;
+         for (S32 k = 1; k < w.size(); k++)
+            if (w[k] != w[0]) { moving++; break; }
+      }
+      Con::printf("[morph] %d morph targets (%d on meshes), %d weight tracks (%d that change)", shape->morphNames.size(),
+         targets, shape->morphTracks.size(), moving);
    }
 
    // Remove empty meshes and objects
