@@ -52,6 +52,7 @@ AssetImportConfig::AssetImportConfig() :
    AdjustFloor(false),
    CollapseSubmeshes(false),
    LODType("TrailingNumber"),
+   singleDetailSize(2),
    AlwaysImportedNodes(""),
    AlwaysIgnoreNodes(""),
    AlwaysImportMeshes(""),
@@ -2890,6 +2891,37 @@ Torque::Path AssetImporter::importImageAsset(AssetImportObject* assetItem)
    String tamlPath = targetPath + "/" + assetName + ".asset.taml";
    String originalPath = assetItem->filePath.getFullPath().c_str();
 
+   // The asset names its file relative to the asset's folder. An image found below that folder (a shape's
+   // Textures/... folder) is named by its path from there; one from outside it is copied in, as shape files are.
+   {
+      char qualifiedFromFile[2048];
+      char qualifiedTarget[2048];
+#ifndef TORQUE_SECURE_VFS
+      Platform::makeFullPathName(originalPath.c_str(), qualifiedFromFile, sizeof(qualifiedFromFile));
+      Platform::makeFullPathName(targetPath.c_str(), qualifiedTarget, sizeof(qualifiedTarget));
+#else
+      dStrcpy(qualifiedFromFile, originalPath.c_str(), sizeof(qualifiedFromFile));
+      dStrcpy(qualifiedTarget, targetPath.c_str(), sizeof(qualifiedTarget));
+#endif
+      String from = qualifiedFromFile;
+      String base = String(qualifiedTarget);
+      if (!base.endsWith("/"))
+         base += "/";
+      if (from.length() > base.length() && from.compare(base, base.length(), String::NoCase) == 0)
+      {
+         assetPath = "@" + from.substr(base.length());
+      }
+      else if (!isReimport)
+      {
+         const String to = base + imageFileName;
+         if (!Torque::FS::IsFile(to.c_str()) && Torque::FS::IsFile(from.c_str()) && !Torque::FS::CopyFile(from.c_str(), to.c_str(), true))
+         {
+            dSprintf(importLogBuffer, sizeof(importLogBuffer), "Error! Unable to copy file %s", from.c_str());
+            activityLog.push_back(importLogBuffer);
+         }
+      }
+   }
+
    newAsset->setAssetName(assetName);
    newAsset->setImageFile(assetPath.c_str());
 
@@ -3253,7 +3285,8 @@ Torque::Path AssetImporter::importShapeAsset(AssetImportObject* assetItem)
    {
       constructor = new TSShapeConstructor(StringTable->insert(fullAssetName.c_str()));
 
-      String constructorName = assetItem->filePath.getFileName() + assetItem->filePath.getExtension().substr(0, 3);
+      const String shapeExt = assetItem->filePath.getExtension();
+      String constructorName = assetItem->filePath.getFileName() + shapeExt.substr(0, getMin(shapeExt.length(), (dsize_t)3));
       constructorName.replace(" ", "_");
       constructorName.replace("-", "_");
       constructorName.replace(".", "_");
