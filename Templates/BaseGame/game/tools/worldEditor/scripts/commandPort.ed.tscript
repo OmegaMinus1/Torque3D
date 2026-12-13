@@ -5,12 +5,12 @@
 // Off until commandPortStart() (or -commandPort [port] on the command line, or $pref::WorldEditor::commandPort).
 // Loaded at start with tools/main, so it can be on before the World Editor is first opened (editor.open opens it).
 // It listens on 127.0.0.1 only. Every edit goes through the editor's undo manager, so Ctrl+Z takes it back.
-// Commands can't run script, start programs or read files; mission.save writes the open mission, and
-// screenshot writes a PNG into screenshots/ under the game folder.
+// Commands can't run script, start programs or read files, and of an object's fields they set only its assets;
+// mission.save writes the open mission, and screenshot writes a PNG into screenshots/ under the game folder.
 //
 // Asking:   {"id": 1, "cmd": "place", "args": {"shape": "FPSGameplay:Lurker", "position": [0, 5, 0]}}
 // Answers:  {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": "..."}
-// Events:   {"event": "hello" | "selection" | "commands" | "scene", "data": {...}}  (no id)
+// Events:   {"event": "hello" | "selection" | "commands" | "scene" | "play" | "loaded", "data": {...}}  (no id)
 // Units: metres, Z up, angles in degrees, colours 0 to 1.
 //-----------------------------------------------------------------------------
 
@@ -210,7 +210,8 @@ function cpFail(%text)
 // What a command needs, and the list of commands
 
 // cpCommand(name, needs, params, help): needs is any, mission, editor or selection; params are words name:type,
-// with ? after an optional one; type is string, number, vec3, number|vec3, bool or enum(a,b,...)
+// with ? after an optional one; type is string, number, vec3, number|vec3, bool, enum(a,b,...) or json (an object,
+// read as its JSON text)
 function cpCommand(%name, %needs, %params, %help)
 {
    %i = $CommandPort::index[%name];
@@ -308,6 +309,25 @@ function commandPortPoll(%now)
    {
       $CommandPort::lastScene = %scene;
       commandPortBroadcast("scene", %scene);
+   }
+   %playing = ($missionRunning && isObject(getScene(0)) && !EditorIsActive()) ? "1" : "0";
+   if (%playing !$= $CommandPort::lastPlaying)
+   {
+      $CommandPort::lastPlaying = %playing;
+      commandPortBroadcast("play", cpPlayJson());
+   }
+   %level = ($missionRunning && isObject(getScene(0))) ? $Server::MissionFile : "";
+   if (%level !$= $CommandPort::lastLevel)
+   {
+      $CommandPort::lastLevel = %level;
+      if (%level !$= "")
+      {
+         %d = cpNew();
+         %d.j_level = %level;
+         %d.j_objects = cpCountObjects(getScene(0));
+         %d.j_markers = cpFindMarkers();
+         commandPortBroadcast("loaded", cpDone(%d));
+      }
    }
 
    if (!%now)
@@ -772,6 +792,371 @@ function CommandPort_mission_save(%args)
    %d = cpNew();
    %d.j_saved = $Server::MissionFile;
    return cpDone(%d);
+}
+
+//-----------------------------------------------------------------------------
+// An object's fields
+
+cpCommand("object.get", "mission", "object:string?",
+   "an object's id, class, name and fields as text (those not at a new object's value; script fields left out), the selected one if object isn't given");
+function CommandPort_object_get(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   return jsonFromObject(%o, false);
+}
+
+cpCommand("object.set", "editor", "object:string? field:string value:string",
+   "swap an object's asset: set a field that names a shape, animation, material, image, sound or cubemap asset (as object.get names it) to another declared asset of that kind; an undo step. No other field can be set");
+function CommandPort_object_set(%args)
+{
+   %o = cpTarget(%args);
+   if (%o $= "")
+      return "";
+   return cpSwapAsset(%o, %args.j_field, %args.j_value, true);
+}
+
+// "field[i]": the field's name, its index (-1 for none), and its value on an object
+function cpFieldName(%field)
+{
+   %open = strpos(%field, "[");
+   return (%open > 0 && endsWith(%field, "]")) ? getSubStr(%field, 0, %open) : %field;
+}
+
+function cpFieldIndex(%field)
+{
+   %open = strpos(%field, "[");
+   return (%open > 0 && endsWith(%field, "]")) ? getSubStr(%field, %open + 1, strlen(%field) - %open - 2) : -1;
+}
+
+function cpGetField(%o, %field)
+{
+   return %o.getFieldValue(cpFieldName(%field), cpFieldIndex(%field));
+}
+
+// swap one asset field of an object as an undo step; the change as JSON (with %json), or "" with the error set
+function cpSwapAsset(%o, %field, %value, %json)
+{
+   %kind = isContentField(%o, %field);
+   if (%kind $= "")
+      return cpFail(%o.getClassName() @ "'s " @ %field @ " isn't an asset field: only assets can be swapped (shapes, animations, materials, images, sounds, cubemaps)");
+   if (!AssetDatabase.isDeclaredAsset(%value))
+      return cpFail("no asset " @ %value);
+   if (AssetDatabase.getAssetType(%value) !$= %kind)
+      return cpFail(%value @ " is a " @ AssetDatabase.getAssetType(%value) @ "; " @ %field @ " takes a " @ %kind);
+   %name = cpFieldName(%field);
+   %index = cpFieldIndex(%field);
+   %old = %o.getFieldValue(%name, %index);
+   if (!setContentField(%o, %field, %value))
+      return cpFail(%field @ " wasn't set");
+
+   pushInstantGroup();
+   %action = new InspectorFieldUndoAction()
+   {
+      actionName = "Swap " @ %field;
+      objectId = %o.getId();
+      fieldName = %name;
+      fieldValue = %old;
+      arrayIndex = (%index == -1) ? "(null)" : %index;
+   };
+   popInstantGroup();
+   %action.addToManager(Editor.getUndoManager());
+   EWorldEditor.isDirty = true;
+   EWorldEditor.syncGui();
+   if (!%json)
+      return "1";
+
+   %d = cpNew();
+   %d.j_id = %o.getId();
+   %d.j_field = %field;
+   %d.j_was = %old;
+   %d.j_value = %o.getFieldValue(%name, %index);
+   return cpDone(%d);
+}
+
+//-----------------------------------------------------------------------------
+// Markers: spawn points, waypoints and the editor's camera bookmarks
+
+$CommandPort::markerClasses = "SpawnSphere WayPoint CameraBookmark";
+
+// the markers in a list ($CommandPort::marker[i], $CommandPort::markerCount), in the level's order
+function cpFindMarkers()
+{
+   $CommandPort::markerCount = 0;
+   cpFindMarkersIn(getScene(0));
+   return $CommandPort::markerCount;
+}
+
+function cpFindMarkersIn(%group)
+{
+   for (%i = 0; %i < %group.getCount(); %i++)
+   {
+      %o = %group.getObject(%i);
+      foreach$ (%class in $CommandPort::markerClasses)
+         if (%o.isMemberOfClass(%class))
+         {
+            $CommandPort::marker[$CommandPort::markerCount] = %o;
+            $CommandPort::markerCount++;
+            break;
+         }
+      if (%o.isMemberOfClass("SimGroup"))
+         cpFindMarkersIn(%o);
+   }
+}
+
+// a marker by name or index (of the markers, or of those of a class), or the first one; "" with the error set
+function cpMarker(%name, %index, %class)
+{
+   %n = 0;
+   %count = cpFindMarkers();
+   for (%i = 0; %i < %count; %i++)
+   {
+      %m = $CommandPort::marker[%i];
+      if (%class !$= "" && !%m.isMemberOfClass(%class))
+         continue;
+      if (%name !$= "")
+         %match = (%m.getName() $= %name);
+      else
+         %match = (%index $= "" || %n == %index);
+      if (%match)
+         return %m;
+      %n++;
+   }
+   %what = (%class $= "") ? "marker" : %class;
+   if (%name !$= "")
+      return cpFail("no " @ %what @ " named " @ %name @ ": ask marker.list");
+   return cpFail(%index $= "" ? "the level has no " @ %what : "no " @ %what @ " " @ %index @ ": ask marker.list");
+}
+
+function cpMarkerJson(%m, %index)
+{
+   %d = cpNew();
+   %d.j_index = %index;
+   %d.j_id = %m.getId();
+   %d.j_name = %m.getName();
+   %d.j_kind = %m.getClassName();
+   %d.j_position = %m.getPosition();
+   %d.j_yaw = getWord(%m.getEulerRotation(), 2);
+   if (%m.isMemberOfClass("SpawnSphere"))
+      %d.j_spawns = %m.spawnClass;
+   return cpDone(%d);
+}
+
+cpCommand("marker.list", "mission", "", "the level's markers (spawn points, waypoints, camera bookmarks): index, name, kind, position, yaw");
+function CommandPort_marker_list(%args)
+{
+   %json = "";
+   %count = cpFindMarkers();
+   for (%i = 0; %i < %count; %i++)
+      %json = %json @ (%i ? "," : "") @ cpMarkerJson($CommandPort::marker[%i], %i);
+   return "{\"count\":" @ $CommandPort::markerCount @ ",\"markers\":[" @ %json @ "]}";
+}
+
+cpCommand("marker.go", "editor", "name:string? index:number?",
+   "select a marker and fly the camera to it (a camera bookmark's own view; above a spawn point or waypoint, facing its way)");
+function CommandPort_marker_go(%args)
+{
+   %m = cpMarker(%args.j_name, %args.j_index, "");
+   if (%m $= "")
+      return "";
+   %c = cpCamera();
+   if (!isObject(%c))
+      return cpFail("no camera");
+   %rot = getWords(%m.getTransform(), 3, 6);
+   if (%m.isMemberOfClass("CameraBookmark"))
+      %c.setTransform(%m.getTransform());
+   else
+      %c.setTransform(VectorAdd(%m.getPosition(), "0 0 2") SPC %rot);
+   EWorldEditor.clearSelection();
+   EWorldEditor.selectObject(%m);
+   return cpMarkerJson(%m, "");
+}
+
+//-----------------------------------------------------------------------------
+// Playing: the editor closed, the player in control
+
+function cpPlayJson()
+{
+   %d = cpNew();
+   %playing = $missionRunning && isObject(getScene(0)) && !EditorIsActive();
+   %d.j_playing = %playing ? "true" : "false";
+   if (%playing && isObject(LocalClientConnection.player))
+      %d.j_player = LocalClientConnection.player.getPosition();
+   return cpDone(%d);
+}
+
+cpCommand("play.start", "mission", "from:enum(player,here,spawn)? spawn:string?",
+   "close the editor and play: the player where it was (player), at the editor's camera (here), or at a spawn point (spawn, the first or the one named)");
+function CommandPort_play_start(%args)
+{
+   %client = LocalClientConnection;
+   %from = %args.j_from;
+   if (%from $= "")
+      %from = (%args.j_spawn !$= "") ? "spawn" : "player";
+   if (%from !$= "player" && !isObject(%client.player))
+      return cpFail("this level has no player to place: play.start from=player");
+   if (%from $= "spawn")
+   {
+      %s = cpMarker(%args.j_spawn, "", "SpawnSphere");
+      if (%s $= "")
+         return "";
+      %obj = %client.player.getObjectMount();
+      if (!isObject(%obj))
+         %obj = %client.player;
+      %obj.setTransform(%s.getTransform());
+      %obj.setVelocity("0 0 0");
+   }
+   else if (%from $= "here")
+   {
+      if (!EditorIsActive())
+         return cpFail("from=here plays from the editor's camera: the editor isn't open");
+      serverCmdDropPlayerAtCamera(%client);
+   }
+   if (EditorIsActive())
+      toggleEditor(true);
+   if (EditorIsActive())
+      return cpFail("the editor didn't close");
+   if (isObject(%client.player))
+   {
+      %client.setControlObject(%client.player);
+      %client.setCameraObject(%client.player);
+   }
+   return cpPlayJson();
+}
+
+cpCommand("play.stop", "mission", "", "stop playing: open the World Editor again (as F11 does)");
+function CommandPort_play_stop(%args)
+{
+   return CommandPort_editor_open(%args);
+}
+
+cpCommand("play.state", "any", "", "whether the level is being played (the editor closed), and where the player is");
+function CommandPort_play_state(%args)
+{
+   return cpPlayJson();
+}
+
+//-----------------------------------------------------------------------------
+// A whole scene, or part of one, as JSON
+
+cpCommand("scene.get", "mission", "object:string? selection:bool?",
+   "the level's objects as JSON ({\"objects\": [{class, name, fields, objects}]}, fields as the level file keeps them, script left out); object gives one object or group, selection the selected objects");
+function CommandPort_scene_get(%args)
+{
+   %json = "";
+   if (%args.j_selection)
+   {
+      if (!EditorIsActive() || EWorldEditor.getSelectionSize() == 0)
+         return cpFail("nothing is selected");
+      for (%i = 0; %i < EWorldEditor.getSelectionSize(); %i++)
+         %json = %json @ (%i ? "," : "") @ jsonFromObject(EWorldEditor.getSelectedObject(%i), true);
+   }
+   else if (%args.j_object !$= "")
+   {
+      %o = cpTarget(%args);
+      if (%o $= "")
+         return "";
+      %json = jsonFromObject(%o, true);
+   }
+   else
+   {
+      %scene = getScene(0);
+      for (%i = 0; %i < %scene.getCount(); %i++)
+         %json = %json @ (%i ? "," : "") @ jsonFromObject(%scene.getObject(%i), true);
+   }
+   return "{\"objects\":[" @ %json @ "]}";
+}
+
+cpCommand("scene.swap", "editor", "scene:json",
+   "swap assets across the level from a scene as scene.get gives it: each object, found by id or else by name and of the same class, takes the asset fields given for it (shapes, animations, materials, images, sounds, cubemaps); nothing is added or removed, other fields are ignored; one undo step");
+function CommandPort_scene_swap(%args)
+{
+   %scene = cpNew();
+   if (!jsonParseFields(%args.j_scene, %scene, "j_") || jsonArrayCount(%scene.j_objects) < 0)
+   {
+      %scene.delete();
+      return cpFail("scene must be {\"objects\": [...]}, as scene.get gives it");
+   }
+   %list = %scene.j_objects;
+   %scene.delete();
+
+   $CommandPort::swapCount = 0;
+   $CommandPort::swapSame = 0;
+   $CommandPort::swapIgnored = 0;
+   $CommandPort::swapErrors = "";
+   %undo = Editor.getUndoManager();
+   %undo.pushCompound("Swap assets");
+   for (%i = 0; %i < jsonArrayCount(%list); %i++)
+      cpSwapObject(jsonArrayItem(%list, %i));
+   %undo.popCompound($CommandPort::swapCount == 0);
+
+   %d = cpNew();
+   %d.j_swapped = $CommandPort::swapCount;
+   %d.j_unchanged = $CommandPort::swapSame;
+   %d.j_ignored = $CommandPort::swapIgnored;
+   if ($CommandPort::swapErrors !$= "")
+      %d.j_problems = "[" @ $CommandPort::swapErrors @ "]";
+   return cpDone(%d);
+}
+
+function cpSwapProblem(%text)
+{
+   $CommandPort::swapErrors = $CommandPort::swapErrors @ ($CommandPort::swapErrors $= "" ? "" : ",") @ jsonQuote(%text);
+}
+
+// one object of a swap, and those in it
+function cpSwapObject(%json)
+{
+   %t = cpNew();
+   if (!jsonParseFields(%json, %t, "j_"))
+   {
+      %t.delete();
+      return cpSwapProblem("an item isn't an object");
+   }
+   %class = %t.j_class;
+   %id = %t.j_id;
+   %name = %t.j_name;
+   %fieldsJson = %t.j_fields;
+   %children = %t.j_objects;
+   %t.delete();
+
+   %o = "";
+   if (%id !$= "" && isObject(%id) && %id.getClassName() $= %class)
+      %o = %id.getId();
+   else if (%name !$= "" && isObject(%name) && %name.getClassName() $= %class)
+      %o = %name.getId();
+   if (%o $= "")
+      cpSwapProblem("no " @ %class @ " " @ (%name !$= "" ? %name : %id) @ " in the level");
+   else if (%fieldsJson !$= "")
+   {
+      %fields = cpNew();
+      jsonParseFields(%fieldsJson, %fields, "f_");
+      for (%f = 0; %f < %fields.getDynamicFieldCount(); %f++)
+      {
+         %field = getSubStr(getField(%fields.getDynamicField(%f), 0), 2, 999);
+         %value = %fields.getFieldValue("f_" @ %field);
+         if (isContentField(%o, %field) $= "")
+         {
+            $CommandPort::swapIgnored++;
+            continue;
+         }
+         if (cpGetField(%o, %field) $= %value)
+         {
+            $CommandPort::swapSame++;
+            continue;
+         }
+         $CommandPort::error = "";
+         if (cpSwapAsset(%o, %field, %value, false) $= "")
+            cpSwapProblem(%o.getName() @ " (" @ %o.getId() @ "): " @ $CommandPort::error);
+         else
+            $CommandPort::swapCount++;
+         $CommandPort::error = "";
+      }
+      %fields.delete();
+   }
+   for (%i = 0; %i < jsonArrayCount(%children); %i++)
+      cpSwapObject(jsonArrayItem(%children, %i));
 }
 
 //-----------------------------------------------------------------------------

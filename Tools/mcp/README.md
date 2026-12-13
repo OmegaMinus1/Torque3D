@@ -40,7 +40,8 @@ time.
 ## What's safe
 
 - Local only, and off until switched on.
-- The commands can't run script, start programs or read files. `mission_save` saves the open level to its own file
+- The commands can't run script, start programs or read files. The only fields they set are asset fields (see
+  "Swapping assets"), and what they read leaves script out. `mission_save` saves the open level to its own file
   and `screenshot` writes a PNG into `screenshots/` under the game folder; nothing else writes.
 - Don't build on the telnet console for this: that evaluates any script it's sent.
 
@@ -61,10 +62,12 @@ Events come whenever they happen, with no `id`:
 | `selection` | the selection changed (by anyone) | `{"kind": "object", "id": .., "name": .., "type": .., "count": ..}` or `{"kind": "none"}` |
 | `commands` | what can run changed | none: ask `commands` again |
 | `scene` | the object count or the undo steps changed | `{"loaded": true, "objects": 716, "undo": 3}` |
+| `play` | play started or stopped (the editor closed or opened, by anyone) | `{"playing": true, "player": "x y z"}` |
+| `loaded` | a level was loaded | `{"level": "data/.../Pacific.mis", "objects": 716, "markers": 4}` |
 
 `commands` answers with what can run now: each has `name`, `needs`, `help` and `params` (`name`, `type`,
-`optional`, and `values` for an enum). Types are `string`, `number`, `vec3` (three numbers), `number|vec3`, `bool`
-and `enum`.
+`optional`, and `values` for an enum). Types are `string`, `number`, `vec3` (three numbers), `number|vec3`, `bool`,
+`enum` and `json` (a JSON object).
 
 Units: metres with Z up, angles in degrees, colours 0 to 1.
 
@@ -94,6 +97,37 @@ Units: metres with Z up, angles in degrees, colours 0 to 1.
 | `mission.save` | editor | | save the level |
 | `delete` | selection | | delete the selection |
 | `duplicate` | selection | `by?` (default 1 0 0) | copy the selection, moved by an offset |
+| `object.get` | mission | `object?` | an object's id, class, name and fields, as text |
+| `object.set` | editor | `object?`, `field`, `value` | swap one of its assets for another of the same kind; an undo step |
+| `marker.list` | mission | | the spawn points, waypoints and camera bookmarks: index, name, kind, position, yaw |
+| `marker.go` | editor | `name?` or `index?` | select a marker and fly the camera to it |
+| `play.start` | mission | `from?` player, here or spawn; `spawn?` | close the editor and play: where the player was, at the camera, or at a spawn point |
+| `play.stop` | mission | | open the editor again |
+| `play.state` | any | | whether the level is being played, and where the player is |
+| `scene.get` | mission | `object?`, `selection?` | the level's objects as JSON (or one object or group, or the selection) |
+| `scene.swap` | editor | `scene` | swap assets across the level from JSON as `scene.get` gives it; one undo step |
+
+### Swapping assets
+
+The port changes an object's content only by swapping its assets: a field that names a shape, animation, material,
+image, sound or cubemap asset can be set to another declared asset of the same kind. Nothing else can be set, and
+nothing is added or removed except by `place`, `light.add`, `duplicate` and `delete`.
+
+`object.get` gives an object's fields as a level file keeps them (those not at a new object's value), as text:
+`{"id": 4123, "class": "TSStatic", "name": "Crate1", "fields": {"position": "2 0 3", "shapeAsset":
+"FPSGameplay:barrelred_unbk"}}`. An array field's elements are `field[i]`. `object.set` swaps one:
+
+    {"cmd": "object.set", "args": {"object": "Crate1", "field": "shapeAsset", "value": "FPSGameplay:barrelgreen_unbk"}}
+
+`scene.get` gives many objects as JSON, `{"objects": [{"id", "class", "name", "fields", "objects": [...]}]}` (a
+group's objects in its `objects`), and `scene.swap` takes that back: each object, found by its id or else by its
+name, and only if it's of the same class, takes the asset fields given for it. Other fields are ignored, so a program
+can `scene.get` the level, change the assets it wants (a new rock everywhere, the night versions of the materials)
+and hand it all back as one undo step. The answer counts what was swapped, unchanged and ignored, and lists
+problems (an object not found, an asset not declared or of the wrong kind).
+
+`object.get` and `scene.get` leave out script: command fields, fields that are run as script (a spawn sphere's
+`spawnProperties` and `spawnIf`), and dynamic fields.
 
 New commands go in `Templates/BaseGame/game/tools/worldEditor/scripts/commandPort.ed.tscript`: one `cpCommand(name,
 needs, params, help)` line and a `CommandPort_<name with _ for .>(%args)` function that reads `%args.j_<param>` and

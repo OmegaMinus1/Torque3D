@@ -115,6 +115,8 @@ def schema_of(param):
         s = {"type": "boolean"}
     elif t == "enum":
         s = {"type": "string", "enum": param.get("values", [])}
+    elif t == "json":
+        s = {"type": "object"}
     else:
         s = {"type": "string"}
     return s
