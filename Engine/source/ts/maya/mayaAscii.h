@@ -95,6 +95,10 @@ namespace MayaAscii
       int parent = -1;               ///< index in Scene::transforms, -1 at the top
       bool joint = false;
       bool hidden = false;
+      /// The channels are driven by nodes the reader doesn't run (constraints, a control rig): the rest pose is
+      /// this local matrix, taken from the joint's bind pose, in place of the channels
+      bool fromBindPose = false;
+      Mat4 bindLocal = Mat4::identity();
       double channel[NumChannels] = { 0, 0, 0, 0, 0, 0, 1, 1, 1 };   ///< translate, rotate (radians), scale
       double jointOrient[3] = { 0, 0, 0 };                           ///< radians
       double rotateAxis[3] = { 0, 0, 0 };                            ///< radians

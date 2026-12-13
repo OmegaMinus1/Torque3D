@@ -14,13 +14,15 @@ No library and no CMake option: the reader is plain C++.
 | `mayaAscii.h/.cpp` | The reader: runs the commands into nodes and connections, then evaluates meshes, skins, blend shapes, materials and curves. Standard C++ only, no Torque headers, so it builds and tests on its own. |
 | `mayaShapeLoader.h/.cpp` | Registers the `ma` extension and turns the scene into a `TSShape` (`MayaShapeLoader`, plus the sequence and material classes). |
 | `mayaAppNode.h/.cpp`, `mayaAppMesh.h/.cpp` | The scene's transforms and meshes as `AppNode` / `AppMesh`. |
-| `test/` | Three hand-written scenes and a test of the reader that needs neither the engine nor a GPU. |
+| `test/` | Four hand-written scenes and a test of the reader that needs neither the engine nor a GPU. |
 
 ## What is read
 
 - **Transforms and joints**: translate, rotate with its rotate order, scale, joint orient, rotate axis; parents from
   `createNode -p` and the `parent` command. Transforms that hold no mesh and no joint (cameras, lights, empty groups)
-  are left out.
+  are left out. A joint whose translate or rotate is driven by nodes the reader doesn't run (a control rig's
+  constraints) has no values in the file for those channels; its rest pose comes from the bind pose the joint keeps
+  (`.bindPose`), so a character exported with its rig still stands in its bind pose.
 - **Meshes that show** (not hidden, not intermediate): for a deformed mesh, the shape its deformer chain starts from
   (`...ShapeOrig`) with its tweaks (`pnts`); map1 UVs; per face-corner normals, or, where the file has none, normals
   made the way Maya makes them (faces averaged by area round a vertex, split at hard edges). Polygons are fanned into
@@ -36,7 +38,9 @@ No library and no CMake option: the reader is plain C++.
   space normals, or an `aiNormalMap`; a `bump2d` used as a height bump is not taken as one. One file on both roughness
   and metalness is a packed (ORM) map.
 - **skinClusters**: each vertex's weights (the strongest four, normalised), the joints on the cluster's `matrix[i]`
-  inputs, and their bind matrices (`bindPreMatrix[i]` and `geomMatrix`).
+  inputs, and their bind matrices (`bindPreMatrix[i]` and `geomMatrix`). A mesh keeps only the joints it is weighted
+  to: a character's pieces are often each bound to the whole skeleton, and Torque skins a mesh with at most
+  `$MaxSkinBones` (70) bones.
 - **blendShapes**: each target's full-weight offsets (`inputTargetItem[6000]`), named from the alias list or the node
   driving the weight. They become the mesh's morph targets.
 - **Animation**: curves driven by time (`animCurveTL`, `animCurveTA`, `animCurveTU`) on translate, rotate and scale
@@ -94,6 +98,10 @@ lists. A map the file names but that can't be found is logged as a warning.
 g++ -std=c++17 -IEngine/source Engine/source/ts/maya/mayaAscii.cpp Engine/source/ts/maya/test/mayaAsciiTest.cpp -o mayaAsciiTest
 ./mayaAsciiTest Engine/source/ts/maya/test
 ```
+
+`test/rig.ma` is a quad skinned to a joint chain a control rig drives: one joint's channels come from constraints and
+only its bind pose is in the file, and another joint is on the skinCluster without weight. The test checks the rest
+pose, that the mesh keeps two joints, and that it skins back onto itself.
 
 `test/pbr.ma` has three quads with PBR materials wired three ways: an aiStandardSurface with a normal map through
 `bump2d`, a packed map on roughness and metalness, and emission; a lambert with only a base colour on another

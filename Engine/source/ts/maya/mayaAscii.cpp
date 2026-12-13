@@ -175,6 +175,8 @@ double Curve::evaluate(double t) const
 Mat4 Scene::localMatrix(int index, bool useCurves, double t) const
 {
    const Transform& x = transforms[size_t(index)];
+   if (x.fromBindPose && !(useCurves && transformAnimated(index)))
+      return x.bindLocal;
    double c[NumChannels];
    for (int i = 0; i < NumChannels; ++i)
       c[i] = (useCurves && x.curve[i] >= 0) ? curves[size_t(x.curve[i])].evaluate(t) : x.channel[i];
@@ -298,6 +300,8 @@ namespace
       string type, parent;
       // transform / joint (angles as written, in the file's angular unit; translation in its linear unit)
       double t[3] = { 0, 0, 0 }, r[3] = { 0, 0, 0 }, s[3] = { 1, 1, 1 }, jo[3] = { 0, 0, 0 }, ra[3] = { 0, 0, 0 };
+      bool hasBindPose = false;
+      Mat4 bindPose = Mat4::identity();     ///< joint: .bps, its world matrix when bound
       int ro = 0;
       bool hidden = false, intermediate = false;
       // mesh
@@ -510,6 +514,12 @@ namespace
          else if (attr == "rx") one(n.r[0]); else if (attr == "ry") one(n.r[1]); else if (attr == "rz") one(n.r[2]);
          else if (attr == "sx") one(n.s[0]); else if (attr == "sy") one(n.s[1]); else if (attr == "sz") one(n.s[2]);
          else if (attr == "jox") one(n.jo[0]); else if (attr == "joy") one(n.jo[1]); else if (attr == "joz") one(n.jo[2]);
+         else if ((attr == "bps" || attr == "bindPose") && type == "matrix" && vals.size() >= 16)
+         {
+            for (size_t k = 0; k < 16; ++k)
+               n.bindPose.m[k] = num(vals[k]);
+            n.hasBindPose = true;
+         }
          return;
       }
 
@@ -1476,6 +1486,32 @@ namespace
          }
          mesh.parts.push_back(std::move(part));
       }
+      // only the joints this mesh is weighted to: a character's pieces are usually each bound to the whole
+      // skeleton, and Torque skins a mesh with a limited number of bones
+      if (skin && !mesh.parts.empty())
+      {
+         std::vector<int> remap(mesh.joints.size(), -1);
+         for (const MeshPart& p : mesh.parts)
+            for (size_t v = 0; v < p.skinJoint.size(); ++v)
+               for (int k = 0; k < 4; ++k)
+                  if (p.skinWeight[v][k] > 0.0f)
+                     remap[size_t(p.skinJoint[v][k])] = 0;
+         std::vector<int> joints;
+         std::vector<Mat4> inverseBind;
+         for (size_t j = 0; j < remap.size(); ++j)
+            if (remap[j] == 0)
+            {
+               remap[j] = int(joints.size());
+               joints.push_back(mesh.joints[j]);
+               inverseBind.push_back(mesh.inverseBind[j]);
+            }
+         for (MeshPart& p : mesh.parts)
+            for (size_t v = 0; v < p.skinJoint.size(); ++v)
+               for (int k = 0; k < 4; ++k)
+                  p.skinJoint[v][k] = p.skinWeight[v][k] > 0.0f ? remap[size_t(p.skinJoint[v][k])] : 0;
+         mesh.joints = std::move(joints);
+         mesh.inverseBind = std::move(inverseBind);
+      }
       if (!mesh.parts.empty())
          out.meshes.push_back(std::move(mesh));
    }
@@ -1549,6 +1585,38 @@ bool parse(const std::string& text, Scene& out, std::string* error)
       int p = out.transforms[i].parent;
       for (size_t steps = 0; p >= 0; p = out.transforms[size_t(p)].parent)
          if (++steps > out.transforms.size()) { out.transforms[i].parent = -1; break; }
+   }
+
+   // joints a rig drives through constraints: the file holds no values for their driven channels, so their rest
+   // pose comes from the bind pose each joint keeps (parents first, as a child's local matrix needs its parent's)
+   {
+      static const char* const driven[] = { "t", "translate", "tx", "translateX", "ty", "translateY", "tz",
+         "translateZ", "r", "rotate", "rx", "rotateX", "ry", "rotateY", "rz", "rotateZ" };
+      std::vector<char> done(out.transforms.size(), 0);
+      std::function<void(int)> settle = [&](int i)
+      {
+         if (done[size_t(i)])
+            return;
+         done[size_t(i)] = 1;
+         Transform& x = out.transforms[size_t(i)];
+         if (x.parent >= 0)
+            settle(x.parent);
+         const RawNode& n = sc.nodes[rawOf[size_t(i)]];
+         if (!x.joint || !n.hasBindPose || out.transformAnimated(i))
+            return;
+         bool byOthers = false;
+         for (const char* a : driven)
+            byOthers |= !sc.source(x.name, a).empty();
+         if (!byOthers)
+            return;
+         Mat4 world = n.bindPose;
+         world.m[12] *= sc.linearToCm; world.m[13] *= sc.linearToCm; world.m[14] *= sc.linearToCm;
+         const Mat4 parentWorld = x.parent >= 0 ? out.worldMatrix(x.parent, false, 0.0) : Mat4::identity();
+         x.bindLocal = parentWorld.inverse() * world;
+         x.fromBindPose = true;
+      };
+      for (size_t i = 0; i < out.transforms.size(); ++i)
+         settle(int(i));
    }
 
    // the meshes that show

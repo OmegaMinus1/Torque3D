@@ -27,6 +27,7 @@
 
 #include "ts/maya/mayaAscii.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -251,6 +252,58 @@ static void testSkinned(const std::string& dir)
    }
 }
 
+static void testRig(const std::string& dir)
+{
+   std::printf("rig.ma\n");
+   Scene sc;
+   std::string err;
+   CHECK(loadFile(dir + "/rig.ma", sc, &err));
+   CHECK(sc.meshes.size() == 1);
+   const int hip = sc.find("hip"), knee = sc.find("knee"), ankle = sc.find("ankle");
+   CHECK(hip >= 0 && knee >= 0 && ankle >= 0);
+   CHECK(sc.find("ctrl") < 0);                                         // drives a joint but holds no mesh
+   if (sc.meshes.size() != 1 || hip < 0 || knee < 0 || ankle < 0)
+      return;
+
+   // knee's channels come from constraints: its rest pose is its bind pose, turned 90 degrees about Z
+   CHECK(!sc.transforms[size_t(hip)].fromBindPose);
+   CHECK(sc.transforms[size_t(knee)].fromBindPose);
+   const Mat4 kw = sc.worldMatrix(knee, false, 0.0);
+   CHECK_NEAR(kw.m[12], 10.0, 1e-9); CHECK_NEAR(kw.m[13], 50.0, 1e-9); CHECK_NEAR(kw.m[14], 0.0, 1e-9);
+   CHECK_NEAR(kw.m[0], 0.0, 1e-9); CHECK_NEAR(kw.m[1], 1.0, 1e-9);
+   // ankle has its own values, under the knee
+   const Mat4 aw = sc.worldMatrix(ankle, false, 0.0);
+   CHECK_NEAR(aw.m[12], 10.0, 1e-9); CHECK_NEAR(aw.m[13], 0.0, 1e-9);
+
+   // ankle carries no weight: the mesh keeps hip and knee only, and skins back onto itself at rest
+   const Mesh& m = sc.meshes[0];
+   CHECK(m.skinned);
+   CHECK(m.joints.size() == 2);
+   if (m.joints.size() != 2 || m.parts.size() != 1)
+      return;
+   CHECK(m.joints[0] == hip && m.joints[1] == knee);
+   const MeshPart& p = m.parts[0];
+   double worst = 0.0;
+   for (size_t v = 0; v < p.vertices.size(); ++v)
+   {
+      const double in[3] = { p.vertices[v].pos[0], p.vertices[v].pos[1], p.vertices[v].pos[2] };
+      double out[3] = { 0, 0, 0 };
+      for (int k = 0; k < 4; ++k)
+      {
+         if (p.skinWeight[v][k] <= 0.0f)
+            continue;
+         CHECK(p.skinJoint[v][k] >= 0 && p.skinJoint[v][k] < 2);
+         double t[3];
+         (sc.worldMatrix(m.joints[size_t(p.skinJoint[v][k])], false, 0.0) * m.inverseBind[size_t(p.skinJoint[v][k])]).transformPoint(in, t);
+         for (int c = 0; c < 3; ++c)
+            out[c] += t[c] * p.skinWeight[v][k];
+      }
+      for (int c = 0; c < 3; ++c)
+         worst = std::max(worst, std::fabs(out[c] - in[c]));
+   }
+   CHECK_NEAR(worst, 0.0, 1e-6);
+}
+
 static const Material* materialNamed(const Scene& sc, const std::string& name, size_t* index)
 {
    for (size_t i = 0; i < sc.materials.size(); ++i)
@@ -349,6 +402,7 @@ int main(int argc, char** argv)
    testCube(dir);
    testSkinned(dir);
    testPbr(dir);
+   testRig(dir);
    testRejects();
    std::printf(sFailures ? "%d check(s) failed\n" : "all checks passed\n", sFailures);
    return sFailures ? 1 : 0;
