@@ -470,7 +470,9 @@ bool GFXGLTextureManager::_loadTexture(GFXTextureObject *aTexture, GBitmap *pDL)
    const bool isCubemap = (target == GL_TEXTURE_CUBE_MAP) && pDL->getNumFaces() > 1;
    U32 faceCount = isCubemap ? 6 : 1;
 
-   for (U32 mip = 0; mip < mipLevels; mip++)
+   // the levels the bitmap holds: one without its mips (a greyscale map) gets the rest from glGenerateMipmap below
+   const U32 uploadLevels = getMax(1u, getMin(mipLevels, (U32)pDL->getNumMipLevels()));
+   for (U32 mip = 0; mip < uploadLevels; mip++)
    {
       const GLsizei width = getMax(1u, pDL->getWidth(mip));
       const GLsizei height = getMax(1u, pDL->getHeight(mip));
