@@ -227,6 +227,9 @@ function EditorGui::buildMenus(%this)
       item[ 6 ] = "Wide View: Panini 140" TAB "" TAB "EditorSetWideView(\"panini\", 140);";
       item[ 7 ] = "Wide View: Cylindrical 180" TAB "" TAB "EditorSetWideView(\"cylindrical\", 180);";
       item[ 8 ] = "Wide View: Stereographic 200" TAB "" TAB "EditorSetWideView(\"stereographic\", 200);";
+      item[ 9 ] = "-";
+      item[ 10 ] = "Timeline" TAB "Shift T" TAB "TimelinePanel.toggle();";
+      item[ 11 ] = "Timeline: Key Here" TAB "Shift K" TAB "TimelinePanel.keyHere();";
    };
    %this.menuBar.insert(%viewMenu);
       

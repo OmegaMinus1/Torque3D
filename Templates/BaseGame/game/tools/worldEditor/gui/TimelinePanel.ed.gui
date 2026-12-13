@@ -1,0 +1,159 @@
+//--- OBJECT WRITE BEGIN ---
+// The timeline panel: a strip under the 3D view. Its script is
+// scripts/timelinePanel.ed.tscript.
+$guiContent = new GuiControl(TimelinePanel, EditorGuiGroup) {
+   Profile = "ToolsGuiSolidDefaultProfile";
+   HorizSizing = "width";
+   VertSizing = "top";
+   Position = "0 380";
+   Extent = "800 210";
+   MinExtent = "300 120";
+   Visible = "0";
+   isContainer = "1";
+   tooltipprofile = "ToolsGuiToolTipProfile";
+
+   // Row 1: the timeline, play controls, tracks and keys.
+   new GuiTextCtrl() {
+      text = "Timeline";
+      Profile = "ToolsGuiTextProfile";
+      Position = "6 5"; Extent = "50 18";
+   };
+   new GuiPopUpMenuCtrl(TimelinePanelList) {
+      Profile = "ToolsGuiPopUpMenuProfile";
+      Position = "58 3"; Extent = "150 20";
+      maxPopupHeight = "300";
+      tooltip = "The timeline shown";
+   };
+   new GuiTextEditCtrl(TimelinePanelName) {
+      Profile = "ToolsGuiTextEditProfile";
+      Position = "212 3"; Extent = "110 20";
+      tooltip = "A name for New, Copy and Rename";
+   };
+   new GuiButtonCtrl() {
+      text = "New"; Profile = "ToolsGuiButtonProfile";
+      Position = "326 3"; Extent = "40 20";
+      command = "TimelinePanel.newTimeline(TimelinePanelName.getText());";
+      tooltip = "A new timeline in the level";
+   };
+   new GuiButtonCtrl() {
+      text = "Copy"; Profile = "ToolsGuiButtonProfile";
+      Position = "368 3"; Extent = "40 20";
+      command = "TimelinePanel.copyTimeline(TimelinePanelName.getText());";
+   };
+   new GuiButtonCtrl() {
+      text = "Rename"; Profile = "ToolsGuiButtonProfile";
+      Position = "410 3"; Extent = "52 20";
+      command = "TimelinePanel.renameTimeline(TimelinePanelName.getText());";
+   };
+   new GuiButtonCtrl() {
+      text = "Delete"; Profile = "ToolsGuiButtonProfile";
+      Position = "464 3"; Extent = "48 20";
+      command = "TimelinePanel.deleteTimeline();";
+   };
+   new GuiButtonCtrl() {
+      text = "Play"; Profile = "ToolsGuiButtonProfile";
+      Position = "524 3"; Extent = "40 20";
+      command = "TimelinePanel.play();";
+      tooltip = "Preview from the playhead";
+   };
+   new GuiButtonCtrl() {
+      text = "Pause"; Profile = "ToolsGuiButtonProfile";
+      Position = "566 3"; Extent = "44 20";
+      command = "TimelinePanel.pause();";
+   };
+   new GuiButtonCtrl() {
+      text = "Stop"; Profile = "ToolsGuiButtonProfile";
+      Position = "612 3"; Extent = "40 20";
+      command = "TimelinePanel.stop();";
+      tooltip = "Stop and put the level back as it was";
+   };
+   new GuiCheckBoxCtrl(TimelinePanelLoop) {
+      text = "Loop"; Profile = "ToolsGuiCheckBoxProfile";
+      Position = "656 4"; Extent = "50 18";
+      tooltip = "Loop the region (right-drag on the ruler), or the whole timeline";
+   };
+   new GuiButtonCtrl() {
+      text = "Key here"; Profile = "ToolsGuiButtonProfile";
+      Position = "712 3"; Extent = "62 20";
+      command = "TimelinePanel.keyHere();";
+      tooltip = "Key the selected objects at the playhead (Shift K)";
+   };
+   new GuiButtonCtrl() {
+      text = "Add track"; Profile = "ToolsGuiButtonProfile";
+      Position = "776 3"; Extent = "66 20";
+      command = "TimelinePanel.addTrackForSelection();";
+      tooltip = "A track for each selected object or light";
+   };
+   new GuiButtonCtrl() {
+      text = "Delete track"; Profile = "ToolsGuiButtonProfile";
+      Position = "844 3"; Extent = "76 20";
+      command = "TimelinePanel.deleteTrack();";
+   };
+   new GuiButtonCtrl() {
+      text = "Delete keys"; Profile = "ToolsGuiButtonProfile";
+      Position = "922 3"; Extent = "72 20";
+      command = "TimelinePanel.deleteKeys();";
+      tooltip = "Delete the selected keys and clips (Delete)";
+   };
+   new GuiButtonCtrl() {
+      text = "x"; Profile = "ToolsGuiButtonProfile";
+      HorizSizing = "left";
+      Position = "774 3"; Extent = "20 20";
+      command = "TimelinePanel.hide();";
+      tooltip = "Hide the timeline (Shift T)";
+   };
+
+   // Row 2: the selected key or clip.
+   new GuiTextCtrl(TimelinePanelSelInfo) {
+      text = "No key selected";
+      Profile = "ToolsGuiTextProfile";
+      Position = "6 29"; Extent = "190 18";
+   };
+   new GuiTextCtrl() {
+      text = "Time";
+      Profile = "ToolsGuiTextRightProfile";
+      Position = "196 29"; Extent = "30 18";
+   };
+   new GuiTextEditCtrl(TimelinePanelTime) {
+      Profile = "ToolsGuiTextEditProfile";
+      Position = "230 27"; Extent = "60 20";
+      altCommand = "TimelinePanel.applyFields();";
+   };
+   new GuiTextCtrl() {
+      text = "Value";
+      Profile = "ToolsGuiTextRightProfile";
+      Position = "292 29"; Extent = "36 18";
+   };
+   new GuiTextEditCtrl(TimelinePanelValue) {
+      Profile = "ToolsGuiTextEditProfile";
+      Position = "332 27"; Extent = "360 20";
+      altCommand = "TimelinePanel.applyFields();";
+      tooltip = "A key's numbers, or a clip's length, what and arguments";
+   };
+   new GuiTextCtrl() {
+      text = "Ease";
+      Profile = "ToolsGuiTextRightProfile";
+      Position = "694 29"; Extent = "30 18";
+   };
+   new GuiPopUpMenuCtrl(TimelinePanelEase) {
+      Profile = "ToolsGuiPopUpMenuProfile";
+      Position = "728 27"; Extent = "70 20";
+   };
+   new GuiButtonCtrl() {
+      text = "Apply"; Profile = "ToolsGuiButtonProfile";
+      Position = "802 27"; Extent = "48 20";
+      command = "TimelinePanel.applyFields();";
+   };
+
+   // The ruler, rows, keys and clips.
+   new GuiTimelineCtrl(TimelinePanelCtrl) {
+      Profile = "ToolsGuiDefaultProfile";
+      HorizSizing = "width";
+      VertSizing = "height";
+      Position = "0 52";
+      Extent = "800 158";
+      labelWidth = "170";
+      snapMs = "10";
+   };
+};
+//--- OBJECT WRITE END ---

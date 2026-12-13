@@ -1,0 +1,739 @@
+//-----------------------------------------------------------------------------
+// The timeline panel: a strip under the 3D view for the level's timelines.
+// The drawing and dragging are GuiTimelineCtrl (TimelinePanelCtrl); this
+// script is the buttons, Key here, previewing and undo. Shift T shows it,
+// Shift K keys the selection at the playhead.
+//
+// Scrubbing and Play preview: the timeline's targets are set to their values
+// at the playhead and put back as they were on Stop, when the panel hides,
+// when the editor closes and before the level is saved. Previews never fire
+// event clips.
+//-----------------------------------------------------------------------------
+
+// Plugin hooks: the panel is added to the editor, and timelines don't
+// autoPlay while the editor is open.
+new ScriptObject(TimelinePanelPlugin)
+{
+   superClass = "EditorPlugin";
+};
+
+function TimelinePanelPlugin::onWorldEditorStartup(%this)
+{
+   if (TimelinePanel.getGroup() != EditorGui.getId())
+      EditorGui.add(TimelinePanel);
+   TimelinePanel.setVisible(false);
+   TimelinePanelEase.clear();
+   TimelinePanelEase.add("smooth", 0);
+   TimelinePanelEase.add("linear", 1);
+   TimelinePanelEase.add("step", 2);
+   TimelinePanelEase.setSelected(0, false);
+}
+
+function TimelinePanelPlugin::onEditorWake(%this)
+{
+   $Timeline::noAutoPlay = true;
+   if (TimelinePanel.isVisible())
+      TimelinePanel.refreshList();
+}
+
+function TimelinePanelPlugin::onEditorSleep(%this)
+{
+   TimelinePanel.stop();
+   $Timeline::noAutoPlay = false;
+}
+
+function TimelinePanelPlugin::onExitMission(%this)
+{
+   TimelinePanel.stop();
+   TimelinePanelCtrl.setTimeline("");
+   if (isObject(TimelineUndoHold))
+      TimelineUndoHold.deleteAllObjects();
+}
+
+//-----------------------------------------------------------------------------
+// Showing the panel
+//-----------------------------------------------------------------------------
+
+function TimelinePanel::toggle(%this)
+{
+   if (%this.isVisible())
+      %this.hide();
+   else
+      %this.show();
+}
+
+function TimelinePanel::show(%this)
+{
+   %this.setVisible(true);
+   %this.layout();
+   %this.refreshList();
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+   {
+      %first = getWord(%this.listTimelines(), 0);
+      if (%first !$= "")
+         %this.select(%first);
+   }
+}
+
+function TimelinePanel::hide(%this)
+{
+   %this.stop();
+   %this.setVisible(false);
+}
+
+// A strip along the bottom of the 3D view, above the status bar and left of
+// the docked side panel.
+function TimelinePanel::layout(%this)
+{
+   %width = getWord(EditorGui.extent, 0);
+   %bottom = getWord(EditorGui.extent, 1);
+   if (isObject(EditorGuiStatusBar) && EditorGuiStatusBar.isVisible())
+      %bottom = getWord(EditorGuiStatusBar.position, 1);
+   if (isObject(EWInspectorWindow) && EWInspectorWindow.isVisible()
+      && getWord(EWInspectorWindow.position, 0) > %width / 2)
+      %width = getWord(EWInspectorWindow.position, 0);
+   %height = getWord(%this.extent, 1);
+   if (%height < 120)
+      %height = 210;
+   %this.horizSizing = "width";
+   %this.vertSizing = "top";
+   %this.resize(0, %bottom - %height, %width, %height);
+}
+
+//-----------------------------------------------------------------------------
+// Timelines
+//-----------------------------------------------------------------------------
+
+/// The ids of the level's timelines.
+function TimelinePanel::listTimelines(%this)
+{
+   %scene = getRootScene();
+   if (!isObject(%scene))
+      return "";
+   return trim(%this.findTimelines(%scene, ""));
+}
+
+function TimelinePanel::findTimelines(%this, %group, %out)
+{
+   for (%i = 0; %i < %group.getCount(); %i++)
+   {
+      %obj = %group.getObject(%i);
+      if (%obj.isMemberOfClass("Timeline"))
+         %out = %out SPC %obj.getId();
+      else if (%obj.isMemberOfClass("SimGroup"))
+         %out = %this.findTimelines(%obj, %out);
+   }
+   return %out;
+}
+
+function TimelinePanel::refreshList(%this)
+{
+   TimelinePanelList.clear();
+   %list = %this.listTimelines();
+   for (%i = 0; %i < getWordCount(%list); %i++)
+   {
+      %tl = getWord(%list, %i);
+      TimelinePanelList.add(%tl.getName() !$= "" ? %tl.getName() : "Timeline " @ %tl, %tl);
+   }
+   %current = TimelinePanelCtrl.getTimeline();
+   if (isObject(%current) && strstr(" " @ %list @ " ", " " @ %current @ " ") == -1)
+   {
+      %this.stop();
+      TimelinePanelCtrl.setTimeline("");
+      %current = 0;
+   }
+   if (isObject(%current))
+   {
+      TimelinePanelList.setSelected(%current, false);
+      TimelinePanelName.setText(%current.getName());
+   }
+   else
+      TimelinePanelList.setText("");
+   %this.syncFields();
+}
+
+function TimelinePanelList::onSelect(%this, %id, %text)
+{
+   if (%id != TimelinePanelCtrl.getTimeline())
+      TimelinePanel.select(%id);
+}
+
+function TimelinePanel::select(%this, %tl)
+{
+   %this.stop();
+   TimelinePanelCtrl.setTimeline(%tl);
+   TimelinePanelCtrl.fitView();
+   if (isObject(%tl))
+   {
+      TimelinePanelList.setSelected(%tl.getId(), false);
+      TimelinePanelName.setText(%tl.getName());
+   }
+   %this.syncFields();
+}
+
+function TimelinePanel::uniqueName(%this, %name)
+{
+   %name = trim(%name);
+   %name = strreplace(%name, " ", "_");
+   if (%name $= "")
+      %name = "Timeline";
+   if (!isObject(%name))
+      return %name;
+   for (%i = 1; isObject(%name @ %i); %i++) {}
+   return %name @ %i;
+}
+
+function TimelinePanel::newTimeline(%this, %name)
+{
+   %scene = getRootScene();
+   if (!isObject(%scene))
+      return 0;
+   %tl = new Timeline() { autoPlay = "0"; };
+   %tl.setName(%this.uniqueName(%name));
+   %scene.add(%tl);
+   %this.submitStructUndo("New timeline", %tl, %scene, true);
+   %this.refreshList();
+   %this.select(%tl);
+   return %tl.getId();
+}
+
+function TimelinePanel::copyTimeline(%this, %name)
+{
+   %from = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%from))
+      return 0;
+   if (%name $= "" || %name $= %from.getName())
+      %name = %from.getName() @ "_copy";
+   %tl = %from.deepClone();
+   %tl.setName(%this.uniqueName(%name));
+   %from.getGroup().add(%tl);
+   %this.submitStructUndo("Copy timeline", %tl, %from.getGroup(), true);
+   %this.refreshList();
+   %this.select(%tl);
+   return %tl.getId();
+}
+
+function TimelinePanel::renameTimeline(%this, %name)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl) || trim(%name) $= "" || %name $= %tl.getName())
+      return;
+   %new = %this.uniqueName(%name);
+   pushInstantGroup();
+   %action = new UndoScriptAction()
+   {
+      class = TimelineRenameUndo;
+      actionName = "Rename timeline";
+      timeline = %tl.getId();
+      oldName = %tl.getName();
+      newName = %new;
+   };
+   popInstantGroup();
+   %tl.setName(%new);
+   %action.addToManager(Editor.getUndoManager());
+   %this.edited();
+   %this.refreshList();
+}
+
+function TimelineRenameUndo::undo(%this)
+{
+   if (isObject(%this.timeline))
+      %this.timeline.setName(%this.oldName);
+   TimelinePanel.edited();
+   TimelinePanel.refreshList();
+}
+
+function TimelineRenameUndo::redo(%this)
+{
+   if (isObject(%this.timeline))
+      %this.timeline.setName(%this.newName);
+   TimelinePanel.edited();
+   TimelinePanel.refreshList();
+}
+
+function TimelinePanel::deleteTimeline(%this)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+      return;
+   %this.stop();
+   %tl.stop();
+   %group = %tl.getGroup();
+   %this.holdGroup().add(%tl);
+   %this.submitStructUndo("Delete timeline", %tl, %group, false);
+   TimelinePanelCtrl.setTimeline("");
+   %this.refreshList();
+   %first = getWord(%this.listTimelines(), 0);
+   if (%first !$= "")
+      %this.select(%first);
+}
+
+//-----------------------------------------------------------------------------
+// Tracks
+//-----------------------------------------------------------------------------
+
+/// The track of the timeline shown that drives an object, or 0.
+function TimelinePanel::trackFor(%this, %obj, %kind)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl) || !isObject(%obj))
+      return 0;
+   for (%i = 0; %i < %tl.getCount(); %i++)
+   {
+      %track = %tl.getObject(%i);
+      if (!%track.isMemberOfClass("TimelineTrack") || %track.getTargetObject() != %obj.getId())
+         continue;
+      if (%kind $= "" || %track.kind $= %kind)
+         return %track;
+   }
+   return 0;
+}
+
+/// What kind of track an object gets: Light for a light, Object for any
+/// other scene object, "" for anything else.
+function TimelinePanel::kindFor(%this, %obj)
+{
+   if (%obj.isMemberOfClass("LightBase"))
+      return "Light";
+   if (%obj.isMemberOfClass("SceneObject"))
+      return "Object";
+   return "";
+}
+
+function TimelinePanel::addTrackFor(%this, %obj)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   %kind = %this.kindFor(%obj);
+   if (!isObject(%tl) || %kind $= "")
+      return 0;
+   %track = %this.trackFor(%obj, %kind);
+   if (isObject(%track))
+      return %track;
+
+   // A name if it has one, else its persistent id.
+   %target = %obj.getName();
+   if (%target $= "")
+   {
+      if (%obj.persistentId $= "")
+         %obj.assignPersistentId();
+      %target = %obj.persistentId;
+   }
+   %track = new TimelineTrack() { kind = %kind; target = %target; };
+   %tl.add(%track);
+   %this.submitStructUndo("Add track", %track, %tl, true);
+   TimelinePanelCtrl.setSelectedTrack(%track);
+   return %track;
+}
+
+function TimelinePanel::addTrackForSelection(%this)
+{
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+      %this.newTimeline("");
+   %added = "";
+   %count = EWorldEditor.getSelectionSize();
+   for (%i = 0; %i < %count; %i++)
+   {
+      %track = %this.addTrackFor(EWorldEditor.getSelectedObject(%i));
+      if (%track)
+         %added = %added SPC %track;
+   }
+   if (%added $= "")
+      EditorGuiStatusBar.setInfo("Timeline: select an object or a light to add a track for it.");
+   return trim(%added);
+}
+
+function TimelinePanel::deleteTrack(%this)
+{
+   %track = TimelinePanelCtrl.getSelectedTrack();
+   if (!isObject(%track))
+      return;
+   %this.stop();
+   %tl = %track.getGroup();
+   %this.holdGroup().add(%track);
+   %this.submitStructUndo("Delete track", %track, %tl, false);
+   TimelinePanelCtrl.setSelectedTrack("");
+   TimelinePanelCtrl.refresh();
+   %this.syncFields();
+}
+
+function TimelinePanelCtrl::onMuteClicked(%this, %track)
+{
+   TimelinePanel.setFields("Mute track", %track TAB "mute" TAB %track.mute TAB (%track.mute ? "0" : "1"));
+}
+
+function TimelinePanelCtrl::onTrackSelected(%this, %track)
+{
+   // Picking a track selects its object in the scene.
+   %obj = %track.getTargetObject();
+   if (isObject(%obj) && isObject(EWorldEditor) && EWorldEditor.getSelectionSize() <= 1
+      && EWorldEditor.getSelectedObject(0) != %obj)
+   {
+      EWorldEditor.clearSelection();
+      EWorldEditor.selectObject(%obj);
+   }
+}
+
+//-----------------------------------------------------------------------------
+// Keys
+//-----------------------------------------------------------------------------
+
+/// A key's values for an object as it is now.
+function TimelinePanel::valueFor(%this, %obj, %kind)
+{
+   if (%kind $= "Light")
+   {
+      %range = %obj.isField("radius") ? %obj.radius : %obj.range;
+      return %obj.brightness SPC getWords(%obj.color, 0, 2) SPC %range;
+   }
+   return %obj.getTransform() SPC %obj.getScale();
+}
+
+/// Key the selected objects at the playhead, making their tracks if needed.
+function TimelinePanel::keyHere(%this)
+{
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+   {
+      if (EWorldEditor.getSelectionSize() == 0)
+      {
+         EditorGuiStatusBar.setInfo("Timeline: pick a timeline or select an object first.");
+         return "";
+      }
+      %this.newTimeline("");
+   }
+   %ms = TimelinePanelCtrl.getPlayhead();
+   %records = "";
+   %count = EWorldEditor.getSelectionSize();
+   for (%i = 0; %i < %count; %i++)
+   {
+      %obj = EWorldEditor.getSelectedObject(%i);
+      %kind = %this.kindFor(%obj);
+      if (%kind $= "")
+         continue;
+      %track = %this.addTrackFor(%obj);
+      %slot = TimelinePanelCtrl.slotAt(%track, "key", %ms);
+      %old = "";
+      if (%slot < 0)
+         %slot = TimelinePanelCtrl.nextSlot(%track, "key");
+      else
+         %old = %track.getFieldValue("key" @ %slot);
+      %value = %ms SPC %this.valueFor(%obj, %kind);
+      // A replaced key keeps its ease.
+      %ease = getWord(%old, getWordCount(%old) - 1);
+      if (%ease $= "linear" || %ease $= "step")
+         %value = %value SPC %ease;
+      %records = %records @ (%records $= "" ? "" : "\n") @ %track TAB "key" @ %slot TAB %old TAB %value;
+   }
+   if (%records $= "")
+   {
+      EditorGuiStatusBar.setInfo("Timeline: select an object or a light to key it.");
+      return "";
+   }
+   %this.setFields("Key here", %records);
+   return %records;
+}
+
+function TimelinePanel::deleteKeys(%this)
+{
+   %sel = TimelinePanelCtrl.getSelection();
+   %records = "";
+   for (%i = 0; %i < getFieldCount(%sel); %i++)
+   {
+      %item = getField(%sel, %i);
+      %track = getWord(%item, 0);
+      %field = getWord(%item, 2) @ getWord(%item, 1);
+      %records = %records @ (%records $= "" ? "" : "\n") @ %track TAB %field TAB %track.getFieldValue(%field) TAB "";
+   }
+   if (%records $= "")
+      return;
+   TimelinePanelCtrl.clearSelection();
+   %this.setFields("Delete keys", %records);
+}
+
+function TimelinePanelCtrl::onDeleteSelection(%this)
+{
+   TimelinePanel.deleteKeys();
+}
+
+// A drag has already moved them: only the undo is left to do.
+function TimelinePanelCtrl::onKeysMoved(%this, %changes, %copied)
+{
+   TimelinePanel.submitFieldUndo(%copied ? "Copy keys" : "Move keys", %changes);
+   TimelinePanel.edited();
+}
+
+function TimelinePanelCtrl::onSelectionChanged(%this)
+{
+   TimelinePanel.syncFields();
+}
+
+function TimelinePanelCtrl::onItemOpened(%this, %track, %slot, %kind)
+{
+   TimelinePanelValue.setFirstResponder();
+}
+
+// The selected key or clip in the fields row.
+function TimelinePanel::syncFields(%this)
+{
+   %sel = TimelinePanelCtrl.getSelection();
+   %this.fieldsItem = getField(%sel, 0);
+   if (%this.fieldsItem $= "")
+   {
+      TimelinePanelSelInfo.setText(isObject(TimelinePanelCtrl.getTimeline()) ? "No key selected" : "No timeline");
+      TimelinePanelTime.setText("");
+      TimelinePanelValue.setText("");
+      return;
+   }
+   %track = getWord(%this.fieldsItem, 0);
+   %slot = getWord(%this.fieldsItem, 1);
+   %kind = getWord(%this.fieldsItem, 2);
+   %value = %track.getFieldValue(%kind @ %slot);
+   %info = %track.kind SPC %kind SPC %slot;
+   if (getFieldCount(%sel) > 1)
+      %info = %info @ " (+" @ (getFieldCount(%sel) - 1) @ " more)";
+   TimelinePanelSelInfo.setText(%info);
+   TimelinePanelTime.setText(getWord(%value, 0));
+   %rest = getWords(%value, 1);
+   %ease = "smooth";
+   if (%kind $= "key")
+   {
+      %last = getWord(%rest, getWordCount(%rest) - 1);
+      if (%last $= "smooth" || %last $= "linear" || %last $= "step")
+      {
+         %ease = %last;
+         %rest = getWords(%rest, 0, getWordCount(%rest) - 2);
+      }
+   }
+   TimelinePanelValue.setText(%rest);
+   TimelinePanelEase.setSelected(%ease $= "linear" ? 1 : (%ease $= "step" ? 2 : 0), false);
+}
+
+function TimelinePanel::applyFields(%this)
+{
+   %item = %this.fieldsItem;
+   if (%item $= "")
+      return;
+   %track = getWord(%item, 0);
+   %slot = getWord(%item, 1);
+   %kind = getWord(%item, 2);
+   if (!isObject(%track))
+      return;
+   %time = mFloor(TimelinePanelTime.getText());
+   if (%time < 0)
+      %time = 0;
+   %value = %time SPC trim(TimelinePanelValue.getText());
+   if (%kind $= "key" && TimelinePanelEase.getText() !$= "smooth" && TimelinePanelEase.getText() !$= "")
+      %value = %value SPC TimelinePanelEase.getText();
+   %field = %kind @ %slot;
+   %old = %track.getFieldValue(%field);
+   if (%old $= %value)
+      return;
+   %this.setFields("Edit key", %track TAB %field TAB %old TAB %value);
+}
+
+//-----------------------------------------------------------------------------
+// Undo
+//-----------------------------------------------------------------------------
+
+/// Set fields and add one undo for them. Records are lines of
+/// "object TAB field TAB old TAB new".
+function TimelinePanel::setFields(%this, %name, %records)
+{
+   TimelineFieldUndo::apply(%records, 3);
+   %this.submitFieldUndo(%name, %records);
+   %this.edited();
+}
+
+function TimelinePanel::submitFieldUndo(%this, %name, %records)
+{
+   if (%records $= "")
+      return;
+   pushInstantGroup();
+   %action = new UndoScriptAction()
+   {
+      class = TimelineFieldUndo;
+      actionName = "Timeline: " @ %name;
+      records = %records;
+   };
+   popInstantGroup();
+   %action.addToManager(Editor.getUndoManager());
+}
+
+function TimelineFieldUndo::apply(%records, %column)
+{
+   %count = getRecordCount(%records);
+   for (%i = 0; %i < %count; %i++)
+   {
+      %record = getRecord(%records, %i);
+      %obj = getField(%record, 0);
+      if (isObject(%obj))
+         %obj.setFieldValue(getField(%record, 1), getField(%record, %column));
+   }
+}
+
+function TimelineFieldUndo::undo(%this)
+{
+   TimelineFieldUndo::apply(%this.records, 2);
+   TimelinePanelCtrl.refresh();
+   TimelinePanel.edited();
+}
+
+function TimelineFieldUndo::redo(%this)
+{
+   TimelineFieldUndo::apply(%this.records, 3);
+   TimelinePanelCtrl.refresh();
+   TimelinePanel.edited();
+}
+
+/// Deleted timelines and tracks wait here, for undo.
+function TimelinePanel::holdGroup(%this)
+{
+   if (!isObject(TimelineUndoHold))
+   {
+      new SimGroup(TimelineUndoHold);
+      RootGroup.add(TimelineUndoHold);
+   }
+   return TimelineUndoHold;
+}
+
+/// An undo for a timeline or track added to, or removed from, a group.
+function TimelinePanel::submitStructUndo(%this, %name, %obj, %group, %added)
+{
+   pushInstantGroup();
+   %action = new UndoScriptAction()
+   {
+      class = TimelineStructUndo;
+      actionName = "Timeline: " @ %name;
+      object = %obj.getId();
+      group = %group.getId();
+      added = %added;
+   };
+   popInstantGroup();
+   %action.addToManager(Editor.getUndoManager());
+   %this.edited();
+}
+
+function TimelineStructUndo::put(%this, %present)
+{
+   if (!isObject(%this.object) || !isObject(%this.group))
+      return;
+   TimelinePanel.stop();
+   if (%this.object.isMemberOfClass("Timeline"))
+      %this.object.stop();
+   if (%present)
+      %this.group.add(%this.object);
+   else
+      TimelinePanel.holdGroup().add(%this.object);
+   TimelinePanelCtrl.refresh();
+   TimelinePanel.edited();
+   TimelinePanel.refreshList();
+   if (%present && %this.object.isMemberOfClass("Timeline"))
+      TimelinePanel.select(%this.object);
+}
+
+function TimelineStructUndo::undo(%this)
+{
+   %this.put(!%this.added);
+}
+
+function TimelineStructUndo::redo(%this)
+{
+   %this.put(%this.added);
+}
+
+/// After an edit: the level needs saving, and a preview shows the change.
+function TimelinePanel::edited(%this)
+{
+   if (isObject(EWorldEditor))
+      EWorldEditor.isDirty = true;
+   if (TimelinePanelCtrl.isPreviewing() && !%this.playing)
+      TimelinePanelCtrl.previewTime(TimelinePanelCtrl.getPlayhead());
+   %this.syncFields();
+}
+
+//-----------------------------------------------------------------------------
+// Scrubbing and playing
+//-----------------------------------------------------------------------------
+
+function TimelinePanelCtrl::onScrub(%this, %ms)
+{
+   TimelinePanel.pause();
+   %this.previewTime(%ms);
+}
+
+function TimelinePanelCtrl::onLoopChanged(%this, %start, %end)
+{
+   if (%start >= 0)
+      TimelinePanelLoop.setStateOn(true);
+}
+
+function TimelinePanel::play(%this)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+      return;
+   %ms = TimelinePanelCtrl.getPlayhead();
+   if (%ms >= %tl.getLength())
+      %ms = TimelinePanelCtrl.loopStart > 0 && TimelinePanelLoop.isStateOn() ? TimelinePanelCtrl.loopStart : 0;
+   %this.playTime = %ms;
+   %this.lastReal = getRealTime();
+   %this.playing = true;
+   TimelinePanelCtrl.previewTime(%ms);
+   cancel(%this.playSchedule);
+   %this.playSchedule = %this.schedule(32, "tick");
+}
+
+function TimelinePanel::tick(%this)
+{
+   if (!%this.playing)
+      return;
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+   {
+      %this.pause();
+      return;
+   }
+   %now = getRealTime();
+   %ms = %this.playTime + (%now - %this.lastReal);
+   %this.lastReal = %now;
+   %length = %tl.getLength();
+   %loopStart = TimelinePanelCtrl.loopStart;
+   %loopEnd = TimelinePanelCtrl.loopEnd;
+   %ended = false;
+   if (TimelinePanelLoop.isStateOn() && %loopStart >= 0 && %loopEnd > %loopStart)
+   {
+      if (%ms >= %loopEnd)
+         %ms = %loopStart;
+   }
+   else if (%ms >= %length)
+   {
+      if (TimelinePanelLoop.isStateOn() && %length > 0)
+         %ms = 0;
+      else
+      {
+         %ms = %length;
+         %ended = true;
+      }
+   }
+   %this.playTime = %ms;
+   TimelinePanelCtrl.previewTime(%ms);
+   if (%ended)
+   {
+      %this.pause();
+      return;
+   }
+   %this.playSchedule = %this.schedule(32, "tick");
+}
+
+function TimelinePanel::pause(%this)
+{
+   %this.playing = false;
+   cancel(%this.playSchedule);
+}
+
+/// Stop playing and put everything back as it was before the preview.
+function TimelinePanel::stop(%this)
+{
+   %this.pause();
+   if (isObject(TimelinePanelCtrl))
+      TimelinePanelCtrl.endPreview();
+}

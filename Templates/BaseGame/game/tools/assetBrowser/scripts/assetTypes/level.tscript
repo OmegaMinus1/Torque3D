@@ -45,6 +45,8 @@ function LevelAsset::onCreateNew(%this)
    //Otherwise we're doing a basic create action, so just base it off our editor's default
    if(EditorGui.saveAs)
    {
+      if (isObject(TimelinePanel))
+         TimelinePanel.stop();
       getRootScene().save(%levelPath);
    }
    else if(!pathCopy("tools/levels/DefaultEditorLevel.mis", %levelPath, false))

@@ -292,6 +292,10 @@ function EditorSaveMissionMenu()
 function EditorSaveMission()
 {
    // just save the mission without renaming it
+
+   // A timeline preview puts the level back first, so it isn't saved.
+   if (isObject(TimelinePanel))
+      TimelinePanel.stop();
    
    // first check for dirty and read-only files:
    if((EWorldEditor.isDirty || ETerrainEditor.isMissionDirty) && !isWriteableFileName($Server::MissionFile))
@@ -977,6 +981,7 @@ function EditorViewMenu::onMenuSelect( %this )
    %this.checkItem( 6, %wide $= "panini" );
    %this.checkItem( 7, %wide $= "cylindrical" );
    %this.checkItem( 8, %wide $= "stereographic" );
+   %this.checkItem( 10, isObject( TimelinePanel ) && TimelinePanel.isVisible() );
 }
 
 // The editor viewport's wide view: a projection (off, panini, cylindrical,
@@ -1012,6 +1017,13 @@ function EditorEditMenu::onMenuSelect( %this )
 
 function EditorMenuEditDelete()
 {
+   // Delete in the timeline panel deletes its selected keys, not objects.
+   if (isObject(TimelinePanelCtrl) && TimelinePanelCtrl.isAwake() && TimelinePanelCtrl.isFirstResponder()
+      && TimelinePanelCtrl.getSelection() !$= "")
+   {
+      TimelinePanel.deleteKeys();
+      return;
+   }
    if ( isObject( EditorGui.currentEditor ) )
       EditorGui.currentEditor.handleDelete();      
 }
