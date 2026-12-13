@@ -1156,10 +1156,12 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setTexture(1, guide);
          GFX->setTexture(2, albedo);
          GFX->setTexture(3, accum);
+         GFX->setTexture(4, deferred);
          GFX->setTexture(6, mCount);
          GFX->setStorageTexture(0, mOut);
          GFX->dispatch(groups.x, groups.y, 1);
          GFX->setStorageTexture(0, NULL);
+         GFX->setTexture(4, NULL);
          GFX->setTexture(6, NULL);
       }
       for (U32 i = 0; i < 4; i++)

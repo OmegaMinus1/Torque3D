@@ -117,11 +117,29 @@ float pixelSamples(int2 pixel)
    return float(turns * (uint)samplesPerTurn);
 }
 
-#ifdef PT_UPSCALE
+#if defined(PT_UPSCALE) || defined(PT_RESOLVE)
 Texture2D<float4> deferredTex : register(t4);    // the raster's normal and depth, at the view's size
+#endif
+#ifdef PT_UPSCALE
 Texture2D<float4> rasterColorTex : register(t5); // and its base colour (sRGB target: linear here)
 uniform float4 lowViewport;    // the traced view in the traced textures
 uniform int upScale;           // 2 or 4
+#endif
+
+#if defined(PT_UPSCALE) || defined(PT_RESOLVE)
+// Over the scene by coverage, except where the raster drew a surface: there the
+// picture is whole. A pixel of an alpha-tested leaf just uncovered has had few
+// samples, and the ones that passed the leaf lower its coverage; by coverage the
+// raster behind (the sky) showed through it until enough had gathered. There the
+// average is the light of the samples that met something, so it's divided back
+// out of the coverage. A pixel none has met yet keeps showing the raster.
+float4 overRaster(float3 rgb, float coverage, bool rasterSky)
+{
+   coverage = saturate(coverage);
+   if (rasterSky || coverage <= 0.0)
+      return float4(rgb, coverage);
+   return float4(rgb / coverage, 1.0);
+}
 #endif
 
 #if !defined(PT_FILL) && !defined(PT_REPROJECT)
@@ -257,7 +275,7 @@ void main(uint3 id : SV_DispatchThreadID)
    // A pixel filled while it waits for its turn holds its coverage as a
    // fraction already.
    const float n = rotateScale > 1 ? pixelSamples(int2(id.xy)) : countTex.Load(int3(tp, 0)).x;
-   outTex[tp] = float4(rgb, saturate(n > 0.0 ? coverage / n : coverage));
+   outTex[tp] = overRaster(rgb, n > 0.0 ? coverage / n : coverage, isSky(gbufferDepth(deferredTex.Load(int3(tp, 0)))));
 
 #elif defined(PT_UPSCALE)
    const float4 gb = deferredTex.Load(int3(tp, 0));
@@ -340,7 +358,7 @@ void main(uint3 id : SV_DispatchThreadID)
       detail = lerp(1.0, clamp((luma(here) + 0.01) / (luma(avg) + 0.01), 0.25, 4.0), saturate(match));
    }
    const float3 rgb = color * detail;
-   outTex[tp] = float4(rgb, saturate(coverage));
+   outTex[tp] = overRaster(rgb, coverage, rasterSky);
 
 #elif defined(PT_REPROJECT)
    float along;
