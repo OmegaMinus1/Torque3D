@@ -7,7 +7,8 @@
 // Scrubbing and Play preview: the timeline's targets are set to their values
 // at the playhead and put back as they were on Stop, when the panel hides,
 // when the editor closes and before the level is saved. Previews never fire
-// event clips.
+// event clips. With "Preview camera" on, the editor camera follows the
+// timeline's Camera track too, and goes back on Stop.
 //-----------------------------------------------------------------------------
 
 // Plugin hooks: the panel is added to the editor, and timelines don't
@@ -389,8 +390,12 @@ function TimelinePanel::valueFor(%this, %obj, %kind)
 }
 
 /// Key the selected objects at the playhead, making their tracks if needed.
+/// With a Camera track selected, key the editor camera's view into it.
 function TimelinePanel::keyHere(%this)
 {
+   %selTrack = TimelinePanelCtrl.getSelectedTrack();
+   if (isObject(%selTrack) && %selTrack.kind $= "Camera")
+      return %this.keyCamera(%selTrack);
    if (!isObject(TimelinePanelCtrl.getTimeline()))
    {
       if (EWorldEditor.getSelectionSize() == 0)
@@ -430,6 +435,64 @@ function TimelinePanel::keyHere(%this)
    }
    %this.setFields("Key here", %records);
    return %records;
+}
+
+/// The editor camera's view as a Camera key's values: position, axis and
+/// angle, and the field of view.
+function TimelinePanel::cameraValue(%this)
+{
+   return LocalClientConnection.camera.getTransform() SPC $pref::WorldEditor::cameraFOV;
+}
+
+/// Key the editor camera into a Camera track at the playhead.
+function TimelinePanel::keyCamera(%this, %track)
+{
+   %ms = TimelinePanelCtrl.getPlayhead();
+   %slot = TimelinePanelCtrl.slotAt(%track, "key", %ms);
+   %old = "";
+   if (%slot < 0)
+      %slot = TimelinePanelCtrl.nextSlot(%track, "key");
+   else
+      %old = %track.getFieldValue("key" @ %slot);
+   %value = %ms SPC %this.cameraValue();
+   %ease = getWord(%old, getWordCount(%old) - 1);
+   if (%ease $= "linear" || %ease $= "step")
+      %value = %value SPC %ease;
+   %record = %track TAB "key" @ %slot TAB %old TAB %value;
+   %this.setFields("Key camera", %record);
+   return %record;
+}
+
+/// A Camera track keyed with the editor camera's view at the playhead.
+function TimelinePanel::addCameraTrack(%this)
+{
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+      %this.newTimeline("");
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+      return 0;
+   %track = new TimelineTrack() { kind = "Camera"; };
+   %track.setFieldValue("key0", TimelinePanelCtrl.getPlayhead() SPC %this.cameraValue());
+   %tl.add(%track);
+   %this.submitStructUndo("Add camera track", %track, %tl, true);
+   TimelinePanelCtrl.setSelectedTrack(%track);
+   TimelinePanelCtrl.refresh();
+   return %track;
+}
+
+/// The Camera track a cutscene would use: the first one that isn't muted.
+function TimelinePanel::cameraTrack(%this)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+      return 0;
+   for (%i = 0; %i < %tl.getCount(); %i++)
+   {
+      %track = %tl.getObject(%i);
+      if (%track.isMemberOfClass("TimelineTrack") && %track.kind $= "Camera" && !%track.mute && %track.getKeyCount() > 0)
+         return %track;
+   }
+   return 0;
 }
 
 function TimelinePanel::deleteKeys(%this)
@@ -646,7 +709,7 @@ function TimelinePanel::edited(%this)
    if (isObject(EWorldEditor))
       EWorldEditor.isDirty = true;
    if (TimelinePanelCtrl.isPreviewing() && !%this.playing)
-      TimelinePanelCtrl.previewTime(TimelinePanelCtrl.getPlayhead());
+      %this.previewAt(TimelinePanelCtrl.getPlayhead());
    %this.syncFields();
 }
 
@@ -657,7 +720,58 @@ function TimelinePanel::edited(%this)
 function TimelinePanelCtrl::onScrub(%this, %ms)
 {
    TimelinePanel.pause();
-   %this.previewTime(%ms);
+   TimelinePanel.previewAt(%ms);
+}
+
+/// Set the level, and the editor camera if "Preview camera" is on, to a time.
+function TimelinePanel::previewAt(%this, %ms)
+{
+   TimelinePanelCtrl.previewTime(%ms);
+   %this.previewCamera(%ms);
+}
+
+/// Move the editor camera along the Camera track, remembering where it was.
+function TimelinePanel::previewCamera(%this, %ms)
+{
+   if (!TimelinePanelCamera.isStateOn())
+      return;
+   %track = %this.cameraTrack();
+   %cam = LocalClientConnection.camera;
+   if (!isObject(%track) || !isObject(%cam))
+      return;
+   if (!%this.cameraSaved)
+   {
+      %this.cameraSaved = true;
+      %this.savedCamera = %cam.getTransform();
+      %this.savedFov = $pref::WorldEditor::cameraFOV;
+   }
+   %v = %track.getValueAt(%ms);
+   if (getWordCount(%v) >= 7)
+      %cam.setTransform(getWords(%v, 0, 6));
+   if (getWordCount(%v) >= 8)
+      $pref::WorldEditor::cameraFOV = getWord(%v, 7);
+}
+
+/// Put the editor camera back where it was before the preview moved it.
+function TimelinePanel::restoreCamera(%this)
+{
+   if (!%this.cameraSaved)
+      return;
+   %this.cameraSaved = false;
+   if (isObject(LocalClientConnection.camera))
+      LocalClientConnection.camera.setTransform(%this.savedCamera);
+   $pref::WorldEditor::cameraFOV = %this.savedFov;
+}
+
+function TimelinePanelCamera::onClick(%this)
+{
+   if (%this.isStateOn())
+   {
+      if (TimelinePanelCtrl.isPreviewing())
+         TimelinePanel.previewCamera(TimelinePanelCtrl.getPlayhead());
+   }
+   else
+      TimelinePanel.restoreCamera();
 }
 
 function TimelinePanelCtrl::onLoopChanged(%this, %start, %end)
@@ -677,7 +791,7 @@ function TimelinePanel::play(%this)
    %this.playTime = %ms;
    %this.lastReal = getRealTime();
    %this.playing = true;
-   TimelinePanelCtrl.previewTime(%ms);
+   %this.previewAt(%ms);
    cancel(%this.playSchedule);
    %this.playSchedule = %this.schedule(32, "tick");
 }
@@ -715,7 +829,7 @@ function TimelinePanel::tick(%this)
       }
    }
    %this.playTime = %ms;
-   TimelinePanelCtrl.previewTime(%ms);
+   %this.previewAt(%ms);
    if (%ended)
    {
       %this.pause();
@@ -736,4 +850,5 @@ function TimelinePanel::stop(%this)
    %this.pause();
    if (isObject(TimelinePanelCtrl))
       TimelinePanelCtrl.endPreview();
+   %this.restoreCamera();
 }

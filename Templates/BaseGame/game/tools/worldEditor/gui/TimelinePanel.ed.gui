@@ -144,6 +144,17 @@ $guiContent = new GuiControl(TimelinePanel, EditorGuiGroup) {
       Position = "802 27"; Extent = "48 20";
       command = "TimelinePanel.applyFields();";
    };
+   new GuiButtonCtrl() {
+      text = "Add camera"; Profile = "ToolsGuiButtonProfile";
+      Position = "862 27"; Extent = "76 20";
+      command = "TimelinePanel.addCameraTrack();";
+      tooltip = "A Camera track, keyed with the editor camera's view at the playhead. With it selected, Key here keys the view.";
+   };
+   new GuiCheckBoxCtrl(TimelinePanelCamera) {
+      text = "Preview camera"; Profile = "ToolsGuiCheckBoxProfile";
+      Position = "944 28"; Extent = "110 18";
+      tooltip = "Scrubbing and Play move the editor camera along the Camera track; Stop puts it back";
+   };
 
    // The ruler, rows, keys and clips.
    new GuiTimelineCtrl(TimelinePanelCtrl) {

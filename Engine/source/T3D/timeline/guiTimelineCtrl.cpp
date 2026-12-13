@@ -882,7 +882,9 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
                String(track->getDataField(StringTable->insert("target"), NULL));
             if (track->getKind() == TimelineTrack::KindField)
                who += String(".") + track->getDataField(StringTable->insert("field"), NULL);
-            label = String(kind) + ": " + (who.isEmpty() ? String("(none)") : who);
+            if (who.isEmpty())
+               who = track->getKind() == TimelineTrack::KindCamera ? "the cutscene camera" : "(none)";
+            label = String(kind) + ": " + who;
          }
          // Trim to the label column.
          const S32 room = mLabelWidth - 28;
