@@ -221,6 +221,7 @@ const char* vkResultToString(VkResult result)
 }
 
 static bool sDeviceLost = false;
+static GFXVulkanDevice* sLostReporter = NULL;   ///< the device to ask what faulted, once it is made
 
 void _vkReportFailure(VkResult result, const char* expr, const char* file, int line)
 {
@@ -232,6 +233,8 @@ void _vkReportFailure(VkResult result, const char* expr, const char* file, int l
       sDeviceLost = true;
       Con::errorf("Vulkan: %s returned VK_ERROR_DEVICE_LOST (%s:%d): the GPU device was lost, nothing more can be drawn; quitting.",
                   expr, file, line);
+      if (sLostReporter)
+         sLostReporter->reportDeviceLost();
       Platform::postQuitMessage(1);
       return;
    }
@@ -928,9 +931,26 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    VkPhysicalDeviceMaintenance5FeaturesKHR fM5 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
    fM5.maintenance5 = VK_TRUE;
 
+   // What faulted when the device is lost (the address, and whether it was ever mapped)
+   VkPhysicalDeviceFaultFeaturesEXT supportedFault = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT };
+   if (hasDeviceExtension(mPhysicalDevice, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
+   {
+      VkPhysicalDeviceFeatures2 query = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+      query.pNext = &supportedFault;
+      vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &query);
+   }
+   mDeviceFault = supportedFault.deviceFault;
+   VkPhysicalDeviceFaultFeaturesEXT fFault = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT };
+   fFault.deviceFault = VK_TRUE;
+
    f12.pNext = &f13;
    VkPhysicalDeviceFeatures2 features = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
    features.pNext = &f12;
+   if (mDeviceFault)
+   {
+      fFault.pNext = features.pNext;
+      features.pNext = &fFault;
+   }
    if (depthBiasFloat)
    {
       fBias.pNext = features.pNext;
@@ -1022,6 +1042,8 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
       extensions.push_back(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
    if (maintenance5)
       extensions.push_back(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+   if (mDeviceFault)
+      extensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
    mFeatures.pointSizeOne = maintenance5;
    if (!maintenance5)
       Con::warnf("Vulkan: VK_KHR_maintenance5 is missing; point-list draws (editor grid dots, debug points) may not appear");
@@ -1040,6 +1062,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
       return false;
    volkLoadDevice(mDevice);
    vkGetDeviceQueue(mDevice, mQueueFamily, 0, &mQueue);
+   sLostReporter = this;
 
    VmaVulkanFunctions functions = {};
    VmaAllocatorCreateInfo allocatorInfo = {};
@@ -1271,6 +1294,8 @@ void GFXVulkanDevice::_destroy()
          vmaDestroyAllocator(mAllocator);
       mAllocator = VK_NULL_HANDLE;
 
+      if (sLostReporter == this)
+         sLostReporter = NULL;
       vkDestroyDevice(mDevice, NULL);
       mDevice = VK_NULL_HANDLE;
    }
@@ -1336,8 +1361,72 @@ static void fillDebugLabel(VkDebugUtilsLabelEXT& label, ColorI color, const char
    label.color[3] = color.alpha / 255.0f;
 }
 
+void GFXVulkanDevice::addBreadcrumb(const char* name)
+{
+   // Kept without debug utils too: they name the passes a lost frame recorded
+   Vector<StringTableEntry>& crumbs = mFrames[mFrameSlot].breadcrumbs;
+   if (name && name[0] && crumbs.size() < 2048 && (crumbs.empty() || crumbs.last() != StringTable->insert(name)))
+      crumbs.push_back(StringTable->insert(name));
+}
+
+void GFXVulkanDevice::reportDeviceLost()
+{
+   // The frames the GPU had not finished: the one faulting is among them
+   for (U32 s = 0; s < FramesInFlight; s++)
+   {
+      const FrameSlot& frame = mFrames[s];
+      const bool recording = s == mFrameSlot && mRecording;
+      if (frame.breadcrumbs.empty() || (!recording && frame.frameNumber <= mCompletedFrame))
+         continue;
+      String list;
+      const U32 shown = getMin((U32)frame.breadcrumbs.size(), 160U);
+      for (U32 i = frame.breadcrumbs.size() - shown; i < frame.breadcrumbs.size(); i++)
+         list += String(i > frame.breadcrumbs.size() - shown ? ", " : "") + frame.breadcrumbs[i];
+      Con::errorf("Vulkan: %s (%s%u events): %s",
+                  recording ? "the frame being recorded had" : String::ToString("frame %llu recorded", (unsigned long long)frame.frameNumber).c_str(),
+                  shown < frame.breadcrumbs.size() ? "the last 160 of " : "", frame.breadcrumbs.size(), list.c_str());
+   }
+
+   if (!mDeviceFault || !vkGetDeviceFaultInfoEXT)
+   {
+      Con::errorf("Vulkan: the driver can't say what faulted (no VK_EXT_device_fault)");
+      return;
+   }
+   VkDeviceFaultCountsEXT counts = { VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT };
+   if (vkGetDeviceFaultInfoEXT(mDevice, &counts, NULL) != VK_SUCCESS)
+      return;
+   Vector<VkDeviceFaultAddressInfoEXT> addresses;
+   Vector<VkDeviceFaultVendorInfoEXT> vendor;
+   addresses.setSize(counts.addressInfoCount);
+   vendor.setSize(counts.vendorInfoCount);
+   counts.vendorBinarySize = 0;
+   VkDeviceFaultInfoEXT info = { VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT };
+   info.pAddressInfos = addresses.address();
+   info.pVendorInfos = vendor.address();
+   const VkResult got = vkGetDeviceFaultInfoEXT(mDevice, &counts, &info);
+   if (got != VK_SUCCESS && got != VK_INCOMPLETE)
+      return;
+   Con::errorf("Vulkan: device fault: %s", info.description);
+   static const char* const kinds[] = { "none", "read of an invalid address", "write to an invalid address",
+      "execution at an invalid address", "instruction pointer (unknown)", "instruction pointer (invalid)",
+      "instruction pointer (fault)" };
+   for (U32 i = 0; i < counts.addressInfoCount; i++)
+   {
+      const VkDeviceFaultAddressInfoEXT& a = addresses[i];
+      const VkDeviceSize precision = a.addressPrecision ? a.addressPrecision : 1;
+      const VkDeviceAddress lo = a.reportedAddress & ~(precision - 1);
+      Con::errorf("Vulkan:   %s at 0x%llx (0x%llx..0x%llx)", a.addressType < 7 ? kinds[a.addressType] : "?",
+                  (unsigned long long)a.reportedAddress, (unsigned long long)lo, (unsigned long long)(lo + precision));
+   }
+   for (U32 i = 0; i < counts.vendorInfoCount; i++)
+      Con::errorf("Vulkan:   %s (code 0x%llx, data 0x%llx)", vendor[i].description,
+                  (unsigned long long)vendor[i].vendorFaultCode, (unsigned long long)vendor[i].vendorFaultData);
+}
+
 void GFXVulkanDevice::enterDebugEvent(ColorI color, const char* name)
 {
+   if (mRecording)
+      addBreadcrumb(name);
    // Outside a frame there is no command buffer to label; the matching
    // leave then finds depth 0 and does nothing.
    if (!mDebugUtils || !mRecording || !vkCmdBeginDebugUtilsLabelEXT)
@@ -1358,6 +1447,8 @@ void GFXVulkanDevice::leaveDebugEvent()
 
 void GFXVulkanDevice::setDebugMarker(ColorI color, const char* name)
 {
+   if (mRecording)
+      addBreadcrumb(name);
    if (!mDebugUtils || !mRecording || !vkCmdInsertDebugUtilsLabelEXT)
       return;
    VkDebugUtilsLabelEXT label = { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
@@ -1392,6 +1483,7 @@ void GFXVulkanDevice::_beginFrame()
    deferred.swap(frame.deferred);
    for (size_t i = 0; i < deferred.size(); i++)
       deferred[i]();
+   frame.breadcrumbs.clear();
 
    frame.transientRing.reset();
    frame.uniformRing.reset();

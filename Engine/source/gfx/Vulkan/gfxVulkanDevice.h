@@ -299,6 +299,9 @@ public:
 
    /// Waits until the GPU is idle (swapchain recreation, shutdown).
    void waitIdle();
+   /// After a device loss: what each frame on the GPU recorded, and what the driver says faulted
+   void reportDeviceLost();
+   void addBreadcrumb(const char* name);
 
    /// Ends the dynamic-rendering scope, if one is open.
    void endRendering();
@@ -415,6 +418,8 @@ private:
       Vector<VkDescriptorPool> descriptorPools;
       U32 descriptorPoolIndex = 0;
       std::vector< std::function<void()> > deferred;
+      /// The debug events and markers recorded into the slot's frame, for the report on a device loss
+      Vector<StringTableEntry> breadcrumbs;
 
       /// @name Acceleration structure builds
       /// @{
@@ -495,6 +500,7 @@ private:
    VkInstance mInstance;
    VkDebugUtilsMessengerEXT mDebugMessenger;
    bool mDebugUtils;   // VK_EXT_debug_utils is on (labels, names; the messenger only with validation)
+   bool mDeviceFault = false;   ///< VK_EXT_device_fault is on: a device loss reports what faulted
    U32 mDebugLabelDepth; // labels open in the frame's command buffer
    VkPhysicalDevice mPhysicalDevice;
    VkPhysicalDeviceProperties mDeviceProperties;
