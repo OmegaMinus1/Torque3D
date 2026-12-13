@@ -197,7 +197,11 @@ RTSceneManager::RTSceneManager()
      mFrame(0),
      mBuildsThisFrame(0),
      mHitDataSupported(false),
-     mMovingObjects(0)
+     mMovingObjects(0),
+     mViewModelCamera(true),
+     mPrevViewModelCamera(true),
+     mHasViewModel(false),
+     mHadViewModel(false)
 {
    SceneManager::getPreRenderSignal().notify(this, &RTSceneManager::_onPreRender);
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
@@ -464,10 +468,11 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       const U32 objectIndex = mInstanceObjects.size();
       mObjectGeometryBox = Box3F::Invalid;
 
+      bool viewModel = false;
       if (TSStatic* ts = dynamic_cast<TSStatic*>(obj))
          _addShape(obj, ts->getShapeInstance(), objectIndex);
       else if (ShapeBase* sb = dynamic_cast<ShapeBase*>(obj))
-         _addShapeBase(sb, objectIndex);
+         viewModel = _addShapeBase(sb, objectIndex);
       else if (TerrainBlock* terrain = dynamic_cast<TerrainBlock*>(obj))
          _addTerrain(terrain, camera, objectIndex);
       else if (dynamic_cast<GroundPlane*>(obj))
@@ -491,8 +496,17 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          mInstanceObjects.push_back(obj->getId());
          mStats.objects++;
          _addObjectMotion(obj);
+         // The first person images: the same object, moving with the view.
+         if (viewModel)
+         {
+            mInstanceObjects.push_back(obj->getId());
+            _addViewModelMotion(state->getCameraTransform());
+         }
       }
    }
+   mHadViewModel = mHasViewModel;
+   mPrevViewModelCamera = mViewModelCamera;
+   mHasViewModel = false;
    // Objects not seen this frame start again from no motion.
    mPrevObjectTransforms.clear();
    for (Map<SimObjectId, MatrixF>::Iterator it = mObjectTransforms.begin(); it != mObjectTransforms.end(); ++it)
@@ -648,6 +662,40 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
    const F32 index = (F32)objectIndex;
    const F32 entry[8] = { box.minExtents.x, box.minExtents.y, box.minExtents.z, index,
                           box.maxExtents.x, box.maxExtents.y, box.maxExtents.z, 0.0f };
+   for (U32 i = 0; i < 8; i++)
+      mMovingBoxes.push_back(entry[i]);
+}
+
+void RTSceneManager::_addViewModelMotion(const MatrixF& camToWorld)
+{
+   // Fixed in the view: a point on them was last frame where last frame's
+   // camera puts it, prev camera * inverse(this camera).
+   MatrixF motion(true);
+   const bool moved = mHadViewModel && dMemcmp((const F32*)mPrevViewModelCamera, (const F32*)camToWorld, 12 * sizeof(F32)) != 0;
+   if (moved)
+   {
+      MatrixF worldToCam = camToWorld;
+      worldToCam.fullInverse();
+      motion = mPrevViewModelCamera;
+      motion.mul(worldToCam);
+   }
+   mViewModelCamera = camToWorld;
+   mHasViewModel = true;
+   const F32* m = motion;
+   const U32 objectIndex = mObjectMotion.size() / 12;
+   for (U32 i = 0; i < 12; i++)
+      mObjectMotion.push_back(m[i]);
+   if (!moved)
+      return;
+   mMovingObjects++;
+   mMovingSelf++;
+   if (mMovingObjects > MaxMovingBoxes)
+      return;
+   // The images stay within reach of the eye.
+   const Point3F eye = camToWorld.getPosition();
+   const F32 r = 2.0f;
+   const F32 entry[8] = { eye.x - r, eye.y - r, eye.z - r, (F32)objectIndex,
+                          eye.x + r, eye.y + r, eye.z + r, 0.0f };
    for (U32 i = 0; i < 8; i++)
       mMovingBoxes.push_back(entry[i]);
 }
@@ -939,10 +987,10 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
    _addShapeInstance(objToWorld, shape, _addShapeMaterials(shape), objectIndex, far);
 }
 
-void RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
+bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
 {
    if (!sb->getShapeInstance() || !sb->getShapeInstance()->getShape())
-      return;
+      return false;
    // The shape being looked out of: drawn in first person only if its
    // datablock says so, its shadow kept if it says that. Shadow only: the
    // path tracer's view and bounce rays leave such instances out.
@@ -963,7 +1011,11 @@ void RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
       _addShape(sb, sb->getShapeInstance(), objectIndex);
       mShapeMask = 0;
    }
-   // Mounted images (weapons): where they are drawn, first person ones at the eye.
+   // Mounted images (weapons): where they are drawn, first person ones at
+   // the eye. Those move with the view, under their own motion (the next
+   // index); one per frame, the view's own shape.
+   const bool viewModel = sb->isFirstPerson() && !mHasViewModel;
+   bool added = false;
    for (U32 i = 0; i < ShapeBase::MaxMountedImages; i++)
    {
       MatrixF mat;
@@ -972,8 +1024,12 @@ void RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
          continue;
       for (U32 s = 0; s < 2; s++)
          if (shapes[s] && shapes[s]->getShape())
-            _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), objectIndex);
+         {
+            _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), viewModel ? objectIndex + 1 : objectIndex);
+            added = true;
+         }
    }
+   return viewModel && added;
 }
 
 U32 RTSceneManager::_addShapeMaterials(TSShapeInstance* shape)

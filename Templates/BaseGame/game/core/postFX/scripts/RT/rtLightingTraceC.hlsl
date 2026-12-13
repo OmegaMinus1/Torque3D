@@ -56,18 +56,42 @@ float2 random2(uint2 pixel, uint ray)
    return float2(a, b);
 }
 
+// rtTerrainMask, but from right at the eye (the first person weapon and
+// arms) without the shadow-only instances: the player's own body, which
+// the view leaves out, would shadow them always.
+uint viewMask(float3 origin, float3 dir)
+{
+   const uint mask = rtTerrainMask(dir);
+   const float3 v = origin - eyePosWorld;
+   return dot(v, v) < 1.5 * 1.5 ? mask & ~0x04u : mask;
+}
+
+// Where a sun shadow ray from the first person weapon and arms leaves the
+// metre around the eye (0 from anywhere else). The weapon and arms don't
+// shadow themselves from the sun: they move with the view, and the traced
+// copy of them, a little off the drawn one, made their shadows flicker.
+float viewModelExit(float3 origin, float3 dir)
+{
+   const float3 v = origin - eyePosWorld;
+   const float c = dot(v, v) - 1.0;
+   if (c >= 0.0)
+      return 0.0;
+   const float b = dot(v, dir);
+   return -b + sqrt(b * b - c);
+}
+
 // True if anything is in the way within tMax. Back faces are skipped: a
 // ray that starts just inside a mesh (where the raster surface and the
 // traced one differ a little) leaves through one and would hit it.
-bool occluded(float3 origin, float3 dir, float tMax, out float hitT)
+bool occluded(float3 origin, float3 dir, float tMax, out float hitT, float tMin = 0.0)
 {
    RayDesc ray;
    ray.Origin = origin;
    ray.Direction = dir;
-   ray.TMin = 0.0;
+   ray.TMin = tMin;
    ray.TMax = tMax;
    RTTraceHit h;
-   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, rtTerrainMask(dir), ray, h);
+   RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, viewMask(origin, dir), ray, h);
    hitT = h.hit ? h.t : tMax;
    return h.hit;
 }
@@ -89,7 +113,7 @@ float aoOcclusion(float3 origin, float3 dir, float tMax)
    ray.TMax = tMax;
    RTTraceHit h;
    RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_FORCE_OPAQUE,
-                rtTerrainMask(dir), ray, h);
+                viewMask(origin, dir), ray, h);
    if (!h.hit)
       return 0.0;
    // Near hits count fully, ones at the edge of the radius fade out.
@@ -143,7 +167,7 @@ void main(uint3 id : SV_DispatchThreadID)
             const float phi = u.y * 6.2831853;
             const float3 dir = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
             float hitT;
-            if (!occluded(origin, dir, 1.0e5, hitT))
+            if (!occluded(origin, dir, 1.0e5, hitT, viewModelExit(origin, dir)))
                visibility += 1.0;
          }
          visibility /= shadowRays;

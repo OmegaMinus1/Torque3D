@@ -433,7 +433,10 @@ private:
    void _addShape(SceneObject* obj, TSShapeInstance* shape, U32 objectIndex, bool far = false);
    /// A ShapeBase, as the raster draws it: in first person its own shape
    /// only casts shadows (or is left out), and its mounted images are there.
-   void _addShapeBase(ShapeBase* shape, U32 objectIndex);
+   /// True if it added first person mounted images under objectIndex + 1:
+   /// they move with the view, not the shape (_addViewModelMotion).
+   bool _addShapeBase(ShapeBase* shape, U32 objectIndex);
+   void _addViewModelMotion(const MatrixF& camToWorld);
    /// Non-zero: the mask _addShapeInstance gives its instances.
    U8 mShapeMask = 0;
    /// Records @a obj's motion since last frame for the object index just added.
@@ -562,6 +565,10 @@ private:
    static const U32 MaxMovingBoxes = 64;
    Map<SimObjectId, MatrixF> mObjectTransforms;      ///< This frame's, object to world.
    Map<SimObjectId, MatrixF> mPrevObjectTransforms;  ///< Last frame's.
+   MatrixF mViewModelCamera;      ///< This frame's camera to world, for the first person images' motion.
+   MatrixF mPrevViewModelCamera;  ///< Last frame's.
+   bool mHasViewModel;
+   bool mHadViewModel;
    Map<BaseMatInstance*, U32> mMaterialIndex;
    Map<GFXTextureObject*, U32> mTextureMaterialIndex;
    HitTables mHitTables;
