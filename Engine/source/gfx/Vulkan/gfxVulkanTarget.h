@@ -107,6 +107,10 @@ private:
    U32 mAcquireNext;
    /// Acquire semaphore no submit has waited on yet.
    VkSemaphore mPendingAcquire;
+   /// While the compositor gives no image back (a window it isn't showing): frames skipped so far, and the
+   /// frame whose acquire last timed out, which isn't tried again
+   U32 mStalledFrames = 0;
+   U64 mStalledFrame = ~0ULL;
    /// Host copy of the last image presented while a screenshot was pending.
    VkBuffer mCaptureBuffer;
    VmaAllocation mCaptureAllocation;

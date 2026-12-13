@@ -336,17 +336,34 @@ bool GFXVulkanWindowTarget::acquireImage()
    // longer than the image count, so by the time one comes round again the
    // submit that waited on it has finished.
    mDevice->getCommandBuffer();
-   if (mAcquireSemaphores.empty())
+   if (mAcquireSemaphores.empty() || mStalledFrame == mDevice->getFrameNumber())
       return false;
    VkSemaphore acquireSemaphore = mAcquireSemaphores[mAcquireNext];
 
+   // A compositor that isn't showing the window (covered, on another workspace) may give no image back
+   // until it is shown again: waiting for one without end would stop the game. So the wait is bounded, and
+   // while no image comes the frame isn't drawn (as when minimized) and the game runs on.
+   const U64 timeout = mStalledFrames ? 50000000ULL : 500000000ULL;
    for (U32 attempt = 0; attempt < 2; attempt++)
    {
       U32 index = 0;
       const F64 waitStart = GFXVulkanDevice::_cpuNowMs();
-      const VkResult result = vkAcquireNextImageKHR(mDevice->getDevice(), mSwapchain, UINT64_MAX,
+      const VkResult result = vkAcquireNextImageKHR(mDevice->getDevice(), mSwapchain, timeout,
                                                     acquireSemaphore, VK_NULL_HANDLE, &index);
       mDevice->addCpuWait(GFXVulkanDevice::_cpuNowMs() - waitStart);
+      if (result == VK_TIMEOUT || result == VK_NOT_READY)
+      {
+         if (mStalledFrames++ == 0)
+            Con::warnf("Vulkan: the window gave no image back for %u ms (not shown?); drawing pauses until it does",
+                       U32(timeout / 1000000ULL));
+         mStalledFrame = mDevice->getFrameNumber();
+         return false;
+      }
+      if (mStalledFrames)
+      {
+         Con::printf("Vulkan: drawing again after %u frames without an image", mStalledFrames);
+         mStalledFrames = 0;
+      }
       if (result == VK_ERROR_OUT_OF_DATE_KHR)
       {
          if (!_createSwapchain())
