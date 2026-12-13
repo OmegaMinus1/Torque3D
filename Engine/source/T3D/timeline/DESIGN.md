@@ -1,7 +1,9 @@
 # Timelines and sub-timelines for Torque3D and its editor: design (for approval)
 
-Written 2026-12-13. Nothing here is built yet. Timelines let a level sequence things over time without writing code:
-cutscenes, doors that open and lights that dim when a trigger fires, an alarm used in many places and edited once.
+Written 2026-12-13. Steps T1 to T5 are built; [README.md](README.md) says how they work as built, and section 12
+lists where they differ from this design. T6, the command port, is still to come. Timelines let a level sequence
+things over time without writing code: cutscenes, doors that open and lights that dim when a trigger fires, an alarm
+used in many places and edited once.
 
 This is our own system. Verve, the third-party sequencer whose sources sit in `Engine/source/Verve` (with its editor
 in `tools/VerveEditor`), is not compiled into the fork and is left as it is: nothing here uses or changes it.
@@ -199,3 +201,18 @@ A running timeline costs a few runners a tick: the test checks that 50 runners s
 - Audio scrubbing, or audio waveforms on the ruler.
 - A curve editor for eases beyond linear, smooth and step.
 - Bringing in Verve's `.vsf` sequences.
+
+## 12. Where T5 differs
+
+- **Path speed.** The speed comes from `speed=`, the markers' `msToNext`, or a clip length the walk is fitted to.
+  Speed keys on a clip aren't built.
+- **Ground speed.** A typed `groundSpeed` wins over the shape's ground transform, which is used when none is typed.
+- **Backwards.** A path played backwards is a rewind: the object faces the way it walked and its sequence plays
+  backwards, rather than turning round.
+- **Retargeting.** A sub clip's map retargets a path clip's object, not the Path it names.
+- **Accelerate.** A marker whose `smoothingType` is `Accelerate` is walked straight, like `Linear`; the speed is the
+  clip's.
+- **Scene.** Wind is `ForestWindEmitter.strength`. There is no PostFX preset blend: presets are client scripts with no
+  way to blend two of them. Sub-timelines' Scene tracks aren't previewed in the editor.
+- **The editor's list.** Add call refuses a function it can't call and lists the ones it can in the status bar, rather
+  than offering a list to pick from.

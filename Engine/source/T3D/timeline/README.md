@@ -2,8 +2,9 @@
 
 Named sequences of keys and clips, saved in the level, that run on the server: doors that open when you walk in,
 lights that dim, an event at a time. The design, and what comes after this first step, is in [DESIGN.md](DESIGN.md).
-Steps T1, the runtime, T2, the editor panel, T3, cameras and cutscenes, and T4, sub-timelines and waits, are done.
-Animation, path and scene tracks (T5) are still to come.
+Steps T1, the runtime, T2, the editor panel, T3, cameras and cutscenes, T4, sub-timelines and waits, and T5,
+animation, path, scene and script tracks with the level's script, are done. The command port's `timeline.*` commands
+(T6) are still to come.
 
 ## A timeline in a level
 
@@ -52,6 +53,10 @@ otherwise. `loop` and `loopCount` (-1 for ever) repeat it.
 | `Camera` | `x y z ax ay az angle` [`fov`] | the cutscene camera: see "Cameras and cutscenes" |
 | `Sub` | clips: `time length sub <timeline> ...` | other timelines: see "Sub-timelines and waits" |
 | `Wait` | clips: `time 0 wait <condition> ...` | holds the timeline until something is true |
+| `Animation` | clips: `time length play <sequence> ...` | sequences on a shape: see "Animation clips" |
+| `Path` | clips: `time length path <Path> ...` | an object walking a `Path`: see "Path clips" |
+| `Scene` | `time=` `fog=` `fogColor=` `wind=` `sky=` `sun=` | the level's time of day, fog, wind and sky: see "Scene keys" |
+| `Script` | clips: `time 0 call <function> [arguments]` | the level script's functions: see "The level's script" |
 
 A key ends with an optional ease, `smooth` (the default), `linear` or `step`. It says how the value leaves that key on
 its way to the next. Before the first key and after the last, a track holds its value. `mute = "1"` turns a track off.
@@ -183,6 +188,25 @@ same objects.
 The panel doesn't yet show keys in the Inspector, take objects dragged from the scene tree, or make Field and Events
 tracks; those are made in the level file or from script for now.
 
+### Animation, path, scene and script clips in the editor
+
+The box on the third row takes the rest of a clip, and a button puts it at the playhead. Each is one undo.
+
+- **Add anim**: `<sequence> [speed=1] [blend=0.25] [loop]` on the selected shape (a ShapeBase or TSStatic), or the
+  selected track's target. A sequence the shape doesn't have is refused.
+- **Add path**: select the Path (or one of its markers) and the object to walk it, or the object's track, then type the
+  rest (`speed=2 seq=walk ground`). The path is named in the clip by its name, or its persistent id.
+- **Add scene**: `time=0.5 fog=0.02 ...`, a Scene key; a key at the playhead is replaced.
+- **Add call**: `<function> [arguments]`. A function that can't be called is refused, and the status bar lists those
+  that can.
+
+Animation clips are drawn as long as they play, path clips as long as the walk, both labelled with the sequence or the
+path; call clips show their function. Selecting a path clip selects its Path in the scene, which shows its markers and
+curve to edit with the path tools. Scrubbing poses shapes at their sequence's place (the thread is set, not played),
+walks path clips' objects along their paths and sets the scene's values, and so does Play. Sub-timelines' animation
+and path tracks preview too. Call clips don't fire. Stop puts back the objects' places, their animation threads and the
+scene's values.
+
 ## Sub-timelines and waits
 
 ```
@@ -272,6 +296,131 @@ don't hold, and a skip passes them. There is no `switches` condition: the engine
   them back. At the top, the playhead is the parent's own clock, so the parent's own keys after an inline clip show
   at their times while the child previews over the clip's block; when it runs, those keys come after the child ends.
 
+## Animation clips
+
+An Animation track's target is a shape: a `ShapeBase` (a player, an AIPlayer, a StaticShape) or a `TSStatic`. Its clips
+are `time length play <sequence> [speed=1] [blend=0.25] [loop] [slot=0]`.
+
+```
+new TimelineTrack() {
+   kind = "Animation";  target = "Bear";
+   clip[0] = "0    0    play roar";                   // to the sequence's end
+   clip[1] = "3000 4000 play idle loop speed=0.8 blend=0.4";
+};
+```
+
+- The clip in force is the last one that has started. Its sequence plays at `speed` (negative plays it backwards),
+  from its start. When a clip starts, the shape blends from the sequence it was playing over `blend` seconds.
+- A clip of length 0 plays the sequence once, to its end: it lasts the sequence's duration over its speed, and the panel
+  draws it that long. A `loop` clip of length 0 plays until the next clip.
+- After a clip ends, its last frame holds. Before the track's first clip the sequence is taken off the shape.
+- Played backwards, the sequence plays backwards. Seeking puts the thread where the timeline says. While a clip plays,
+  the thread runs on its own and is only put back in step if it drifts by more than a tenth of a second (or by
+  `setTime`), so it isn't sent to clients every tick.
+- On a ShapeBase a clip drives script thread `slot` (0 to 3), as `playThread` does. The blend is a new
+  `ShapeBase::transitionThread`, sent to clients so they blend too. `getThreadSequence(slot)`, `getThreadTimeScale(slot)`,
+  `getThreadPosition(slot)`, `getThreadState(slot)` and `isThreadInTransition(slot)` read a thread from script.
+- A TSStatic had only its `ambient` sequence. It now has `ambientSequence` (the sequence `playAmbient` plays) and
+  `playSequence(name, timeScale, pos, blend)`, `stopSequence()`, `clearSequence()`, `setSequencePosition(pos)`,
+  `setSequenceTimeScale(scale)`, `getSequence()`, `getSequencePosition()`, `getSequenceTimeScale()` and
+  `isSequencePlaying()`, sent to clients. A clip drives its ambient thread; `slot` doesn't apply.
+- `timelineSequenceInfo(%shape, %sequence)` gives "index duration cyclic cycleDistance" for a sequence, and
+  `%track.getClipLength(%i)` a clip's length as it plays.
+
+## Path clips
+
+A Path track walks its target along a `Path`, the markers `PathCamera` and `PathShape` use. Its clips are
+`time length path <Path> [speed=m/s] [seq=walk] [groundSpeed=m] [run=run runAbove=m/s runGroundSpeed=m] [ground]
+[fromHere] [turn=deg/s] [bank] [upright] [blend=0.25] [slot=0]`.
+
+```
+new TimelineTrack() {
+   kind = "Animation";  target = "Bear";
+   clip[0] = "0 0 play roar";
+};
+new TimelineTrack() {
+   kind = "Path";  target = "Bear";
+   clip[0] = "2400 0 path PlainWalk speed=3 seq=walk run=run runAbove=5 ground fromHere turn=60";
+};
+```
+
+- **The curve.** The object follows the markers in their `seqNum` order, through a Catmull-Rom curve where a marker's
+  `smoothingType` is `Spline` and straight where it is `Linear` (or `Accelerate`) to the next one. A looping Path
+  (`isLooping`, with three markers or more) is walked once round, back to its first marker.
+- **Speed.** `speed=` walks it at that many metres a second. Without it, each stretch between two markers takes the
+  first marker's `msToNext`, so the speed can change along the path. A clip with a length and no `speed=` fits the walk
+  to that length, keeping the markers' proportions. With `speed=`, the clip's length isn't used. The clip lasts the
+  walk, and the panel draws it that long.
+- **Facing.** The object faces the way ahead and turns toward it no faster than `turn` degrees a second (180 by
+  default, 0 for no limit), so a corner is a turn and not a snap. The heading is worked out every 32 ms from the
+  clip's start, so scrubbing and seeking give the same heading as playing. It pitches with the slope unless `upright`.
+  `bank` rolls it into turns, a quarter of the turn rate, at most 45 degrees.
+- **Feet in step.** `seq` (default `walk`) plays at `speed / groundSpeed` cycles a second, so its time scale is
+  `speed * duration / groundSpeed`, and its position is the distance walked over `groundSpeed`, so the feet keep
+  their place in the cycle whatever the speed does. `groundSpeed` is the distance one cycle covers: typed, or else
+  found from the sequence's ground transform. A typed one wins over the ground transform. With neither, the sequence
+  plays at its own speed and the console says so once. Above `runAbove` m/s it switches to `run`, with its own
+  `runGroundSpeed` (or its ground transform, or `groundSpeed`), blending over `blend` seconds either way.
+- **Ground.** `ground` drops each point of the curve onto what is below it: terrain, a ground plane or a static shape,
+  found with a ray from 25 m above the point. A climb counts in the distance walked.
+- **From here.** `fromHere` walks first in a straight line from where the object is when the clip starts to the first
+  marker, at the clip's speed (or the first stretch's). It turns from the way the object faced.
+- **One after another.** A second path clip on the track starts where the first one left the object and turns from the
+  way it faced. Between clips the object stands where the last one stopped, facing along the path. Before the track's
+  first clip it is put back where it was when that clip started.
+- **Backwards.** Played backwards, the object walks the path back as a rewind: it faces the way it walked and its
+  sequence plays backwards.
+- The walk is built once and kept until the path, its markers or the clip change, or the object moves before a
+  `fromHere` clip starts.
+- Clips on one track shouldn't overlap: the later one takes over where the earlier one ended.
+
+## Scene keys
+
+A Scene track's keys set the level's look by name: `key[0] = "0 time=0.25 fog=0.01 fogColor=0.6,0.6,0.7 wind=1
+sky=30 sun=1 [ease]"`. A key names only the values it sets; each value eases between the keys that name it and holds
+before the first and after the last.
+
+| name | sets | |
+|---|---|---|
+| `time` | `TimeOfDay.time` | 0 to 1. Values past 1 wrap, so 0.9 to 1.1 passes midnight. |
+| `fog` | `LevelInfo.fogDensity` | |
+| `fogColor` | `LevelInfo.fogColor` | r,g,b with commas |
+| `wind` | `ForestWindEmitter.strength` | the wind that sways forests |
+| `sky` | `ScatterSky.skyBrightness` | |
+| `sun` | `ScatterSky.brightness` | the ScatterSky's light |
+
+Each value goes to the first object of its class in the level, or to the track's `target` if that is one. A value is
+sent to clients only when it changes. A PostFX preset blend isn't there: presets are client scripts that set PostFX
+fields, with no way to blend between two of them, so a Field track on a PostFX value is the nearest thing.
+`%track.getValueAt(ms)` gives a Scene track's values in the order of the table, with fog colour as three numbers.
+
+## The level's script
+
+A level can bring a script for its timelines: `<level>.timeline.tscript`, next to its `.mis`
+(`EmptyLevel.timeline.tscript` for `EmptyLevel.mis`). When the level loads on the server it runs, after the level's
+objects exist (`timelineLoadLevelScript` in `core/clientServer/scripts/server/timeline.tscript`, called from
+`loadMissionStage2`). `$Timeline::levelScript` holds its path while the level runs.
+
+```
+// EmptyLevel.timeline.tscript
+function openVault(%timeline, %target, %args) { Vault.setHidden(true); }
+function guardsGone(%timeline, %args) { return Guard1.isHidden() && Guard2.isHidden(); }
+```
+
+- **Script clips.** A Script track's clips are `time 0 call <function> [arguments]`. The function is called with
+  `(%timeline, %target, %args)`, or for a `TimelineScript` method `(%this, %timeline, %target, %args)`. A clip names a
+  function and never holds text to evaluate.
+- **Script waits.** `wait script <function> [arguments]` now takes the level script's functions too, called with
+  `(%timeline, %args)`, as well as `TimelineScript` methods.
+- **What may be called.** A `TimelineScript` method that a script defines, or a function the level's script defines,
+  checked by the file the function was compiled from. Anything else (an engine function, a global from another script,
+  an inherited method such as `delete`) is refused, and the console says so once. `timelineCanCall(%name)` checks a
+  name and `timelineCallableFunctions()` lists them. Event clips' `TimelineEvents` methods are held to the same rule:
+  only methods a script defines.
+- Played backwards a call clip doesn't call. A skip calls the ones it passes, in order.
+- TorqueScript has no sandbox, so a level's script is trusted like any other script the game runs. The editor says so
+  once for each level that brings one, in a message box and the console.
+
 ## How it runs
 
 Timelines are server objects and aren't ghosted. A playing timeline ticks with the server every 32 ms and moves real
@@ -321,3 +470,19 @@ trail's first step, the refused self-nesting clip on Add sub and on editing a cl
 redo, and the preview of a child two deep, retargeted, before, during and after its clip, with no clips fired. 67
 checks, all passing on Vulkan with no validation errors. T1 to T3 still pass, and fifty timelines still cost about
 0.16 ms a tick.
+
+The T5 test runs in the empty level with `EmptyLevel.timeline.tscript` written next to it for the test. It checks that
+the level's script ran, which functions may be called and which are refused (a global from another script, an engine
+function, `eval`), call clips with their arguments and a `TimelineScript` method, no calls backwards, and a script wait
+on a level function. On an AIPlayer with the soldier shape it checks an animation clip's thread, speed and position,
+the hold after its end, a loop with a length, backwards, the thread taken off before the first clip, and a blend; a
+TSStatic soldier plays and holds a sequence. The soldier walks a closed 20 m square whose sides take 10 s and 4 s:
+2 m/s on `Side` with a typed 1.5 m cycle, and 5 m/s on `Run` above 3 m/s, whose 5 m cycle comes from its ground
+transform. At fixed steps it checks the position, the heading through a corner turning at 90 degrees a second, the
+sequence and its time scale (`speed * duration / cycle`) and phase, the end facing along the path, walking back,
+`fromHere` with `speed=`, a second clip after it with `turn=0`, and `ground` dropping a path 5 m up onto the ground
+plane and over a barrel. A Scene track eases time of day, fog density, fog colour, sky and sun brightness and wind.
+A walk in real time is screenshotted. In the editor it checks the level script warning, Add anim, Add path, Add scene
+and Add call with their refusals and undo, that selecting a path clip selects its Path, the previews (a posed
+sequence, the walk, the scene, no calls) and that Stop puts back the walker, the sequences and the scene. 77 checks,
+all passing on Vulkan with no validation errors. T1 to T4 still pass.
