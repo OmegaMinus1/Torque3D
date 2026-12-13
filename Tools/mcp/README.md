@@ -64,6 +64,7 @@ Events come whenever they happen, with no `id`:
 | `scene` | the object count or the undo steps changed | `{"loaded": true, "objects": 716, "undo": 3}` |
 | `play` | play started or stopped (the editor closed or opened, by anyone) | `{"playing": true, "player": "x y z"}` |
 | `loaded` | a level was loaded | `{"level": "data/.../Pacific.mis", "objects": 716, "markers": 4}` |
+| `timeline` | a timeline started or ended (or its editor preview did) | as `timeline.state` gives it |
 
 `commands` answers with what can run now: each has `name`, `needs`, `help` and `params` (`name`, `type`,
 `optional`, and `values` for an enum). Types are `string`, `number`, `vec3` (three numbers), `number|vec3`, `bool`,
@@ -106,6 +107,19 @@ Units: metres with Z up, angles in degrees, colours 0 to 1.
 | `play.state` | any | | whether the level is being played, and where the player is |
 | `scene.get` | mission | `object?`, `selection?` | the level's objects as JSON (or one object or group, or the selection) |
 | `scene.swap` | editor | `scene` | swap assets across the level from JSON as `scene.get` gives it; one undo step |
+| `timeline.list` | mission | | the level's timelines: name, length, tracks, whether each is playing and its time |
+| `timeline.state` | mission | `name` | one timeline's time, length, whether it's playing, its direction |
+| `timeline.play` | mission | `name`, `from?` (ms), `backward?` | play it; in the editor this is the timeline panel's preview |
+| `timeline.stop` | mission | `name` | stop it where it is; in the editor, stop the preview and put everything back |
+| `timeline.scrub` | editor | `name`, `time` (ms) | show the level at that time in the timeline panel (a preview) |
+
+### Timelines
+
+The `timeline.*` commands play and look at the level's timelines; they don't make or change them, so the rule that the
+port only swaps assets still holds. Timelines are made and keyed in the editor's timeline panel (see
+`Engine/source/T3D/timeline/README.md`). While the World Editor is open, `timeline.play` and `timeline.scrub` are the
+panel's preview: they show the level at a time without editing it, and `timeline.stop` puts everything back. While
+the level is being played, `timeline.play` and `timeline.stop` play the timeline for real.
 
 ### Swapping assets
 

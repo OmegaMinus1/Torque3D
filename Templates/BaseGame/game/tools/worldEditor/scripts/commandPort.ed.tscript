@@ -10,7 +10,7 @@
 //
 // Asking:   {"id": 1, "cmd": "place", "args": {"shape": "FPSGameplay:Lurker", "position": [0, 5, 0]}}
 // Answers:  {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": "..."}
-// Events:   {"event": "hello" | "selection" | "commands" | "scene" | "play" | "loaded", "data": {...}}  (no id)
+// Events:   {"event": "hello" | "selection" | "commands" | "scene" | "play" | "loaded" | "timeline", "data": {...}}  (no id)
 // Units: metres, Z up, angles in degrees, colours 0 to 1.
 //-----------------------------------------------------------------------------
 
@@ -315,6 +315,24 @@ function commandPortPoll(%now)
    {
       $CommandPort::lastPlaying = %playing;
       commandPortBroadcast("play", cpPlayJson());
+   }
+   // A timeline started or ended (or its editor preview did).
+   %timelines = $missionRunning ? cpPlayingTimelines() : "";
+   if (%timelines !$= $CommandPort::lastTimelines)
+   {
+      for (%i = 0; %i < getWordCount($CommandPort::lastTimelines); %i++)
+      {
+         %t = getWord($CommandPort::lastTimelines, %i);
+         if (isObject(%t) && strstr(" " @ %timelines @ " ", " " @ %t @ " ") < 0)
+            commandPortBroadcast("timeline", cpTimelineJson(%t));
+      }
+      for (%i = 0; %i < getWordCount(%timelines); %i++)
+      {
+         %t = getWord(%timelines, %i);
+         if (strstr(" " @ $CommandPort::lastTimelines @ " ", " " @ %t @ " ") < 0)
+            commandPortBroadcast("timeline", cpTimelineJson(%t));
+      }
+      $CommandPort::lastTimelines = %timelines;
    }
    %level = ($missionRunning && isObject(getScene(0))) ? $Server::MissionFile : "";
    if (%level !$= $CommandPort::lastLevel)
@@ -1157,6 +1175,188 @@ function cpSwapObject(%json)
    }
    for (%i = 0; %i < jsonArrayCount(%children); %i++)
       cpSwapObject(jsonArrayItem(%children, %i));
+}
+
+//-----------------------------------------------------------------------------
+// Timelines: list, play, stop, state and scrub. None of these edit the
+// level: in the editor, play and scrub are the timeline panel's preview,
+// which puts everything back on stop.
+
+function cpTimelines()
+{
+   %scene = getRootScene();
+   if (!isObject(%scene))
+      return "";
+   return trim(cpTimelinesIn(%scene, ""));
+}
+
+function cpTimelinesIn(%group, %out)
+{
+   for (%i = 0; %i < %group.getCount(); %i++)
+   {
+      %o = %group.getObject(%i);
+      if (%o.isMemberOfClass("Timeline"))
+         %out = %out SPC %o.getId();
+      else if (%o.isMemberOfClass("SimGroup"))
+         %out = cpTimelinesIn(%o, %out);
+   }
+   return %out;
+}
+
+function cpTimeline(%name)
+{
+   if (%name $= "")
+      return cpFail("name a timeline (timeline.list lists them)");
+   %all = cpTimelines();
+   for (%i = 0; %i < getWordCount(%all); %i++)
+   {
+      %t = getWord(%all, %i);
+      if (%t.getName() $= %name || %t.getId() $= %name)
+         return %t;
+   }
+   return cpFail("no timeline \"" @ %name @ "\" (timeline.list lists them)");
+}
+
+function cpPreviewing(%t)
+{
+   return EditorIsActive() && isObject(TimelinePanelCtrl) && TimelinePanelCtrl.getTimeline() == %t.getId()
+      && TimelinePanelCtrl.isPreviewing();
+}
+
+function cpTimelineJson(%t)
+{
+   %d = cpNew();
+   %d.j_id = %t.getId();
+   %d.j_name = %t.getName();
+   %d.j_length = %t.getLength();
+   %d.j_tracks = %t.getCount();
+   %d.j_autoPlay = %t.autoPlay ? "true" : "false";
+   %d.j_cutscene = %t.isCutscene() ? "true" : "false";
+   if (cpPreviewing(%t))
+   {
+      %d.j_preview = "true";
+      %d.j_playing = TimelinePanel.playing ? "true" : "false";
+      %d.j_time = TimelinePanelCtrl.getPlayhead();
+   }
+   else
+   {
+      %d.j_preview = "false";
+      %d.j_playing = %t.isPlaying() ? "true" : "false";
+      %d.j_time = %t.getTime();
+      %d.j_direction = %t.getDirection();
+      %d.j_runners = %t.getRunnerCount();
+   }
+   return cpDone(%d);
+}
+
+// The editor's panel, on this timeline, ready to preview.
+function cpTimelinePanelOn(%t)
+{
+   if (!isObject(TimelinePanel) || !isObject(TimelinePanelCtrl))
+      return cpFail("the timeline panel isn't loaded");
+   TimelinePanel.show();
+   if (TimelinePanelCtrl.getTimeline() != %t.getId())
+      TimelinePanel.select(%t);
+   return %t;
+}
+
+cpCommand("timeline.list", "mission", "",
+   "the level's timelines: name, length in ms, tracks, whether each is playing (or being previewed in the editor) and its time");
+function CommandPort_timeline_list(%args)
+{
+   %all = cpTimelines();
+   %json = "";
+   for (%i = 0; %i < getWordCount(%all); %i++)
+      %json = %json @ (%i ? "," : "") @ cpTimelineJson(getWord(%all, %i));
+   return "{\"count\":" @ getWordCount(%all) @ ",\"timelines\":[" @ %json @ "]}";
+}
+
+cpCommand("timeline.state", "mission", "name:string", "one timeline: its time, length, whether it's playing, its direction");
+function CommandPort_timeline_state(%args)
+{
+   %t = cpTimeline(%args.j_name);
+   if (%t $= "")
+      return "";
+   return cpTimelineJson(%t);
+}
+
+cpCommand("timeline.play", "mission", "name:string from:number? backward:bool?",
+   "play a timeline, from where it is or from a time in ms; in the editor this is the timeline panel's preview, which changes nothing in the level");
+function CommandPort_timeline_play(%args)
+{
+   %t = cpTimeline(%args.j_name);
+   if (%t $= "")
+      return "";
+   if (EditorIsActive())
+   {
+      if (cpTimelinePanelOn(%t) $= "")
+         return "";
+      if (%args.j_from !$= "")
+         TimelinePanelCtrl.setPlayhead(mClamp(%args.j_from, 0, %t.getLength()));
+      TimelinePanel.play();
+      return cpTimelineJson(%t);
+   }
+   if (%args.j_backward)
+   {
+      if (%args.j_from !$= "")
+         %t.setTime(%args.j_from);
+      %t.playBackward();
+   }
+   else
+   {
+      // Forwards, even after a backward play.
+      if (%t.getDirection() < 0)
+         %t.reverse();
+      %t.play(%args.j_from $= "" ? -1 : %args.j_from);
+   }
+   return cpTimelineJson(%t);
+}
+
+cpCommand("timeline.stop", "mission", "name:string",
+   "stop a timeline where it is; in the editor, stop the preview and put everything back");
+function CommandPort_timeline_stop(%args)
+{
+   %t = cpTimeline(%args.j_name);
+   if (%t $= "")
+      return "";
+   if (EditorIsActive())
+   {
+      if (isObject(TimelinePanel))
+         TimelinePanel.stop();
+   }
+   else
+      %t.stop();
+   return cpTimelineJson(%t);
+}
+
+cpCommand("timeline.scrub", "editor", "name:string time:number",
+   "move the timeline panel's playhead to a time in ms and show the level there (a preview: stop puts everything back)");
+function CommandPort_timeline_scrub(%args)
+{
+   %t = cpTimeline(%args.j_name);
+   if (%t $= "")
+      return "";
+   if (cpTimelinePanelOn(%t) $= "")
+      return "";
+   TimelinePanel.pause();
+   %ms = mClamp(%args.j_time, 0, %t.getLength());
+   TimelinePanelCtrl.setPlayhead(%ms);
+   TimelinePanel.previewAt(%ms);
+   return cpTimelineJson(%t);
+}
+
+// What the timeline event compares: each playing timeline's name.
+function cpPlayingTimelines()
+{
+   %all = cpTimelines();
+   %out = "";
+   for (%i = 0; %i < getWordCount(%all); %i++)
+   {
+      %t = getWord(%all, %i);
+      if (%t.isPlaying() || (cpPreviewing(%t) && TimelinePanel.playing))
+         %out = %out SPC %t.getId();
+   }
+   return trim(%out);
 }
 
 //-----------------------------------------------------------------------------
