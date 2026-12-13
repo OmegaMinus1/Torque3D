@@ -277,9 +277,11 @@ void main()
    foamColor += texture( foamMap, IN_foamTexCoords.zw ); 
    foamColor = saturate( foamColor );
    
-   // Modulate foam color by ambient color
-   // so we don't have glowing white foam at night.
-   foamColor.rgb = mix( foamColor.rgb, ambientColor.rgb, FOAM_AMBIENT_LERP );
+   // Foam is lit as a diffuse surface on the water, by the sky (ambient)
+   // and the sun, as much as foamAmbientLerp says (the rest the foam map's
+   // own colour), so it neither glows at night nor goes dim grey by day.
+   vec3 foamLight = ambientColor.rgb + sunColor.rgb * saturate( -inLightVec.z );
+   foamColor.rgb = mix( foamColor.rgb, foamColor.rgb * foamLight, FOAM_AMBIENT_LERP );
    
    float foamDelta = saturate( delta / FOAM_MAX_DEPTH );      
    float foamAmt = 1 - pow( foamDelta, 2 );

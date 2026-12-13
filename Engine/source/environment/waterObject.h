@@ -88,6 +88,7 @@ struct WaterMatParams
    MaterialParameterHandle* mUndulateMaxDistSC;
    MaterialParameterHandle* mAmbientColorSC;
    MaterialParameterHandle* mLightDirSC;
+   MaterialParameterHandle* mSunColorSC;
    MaterialParameterHandle* mFoamParamsSC;   
    MaterialParameterHandle* mGridElementSizeSC;   
    MaterialParameterHandle* mElapsedTimeSC;

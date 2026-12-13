@@ -629,7 +629,7 @@ float4 sampleFoam(int w, float2 uv, float lod)
 
 // The light foam adds on body w at p over depth (the view's distance
 // through the water to what is under it), as the raster's water shader
-// adds it to the surface: the foam map toward the ambient colour by
+// adds it to the surface: the foam map lit by the sky and the sun by
 // foamAmbientLerp, by opacity * amount, both times. rippled offsets it.
 float3 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
 {
@@ -641,7 +641,10 @@ float3 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
    const float lod1 = log2(max(footprint * max(sc.z, sc.w) * 512.0, 1.0));
    const float2 offset = rippled * fp.w;
    float4 foam = saturate(sampleFoam(w, p.xy * sc.xy + offset, lod0) + sampleFoam(w, p.xy * sc.zw + offset, lod1));
-   foam.rgb = lerp(foam.rgb, ambientColor, fp.z);
+   // Lit as a diffuse surface on the water by the sky and the sun, as the
+   // raster's water lights it (foamAmbientLerp of it; the rest the map's own colour).
+   const float3 foamLight = ambientColor + sunColor * saturate(sunDir.z);
+   foam.rgb = lerp(foam.rgb, foam.rgb * foamLight, fp.z);
    const float delta = saturate(depth / fp.y);
    float amount = 1.0 - delta * delta;
    // Thinner at the very edge: a softer shoreline.

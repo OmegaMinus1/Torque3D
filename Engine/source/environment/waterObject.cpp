@@ -83,6 +83,7 @@ void WaterMatParams::clear()
    mUndulateMaxDistSC = NULL;
    mAmbientColorSC = NULL;
    mLightDirSC = NULL;
+   mSunColorSC = NULL;
    mFoamParamsSC = NULL;   
    mGridElementSizeSC = NULL;
    mElapsedTimeSC = NULL;
@@ -124,6 +125,7 @@ void WaterMatParams::init( BaseMatInstance* matInst )
    mUndulateMaxDistSC = matInst->getMaterialParameterHandle( "$undulateMaxDist" );   
    mAmbientColorSC = matInst->getMaterialParameterHandle( "$ambientColor" );
    mLightDirSC = matInst->getMaterialParameterHandle( "$inLightVec" );
+   mSunColorSC = matInst->getMaterialParameterHandle( "$sunColor" );
    mFoamParamsSC = matInst->getMaterialParameterHandle( "$foamParams" );   
    mGridElementSizeSC = matInst->getMaterialParameterHandle( "$gridElementSize" );
    mElapsedTimeSC = matInst->getMaterialParameterHandle( "$elapsedTime" );
@@ -1057,6 +1059,9 @@ void WaterObject::setShaderParams( SceneRenderState *state, BaseMatInstance *mat
    Point3F ambientColor = mEmissive ? Point3F::One : sunlight;
    matParams->setSafe(paramHandles.mAmbientColorSC, ambientColor );
    matParams->setSafe(paramHandles.mLightDirSC, sun->getDirection() );
+   // The sun's light (colour times brightness), for the foam lit as a diffuse surface.
+   const LinearColorF sunLight = mEmissive ? LinearColorF::BLACK : sun->getColor() * sun->getBrightness();
+   matParams->setSafe(paramHandles.mSunColorSC, Point4F( sunLight.red, sunLight.green, sunLight.blue, 1.0f ) );
 
    Point4F foamParams( mOverallFoamOpacity, mFoamMaxDepth, mFoamAmbientLerp, mFoamRippleInfluence );
    matParams->setSafe(paramHandles.mFoamParamsSC, foamParams );   
