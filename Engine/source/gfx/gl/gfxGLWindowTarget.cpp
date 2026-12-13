@@ -23,6 +23,7 @@
 #include "windowManager/platformWindow.h"
 #include "gfx/gl/gfxGLDevice.h"
 #include "gfx/gl/gfxGLWindowTarget.h"
+#include "gfx/bitmap/gBitmap.h"
 #include "gfx/gl/gfxGLTextureObject.h"
 #include "gfx/gl/gfxGLUtils.h"
 #include "postFx/postEffect.h"
@@ -145,6 +146,21 @@ void GFXGLWindowTarget::makeActive()
       _setupAttachments();
       CHECK_FRAMEBUFFER_STATUS();
    }
+}
+
+GBitmap* GFXGLWindowTarget::readBackBuffer()
+{
+   const Point2I size = mBackBufferColorTex.getWidthHeight();
+   if (!mBackBufferFBO || size.x <= 0 || size.y <= 0)
+      return NULL;
+   PRESERVE_FRAMEBUFFER();
+   glBindFramebuffer(GL_READ_FRAMEBUFFER, mBackBufferFBO);
+   glPixelStorei(GL_PACK_ALIGNMENT, 1);
+   // The back buffer holds the picture upside down (present flips it to the window), so GL's
+   // bottom row first reads it top row first.
+   GBitmap* bitmap = new GBitmap(size.x, size.y, false, GFXFormatR8G8B8);
+   glReadPixels(0, 0, size.x, size.y, GL_RGB, GL_UNSIGNED_BYTE, bitmap->getWritableBits());
+   return bitmap;
 }
 
 bool GFXGLWindowTarget::present()

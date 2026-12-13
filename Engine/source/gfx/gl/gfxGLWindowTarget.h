@@ -25,6 +25,8 @@
 
 #include "gfx/gfxTarget.h"
 
+class GBitmap;
+
 class GFXGLWindowTarget : public GFXWindowTarget
 {
 public:
@@ -43,6 +45,9 @@ public:
    }
    void makeActive();
    bool present() override;
+   /// The last frame drawn, read back from the back buffer (RGB, top row first): video capture
+   /// takes it before the next frame is drawn over it. NULL before anything is drawn.
+   GBitmap* readBackBuffer();
    void resetMode() override;
    void zombify() override { }
    void resurrect() override { }

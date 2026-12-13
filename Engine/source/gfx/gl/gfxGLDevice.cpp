@@ -55,6 +55,72 @@
 #include "gfx/gl/tGL/tWGL.h"
 #elif defined(TORQUE_OS_LINUX)
 #include "gfx/gl/tGL/tXGL.h"
+#include "gfx/video/videoCapture.h"
+#include "gfx/bitmap/gBitmap.h"
+#include "windowManager/platformWindowMgr.h"
+
+/// Video capture (startVideoCapture) frames: the window's back buffer read back as each frame
+/// is captured, before the next is drawn over it.
+class GFXGLFrameGrabber : public VideoFrameGrabber
+{
+   GBitmap* mLast;
+
+protected:
+   void captureBackBuffer() override
+   {
+      GFXGLWindowTarget* target = dynamic_cast<GFXGLWindowTarget*>(GFX->getActiveRenderTarget());
+      if (!target && WindowManager && WindowManager->getFirstWindow())
+         target = dynamic_cast<GFXGLWindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+      if (!target)
+         return;
+      if (GBitmap* bitmap = target->readBackBuffer())
+      {
+         delete mLast;
+         mLast = bitmap;
+      }
+   }
+
+   void makeBitmap() override
+   {
+      if (!mLast)
+         return;
+      // Frames go out at the encoder's size (mResolution), which can be larger than the back buffer
+      // (Theora rounds both sides up to a multiple of 16): the edge pixels repeat into the extra.
+      const U32 srcW = mLast->getWidth(), srcH = mLast->getHeight();
+      const U32 outW = mResolution.x > 0 ? (U32)mResolution.x : srcW;
+      const U32 outH = mResolution.y > 0 ? (U32)mResolution.y : srcH;
+      if (outW == srcW && outH == srcH)
+      {
+         pushNewBitmap(new GBitmap(*mLast));
+         return;
+      }
+      GBitmap* out = new GBitmap(outW, outH, false, mLast->getFormat());
+      const U32 bpp = mLast->getBytesPerPixel();
+      const U32 copyW = getMin(srcW, outW);
+      for (U32 y = 0; y < outH; y++)
+      {
+         const U8* src = mLast->getAddress(0, getMin(y, srcH - 1));
+         U8* dst = out->getAddress(0, y);
+         dMemcpy(dst, src, copyW * bpp);
+         for (U32 x = copyW; x < outW; x++)
+            dMemcpy(dst + x * bpp, src + (copyW - 1) * bpp, bpp);
+      }
+      pushNewBitmap(out);
+   }
+
+   void releaseTextures() override
+   {
+      delete mLast;
+      mLast = NULL;
+   }
+
+public:
+   GFXGLFrameGrabber() : mLast(NULL) {}
+   ~GFXGLFrameGrabber() { delete mLast; }
+};
+
+static GFXGLFrameGrabber* sFrameGrabber = NULL;
+
 #endif
 
 #pragma region GL WARNINGS
@@ -332,6 +398,11 @@ GFXGLDevice::GFXGLDevice(U32 adapterIndex) :
 
    mTextureManager = new GFXGLTextureManager();
    gScreenShot = new ScreenShotGL();
+   if (!sFrameGrabber)
+   {
+      sFrameGrabber = new GFXGLFrameGrabber();
+      VIDCAP->setFrameGrabber(sFrameGrabber);
+   }
 
    for(U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
       mActiveTextureType[i] = GL_ZERO;
