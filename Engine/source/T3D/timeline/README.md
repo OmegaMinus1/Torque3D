@@ -421,6 +421,19 @@ function guardsGone(%timeline, %args) { return Guard1.isHidden() && Guard2.isHid
 - TorqueScript has no sandbox, so a level's script is trusted like any other script the game runs. The editor says so
   once for each level that brings one, in a message box and the console.
 
+## The command port
+
+Programs that drive the editor through its command port (`Tools/mcp/README.md`) can look at and play timelines:
+- `timeline.list` gives every timeline's name, length, tracks, whether it's playing and its time.
+- `timeline.state` gives one of them.
+- `timeline.play` plays one, from where it is or from `from` (ms), backwards with `backward`.
+- `timeline.stop` stops it where it is.
+- `timeline.scrub` (editor only) shows the level at a time.
+
+While the World Editor is open, play and scrub go through the timeline panel's preview, so they never edit the level,
+and stop puts everything back. While the level is being played they play for real. A `timeline` event says when one
+starts or ends. The port can't make or change timelines.
+
 ## How it runs
 
 Timelines are server objects and aren't ghosted. A playing timeline ticks with the server every 32 ms and moves real

@@ -1,7 +1,7 @@
 # Timelines and sub-timelines for Torque3D and its editor: design (for approval)
 
-Written 2026-12-13. Steps T1 to T5 are built; [README.md](README.md) says how they work as built, and section 12
-lists where they differ from this design. T6, the command port, is still to come. Timelines let a level sequence
+Written 2026-12-13. Steps T1 to T6 are built; [README.md](README.md) says how they work as built, and section 12
+lists where they differ from this design. Timelines let a level sequence
 things over time without writing code: cutscenes, doors that open and lights that dim when a trigger fires, an alarm
 used in many places and edited once.
 
@@ -173,6 +173,8 @@ break a track. Timelines are scene-wide: a SubScene can hold its own, which star
 - `timeline.list` (mission): names, lengths, whether each is playing.
 - `timeline.play`, `timeline.stop`, `timeline.state` (mission).
 - `timeline.scrub` (editor): set the playhead.
+- While the editor is open, `timeline.play` and `timeline.scrub` are the timeline panel's preview, and
+  `timeline.stop` puts everything back. A plain `timeline.play` plays forwards; `backward` plays it backwards.
 - A `timeline` event says when one starts or ends.
 
 None of these edit the level, so the port's "only swap assets" rule still holds. Timelines are made and keyed in the
