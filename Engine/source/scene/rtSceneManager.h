@@ -391,6 +391,7 @@ private:
       F32 farRadius = 0.0f;           ///< And out to here, the far ring (0 for none); smFarRadius then.
       F32 farMinSize = 0.0f;
       F32 outerRadius = 0.0f;         ///< The larger of the two: its candidates are hashed within this.
+      F32 windRadius = 0.0f;          ///< Forest items the wind bends within this of center are left out: added each frame, bent.
       S32 lodDrop = 0;
       U32 candidateHash = 0;          ///< Of the static candidates within gatherRadius.
       U32 candidateCount = 0;
@@ -446,9 +447,14 @@ private:
                           bool far = false);
    void _extendObjectGeometryBox(const MatrixF& meshToWorld, TSMesh* mesh);
    U32 _addShapeMaterials(TSShapeInstance* shape);
+   /// Which forest items: all of them, all but those the wind bends near the static scene's
+   /// centre (the static scene's), or only those (each frame's).
+   enum ForestWind { ForestAll, ForestStill, ForestWindy };
    /// Items within @a radius, and those out to @a farRadius big enough to see (the far ring).
    void _addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius, U32 objectIndex,
-                   F32 farRadius = 0.0f);
+                   F32 farRadius = 0.0f, ForestWind which = ForestAll);
+   /// The static scene's wind ring: smWindEffectRadius, plus how far the camera goes before it's gathered again.
+   F32 _windRadius(F32 radius) const;
    void _addTerrain(TerrainBlock* terrain, const Point3F& camera, U32 objectIndex);
    void _addGroundPlane(SceneObject* plane, const Point3F& camera, U32 objectIndex);
    /// A DecalRoad: its strip over the terrain, lifted a little off it.

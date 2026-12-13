@@ -49,6 +49,8 @@
 #include "forest/forest.h"
 #include "forest/forestDataFile.h"
 #include "forest/ts/tsForestItemData.h"
+#include "forest/forestWindMgr.h"
+#include "forest/forestWindAccumulator.h"
 #include "terrain/terrFile.h"
 #include "ts/tsMaterialList.h"
 #include "materials/matInstance.h"
@@ -463,7 +465,26 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       if (obj->isHidden() || !obj->isClientObject())
          continue;
       if (mStatic.valid && mStatic.memberIds.contains(obj->getId()))
+      {
+         // The static scene left out the trees the wind bends near it: here, bent as drawn.
+         Forest* forest = mStatic.windRadius > 0.0f ? dynamic_cast<Forest*>(obj) : NULL;
+         if (forest)
+         {
+            const U32 windBefore = mInstances.size();
+            const U32 windIndex = mInstanceObjects.size();
+            const F32 w = mStatic.windRadius;
+            const Box3F ring(mStatic.center - Point3F(w, w, w), mStatic.center + Point3F(w, w, w));
+            // The camera stays within the recentring distance of the centre: all of the ring in full.
+            _addForest(forest, ring, camera, 2.0f * w, windIndex, 0.0f, ForestWindy);
+            if (mInstances.size() > windBefore)
+            {
+               mInstanceObjects.push_back(obj->getId());
+               mStats.objects++;
+               _addObjectMotion(obj);
+            }
+         }
          continue;
+      }
       const U32 before = mInstances.size();
       const U32 objectIndex = mInstanceObjects.size();
       mObjectGeometryBox = Box3F::Invalid;
@@ -817,6 +838,7 @@ bool RTSceneManager::_staticNeedsRebuild(SceneManager* scene, const Point3F& cam
                   radius != mStatic.radius || smLodDrop != mStatic.lodDrop ||
                   (smFarRadius > radius * (1.0f + getMax(smStaticRecenter, 0.0f)) ? smFarRadius : 0.0f) != mStatic.farRadius ||
                   smFarMinSize != mStatic.farMinSize ||
+                  _windRadius(radius) != mStatic.windRadius ||
                   (camera - mStatic.center).len() > radius * getMax(smStaticRecenter, 0.0f);
 
    // Objects that moved go back in once they've been still long enough.
@@ -865,6 +887,7 @@ void RTSceneManager::_buildStatic(SceneManager* scene, const Point3F& camera, F3
    mStatic.farRadius = smFarRadius > mStatic.gatherRadius ? smFarRadius : 0.0f;
    mStatic.farMinSize = smFarMinSize;
    mStatic.outerRadius = getMax(mStatic.gatherRadius, mStatic.farRadius);
+   mStatic.windRadius = _windRadius(radius);
    const F32 r = mStatic.gatherRadius;
    const F32 o = mStatic.outerRadius;
    const Box3F box(camera - Point3F(o, o, o), camera + Point3F(o, o, o));
@@ -896,7 +919,7 @@ void RTSceneManager::_buildStatic(SceneManager* scene, const Point3F& camera, F3
       }
       else if (Forest* forest = dynamic_cast<Forest*>(obj))
       {
-         _addForest(forest, box, camera, r, objectIndex, mStatic.farRadius);
+         _addForest(forest, box, camera, r, objectIndex, mStatic.farRadius, ForestStill);
          mStatic.members.push_back(_makeMember(obj, NULL));
          // The item datablocks' shapes and materials.
          Vector<ForestItemData*> datas;
@@ -1060,8 +1083,55 @@ U32 RTSceneManager::_addShapeMaterials(TSShapeInstance* shape)
    return materialBase;
 }
 
+F32 RTSceneManager::_windRadius(F32 radius) const
+{
+   return ForestWindMgr::smWindEffectRadius > 0.0f
+             ? ForestWindMgr::smWindEffectRadius + radius * getMax(smStaticRecenter, 0.0f)
+             : 0.0f;
+}
+
+// The tilt that bends forest item's shape as the raster's wind does (the
+// trunk bending of windDeformation and wind.hlsl): its top, at height in
+// the shape's space, moved by the wind at that height and brought back to
+// its length. Pacific's trunks bend a few percent of their height, where the
+// bend is near straight, so one rotation about the base follows every
+// height. The branch and leaf flutter it doesn't follow.
+static bool forestWindTilt(const ForestItem& item, const TSForestItemData* itemData, const Point3F& camera,
+                           F32 height, MatrixF& tilt)
+{
+   if (!WINDMGR || height <= 0.0f)
+      return false;
+   const F32 bendScale = itemData->mTrunkBendScale * itemData->mWindScale;
+   if (bendScale == 0.0f)
+      return false;
+   ForestWindAccumulator* wind = WINDMGR->getLocalWind(item.getKey());
+   if (!wind)
+      return false;
+   // As WindDeformationConstHandles::setConsts gives the shader its wind.
+   const F32 fade = mClampF(1.0f - (camera - wind->getPosition()).len() / ForestWindMgr::smWindEffectRadius, 0.0f, 1.0f);
+   VectorF dir = wind->getDirection() * (fade / item.getScale());
+   MatrixF invXfm(item.getTransform());
+   invXfm.inverse();
+   invXfm.mulV(dir);
+   F32 bend = 1.0f + height * bendScale;
+   bend *= bend;
+   bend = bend * bend - bend;
+   const Point2F offset(dir.x * bend, dir.y * bend);
+   if (offset.lenSquared() < 1e-10f)
+      return false;
+   Point3F top(offset.x, offset.y, height);
+   top.normalize();
+   Point3F axis = mCross(Point3F(0, 0, 1), top);
+   const F32 s = axis.len();
+   if (s < 1e-6f)
+      return false;
+   axis /= s;
+   AngAxisF(axis, mAtan2(s, top.z)).setMatrix(&tilt);
+   return true;
+}
+
 void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F& camera, F32 radius,
-                                U32 objectIndex, F32 farRadius)
+                                U32 objectIndex, F32 farRadius, ForestWind which)
 {
    const Resource<ForestData>& data = forest->getData();
    if (!data)
@@ -1080,6 +1150,15 @@ void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F&
       TSForestItemData* itemData = dynamic_cast<TSForestItemData*>(item.getData());
       if (!itemData)
          continue;
+      // The trees the wind bends near the static scene's centre are each frame's.
+      if (which != ForestAll)
+      {
+         const F32 w = mStatic.windRadius;
+         const bool windy = w > 0.0f && itemData->mTrunkBendScale * itemData->mWindScale != 0.0f &&
+                            (item.getPosition() - mStatic.center).lenSquared() <= w * w;
+         if (windy != (which == ForestWindy))
+            continue;
+      }
       const F32 distSq = (item.getPosition() - camera).lenSquared();
       if (distSq > radiusSq && (farRadius <= radius || distSq > farRadius * farRadius))
          continue;
@@ -1094,9 +1173,12 @@ void RTSceneManager::_addForest(Forest* forest, const Box3F& box, const Point3F&
       if (it == shapeSlots.end())
          it = shapeSlots.insert(itemData, _addShapeMaterials(shape));
 
-      // As TSForestItemData::render places it.
+      // As TSForestItemData::render places it, bent by the wind as it draws.
       MatrixF objToWorld = item.getTransform();
       objToWorld.scale(item.getScale());
+      MatrixF tilt;
+      if (which != ForestStill && forestWindTilt(item, itemData, camera, shape->getShape()->mBounds.maxExtents.z, tilt))
+         objToWorld.mul(tilt);
       const U32 before = mInstances.size();
       _addShapeInstance(objToWorld, shape, it->value, objectIndex, far);
       if (far && mGatheringStatic)
