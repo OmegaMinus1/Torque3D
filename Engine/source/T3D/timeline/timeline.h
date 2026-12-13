@@ -15,6 +15,9 @@
 #ifndef _SIMOBJECT_H_
 #include "console/simObject.h"
 #endif
+#ifndef _MMATRIX_H_
+#include "math/mMatrix.h"
+#endif
 
 class Timeline;
 class TimelineRunner;
@@ -40,6 +43,7 @@ public:
       KindSub,       ///< clips that start other timelines
       KindWait,      ///< clips that hold the timeline until something is true
       KindAnimation, ///< clips that play a sequence on a shape
+      KindPath,      ///< clips that walk an object along a Path
       KindUnknown
    };
 
@@ -57,7 +61,21 @@ public:
       Ease ease;
    };
 
-   /// What an Animation track last did to one object.
+   /// A Path clip's walk, built from its Path's markers and cached.
+   struct Walk
+   {
+      String key;               ///< what it was built from
+      bool ok;
+      Vector<Point3F> points;   ///< the curve, sampled, dropped onto the ground if asked
+      Vector<F32> dist;         ///< metres from the start at each point
+      Vector<F32> times;        ///< ms from the start at each point
+      Vector<F32> yaw;          ///< the eased heading every 32 ms, radians
+      F32 duration;             ///< ms
+      Point3F endPos;
+      F32 endYaw;
+   };
+
+   /// What an Animation or Path track last did to one object.
    struct TargetState
    {
       SimObjectPtr<SimObject> target;
@@ -67,6 +85,8 @@ public:
       S32 dir;
       S32 seq;           ///< the sequence it last set
       S32 slot;
+      bool hasOrigin;    ///< a Path track: where the object was when its first clip began
+      MatrixF origin;
    };
 
    struct Clip
@@ -96,6 +116,7 @@ protected:
    bool mFieldAllowed;
    Vector<F32> mCameraValue;   ///< a Camera track's last values
    Vector<TargetState> mStates;
+   Vector<Walk> mWalks;        ///< by clip index
 
    friend class Timeline;
 
@@ -107,7 +128,10 @@ protected:
    void applyField(SimObject* target, const Vector<F32>& v);
    void applyCamera(SimObject* target, const Vector<F32>& v);
    void applyAnimation(S32 time, SimObject* target);
+   void applyPath(S32 time, SimObject* target);
    TargetState& stateFor(SimObject* target);
+   /// The walk of a Path clip by index, built from the one before it.
+   Walk* walkFor(S32 clip, SceneObject* object, TargetState& state);
 
    void fireClip(TimelineRunner* runner, const Clip& clip, bool forward);
    friend class TimelineRunner;
@@ -144,7 +168,7 @@ public:
    static F32 ease(Ease ease, F32 t);
 
    /// How long a clip lasts: its length, or for an Animation clip of length
-   /// 0 the sequence to its end.
+   /// 0 the sequence to its end, and for a Path clip the walk's time.
    S32 clipLength(const Clip& clip);
    /// The same for the clip with this time and arguments, as the panel
    /// draws it, or length if there's none.

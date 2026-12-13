@@ -20,7 +20,9 @@
 #include "T3D/gameBase/processList.h"
 #include "T3D/trigger.h"
 #include "T3D/tsStatic.h"
+#include "scene/simPath.h"
 #include "ts/tsShapeInstance.h"
+#include "collision/collision.h"
 
 IMPLEMENT_CONOBJECT(TimelineTrack);
 IMPLEMENT_CONOBJECT(Timeline);
@@ -224,7 +226,8 @@ void TimelineTrack::initPersistFields()
    docsURL;
    addField("kind", TypeCaseString, Offset(mKind, TimelineTrack),
       "What the track drives: Object, Light, Field, Events, Camera, Sub (clips that start other timelines), "
-      "Wait (clips that hold the timeline until something is true) or Animation (clips that play sequences).");
+      "Wait (clips that hold the timeline until something is true), Animation (clips that play sequences) or Path "
+      "(clips that walk an object along a Path).");
    addField("target", TypeRealString, Offset(mTarget, TimelineTrack),
       "The object it drives: its persistent id, or its name. A Camera track without one drives a camera the "
       "timeline makes while its cutscene runs.");
@@ -261,6 +264,7 @@ TimelineTrack::Kind TimelineTrack::getKind()
    if (dStricmp(mKind, "Sub") == 0) return KindSub;
    if (dStricmp(mKind, "Wait") == 0) return KindWait;
    if (dStricmp(mKind, "Animation") == 0) return KindAnimation;
+   if (dStricmp(mKind, "Path") == 0) return KindPath;
    return KindUnknown;
 }
 
@@ -384,7 +388,7 @@ S32 TimelineTrack::getEnd()
    // A sub or wait clip takes no time of its own: the timeline holds there,
    // or goes on.
    const bool instant = mKindId == KindSub || mKindId == KindWait;
-   const bool measured = mKindId == KindAnimation;
+   const bool measured = mKindId == KindAnimation || mKindId == KindPath;
    for (S32 i = 0; i < mClips.size(); i++)
       end = getMax(end, mClips[i].time + (instant ? 0 : measured ? clipLength(mClips[i]) : mClips[i].length));
    return end;
@@ -564,7 +568,7 @@ void TimelineTrack::valueAt(S32 time, Vector<F32>& out)
 }
 
 //-----------------------------------------------------------------------------
-// Animation tracks
+// Animation, Path and Scene tracks
 //-----------------------------------------------------------------------------
 
 bool TimelineTrack::smPreview = false;
@@ -623,6 +627,58 @@ namespace
       }
       if (mFabs(a.speed) < 0.001f)
          a.speed = 0.001f;
+   }
+
+   struct PathArgs
+   {
+      String path;
+      F32 speed;          ///< m/s, or <0 for the markers' msToNext
+      String walk;
+      F32 groundSpeed;    ///< metres one walk cycle covers, or <0 for the shape's ground transform
+      String run;
+      F32 runAbove;
+      F32 runGroundSpeed;
+      F32 turn;           ///< degrees a second, 0 for no limit
+      F32 blend;
+      S32 slot;
+      bool ground, fromHere, bank, upright;
+   };
+
+   /// "path <Path> [speed=m/s] [seq=walk] [groundSpeed=m] [run=run runAbove=m/s
+   ///  runGroundSpeed=m] [ground] [fromHere] [turn=deg/s] [bank] [upright] [blend=s] [slot=0]"
+   void parsePath(const String& args, PathArgs& a)
+   {
+      Vector<String> words;
+      splitWords(args.c_str(), words);
+      a.path = words.empty() ? String() : words[0];
+      a.speed = -1.0f;
+      a.walk = "walk";
+      a.groundSpeed = -1.0f;
+      a.run = String();
+      a.runAbove = -1.0f;
+      a.runGroundSpeed = -1.0f;
+      a.turn = 180.0f;
+      a.blend = 0.25f;
+      a.slot = 0;
+      a.ground = a.fromHere = a.bank = a.upright = false;
+      String v;
+      for (S32 i = 1; i < words.size(); i++)
+      {
+         const String& w = words[i];
+         if (argValue(w, "speed", v)) a.speed = getMax(0.01f, (F32)dAtof(v));
+         else if (argValue(w, "seq", v)) a.walk = v;
+         else if (argValue(w, "groundSpeed", v)) a.groundSpeed = dAtof(v);
+         else if (argValue(w, "run", v)) a.run = v;
+         else if (argValue(w, "runAbove", v)) a.runAbove = dAtof(v);
+         else if (argValue(w, "runGroundSpeed", v)) a.runGroundSpeed = dAtof(v);
+         else if (argValue(w, "turn", v)) a.turn = getMax(0.0f, (F32)dAtof(v));
+         else if (argValue(w, "blend", v)) a.blend = getMax(0.0f, (F32)dAtof(v));
+         else if (argValue(w, "slot", v)) a.slot = mClamp(dAtoi(v), 0, (S32)ShapeBase::MaxScriptThreads - 1);
+         else if (dStricmp(w, "ground") == 0) a.ground = true;
+         else if (dStricmp(w, "fromHere") == 0) a.fromHere = true;
+         else if (dStricmp(w, "bank") == 0) a.bank = true;
+         else if (dStricmp(w, "upright") == 0) a.upright = true;
+      }
    }
 
    // Shapes: a ShapeBase's script threads, or a TSStatic's ambient thread.
@@ -736,6 +792,82 @@ namespace
          ts->clearSequence();
    }
 
+   F32 wrapAngle(F32 a)
+   {
+      while (a > M_PI_F) a -= M_2PI_F;
+      while (a < -M_PI_F) a += M_2PI_F;
+      return a;
+   }
+
+   /// Heading clockwise from +Y, as Torque's yaw.
+   F32 yawOf(const Point3F& dir, F32 fallback)
+   {
+      return Point2F(dir.x, dir.y).lenSquared() > 1e-10f ? mAtan2(dir.x, dir.y) : fallback;
+   }
+
+   F32 yawOfMatrix(const MatrixF& mat)
+   {
+      Point3F f;
+      mat.getColumn(1, &f);
+      return yawOf(f, 0.0f);
+   }
+
+   /// A transform facing yaw, pitched and banked.
+   MatrixF facing(const Point3F& pos, F32 yaw, F32 pitch, F32 roll)
+   {
+      const F32 sy = mSin(yaw), cy = mCos(yaw), sp = mSin(pitch), cp = mCos(pitch);
+      Point3F f(sy * cp, cy * cp, sp);
+      Point3F r(cy, -sy, 0.0f);
+      Point3F u = mCross(r, f);
+      if (roll != 0.0f)
+      {
+         const F32 sr = mSin(roll), cr = mCos(roll);
+         Point3F r2 = r * cr + u * sr;
+         Point3F u2 = u * cr - r * sr;
+         r = r2;
+         u = u2;
+      }
+      MatrixF mat(true);
+      mat.setColumn(0, r);
+      mat.setColumn(1, f);
+      mat.setColumn(2, u);
+      mat.setPosition(pos);
+      return mat;
+   }
+
+   /// A Path's markers in their order.
+   void pathMarkers(SimPath::Path* path, Vector<Marker*>& out)
+   {
+      out.clear();
+      for (SimSetIterator it(path); *it; ++it)
+      {
+         Marker* m = dynamic_cast<Marker*>(*it);
+         if (m)
+         {
+            S32 at = out.size();
+            while (at > 0 && out[at - 1]->mSeqNum > m->mSeqNum)
+               at--;
+            out.insert(at, m);
+         }
+      }
+   }
+
+   /// Drop a point onto what is below it: terrain, or a static object.
+   Point3F dropToGround(const Point3F& p, SceneObject* self)
+   {
+      RayInfo ri;
+      const U32 mask = TerrainObjectType | TerrainLikeObjectType | StaticShapeObjectType | StaticObjectType | InteriorLikeObjectType;
+      const bool had = self && self->isCollisionEnabled();
+      if (had)
+         self->disableCollision();
+      Point3F out = p;
+      if (gServerContainer.castRay(p + Point3F(0, 0, 25.0f), p - Point3F(0, 0, 1000.0f), mask, &ri))
+         out = ri.point;
+      if (had)
+         self->enableCollision();
+      return out;
+   }
+
 }
 
 TimelineTrack::TargetState& TimelineTrack::stateFor(SimObject* target)
@@ -755,6 +887,8 @@ TimelineTrack::TargetState& TimelineTrack::stateFor(SimObject* target)
    s.dir = 1;
    s.seq = -1;
    s.slot = 0;
+   s.hasOrigin = false;
+   s.origin.identity();
    return s;
 }
 
@@ -837,6 +971,22 @@ S32 TimelineTrack::clipLength(const Clip& clip)
       if (a.loop || !seqInfo(animShape(getTarget()), a.seq, info))
          return 0;
       return (S32)mCeil(info.duration / mFabs(a.speed) * 1000.0f);
+   }
+   if (mKindId == KindPath && dStricmp(clip.what, "path") == 0)
+   {
+      for (S32 i = 0; i < mClips.size(); i++)
+         if (mClips[i].time == clip.time && mClips[i].args == clip.args)
+         {
+            SceneObject* object = dynamic_cast<SceneObject*>(getTarget());
+            if (!object)
+               return clip.length;
+            TargetState& state = stateFor(object);
+            const bool had = state.hasOrigin;
+            if (!had)
+               state.origin = object->getTransform();
+            Walk* walk = walkFor(i, object, state);
+            return walk ? (S32)mCeil(walk->duration) : clip.length;
+         }
    }
    return clip.length;
 }
@@ -957,6 +1107,360 @@ void TimelineTrack::applyAnimation(S32 time, SimObject* target)
    animKeep(target, a.slot, scale, smPreview || off * info.duration > 0.1f, pos);
 }
 
+TimelineTrack::Walk* TimelineTrack::walkFor(S32 index, SceneObject* object, TargetState& state)
+{
+   if (index < 0 || index >= mClips.size())
+      return NULL;
+   while (mWalks.size() < mClips.size())
+   {
+      mWalks.increment();
+      mWalks.last().ok = false;
+   }
+
+   // Where it starts: where the clip before left it, or where the object was.
+   Point3F start;
+   state.origin.getColumn(3, &start);
+   F32 startYaw = yawOfMatrix(state.origin);
+   bool chained = false;
+   for (S32 i = index - 1; i >= 0; i--)
+      if (dStricmp(mClips[i].what, "path") == 0)
+      {
+         Walk* prev = walkFor(i, object, state);
+         if (prev && prev->ok)
+         {
+            start = prev->endPos;
+            startYaw = prev->endYaw;
+            chained = true;
+         }
+         break;
+      }
+
+   const Clip& clip = mClips[index];
+   PathArgs a;
+   parsePath(clip.args, a);
+   SimPath::Path* path = dynamic_cast<SimPath::Path*>(findTarget(a.path));
+   Walk& w = mWalks[index];
+   if (!path)
+   {
+      warnOnce(String::ToString("path-%d-%s", getId(), a.path.c_str()),
+               String::ToString("%s: no Path \"%s\" for a path clip", getIdString(), a.path.c_str()));
+      w.ok = false;
+      w.key = String();
+      return NULL;
+   }
+   Vector<Marker*> markers;
+   pathMarkers(path, markers);
+
+   // What the walk is built from; rebuilt when any of it changes.
+   // Where the object starts matters only when it walks from there, or
+   // carries on from the clip before.
+   String key = String::ToString("%d|%s|%d|%d|", path->getId(), clip.args.c_str(), clip.length, path->isLooping() ? 1 : 0);
+   if (a.fromHere || chained)
+      key += String::ToString("%g %g %g %g|", start.x, start.y, start.z, startYaw);
+   for (S32 i = 0; i < markers.size(); i++)
+   {
+      const Point3F p = markers[i]->getPosition();
+      key += String::ToString("%g %g %g %d %d,", p.x, p.y, p.z, markers[i]->mMSToNext, markers[i]->mSmoothingType);
+   }
+   if (w.ok && w.key == key)
+      return &w;
+   w.key = key;
+   w.ok = false;
+   w.points.clear();
+   w.dist.clear();
+   w.times.clear();
+   w.yaw.clear();
+   if (markers.empty() || (markers.size() < 2 && !a.fromHere))
+   {
+      warnOnce(String::ToString("path-short-%d-%s", getId(), a.path.c_str()),
+               String::ToString("%s: Path \"%s\" needs two markers or more", getIdString(), a.path.c_str()));
+      return NULL;
+   }
+
+   const S32 n = markers.size();
+   const bool looping = path->isLooping() && n > 2;
+   const S32 segments = looping ? n : n - 1;
+   const S32 steps = 16;
+   Vector<Point3F> p;
+   p.setSize(n);
+   for (S32 i = 0; i < n; i++)
+      p[i] = markers[i]->getPosition();
+
+   // The curve, sampled, with each sample's time: within a stretch between
+   // two markers the speed is even.
+   auto addStretch = [&](const Vector<Point3F>& pts, F32 ms)
+   {
+      F32 len = 0.0f;
+      Point3F last = w.points.empty() ? pts[0] : w.points.last();
+      for (S32 i = 0; i < pts.size(); i++)
+      {
+         len += (pts[i] - last).len();
+         last = pts[i];
+      }
+      F32 t = w.times.empty() ? 0.0f : w.times.last();
+      last = w.points.empty() ? pts[0] : w.points.last();
+      for (S32 i = 0; i < pts.size(); i++)
+      {
+         const F32 d = (pts[i] - last).len();
+         t += len > 0.0f ? ms * d / len : ms / pts.size();
+         if (w.points.empty())
+            t = 0.0f;
+         w.points.push_back(pts[i]);
+         w.times.push_back(t);
+         last = pts[i];
+      }
+   };
+
+   // Each stretch's points, dropped onto the ground if asked.
+   auto stretchPoints = [&](S32 seg, Vector<Point3F>& out)
+   {
+      out.clear();
+      const S32 i0 = seg, i1 = (seg + 1) % n;
+      const bool spline = markers[i0]->mSmoothingType == Marker::SmoothingTypeSpline;
+      const Point3F& b = p[i0];
+      const Point3F& c = p[i1];
+      const Point3F& a0 = looping ? p[(i0 + n - 1) % n] : p[getMax(i0 - 1, 0)];
+      const Point3F& d0 = looping ? p[(i1 + 1) % n] : p[getMin(i1 + 1, n - 1)];
+      for (S32 s = 1; s <= steps; s++)
+      {
+         const F32 t = F32(s) / steps;
+         Point3F q;
+         if (spline)
+            q.set(catmullRom(a0.x, b.x, c.x, d0.x, t), catmullRom(a0.y, b.y, c.y, d0.y, t), catmullRom(a0.z, b.z, c.z, d0.z, t));
+         else
+            q = b + (c - b) * t;
+         out.push_back(a.ground ? dropToGround(q, object) : q);
+      }
+   };
+
+   auto stretchLength = [&](const Vector<Point3F>& pts, const Point3F& from)
+   {
+      F32 len = 0.0f;
+      Point3F last = from;
+      for (S32 i = 0; i < pts.size(); i++)
+      {
+         len += (pts[i] - last).len();
+         last = pts[i];
+      }
+      return len;
+   };
+
+   Vector<Point3F> pts;
+   const Point3F first = a.ground ? dropToGround(p[0], object) : p[0];
+   if (a.fromHere)
+   {
+      // From where the object is to the first marker, straight.
+      const Point3F here = start;
+      Vector<Point3F> one;
+      one.push_back(here);
+      addStretch(one, 0.0f);
+      stretchPoints(0, pts);
+      F32 legSpeed = a.speed;
+      if (legSpeed <= 0.0f && segments > 0)
+         legSpeed = stretchLength(pts, first) / (getMax((F32)markers[0]->mMSToNext, 1.0f) / 1000.0f);
+      if (legSpeed <= 0.0f)
+         legSpeed = 1.0f;
+      const F32 legLen = (first - here).len();
+      Vector<Point3F> leg;
+      const S32 legSteps = getMax(2, (S32)mCeil(legLen / 2.0f));
+      for (S32 s = 1; s <= legSteps; s++)
+      {
+         const Point3F q = here + (first - here) * (F32(s) / legSteps);
+         leg.push_back(a.ground ? dropToGround(q, object) : q);
+      }
+      addStretch(leg, legLen / legSpeed * 1000.0f);
+   }
+   else
+   {
+      Vector<Point3F> one;
+      one.push_back(first);
+      addStretch(one, 0.0f);
+   }
+   for (S32 seg = 0; seg < segments; seg++)
+   {
+      stretchPoints(seg, pts);
+      const F32 len = stretchLength(pts, w.points.last());
+      const F32 ms = a.speed > 0.0f ? len / a.speed * 1000.0f : getMax((F32)markers[seg]->mMSToNext, 1.0f);
+      addStretch(pts, ms);
+   }
+
+   // A length without a speed fits the walk to it.
+   if (a.speed <= 0.0f && clip.length > 0 && w.times.last() > 0.0f)
+   {
+      const F32 scale = clip.length / w.times.last();
+      for (S32 i = 0; i < w.times.size(); i++)
+         w.times[i] *= scale;
+   }
+   w.dist.setSize(w.points.size());
+   w.dist[0] = 0.0f;
+   for (S32 i = 1; i < w.points.size(); i++)
+      w.dist[i] = w.dist[i - 1] + (w.points[i] - w.points[i - 1]).len();
+   w.duration = w.times.last();
+   w.endPos = w.points.last();
+
+   // The heading every 32 ms, turning toward the way ahead no faster than
+   // turn degrees a second.
+   auto aheadAt = [&](F32 ms, F32 fallback)
+   {
+      S32 j = 0;
+      while (j + 2 < w.times.size() && w.times[j + 1] <= ms)
+         j++;
+      for (S32 k = j; k + 1 < w.points.size(); k++)
+      {
+         const Point3F d = w.points[k + 1] - w.points[k];
+         if (Point2F(d.x, d.y).lenSquared() > 1e-8f)
+            return yawOf(d, fallback);
+      }
+      return fallback;
+   };
+   F32 yaw = (a.fromHere || chained) ? startYaw : aheadAt(0.0f, startYaw);
+   const F32 maxStep = a.turn > 0.0f ? mDegToRad(a.turn) * TickMs / 1000.0f : 1000.0f;
+   const S32 count = (S32)mCeil(w.duration / TickMs) + 1;
+   w.yaw.setSize(count + 1);
+   w.yaw[0] = yaw;
+   for (S32 s = 1; s <= count; s++)
+   {
+      const F32 want = aheadAt(getMin(s * (F32)TickMs, w.duration), yaw);
+      yaw = wrapAngle(yaw + mClampF(wrapAngle(want - yaw), -maxStep, maxStep));
+      w.yaw[s] = yaw;
+   }
+   const F32 endAt = w.duration / TickMs;
+   const S32 e0 = getMin((S32)mFloor(endAt), count);
+   const S32 e1 = getMin(e0 + 1, count);
+   w.endYaw = wrapAngle(w.yaw[e0] + wrapAngle(w.yaw[e1] - w.yaw[e0]) * (endAt - e0));
+   w.ok = true;
+   return &w;
+}
+
+void TimelineTrack::applyPath(S32 time, SimObject* target)
+{
+   SceneObject* object = dynamic_cast<SceneObject*>(target);
+   if (!object)
+      return;
+   TargetState& st = stateFor(target);
+   if (time != st.lastTime)
+      st.dir = time > st.lastTime ? 1 : -1;
+   st.lastTime = time;
+
+   S32 active = -1;
+   for (S32 i = 0; i < mClips.size(); i++)
+      if (mClips[i].time <= time && dStricmp(mClips[i].what, "path") == 0)
+         active = i;
+   if (active < 0)
+   {
+      // Before its first clip the object is where it was.
+      if (st.clip >= 0)
+      {
+         if (st.hasOrigin)
+            object->setTransform(st.origin);
+         if (st.seq >= 0 && animSeq(target, st.slot) == st.seq)
+            animClear(target, st.slot);
+      }
+      st.clip = -1;
+      st.ended = false;
+      st.hasOrigin = false;
+      st.seq = -1;
+      return;
+   }
+   if (!st.hasOrigin)
+   {
+      st.origin = object->getTransform();
+      st.hasOrigin = true;
+   }
+   Walk* walk = walkFor(active, object, st);
+   if (!walk || !walk->ok)
+      return;
+   const Clip& clip = mClips[active];
+   PathArgs a;
+   parsePath(clip.args, a);
+
+   const F32 local = mClampF(F32(time - clip.time), 0.0f, walk->duration);
+   const bool ended = time - clip.time >= walk->duration;
+   const bool changed = active != st.clip || ended != st.ended;
+   st.clip = active;
+   st.ended = ended;
+
+   // Where on the walk, and how fast.
+   S32 j = 0;
+   while (j + 2 < walk->times.size() && walk->times[j + 1] <= local)
+      j++;
+   const S32 j1 = getMin(j + 1, walk->points.size() - 1);
+   const F32 span = walk->times[j1] - walk->times[j];
+   const F32 f = span > 0.0f ? mClampF((local - walk->times[j]) / span, 0.0f, 1.0f) : 1.0f;
+   const Point3F pos = walk->points[j] + (walk->points[j1] - walk->points[j]) * f;
+   const F32 distance = walk->dist[j] + (walk->dist[j1] - walk->dist[j]) * f;
+   const F32 speed = span > 0.0f ? (walk->dist[j1] - walk->dist[j]) / (span / 1000.0f) : 0.0f;
+
+   // The heading, eased; the pitch along the slope unless upright; a bank
+   // into turns for flyers.
+   const F32 at = local / TickMs;
+   const S32 s0 = getMin((S32)mFloor(at), walk->yaw.size() - 1);
+   const S32 s1 = getMin(s0 + 1, walk->yaw.size() - 1);
+   const F32 turnRate = wrapAngle(walk->yaw[s1] - walk->yaw[s0]) / (TickMs / 1000.0f);
+   const F32 yaw = ended ? walk->endYaw : wrapAngle(walk->yaw[s0] + wrapAngle(walk->yaw[s1] - walk->yaw[s0]) * (at - s0));
+   F32 pitch = 0.0f;
+   if (!a.upright)
+   {
+      const Point3F d = walk->points[j1] - walk->points[j];
+      const F32 h = Point2F(d.x, d.y).len();
+      if (h > 1e-4f)
+         pitch = mAtan2(d.z, h);
+   }
+   const F32 roll = a.bank && !ended ? mClampF(turnRate * 0.25f, -M_PI_F / 4.0f, M_PI_F / 4.0f) : 0.0f;
+   if (!ended || changed || smPreview)
+      object->setTransform(facing(ended ? walk->endPos : pos, yaw, ended ? 0.0f : (a.upright ? 0.0f : pitch), roll));
+
+   // Feet in step: the walk (or run) sequence at speed / ground speed.
+   const TSShape* shape = animShape(target);
+   if (!shape)
+      return;
+   const bool running = a.run.isNotEmpty() && a.runAbove > 0.0f && speed > a.runAbove;
+   SeqInfo info;
+   const String& seqName = running ? a.run : a.walk;
+   if (!seqInfo(shape, seqName, info))
+   {
+      warnOnce(String::ToString("path-seq-%d-%s", getId(), seqName.c_str()),
+               String::ToString("%s: the shape of %s has no sequence \"%s\" to walk with", getIdString(),
+                                target->getIdString(), seqName.c_str()));
+      return;
+   }
+   F32 cycle = running ? (a.runGroundSpeed > 0.0f ? a.runGroundSpeed : info.cycleDistance) :
+                         (a.groundSpeed > 0.0f ? a.groundSpeed : info.cycleDistance);
+   if (cycle <= 0.0f && running && a.groundSpeed > 0.0f)
+      cycle = a.groundSpeed;
+   if (cycle <= 0.0f)
+      warnOnce(String::ToString("path-ground-%d-%s", getId(), seqName.c_str()),
+               String::ToString("%s: \"%s\" has no ground transform and the clip gives no groundSpeed=; it plays at "
+                                "its own speed", getIdString(), seqName.c_str()));
+   const F32 rate = cycle > 0.0f ? speed * info.duration / cycle : 1.0f;
+   F32 phase = cycle > 0.0f ? distance / cycle : local / 1000.0f / info.duration;
+   phase -= mFloor(phase);
+
+   const S32 current = animSeq(target, a.slot);
+   if (ended)
+   {
+      // It stands where it stopped.
+      if (changed && current >= 0 && current == st.seq)
+         animKeep(target, a.slot, 0.0f, true, phase);
+      return;
+   }
+   const F32 scale = smPreview ? 0.0f : rate * st.dir;
+   if (current != info.index)
+   {
+      // Blend from what it played (an animation clip's last pose, or walk
+      // to run), unless the editor poses it.
+      animPlay(target, a.slot, info.index, phase, scale, (smPreview || current < 0) ? 0.0f : a.blend);
+   }
+   else
+   {
+      F32 off = mFabs(animPos(target, a.slot) - phase);
+      off = getMin(off, 1.0f - off);
+      animKeep(target, a.slot, scale, smPreview || changed || off * info.duration > 0.1f, phase);
+   }
+   st.seq = info.index;
+   st.slot = a.slot;
+}
+
 void TimelineTrack::apply(S32 time, SimObject* target)
 {
    if (mDirty)
@@ -968,6 +1472,10 @@ void TimelineTrack::apply(S32 time, SimObject* target)
       case KindAnimation:
          if (target && !mClips.empty())
             applyAnimation(time, target);
+         return;
+      case KindPath:
+         if (target && !mClips.empty())
+            applyPath(time, target);
          return;
       default:
          break;
@@ -1052,8 +1560,8 @@ void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forw
       return;
    }
 
-   // Animation clips are set by apply, as keys are.
-   if (mKindId == KindAnimation)
+   // Animation and Path clips are set by apply, as keys are.
+   if (mKindId == KindAnimation || mKindId == KindPath)
       return;
 
    if (dStricmp(what, "event") == 0)
@@ -1805,11 +2313,12 @@ void TimelineRunner::play(S32 from)
    SimObjectPtr<Timeline> self(timeline);
    if (wasStopped)
    {
-      // Animation tracks start afresh on their objects.
+      // Animation and Path tracks start afresh on their objects: a path
+      // clip that walks from where the object is starts from there now.
       for (SimSetIterator it(timeline); *it; ++it)
       {
          TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
-         if (track && track->mKindId == TimelineTrack::KindAnimation)
+         if (track && (track->mKindId == TimelineTrack::KindAnimation || track->mKindId == TimelineTrack::KindPath))
          {
             SimObject* target = targetFor(track);
             if (target)
@@ -2558,7 +3067,7 @@ namespace
                continue;
             const TimelineTrack::Kind kind = track->getKind();
             if (kind != TimelineTrack::KindObject && kind != TimelineTrack::KindLight && kind != TimelineTrack::KindField &&
-                kind != TimelineTrack::KindAnimation)
+                kind != TimelineTrack::KindAnimation && kind != TimelineTrack::KindPath)
                continue;
             SimObject* target = TimelineRunner::resolve(track, map);
             if (!target)
@@ -2812,7 +3321,7 @@ DefineEngineMethod(TimelineTrack, getTargetObject, S32, (), ,
 
 DefineEngineMethod(TimelineTrack, getClipLength, S32, (S32 index), ,
    "How long the clip with this index (in time order) lasts, in ms: its length, or for an Animation clip of length "
-   "0 its sequence to the end.\n")
+   "0 its sequence to the end, and for a Path clip the walk's time.\n")
 {
    const Vector<TimelineTrack::Clip>& clips = object->getClips();
    if (index < 0 || index >= clips.size())
@@ -2821,7 +3330,7 @@ DefineEngineMethod(TimelineTrack, getClipLength, S32, (S32 index), ,
 }
 
 DefineEngineMethod(TimelineTrack, resetState, void, (), ,
-   "Forget what the track's Animation clips did to their objects, as starting the timeline again does.\n")
+   "Forget what the track's Animation or Path clips did to their objects, as starting the timeline again does.\n")
 {
    object->resetState();
 }
