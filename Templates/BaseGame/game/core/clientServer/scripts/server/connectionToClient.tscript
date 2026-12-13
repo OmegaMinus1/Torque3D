@@ -164,7 +164,9 @@ function GameConnection::setSpawnPoint( %this )
     //baseline spawn point config rules with extention points
     %this.playerSpawnGroups = "PlayerSpawnPoints PlayerDropPoints";
     %this.spawnPoint = "";
-    %this.spawnLocation = "0 0 0";
+    // With no spawn point, a little above the origin: a camera on the ground sees a level's ground
+    // plane edge on, and it doesn't show.
+    %this.spawnLocation = "0 0 2";
     %this.spawnProperties = "";
     %this.spawnScript = "";
     
