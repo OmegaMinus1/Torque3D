@@ -109,7 +109,7 @@ if(TORQUE_PHYSICS_BULLET)
 endif()
 
 # Handle TS
-torqueAddSourceDirectories("ts" "ts/collada" "ts/assimp" "ts/loader" "ts/arch")
+torqueAddSourceDirectories("ts" "ts/collada" "ts/assimp" "ts/maya" "ts/loader" "ts/arch")
 
 # Handle SFX - OpenAL is handled as a module later on
 torqueAddSourceDirectories("sfx" "sfx/media" "sfx/null")
