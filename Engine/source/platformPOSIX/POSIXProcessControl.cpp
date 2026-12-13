@@ -56,11 +56,24 @@ static void CheckExitCode(S64 exitCode)
    }
 }
 
+#if defined(__linux__)
+#include <execinfo.h>
+#include <unistd.h>
+#endif
+
 //-----------------------------------------------------------------------------
 static void SignalHandler(int sigtype)
 {
    if (sigtype == SIGSEGV || sigtype == SIGTRAP)
    {
+#if defined(__linux__)
+      // Where it happened, to stderr: write() only, safe in a signal handler. The frames come as
+      // binary(+offset), which addr2line -e <binary> -f -C turns into functions and lines.
+      static const char header[] = "\nTorque3D: crashed (signal); backtrace:\n";
+      write(STDERR_FILENO, header, sizeof(header) - 1);
+      void* frames[64];
+      backtrace_symbols_fd(frames, backtrace(frames, 64), STDERR_FILENO);
+#endif
       signal(SIGSEGV, SIG_DFL);
       signal(SIGTRAP, SIG_DFL);
       // restore the signal handling to default so that we don't get into
@@ -141,6 +154,11 @@ void ProcessControlInit()
 
    // install signal handler for SIGSEGV, so that we can attempt
    // clean shutdown
+#if defined(__linux__)
+   // backtrace() loads its unwinder on first use, which allocates: do that now, not mid-crash.
+   void* warm[1];
+   backtrace(warm, 1);
+#endif
    signal(SIGSEGV, &SignalHandler);
    signal(SIGTRAP, &SignalHandler);
 }
