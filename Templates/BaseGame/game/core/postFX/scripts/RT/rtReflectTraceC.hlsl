@@ -381,9 +381,13 @@ void main(uint3 id : SV_DispatchThreadID)
       // level, and its horizon holds the land seen from there; the water
       // mirrors the view just above the horizon, so it showed those hills
       // and trees hanging under an empty horizon. It's read no lower than
-      // a little above its horizon, where it holds sky.
-      const float3 skyDir = normalize(float3(mirrorDir.xy, max(mirrorDir.z, 0.25 * length(mirrorDir.xy))));
-      outTex[tp] = float4(skyRadiance(skyDir, 0.0), 1.0);
+      // a little above its horizon, where it holds sky. Below that the
+      // sky there fades into the fog colour toward the horizon, as the
+      // raster's reflection of its sky does: water meets sky without a seam.
+      const float lowest = 0.25 * length(mirrorDir.xy);
+      const float3 skyDir = normalize(float3(mirrorDir.xy, max(mirrorDir.z, lowest)));
+      const float up = saturate(mirrorDir.z / max(lowest, 1e-4));
+      outTex[tp] = float4(lerp(fogColor, skyRadiance(skyDir, 0.0), up * up * (3.0 - 2.0 * up)), 1.0);
       return;
    }
    const RTSurface s = rtGetSurface(hit);
