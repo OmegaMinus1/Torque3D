@@ -9,6 +9,10 @@
 // when the editor closes and before the level is saved. Previews never fire
 // event clips. With "Preview camera" on, the editor camera follows the
 // timeline's Camera track too, and goes back on Stop.
+//
+// Sub clips start other timelines; double-clicking one opens its timeline,
+// and the trail ("Level > Intro > Door opens") and Back go back. Scrubbing
+// a parent previews its sub-timelines at their times.
 //-----------------------------------------------------------------------------
 
 // Plugin hooks: the panel is added to the editor, and timelines don't
@@ -47,6 +51,7 @@ function TimelinePanelPlugin::onExitMission(%this)
 {
    TimelinePanel.stop();
    TimelinePanelCtrl.setTimeline("");
+   TimelinePanel.trail = "";
    if (isObject(TimelineUndoHold))
       TimelineUndoHold.deleteAllObjects();
 }
@@ -159,9 +164,12 @@ function TimelinePanelList::onSelect(%this, %id, %text)
       TimelinePanel.select(%id);
 }
 
-function TimelinePanel::select(%this, %tl)
+function TimelinePanel::select(%this, %tl, %keepTrail)
 {
    %this.stop();
+   // Picking a timeline any way but through a sub clip starts a new trail.
+   if (!%keepTrail)
+      %this.trail = "";
    TimelinePanelCtrl.setTimeline(%tl);
    TimelinePanelCtrl.fitView();
    if (isObject(%tl))
@@ -170,6 +178,7 @@ function TimelinePanel::select(%this, %tl)
       TimelinePanelName.setText(%tl.getName());
    }
    %this.syncFields();
+   %this.updateTrail();
 }
 
 function TimelinePanel::uniqueName(%this, %name)
@@ -531,7 +540,173 @@ function TimelinePanelCtrl::onSelectionChanged(%this)
 
 function TimelinePanelCtrl::onItemOpened(%this, %track, %slot, %kind)
 {
+   if (%kind $= "clip" && %track.kind $= "Sub")
+   {
+      TimelinePanel.openSub(%track, %slot);
+      return;
+   }
    TimelinePanelValue.setFirstResponder();
+}
+
+//-----------------------------------------------------------------------------
+// Sub-timelines and waits
+//-----------------------------------------------------------------------------
+
+/// A name the trail shows for a timeline.
+function TimelinePanel::trailName(%this, %tl)
+{
+   return %tl.getName() !$= "" ? %tl.getName() : "Timeline " @ %tl.getId();
+}
+
+/// "Level > Intro > Door opens": the timelines opened to get here.
+function TimelinePanel::updateTrail(%this)
+{
+   %text = "Level";
+   for (%i = 0; %i < getWordCount(%this.trail); %i++)
+   {
+      %tl = getWord(%this.trail, %i);
+      if (isObject(%tl))
+         %text = %text @ " > " @ %this.trailName(%tl);
+   }
+   %current = TimelinePanelCtrl.getTimeline();
+   if (isObject(%current))
+      %text = %text @ " > " @ %this.trailName(%current);
+   TimelinePanelTrail.setText(%text);
+   %this.trailText = %text;
+   return %text;
+}
+
+/// Open the timeline a sub clip starts, remembering the way back.
+function TimelinePanel::openSub(%this, %track, %slot)
+{
+   %child = getWord(%track.getFieldValue("clip" @ %slot), 3);
+   if (!isObject(%child) || !%child.isMemberOfClass("Timeline"))
+   {
+      EditorGuiStatusBar.setInfo("Timeline: there's no timeline \"" @ %child @ "\" to open.");
+      return 0;
+   }
+   %from = TimelinePanelCtrl.getTimeline();
+   %trail = trim(%this.trail SPC %from.getId());
+   %this.select(%child.getId(), true);
+   %this.trail = %trail;
+   %this.updateTrail();
+   return %child.getId();
+}
+
+/// Back to the timeline this one was opened from.
+function TimelinePanel::back(%this)
+{
+   %count = getWordCount(%this.trail);
+   if (%count == 0)
+      return 0;
+   return %this.openCrumb(%count - 1);
+}
+
+/// Open the nth timeline of the trail (0 is the first after "Level").
+function TimelinePanel::openCrumb(%this, %index)
+{
+   %tl = getWord(%this.trail, %index);
+   %trail = %index > 0 ? getWords(%this.trail, 0, %index - 1) : "";
+   if (!isObject(%tl))
+      return 0;
+   %this.select(%tl, true);
+   %this.trail = %trail;
+   %this.updateTrail();
+   return %tl;
+}
+
+/// Why a sub clip that starts a timeline can't be added here, or "".
+function TimelinePanel::subRefusal(%this, %tl, %child)
+{
+   if (%child $= "")
+      return "Timeline: name the timeline the sub clip starts.";
+   if (!isObject(%child) || !%child.isMemberOfClass("Timeline"))
+      return "Timeline: there's no timeline \"" @ %child @ "\".";
+   %chain = %tl.nestingChain(%child);
+   if (%chain !$= "")
+      return "Timeline: a timeline can't start itself through its sub-timelines (" @ %chain @ ").";
+   return "";
+}
+
+/// The track of the timeline shown for sub or wait clips: the selected one
+/// if it is that kind, else the first.
+function TimelinePanel::clipTrack(%this, %kind)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+      return 0;
+   %sel = TimelinePanelCtrl.getSelectedTrack();
+   if (isObject(%sel) && %sel.kind $= %kind && %sel.getGroup() == %tl.getId())
+      return %sel;
+   for (%i = 0; %i < %tl.getCount(); %i++)
+   {
+      %track = %tl.getObject(%i);
+      if (%track.isMemberOfClass("TimelineTrack") && %track.kind $= %kind)
+         return %track;
+   }
+   return 0;
+}
+
+/// A clip at the playhead on a Sub or Wait track, making the track if there
+/// is none. One undo either way.
+function TimelinePanel::addClip(%this, %kind, %value, %name)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   %track = %this.clipTrack(%kind);
+   if (!isObject(%track))
+   {
+      %track = new TimelineTrack() { kind = %kind; };
+      %track.setFieldValue("clip0", %value);
+      %tl.add(%track);
+      %this.submitStructUndo(%name, %track, %tl, true);
+      TimelinePanelCtrl.setSelectedTrack(%track);
+      TimelinePanelCtrl.refresh();
+      return %track TAB "clip0";
+   }
+   %slot = TimelinePanelCtrl.nextSlot(%track, "clip");
+   %this.setFields(%name, %track TAB "clip" @ %slot TAB "" TAB %value);
+   TimelinePanelCtrl.setSelectedTrack(%track);
+   return %track TAB "clip" @ %slot;
+}
+
+/// "Add sub": "<timeline> [inline|alongside] [loops=N] [map=From:To,...]".
+function TimelinePanel::addSub(%this, %args)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+   {
+      EditorGuiStatusBar.setInfo("Timeline: pick a timeline first.");
+      return "";
+   }
+   %args = trim(%args);
+   %refusal = %this.subRefusal(%tl, getWord(%args, 0));
+   if (%refusal !$= "")
+   {
+      EditorGuiStatusBar.setInfo(%refusal);
+      %this.lastRefusal = %refusal;
+      return "";
+   }
+   return %this.addClip("Sub", TimelinePanelCtrl.getPlayhead() SPC "0 sub" SPC %args, "Add sub");
+}
+
+/// "Add wait": "inTrigger <trigger> [object]", "gone <object>" or
+/// "script <function> [arguments]".
+function TimelinePanel::addWait(%this, %args)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+   {
+      EditorGuiStatusBar.setInfo("Timeline: pick a timeline first.");
+      return "";
+   }
+   %args = trim(%args);
+   %condition = getWord(%args, 0);
+   if (%condition !$= "inTrigger" && %condition !$= "gone" && %condition !$= "script" || getWordCount(%args) < 2)
+   {
+      EditorGuiStatusBar.setInfo("Timeline: a wait is \"inTrigger <trigger> [object]\", \"gone <object>\" or \"script <function>\".");
+      return "";
+   }
+   return %this.addClip("Wait", TimelinePanelCtrl.getPlayhead() SPC "0 wait" SPC %args, "Add wait");
 }
 
 // The selected key or clip in the fields row.
@@ -590,6 +765,20 @@ function TimelinePanel::applyFields(%this)
    %old = %track.getFieldValue(%field);
    if (%old $= %value)
       return;
+   // A sub clip may not make the timeline start itself.
+   if (%kind $= "clip" && %track.kind $= "Sub")
+   {
+      %refusal = %this.subRefusal(%track.getGroup(), getWord(%value, 3));
+      if (getWord(%value, 2) !$= "sub")
+         %refusal = "Timeline: a Sub track's clips are \"length sub <timeline> ...\".";
+      if (%refusal !$= "")
+      {
+         EditorGuiStatusBar.setInfo(%refusal);
+         %this.lastRefusal = %refusal;
+         %this.syncFields();
+         return;
+      }
+   }
    %this.setFields("Edit key", %track TAB %field TAB %old TAB %value);
 }
 

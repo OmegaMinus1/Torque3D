@@ -156,13 +156,44 @@ $guiContent = new GuiControl(TimelinePanel, EditorGuiGroup) {
       tooltip = "Scrubbing and Play move the editor camera along the Camera track; Stop puts it back";
    };
 
+   // Row 3: the trail back from a sub-timeline, and sub and wait clips.
+   new GuiButtonCtrl() {
+      text = "Back"; Profile = "ToolsGuiButtonProfile";
+      Position = "6 51"; Extent = "40 20";
+      command = "TimelinePanel.back();";
+      tooltip = "Back to the timeline this one was opened from";
+   };
+   new GuiTextCtrl(TimelinePanelTrail) {
+      text = "";
+      Profile = "ToolsGuiTextProfile";
+      Position = "50 53"; Extent = "330 18";
+      tooltip = "The timelines opened to get here: double-click a sub clip to open its timeline";
+   };
+   new GuiTextEditCtrl(TimelinePanelClipArgs) {
+      Profile = "ToolsGuiTextEditProfile";
+      Position = "384 51"; Extent = "300 20";
+      tooltip = "Add sub: <timeline> [inline|alongside] [loops=N] [map=From:To,...]. Add wait: inTrigger <trigger> [object], gone <object>, or script <function> [arguments]";
+   };
+   new GuiButtonCtrl() {
+      text = "Add sub"; Profile = "ToolsGuiButtonProfile";
+      Position = "688 51"; Extent = "56 20";
+      command = "TimelinePanel.addSub(TimelinePanelClipArgs.getText());";
+      tooltip = "A sub clip at the playhead that starts the timeline named on the left";
+   };
+   new GuiButtonCtrl() {
+      text = "Add wait"; Profile = "ToolsGuiButtonProfile";
+      Position = "746 51"; Extent = "60 20";
+      command = "TimelinePanel.addWait(TimelinePanelClipArgs.getText());";
+      tooltip = "A wait at the playhead: the timeline holds there until the condition on the left is true";
+   };
+
    // The ruler, rows, keys and clips.
    new GuiTimelineCtrl(TimelinePanelCtrl) {
       Profile = "ToolsGuiDefaultProfile";
       HorizSizing = "width";
       VertSizing = "height";
-      Position = "0 52";
-      Extent = "800 158";
+      Position = "0 76";
+      Extent = "800 134";
       labelWidth = "170";
       snapMs = "10";
    };

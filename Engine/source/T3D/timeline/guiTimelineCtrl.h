@@ -82,6 +82,7 @@ protected:
       Point3F scale;
       Vector<StringTableEntry> fields;
       Vector<String> values;
+      bool nested;    ///< set by a sub-timeline's preview: put back before each preview
    };
    Vector<Snapshot> mSnapshots;
    bool mPreviewing;
@@ -105,7 +106,8 @@ protected:
    void applyMove(S32 delta);
    void finishMove();
 
-   void snapshot(SimObject* object, TimelineTrack* track);
+   void snapshot(SimObject* object, TimelineTrack* track, bool nested = false);
+   static void restore(Snapshot& snap);
 
    void drawDiamond(const Point2I& at, S32 r, const ColorI& fill, const ColorI& edge);
    void drawRuler(const RectI& r);

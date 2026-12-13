@@ -89,6 +89,22 @@ namespace
       return out.c_str();
    }
 
+   // What follows the first n words.
+   const char* afterWords(const char* value, S32 n)
+   {
+      const char* p = value;
+      for (S32 i = 0; i < n; i++)
+      {
+         while (*p == ' ' || *p == '\t')
+            p++;
+         while (*p && *p != ' ' && *p != '\t')
+            p++;
+      }
+      while (*p == ' ' || *p == '\t')
+         p++;
+      return p;
+   }
+
    String timeLabel(S32 ms)
    {
       if (mAbs(ms) < 1000)
@@ -114,6 +130,9 @@ namespace
    const ColorI cEdge(15, 15, 18, 255);
    const ColorI cClip(80, 135, 90, 255);
    const ColorI cClipSel(220, 170, 60, 255);
+   const ColorI cSub(110, 90, 160, 255);
+   const ColorI cSubAlong(80, 80, 120, 255);
+   const ColorI cWait(170, 110, 60, 255);
    const ColorI cPlayhead(235, 60, 60, 255);
    const ColorI cLoop(80, 120, 210, 70);
    const ColorI cLoopEdge(110, 150, 240, 255);
@@ -181,6 +200,7 @@ void GuiTimelineCtrl::gatherItems(TimelineTrack* track, Vector<Item>& out)
    SimFieldDictionary* fields = track ? track->getFieldDictionary() : NULL;
    if (!fields)
       return;
+   const TimelineTrack::Kind kind = track->getKind();
    String word;
    for (SimFieldDictionaryIterator it(fields); *it; ++it)
    {
@@ -201,6 +221,16 @@ void GuiTimelineCtrl::gatherItems(TimelineTrack* track, Vector<Item>& out)
       item.length = item.clip ? getMax(0, dAtoi(nthWord(entry->value, 1, word))) : 0;
       if (item.clip)
          item.what = nthWord(entry->value, 2, word);
+      if (item.clip && kind == TimelineTrack::KindSub && dStricmp(item.what, "sub") == 0)
+      {
+         // A sub clip shows its child's name, as long as the child plays.
+         String name;
+         bool isInline = true;
+         item.length = Timeline::subClipLength(afterWords(entry->value, 3), &name, &isInline);
+         item.what = isInline ? name : name + " (alongside)";
+      }
+      else if (item.clip && kind == TimelineTrack::KindWait)
+         item.what = String("wait ") + afterWords(entry->value, 3);
       out.push_back(item);
    }
    // Earlier first, keys before clips at a time.
@@ -491,7 +521,7 @@ void GuiTimelineCtrl::moveSelection(S32 deltaMs, bool copy)
 // Preview
 //-----------------------------------------------------------------------------
 
-void GuiTimelineCtrl::snapshot(SimObject* object, TimelineTrack* track)
+void GuiTimelineCtrl::snapshot(SimObject* object, TimelineTrack* track, bool nested)
 {
    Snapshot* snap = NULL;
    for (S32 i = 0; i < mSnapshots.size(); i++)
@@ -502,6 +532,7 @@ void GuiTimelineCtrl::snapshot(SimObject* object, TimelineTrack* track)
       mSnapshots.increment();
       snap = &mSnapshots.last();
       snap->object = object;
+      snap->nested = false;
       SceneObject* so = dynamic_cast<SceneObject*>(object);
       snap->hasTransform = so != NULL;
       if (so)
@@ -511,6 +542,8 @@ void GuiTimelineCtrl::snapshot(SimObject* object, TimelineTrack* track)
       }
    }
 
+   if (nested)
+      snap->nested = true;
    Vector<StringTableEntry> fields;
    switch (track->getKind())
    {
@@ -557,28 +590,42 @@ void GuiTimelineCtrl::previewTime(S32 ms)
       if (target)
          snapshot(target, tracks[i]);
    }
+   // Sub-timelines' targets: put back first, so a child that hasn't started
+   // at this time leaves its objects as they were.
+   Vector<Timeline::PreviewTarget> nested;
+   mTimeline->previewSubs(ms, false, &nested);
+   for (S32 i = 0; i < nested.size(); i++)
+      if (!nested[i].track.isNull() && !nested[i].target.isNull())
+         snapshot(nested[i].target, nested[i].track, true);
+   for (S32 i = 0; i < mSnapshots.size(); i++)
+      if (mSnapshots[i].nested)
+         restore(mSnapshots[i]);
    mPlayhead = getMax(0, ms);
    mTimeline->setTime(ms);
+   // Then the children at their times, retargeted. Nothing fires.
+   mTimeline->previewSubs(ms, true, NULL);
+}
+
+void GuiTimelineCtrl::restore(Snapshot& snap)
+{
+   if (snap.object.isNull())
+      return;
+   SceneObject* so = dynamic_cast<SceneObject*>(snap.object.getObject());
+   if (so && snap.hasTransform)
+   {
+      so->setTransform(snap.transform);
+      so->setScale(snap.scale);
+   }
+   for (S32 f = 0; f < snap.fields.size(); f++)
+      snap.object->setDataField(snap.fields[f], NULL, snap.values[f].c_str());
+   if (!snap.fields.empty())
+      snap.object->inspectPostApply();
 }
 
 void GuiTimelineCtrl::endPreview()
 {
    for (S32 i = mSnapshots.size() - 1; i >= 0; i--)
-   {
-      Snapshot& snap = mSnapshots[i];
-      if (snap.object.isNull())
-         continue;
-      SceneObject* so = dynamic_cast<SceneObject*>(snap.object.getObject());
-      if (so && snap.hasTransform)
-      {
-         so->setTransform(snap.transform);
-         so->setScale(snap.scale);
-      }
-      for (S32 f = 0; f < snap.fields.size(); f++)
-         snap.object->setDataField(snap.fields[f], NULL, snap.values[f].c_str());
-      if (!snap.fields.empty())
-         snap.object->inspectPostApply();
-   }
+      restore(mSnapshots[i]);
    mSnapshots.clear();
    mPreviewing = false;
 }
@@ -885,6 +932,10 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
             if (who.isEmpty())
                who = track->getKind() == TimelineTrack::KindCamera ? "the cutscene camera" : "(none)";
             label = String(kind) + ": " + who;
+            if (track->getKind() == TimelineTrack::KindSub)
+               label = "Sub-timelines";
+            else if (track->getKind() == TimelineTrack::KindWait)
+               label = "Waits";
          }
          // Trim to the label column.
          const S32 room = mLabelWidth - 28;
@@ -924,7 +975,9 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
          TimelineTrack* track = tracks[r];
          gatherItems(track, items);
          const S32 cy = y + mRowHeight / 2;
-         // Clips under keys.
+         // Clips under keys. Sub clips are violet (alongside ones darker),
+         // waits orange with their condition beside them.
+         const TimelineTrack::Kind kind = track->getKind();
          for (S32 i = 0; i < items.size(); i++)
          {
             if (!items[i].clip)
@@ -933,11 +986,25 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
             const S32 x1 = getMax(offset.x + timeToX(items[i].time + items[i].length), x0 + 6);
             const bool sel = isSelected(track, items[i].slot, true);
             const RectI block(x0, y + 3, x1 - x0, mRowHeight - 6);
-            draw->drawRectFill(block, sel ? cClipSel : cClip, 1.0f, cEdge);
-            if (font && (S32)font->getStrWidth(items[i].what.c_str()) + 6 < block.extent.x)
+            ColorI fill = cClip;
+            if (kind == TimelineTrack::KindSub)
+               fill = items[i].what.find(" (alongside)") != String::NPos ? cSubAlong : cSub;
+            else if (kind == TimelineTrack::KindWait)
+               fill = cWait;
+            draw->drawRectFill(block, sel ? cClipSel : fill, 1.0f, cEdge);
+            if (!font)
+               continue;
+            const S32 textW = (S32)font->getStrWidth(items[i].what.c_str());
+            if (textW + 6 < block.extent.x)
             {
                draw->setBitmapModulation(sel ? cEdge : cText);
                draw->drawText(font, Point2I(x0 + 3, y + (mRowHeight - fontH) / 2), items[i].what.c_str());
+               draw->clearBitmapModulation();
+            }
+            else if (kind == TimelineTrack::KindWait || kind == TimelineTrack::KindSub)
+            {
+               draw->setBitmapModulation(sel ? cClipSel : cText);
+               draw->drawText(font, Point2I(x1 + 3, y + (mRowHeight - fontH) / 2), items[i].what.c_str());
                draw->clearBitmapModulation();
             }
          }
