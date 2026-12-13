@@ -1094,6 +1094,12 @@ void TSShapeLoader::generateMorphAnimation(const AppSequence* appSeq)
       for (S32 k = 0; k < (S32)mesh->morphs.size(); k++)
       {
          const S32 morph = shape->addMorph(mesh->morphs[k].name, mesh->morphs[k].weight);
+         // a track that only holds the rest weight would override setMorphWeight while the sequence plays
+         bool changes = false;
+         for (S32 iFrame = 0; iFrame < seq.numKeyframes && !changes; iFrame++)
+            changes = samples[iFrame][k] != mesh->morphs[k].weight;
+         if (!changes)
+            continue;
          bool have = false;
          for (S32 t = 0; t < shape->morphTracks.size() && !have; t++)
             have = shape->morphTracks[t].sequence == seqIndex && shape->morphTracks[t].morph == morph;
