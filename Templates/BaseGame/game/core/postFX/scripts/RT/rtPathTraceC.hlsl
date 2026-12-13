@@ -627,10 +627,11 @@ float4 sampleFoam(int w, float2 uv, float lod)
    return waterFoam3.SampleLevel(materialSampler, uv, lod);
 }
 
-// Foam on body w at p over depth (the view's distance through the water to
-// what is under it), as the raster's water shader lays it: its colour, and
-// in .a how much of the surface it covers. rippled offsets it.
-float4 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
+// The light foam adds on body w at p over depth (the view's distance
+// through the water to what is under it), as the raster's water shader
+// adds it to the surface: the foam map toward the ambient colour by
+// foamAmbientLerp, by opacity * amount, both times. rippled offsets it.
+float3 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
 {
    const float4 fp = foamParams[w];
    if (fp.x <= 0.0 || fp.y <= 0.0)
@@ -640,14 +641,15 @@ float4 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
    const float lod1 = log2(max(footprint * max(sc.z, sc.w) * 512.0, 1.0));
    const float2 offset = rippled * fp.w;
    float4 foam = saturate(sampleFoam(w, p.xy * sc.xy + offset, lod0) + sampleFoam(w, p.xy * sc.zw + offset, lod1));
-   foam.rgb = lerp(foam.rgb, float3(1, 1, 1), fp.z);
+   foam.rgb = lerp(foam.rgb, ambientColor, fp.z);
    const float delta = saturate(depth / fp.y);
    float amount = 1.0 - delta * delta;
    // Thinner at the very edge: a softer shoreline.
    const float diff = 0.8 - amount;
    if (diff < 0.0)
       amount -= amount * abs(diff) / 0.2;
-   return float4(foam.rgb, saturate(amount * fp.x * foam.a));
+   const float k = fp.x * foam.a;
+   return foam.rgb * (k * k * amount);
 }
 
 // 2D barycentrics of p in triangle abc; false if outside.
@@ -1152,7 +1154,6 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    RTSurface sh;                  // the surface lit
    bool lit = true;               // by the sun and the lights
    float3 own = 0;                // its own light
-   bool foamHit = false;
    int which = 0;                 // directLight's part (debug)
    bool entering = false;
    if (water >= 0)
@@ -1175,27 +1176,12 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       sh.valid = true;
       lit = entering;
       float3 albedo = waterColor[water].rgb;
-      // Foam near the shore, from above: a white diffuse film over the
-      // part of the surface it covers, lit by the sun and the sky.
+      // Foam near the shore, from above: light added to the surface, as
+      // the raster's water adds it; the water under it stays clear.
       if (entering)
       {
          const float under = found ? hitT - tw : 1.0e6;
-         const float4 foam = waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
-         if (foam.a > 0.0 && rnd(pix, smp, dim + 3) < foam.a)
-         {
-            foamHit = true;
-            sh.N = wn;
-            sh.Ng = wn;
-            sh.baseColor = foam.rgb;
-            sh.roughness = 1.0;
-            sh.metalness = 0.0;
-            sh.alpha = 1.0;
-            // A diffuse film: the sun lights it as it does the
-            // ground, the sky adds its share.
-            sh.ao = 1.0;
-            own = foam.rgb * skyRadiance(wn);
-            albedo = foam.rgb;
-         }
+         own += waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
       }
       if (bounce == 0)
       {
@@ -1275,9 +1261,6 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    if (lit)
       rad += thr * clampLight(own + light, bounce);
 #endif
-   if (foamHit)
-      return false;
-
    if (water >= 0)
    {
       if (bounce == maxBounces)
