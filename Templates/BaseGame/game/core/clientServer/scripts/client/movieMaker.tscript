@@ -115,6 +115,8 @@ function movieMakerRecord()
    $MovieMaker::recordStart = getRealTime();
    movieMakerHoldF8( true );
    movieMakerLabel( "REC  " @ fileBase( %file ) @ "    F8 stops and renders" );
+   if ( $pref::HitchLog::onRecord )
+      hitchLogStart();
 }
 
 /// F8: stop the take and render it, or stop a render under way.
@@ -128,6 +130,8 @@ function movieMakerStop()
    if ( !movieMakerIsRecording() )
       return;
    ServerConnection.stopRecording();
+   if ( $pref::HitchLog::onRecord )
+      hitchLogStop();
    $MovieMaker::seconds = ( getRealTime() - $MovieMaker::recordStart ) / 1000;
    movieMakerLabel( "" );
    if ( !$MovieMaker::rtWasOn )

@@ -1,0 +1,100 @@
+// Hitch log: while you play, notes each frame that took over $pref::HitchLog::frameMs and each
+// time the mouse look went quiet in the middle of a swing and then came back with a jump, with
+// where you were, whether RT lighting was on and whether a take was recording. The line says how
+// long the slowest frame during an input gap was: if the frames kept coming while the mouse
+// stopped, the game wasn't stalled, the input was.
+//
+// hitchLogStart() / hitchLogStop() from the console. A take (F6) starts it too, so the take's
+// stalls are logged alongside it. Lines go to the console and to $pref::HitchLog::file.
+
+$pref::HitchLog::frameMs = 100;        // a frame slower than this is a hitch
+$pref::HitchLog::inputGapMs = 150;     // the mouse quiet this long mid-swing is a gap
+$pref::HitchLog::swingMs = 60;         // mouse moves this close together are a swing
+$pref::HitchLog::jumpMove = 4;         // and the move that ends the gap at least this big (a catch-up)
+$pref::HitchLog::file = "hitchlog.txt";
+$pref::HitchLog::onRecord = true;      // start with a take (F6)
+
+function hitchLogStart()
+{
+   if ($HitchLog::on)
+      return;
+   $HitchLog::on = true;
+   $HitchLog::last = getRealTime();
+   $HitchLog::start = $HitchLog::last;
+   $HitchLog::mouse = 0;
+   $HitchLog::swing = false;
+   $HitchLog::worstSinceMouse = 0;
+   $HitchLog::count = 0;
+   activatePackage(HitchLogInput);
+   hitchLogLine("started " @ getLocalTime());
+   hitchLogTick();
+}
+
+function hitchLogStop()
+{
+   if (!$HitchLog::on)
+      return;
+   $HitchLog::on = false;
+   deactivatePackage(HitchLogInput);
+   cancel($HitchLog::tick);
+   hitchLogLine("stopped: " @ $HitchLog::count @ " noted over " @ mFloor((getRealTime() - $HitchLog::start) / 1000) @ " s");
+}
+
+function hitchLogLine(%text)
+{
+   echo("HitchLog: " @ %text);
+   %f = new FileObject();
+   if (%f.openForAppend($pref::HitchLog::file))
+      %f.writeLine(%text);
+   %f.delete();
+}
+
+function hitchLogWhere()
+{
+   %o = isObject(ServerConnection) ? ServerConnection.getControlObject() : 0;
+   %pos = isObject(%o) ? %o.getPosition() : "?";
+   %rec = isObject(ServerConnection) && ServerConnection.isDemoRecording();
+   return "at " @ %pos @ " rt " @ ($pref::Video::RT::enable ? "on" : "off") @ (%rec ? " recording" : "") @
+          " t " @ mFloatLength((getRealTime() - $HitchLog::start) / 1000, 1) @ " s";
+}
+
+// Runs once a tick, which in play is once a frame or more: the time between two runs that are a
+// frame apart is the frame.
+function hitchLogTick()
+{
+   %now = getRealTime();
+   %dt = %now - $HitchLog::last;
+   $HitchLog::last = %now;
+   if (%dt > $HitchLog::worstSinceMouse)
+      $HitchLog::worstSinceMouse = %dt;
+   if (%dt > $pref::HitchLog::frameMs)
+   {
+      $HitchLog::count++;
+      hitchLogLine("frame " @ %dt @ " ms " @ hitchLogWhere());
+   }
+   $HitchLog::tick = schedule(1, 0, hitchLogTick);
+}
+
+// Each mouse-look move: a gap is the mouse quiet past inputGapMs after a swing, ended by a move.
+function hitchLogMouse(%val)
+{
+   %now = getRealTime();
+   %gap = %now - $HitchLog::mouse;
+   // A swing slowing to a stop and starting again ends its gap with the smallest move; held-up
+   // input comes back as one big one.
+   if ($HitchLog::swing && %gap > $pref::HitchLog::inputGapMs && mAbs(%val) >= $pref::HitchLog::jumpMove)
+   {
+      $HitchLog::count++;
+      hitchLogLine("input gap " @ %gap @ " ms, then a move of " @ mFloatLength(mAbs(%val), 1) @
+                   "; slowest frame in it " @ $HitchLog::worstSinceMouse @ " ms " @ hitchLogWhere());
+   }
+   $HitchLog::swing = %gap < $pref::HitchLog::swingMs;
+   $HitchLog::mouse = %now;
+   $HitchLog::worstSinceMouse = 0;
+}
+
+package HitchLogInput
+{
+   function yaw(%val)   { if (%val != 0) hitchLogMouse(%val); Parent::yaw(%val); }
+   function pitch(%val) { if (%val != 0) hitchLogMouse(%val); Parent::pitch(%val); }
+};
