@@ -1015,7 +1015,22 @@ bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
    // the eye. Those move with the view, under their own motion (the next
    // index); one per frame, the view's own shape.
    const bool viewModel = sb->isFirstPerson() && !mHasViewModel;
+   // With the body there for its shadow only, the shadow holds the images
+   // as the body does (their standard shapes, shadow only), and the ones at
+   // the eye cast none: seen and reflected only.
+   const bool shadowBody = self && selfMask == GFXAccelInstance::MaskShadow;
    bool added = false;
+   if (shadowBody)
+      for (U32 i = 0; i < ShapeBase::MaxMountedImages; i++)
+      {
+         MatrixF mat;
+         TSShapeInstance* shape = NULL;
+         if (!sb->getRTShadowImage(i, &mat, shape))
+            continue;
+         mShapeMask = GFXAccelInstance::MaskShadow;
+         _addShapeInstance(mat, shape, _addShapeMaterials(shape), objectIndex);
+         mShapeMask = 0;
+      }
    for (U32 i = 0; i < ShapeBase::MaxMountedImages; i++)
    {
       MatrixF mat;
@@ -1025,7 +1040,9 @@ bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
       for (U32 s = 0; s < 2; s++)
          if (shapes[s] && shapes[s]->getShape())
          {
+            mShapeMask = shadowBody ? GFXAccelInstance::MaskReflection : 0;
             _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), viewModel ? objectIndex + 1 : objectIndex);
+            mShapeMask = 0;
             added = true;
          }
    }

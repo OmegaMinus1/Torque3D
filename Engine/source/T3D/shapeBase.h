@@ -1864,6 +1864,10 @@ public:
    /// tracing scene: the image's shape and, in first person, any shape
    /// mounted with it (a player's arms), at @a world. False if none.
    virtual bool getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape, TSShapeInstance *&extra );
+   /// The image in imageSlot as it is held, for the shadow of a shape seen
+   /// from inside (first person): its standard shape where the shadow pass
+   /// puts it. False if there is none.
+   virtual bool getRTShadowImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape ) { return false; }
    /// @}
 
    /// Control object scoping

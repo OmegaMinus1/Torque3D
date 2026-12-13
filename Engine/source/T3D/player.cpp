@@ -6226,6 +6226,19 @@ bool Player::getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *
    return true;
 }
 
+bool Player::getRTShadowImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape )
+{
+   shape = NULL;
+   MountedImage& image = mMountedImageList[imageSlot];
+   if ( !image.dataBlock || !isFirstPerson() )
+      return false;
+   shape = image.shapeInstance[ShapeBaseImageData::StandardImageShape];
+   if ( !shape || !shape->getShape() )
+      return false;
+   _getMountedImageRenderTransform( imageSlot, ShapeBaseImageData::StandardImageShape, true, world );
+   return true;
+}
+
 void Player::_getMountedImageRenderTransform( U32 imageSlot, U32 imageShapeIndex, bool shadowPass, MatrixF *outWorld )
 {
    MatrixF &world = *outWorld;

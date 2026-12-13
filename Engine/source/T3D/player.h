@@ -848,6 +848,7 @@ public:
    virtual void renderConvex( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );   
    void renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state ) override;
    bool getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape, TSShapeInstance *&extra ) override;
+   bool getRTShadowImage( U32 imageSlot, MatrixF *world, TSShapeInstance *&shape ) override;
 protected:
    static void  afx_consoleInit();
    void         afx_init();

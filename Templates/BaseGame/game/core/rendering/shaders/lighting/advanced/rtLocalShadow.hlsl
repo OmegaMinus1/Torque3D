@@ -127,7 +127,9 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
 uint rtTerrainMask(float3 dir)
 {
    const float climb = dir.z / max(length(dir.xy), 1.0e-6);
-   uint mask = 0x0F | 0x80;
+   // Opaque, alpha tested and shadow casting: not instances seen in
+   // reflections only (MaskReflection alone; the first person weapon).
+   uint mask = 0x07 | 0x80;
    if (climb < 0.25) mask |= 0x10;
    if (climb < 0.5) mask |= 0x20;
    if (climb < 1.0) mask |= 0x40;
