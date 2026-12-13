@@ -3763,7 +3763,11 @@ void Player::updateLookAnimation(F32 dt)
       else
       {
          F32 d = mDataBlock->maxLookAngle - mDataBlock->minLookAngle; 
-         F32 tp = (renderHead.x - mDataBlock->minLookAngle) / d; 
+         // Looked out of in first person and not drawn, the body is there for its shadow only:
+         // its arms aim level, so looking down at the shadow doesn't point its gun at the ground.
+         // Client side only; the server's aim is untouched.
+         const bool shadowOnly = isGhost() && isFirstPerson() && !mDataBlock->renderFirstPerson;
+         F32 tp = ((shadowOnly ? 0.0f : renderHead.x) - mDataBlock->minLookAngle) / d; 
 
          mShapeInstance->setPos(mArmAnimation.thread,mClampF(tp,0,1));
       }
