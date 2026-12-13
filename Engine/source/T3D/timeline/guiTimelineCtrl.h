@@ -83,8 +83,11 @@ protected:
       Vector<StringTableEntry> fields;
       Vector<String> values;
       bool nested;    ///< set by a sub-timeline's preview: put back before each preview
+      bool hasAnim;   ///< a shape's animation threads, saved by TimelineTrack::saveAnimation
+      String anim;
    };
    Vector<Snapshot> mSnapshots;
+   Vector<SimObjectPtr<TimelineTrack> > mPreviewTracks;   ///< Animation and Path tracks a preview has run
    bool mPreviewing;
 
    void gatherTracks(Vector<TimelineTrack*>& out);
@@ -107,6 +110,8 @@ protected:
    void finishMove();
 
    void snapshot(SimObject* object, TimelineTrack* track, bool nested = false);
+   void snapshotField(SimObject* object, StringTableEntry field);
+   void addPreviewTrack(TimelineTrack* track);
    static void restore(Snapshot& snap);
 
    void drawDiamond(const Point2I& at, S32 r, const ColorI& fill, const ColorI& edge);

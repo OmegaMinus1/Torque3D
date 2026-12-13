@@ -14,6 +14,16 @@
 #include "scene/sceneObject.h"
 #include "T3D/lightBase.h"
 
+namespace
+{
+   /// Whether an object is of a class or one derived from it, by name.
+   inline bool isOfClass(SimObject* object, const char* className)
+   {
+      AbstractClassRep* rep = AbstractClassRep::findClassRep(className);
+      return object && rep && object->getClassRep()->isClass(rep);
+   }
+}
+
 IMPLEMENT_CONOBJECT(GuiTimelineCtrl);
 
 ConsoleDocClass(GuiTimelineCtrl,
@@ -133,6 +143,9 @@ namespace
    const ColorI cSub(110, 90, 160, 255);
    const ColorI cSubAlong(80, 80, 120, 255);
    const ColorI cWait(170, 110, 60, 255);
+   const ColorI cAnim(70, 130, 150, 255);
+   const ColorI cPath(60, 140, 120, 255);
+   const ColorI cScript(120, 120, 140, 255);
    const ColorI cPlayhead(235, 60, 60, 255);
    const ColorI cLoop(80, 120, 210, 70);
    const ColorI cLoopEdge(110, 150, 240, 255);
@@ -231,6 +244,18 @@ void GuiTimelineCtrl::gatherItems(TimelineTrack* track, Vector<Item>& out)
       }
       else if (item.clip && kind == TimelineTrack::KindWait)
          item.what = String("wait ") + afterWords(entry->value, 3);
+      else if (item.clip && (kind == TimelineTrack::KindAnimation || kind == TimelineTrack::KindPath))
+      {
+         // As long as it plays or walks, labelled with the sequence or the path.
+         const String what = item.what;
+         const char* args = afterWords(entry->value, 3);
+         item.length = track->clipLength(item.time, item.length, what.c_str(), args);
+         String first;
+         nthWord(args, 0, first);
+         item.what = what + " " + first;
+      }
+      else if (item.clip && kind == TimelineTrack::KindScript)
+         item.what = String("call ") + afterWords(entry->value, 3);
       out.push_back(item);
    }
    // Earlier first, keys before clips at a time.
@@ -533,6 +558,7 @@ void GuiTimelineCtrl::snapshot(SimObject* object, TimelineTrack* track, bool nes
       snap = &mSnapshots.last();
       snap->object = object;
       snap->nested = false;
+      snap->hasAnim = false;
       SceneObject* so = dynamic_cast<SceneObject*>(object);
       snap->hasTransform = so != NULL;
       if (so)
@@ -544,6 +570,12 @@ void GuiTimelineCtrl::snapshot(SimObject* object, TimelineTrack* track, bool nes
 
    if (nested)
       snap->nested = true;
+   const TimelineTrack::Kind snapKind = track->getKind();
+   if ((snapKind == TimelineTrack::KindAnimation || snapKind == TimelineTrack::KindPath) && !snap->hasAnim)
+   {
+      snap->hasAnim = true;
+      snap->anim = TimelineTrack::saveAnimation(object);
+   }
    Vector<StringTableEntry> fields;
    switch (track->getKind())
    {
@@ -584,11 +616,23 @@ void GuiTimelineCtrl::previewTime(S32 ms)
    gatherTracks(tracks);
    for (S32 i = 0; i < tracks.size(); i++)
    {
-      if (tracks[i]->getKind() == TimelineTrack::KindEvents)
+      const TimelineTrack::Kind kind = tracks[i]->getKind();
+      if (kind == TimelineTrack::KindEvents || kind == TimelineTrack::KindScript)
          continue;
+      if (kind == TimelineTrack::KindScene)
+      {
+         // The level's time of day, fog, wind and sky, as they were.
+         Vector<SimObject*> objects;
+         Vector<StringTableEntry> fields;
+         tracks[i]->sceneFields(objects, fields);
+         for (S32 k = 0; k < objects.size(); k++)
+            snapshotField(objects[k], fields[k]);
+         continue;
+      }
       SimObject* target = tracks[i]->getTarget();
       if (target)
          snapshot(target, tracks[i]);
+      addPreviewTrack(tracks[i]);
    }
    // Sub-timelines' targets: put back first, so a child that hasn't started
    // at this time leaves its objects as they were.
@@ -596,14 +640,31 @@ void GuiTimelineCtrl::previewTime(S32 ms)
    mTimeline->previewSubs(ms, false, &nested);
    for (S32 i = 0; i < nested.size(); i++)
       if (!nested[i].track.isNull() && !nested[i].target.isNull())
+      {
          snapshot(nested[i].target, nested[i].track, true);
+         addPreviewTrack(nested[i].track);
+      }
    for (S32 i = 0; i < mSnapshots.size(); i++)
       if (mSnapshots[i].nested)
          restore(mSnapshots[i]);
    mPlayhead = getMax(0, ms);
+   // Sequences are posed at the playhead, not played.
+   TimelineTrack::smPreview = true;
    mTimeline->setTime(ms);
    // Then the children at their times, retargeted. Nothing fires.
    mTimeline->previewSubs(ms, true, NULL);
+   TimelineTrack::smPreview = false;
+}
+
+void GuiTimelineCtrl::addPreviewTrack(TimelineTrack* track)
+{
+   const TimelineTrack::Kind kind = track->getKind();
+   if (kind != TimelineTrack::KindAnimation && kind != TimelineTrack::KindPath)
+      return;
+   for (S32 i = 0; i < mPreviewTracks.size(); i++)
+      if (mPreviewTracks[i].getObject() == track)
+         return;
+   mPreviewTracks.push_back(track);
 }
 
 void GuiTimelineCtrl::restore(Snapshot& snap)
@@ -618,8 +679,32 @@ void GuiTimelineCtrl::restore(Snapshot& snap)
    }
    for (S32 f = 0; f < snap.fields.size(); f++)
       snap.object->setDataField(snap.fields[f], NULL, snap.values[f].c_str());
-   if (!snap.fields.empty())
+   if (!snap.fields.empty() && !isOfClass(snap.object, "TimeOfDay"))
       snap.object->inspectPostApply();
+   if (snap.hasAnim)
+      TimelineTrack::restoreAnimation(snap.object, snap.anim);
+}
+
+void GuiTimelineCtrl::snapshotField(SimObject* object, StringTableEntry field)
+{
+   Snapshot* snap = NULL;
+   for (S32 i = 0; i < mSnapshots.size(); i++)
+      if (mSnapshots[i].object == object)
+         snap = &mSnapshots[i];
+   if (!snap)
+   {
+      mSnapshots.increment();
+      snap = &mSnapshots.last();
+      snap->object = object;
+      snap->nested = false;
+      snap->hasAnim = false;
+      snap->hasTransform = false;
+   }
+   for (S32 i = 0; i < snap->fields.size(); i++)
+      if (snap->fields[i] == field)
+         return;
+   snap->fields.push_back(field);
+   snap->values.push_back(String(object->getDataField(field, NULL)));
 }
 
 void GuiTimelineCtrl::endPreview()
@@ -627,6 +712,12 @@ void GuiTimelineCtrl::endPreview()
    for (S32 i = mSnapshots.size() - 1; i >= 0; i--)
       restore(mSnapshots[i]);
    mSnapshots.clear();
+   // Animation and Path tracks forget the preview, so the next one starts
+   // from the objects as they are.
+   for (S32 i = 0; i < mPreviewTracks.size(); i++)
+      if (!mPreviewTracks[i].isNull())
+         mPreviewTracks[i]->resetState();
+   mPreviewTracks.clear();
    mPreviewing = false;
 }
 
@@ -936,6 +1027,10 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
                label = "Sub-timelines";
             else if (track->getKind() == TimelineTrack::KindWait)
                label = "Waits";
+            else if (track->getKind() == TimelineTrack::KindScript)
+               label = "Script";
+            else if (track->getKind() == TimelineTrack::KindScene && !track->getTarget())
+               label = "Scene";
          }
          // Trim to the label column.
          const S32 room = mLabelWidth - 28;
@@ -991,6 +1086,12 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
                fill = items[i].what.find(" (alongside)") != String::NPos ? cSubAlong : cSub;
             else if (kind == TimelineTrack::KindWait)
                fill = cWait;
+            else if (kind == TimelineTrack::KindAnimation)
+               fill = cAnim;
+            else if (kind == TimelineTrack::KindPath)
+               fill = cPath;
+            else if (kind == TimelineTrack::KindScript)
+               fill = cScript;
             draw->drawRectFill(block, sel ? cClipSel : fill, 1.0f, cEdge);
             if (!font)
                continue;
@@ -1001,7 +1102,8 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
                draw->drawText(font, Point2I(x0 + 3, y + (mRowHeight - fontH) / 2), items[i].what.c_str());
                draw->clearBitmapModulation();
             }
-            else if (kind == TimelineTrack::KindWait || kind == TimelineTrack::KindSub)
+            else if (kind == TimelineTrack::KindWait || kind == TimelineTrack::KindSub || kind == TimelineTrack::KindScript ||
+                     kind == TimelineTrack::KindAnimation || kind == TimelineTrack::KindPath)
             {
                draw->setBitmapModulation(sel ? cClipSel : cText);
                draw->drawText(font, Point2I(x1 + 3, y + (mRowHeight - fontH) / 2), items[i].what.c_str());

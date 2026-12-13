@@ -13,6 +13,10 @@
 // Sub clips start other timelines; double-clicking one opens its timeline,
 // and the trail ("Level > Intro > Door opens") and Back go back. Scrubbing
 // a parent previews its sub-timelines at their times.
+//
+// Add anim, Add path, Add scene and Add call put Animation, Path, Scene and
+// Script clips at the playhead. Scrubbing poses animations, walks paths and
+// sets the scene's values; Stop puts them back.
 //-----------------------------------------------------------------------------
 
 // Plugin hooks: the panel is added to the editor, and timelines don't
@@ -39,6 +43,25 @@ function TimelinePanelPlugin::onEditorWake(%this)
    $Timeline::noAutoPlay = true;
    if (TimelinePanel.isVisible())
       TimelinePanel.refreshList();
+   TimelinePanel.warnLevelScript();
+}
+
+/// A level that brings its own script (<level>.timeline.tscript) runs it
+/// when it loads. TorqueScript has no sandbox, so the editor says so once
+/// for each such level.
+function TimelinePanel::warnLevelScript(%this)
+{
+   if ($Timeline::levelScript $= "" || $Timeline::levelScriptWarned $= $Timeline::levelScript)
+      return false;
+   $Timeline::levelScriptWarned = $Timeline::levelScript;
+   %text = "This level runs its own script, " @ fileName($Timeline::levelScript) @ ", for its timelines. "
+      @ "TorqueScript has no sandbox: a level's script can do anything a script can, so open levels from elsewhere "
+      @ "only if you trust them.";
+   %this.levelScriptWarning = %text;
+   warn("Timeline: " @ %text);
+   if (isFunction("toolsMessageBoxOK"))
+      toolsMessageBoxOK("Level script", %text);
+   return true;
 }
 
 function TimelinePanelPlugin::onEditorSleep(%this)
@@ -536,6 +559,24 @@ function TimelinePanelCtrl::onKeysMoved(%this, %changes, %copied)
 function TimelinePanelCtrl::onSelectionChanged(%this)
 {
    TimelinePanel.syncFields();
+   // A path clip shows its path: the Path is selected in the scene.
+   %item = getField(%this.getSelection(), 0);
+   %track = getWord(%item, 0);
+   if (getWord(%item, 2) $= "clip" && isObject(%track) && %track.kind $= "Path")
+      TimelinePanel.showPath(%track, getWord(%item, 1));
+}
+
+/// Select a path clip's Path in the scene, so its markers and curve show and
+/// can be edited with the path tools.
+function TimelinePanel::showPath(%this, %track, %slot)
+{
+   %path = getWord(%track.getFieldValue("clip" @ %slot), 3);
+   if (!isObject(%path) || !isObject(EWorldEditor))
+      return 0;
+   EWorldEditor.clearSelection();
+   EWorldEditor.selectObject(%path);
+   %this.shownPath = %path.getId();
+   return %path.getId();
 }
 
 function TimelinePanelCtrl::onItemOpened(%this, %track, %slot, %kind)
@@ -709,6 +750,184 @@ function TimelinePanel::addWait(%this, %args)
    return %this.addClip("Wait", TimelinePanelCtrl.getPlayhead() SPC "0 wait" SPC %args, "Add wait");
 }
 
+//-----------------------------------------------------------------------------
+// Animation, path, scene and script clips
+//-----------------------------------------------------------------------------
+
+/// The name a track targets an object by: its name, else its persistent id.
+function TimelinePanel::targetName(%this, %obj)
+{
+   if (%obj.getName() !$= "")
+      return %obj.getName();
+   if (%obj.persistentId $= "")
+      %obj.assignPersistentId();
+   return %obj.persistentId;
+}
+
+/// A clip at the playhead on an object's track of a kind, making the track if
+/// there is none. One undo either way.
+function TimelinePanel::addTargetClip(%this, %kind, %obj, %value, %name)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   %track = %this.trackFor(%obj, %kind);
+   if (!isObject(%track))
+   {
+      %track = new TimelineTrack() { kind = %kind; target = %this.targetName(%obj); };
+      %track.setFieldValue("clip0", %value);
+      %tl.add(%track);
+      %this.submitStructUndo(%name, %track, %tl, true);
+      TimelinePanelCtrl.setSelectedTrack(%track);
+      TimelinePanelCtrl.refresh();
+      return %track TAB "clip0";
+   }
+   %slot = TimelinePanelCtrl.nextSlot(%track, "clip");
+   %this.setFields(%name, %track TAB "clip" @ %slot TAB "" TAB %value);
+   TimelinePanelCtrl.setSelectedTrack(%track);
+   return %track TAB "clip" @ %slot;
+}
+
+/// The shape an animation clip is for: a selected ShapeBase or TSStatic, or
+/// the selected track's target.
+function TimelinePanel::selectedShape(%this)
+{
+   %count = isObject(EWorldEditor) ? EWorldEditor.getSelectionSize() : 0;
+   for (%i = 0; %i < %count; %i++)
+   {
+      %obj = EWorldEditor.getSelectedObject(%i);
+      if (%obj.isMemberOfClass("ShapeBase") || %obj.isMemberOfClass("TSStatic"))
+         return %obj;
+   }
+   %track = TimelinePanelCtrl.getSelectedTrack();
+   if (isObject(%track))
+   {
+      %obj = %track.getTargetObject();
+      if (isObject(%obj) && (%obj.isMemberOfClass("ShapeBase") || %obj.isMemberOfClass("TSStatic")))
+         return %obj;
+   }
+   return 0;
+}
+
+function TimelinePanel::refuse(%this, %text)
+{
+   EditorGuiStatusBar.setInfo(%text);
+   %this.lastRefusal = %text;
+   return "";
+}
+
+/// "Add anim": "<sequence> [speed=1] [blend=0.25] [loop] [slot=0]" on the
+/// selected shape.
+function TimelinePanel::addAnim(%this, %args)
+{
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+      return %this.refuse("Timeline: pick a timeline first.");
+   %obj = %this.selectedShape();
+   if (!isObject(%obj))
+      return %this.refuse("Timeline: select a shape (a ShapeBase or TSStatic) to animate.");
+   %args = trim(%args);
+   %seq = getWord(%args, 0);
+   if (%seq $= "" || timelineSequenceInfo(%obj, %seq) $= "")
+      return %this.refuse("Timeline: " @ %this.targetName(%obj) @ " has no sequence \"" @ %seq @ "\".");
+   return %this.addTargetClip("Animation", %obj, TimelinePanelCtrl.getPlayhead() SPC "0 play" SPC %args, "Add animation");
+}
+
+/// "Add path": a path clip for the selected Path, walked by the other
+/// selected object or the selected track's target. The box holds the rest:
+/// [speed=m/s] [seq=walk] [groundSpeed=m] [run=run runAbove=m/s] [ground]
+/// [fromHere] [turn=deg/s] [bank] [upright].
+function TimelinePanel::addPathClip(%this, %args)
+{
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+      return %this.refuse("Timeline: pick a timeline first.");
+   %path = 0;
+   %walker = 0;
+   %count = isObject(EWorldEditor) ? EWorldEditor.getSelectionSize() : 0;
+   for (%i = 0; %i < %count; %i++)
+   {
+      %obj = EWorldEditor.getSelectedObject(%i);
+      if (%obj.isMemberOfClass("Path"))
+         %path = %obj;
+      else if (%obj.isMemberOfClass("Marker") && %obj.getGroup().isMemberOfClass("Path"))
+         %path = %obj.getGroup();
+      else if (%obj.isMemberOfClass("SceneObject") && !isObject(%walker))
+         %walker = %obj;
+   }
+   if (!isObject(%walker))
+   {
+      %track = TimelinePanelCtrl.getSelectedTrack();
+      if (isObject(%track) && isObject(%track.getTargetObject()) && %track.getTargetObject().isMemberOfClass("SceneObject"))
+         %walker = %track.getTargetObject();
+   }
+   if (!isObject(%path))
+      return %this.refuse("Timeline: select a Path (or one of its markers) for the path clip.");
+   if (!isObject(%walker))
+      return %this.refuse("Timeline: select the object to walk the path too, or its track.");
+   if (%path.getCount() < 2 && strstr(%args, "fromHere") == -1)
+      return %this.refuse("Timeline: the path needs two markers or more.");
+   %value = trim(TimelinePanelCtrl.getPlayhead() SPC "0 path" SPC %this.targetName(%path) SPC trim(%args));
+   return %this.addTargetClip("Path", %walker, %value, "Add path clip");
+}
+
+/// "Add scene": a Scene key at the playhead from "time=0.5 fog=0.02
+/// fogColor=r,g,b wind=1 sky=30 sun=1". A key at that time is replaced.
+function TimelinePanel::addSceneKey(%this, %args)
+{
+   %tl = TimelinePanelCtrl.getTimeline();
+   if (!isObject(%tl))
+      return %this.refuse("Timeline: pick a timeline first.");
+   %args = trim(%args);
+   if (%args $= "")
+      return %this.refuse("Timeline: a Scene key is time=, fog=, fogColor=r,g,b, wind=, sky= or sun=.");
+   for (%i = 0; %i < getWordCount(%args); %i++)
+   {
+      %w = getWord(%args, %i);
+      %name = getSubStr(%w, 0, strstr(%w, "="));
+      if (strstr(%w, "=") <= 0 || strstr(" time fog fogColor wind sky sun ", " " @ %name @ " ") == -1)
+      {
+         if (%w !$= "smooth" && %w !$= "linear" && %w !$= "step")
+            return %this.refuse("Timeline: a Scene key takes time=, fog=, fogColor=r,g,b, wind=, sky= and sun=, not \"" @ %w @ "\".");
+      }
+   }
+   %ms = TimelinePanelCtrl.getPlayhead();
+   %value = %ms SPC %args;
+   %track = %this.clipTrack("Scene");
+   if (!isObject(%track))
+   {
+      %track = new TimelineTrack() { kind = "Scene"; };
+      %track.setFieldValue("key0", %value);
+      %tl.add(%track);
+      %this.submitStructUndo("Add scene key", %track, %tl, true);
+      TimelinePanelCtrl.setSelectedTrack(%track);
+      TimelinePanelCtrl.refresh();
+      return %track TAB "key0";
+   }
+   %slot = TimelinePanelCtrl.slotAt(%track, "key", %ms);
+   %old = "";
+   if (%slot < 0)
+      %slot = TimelinePanelCtrl.nextSlot(%track, "key");
+   else
+      %old = %track.getFieldValue("key" @ %slot);
+   %this.setFields("Add scene key", %track TAB "key" @ %slot TAB %old TAB %value);
+   TimelinePanelCtrl.setSelectedTrack(%track);
+   return %track TAB "key" @ %slot;
+}
+
+/// "Add call": a Script clip that calls "<function> [arguments]": a
+/// TimelineScript method or a function of the level's script, by name.
+function TimelinePanel::addCall(%this, %args)
+{
+   if (!isObject(TimelinePanelCtrl.getTimeline()))
+      return %this.refuse("Timeline: pick a timeline first.");
+   %args = trim(%args);
+   %fn = getWord(%args, 0);
+   if (!timelineCanCall(%fn))
+   {
+      %can = timelineCallableFunctions();
+      return %this.refuse("Timeline: no function \"" @ %fn @ "\" to call. A Script clip calls "
+         @ (%can $= "" ? "TimelineScript methods or the level script's functions; there are none." : "one of: " @ %can));
+   }
+   return %this.addClip("Script", TimelinePanelCtrl.getPlayhead() SPC "0 call" SPC %args, "Add call");
+}
+
 // The selected key or clip in the fields row.
 function TimelinePanel::syncFields(%this)
 {
@@ -778,6 +997,12 @@ function TimelinePanel::applyFields(%this)
          %this.syncFields();
          return;
       }
+   }
+   if (%kind $= "clip" && %track.kind $= "Script" && !timelineCanCall(getWord(%value, 3)))
+   {
+      %this.refuse("Timeline: no function \"" @ getWord(%value, 3) @ "\" to call.");
+      %this.syncFields();
+      return;
    }
    %this.setFields("Edit key", %track TAB %field TAB %old TAB %value);
 }

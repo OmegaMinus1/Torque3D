@@ -172,7 +172,7 @@ $guiContent = new GuiControl(TimelinePanel, EditorGuiGroup) {
    new GuiTextEditCtrl(TimelinePanelClipArgs) {
       Profile = "ToolsGuiTextEditProfile";
       Position = "384 51"; Extent = "300 20";
-      tooltip = "Add sub: <timeline> [inline|alongside] [loops=N] [map=From:To,...]. Add wait: inTrigger <trigger> [object], gone <object>, or script <function> [arguments]";
+      tooltip = "Add sub: <timeline> [inline|alongside] [loops=N] [map=From:To,...]. Add wait: inTrigger <trigger> [object], gone <object>, or script <function> [arguments]. Add anim: <sequence> [speed=1] [blend=0.25] [loop]. Add path: [speed=m/s] [seq=walk] [run=run runAbove=m/s] [ground] [fromHere] [turn=deg/s]. Add scene: time=0.5 fog=0.02 fogColor=r,g,b wind=1 sky=30 sun=1. Add call: <function> [arguments]";
    };
    new GuiButtonCtrl() {
       text = "Add sub"; Profile = "ToolsGuiButtonProfile";
@@ -185,6 +185,30 @@ $guiContent = new GuiControl(TimelinePanel, EditorGuiGroup) {
       Position = "746 51"; Extent = "60 20";
       command = "TimelinePanel.addWait(TimelinePanelClipArgs.getText());";
       tooltip = "A wait at the playhead: the timeline holds there until the condition on the left is true";
+   };
+   new GuiButtonCtrl() {
+      text = "Add anim"; Profile = "ToolsGuiButtonProfile";
+      Position = "808 51"; Extent = "62 20";
+      command = "TimelinePanel.addAnim(TimelinePanelClipArgs.getText());";
+      tooltip = "An animation clip at the playhead on the selected shape: the sequence named on the left";
+   };
+   new GuiButtonCtrl() {
+      text = "Add path"; Profile = "ToolsGuiButtonProfile";
+      Position = "872 51"; Extent = "60 20";
+      command = "TimelinePanel.addPathClip(TimelinePanelClipArgs.getText());";
+      tooltip = "A path clip at the playhead: select a Path and the object to walk it (or select the object's track)";
+   };
+   new GuiButtonCtrl() {
+      text = "Add scene"; Profile = "ToolsGuiButtonProfile";
+      Position = "934 51"; Extent = "66 20";
+      command = "TimelinePanel.addSceneKey(TimelinePanelClipArgs.getText());";
+      tooltip = "A Scene key at the playhead: time of day, fog, wind and sky values named on the left";
+   };
+   new GuiButtonCtrl() {
+      text = "Add call"; Profile = "ToolsGuiButtonProfile";
+      Position = "1002 51"; Extent = "56 20";
+      command = "TimelinePanel.addCall(TimelinePanelClipArgs.getText());";
+      tooltip = "A Script clip at the playhead: calls a TimelineScript method or a function of the level's script";
    };
 
    // The ruler, rows, keys and clips.
