@@ -1185,7 +1185,13 @@ void TerrainORMMapFeatGLSL::processPix(Vector<ShaderComponent*> &componentList,
 ShaderFeature::Resources TerrainORMMapFeatGLSL::getResources(const MaterialFeatureData &fd)
 {
    Resources res;
-   res.numTex = 1;
+   // All layers sample one texture array: count it once, at the first ORM layer.
+   S32 firstOrmIndex = S32_MAX, featureIndex = 0;
+   for (U32 idx = 0; idx < fd.features.getCount(); ++idx)
+      if (fd.features.getAt(idx, &featureIndex) == MFT_TerrainORMMap)
+         firstOrmIndex = getMin(firstOrmIndex, featureIndex);
+   if (getProcessIndex() == firstOrmIndex)
+      res.numTex = 1;
    return res;
 }
 
