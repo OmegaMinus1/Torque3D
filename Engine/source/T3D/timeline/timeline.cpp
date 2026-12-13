@@ -20,9 +20,20 @@
 #include "T3D/gameBase/processList.h"
 #include "T3D/trigger.h"
 #include "T3D/tsStatic.h"
+#include "T3D/Scene.h"
 #include "scene/simPath.h"
 #include "ts/tsShapeInstance.h"
 #include "collision/collision.h"
+
+namespace
+{
+   /// Whether an object is of a class or one derived from it, by name.
+   inline bool isOfClass(SimObject* object, const char* className)
+   {
+      AbstractClassRep* rep = AbstractClassRep::findClassRep(className);
+      return object && rep && object->getClassRep()->isClass(rep);
+   }
+}
 
 IMPLEMENT_CONOBJECT(TimelineTrack);
 IMPLEMENT_CONOBJECT(Timeline);
@@ -226,8 +237,8 @@ void TimelineTrack::initPersistFields()
    docsURL;
    addField("kind", TypeCaseString, Offset(mKind, TimelineTrack),
       "What the track drives: Object, Light, Field, Events, Camera, Sub (clips that start other timelines), "
-      "Wait (clips that hold the timeline until something is true), Animation (clips that play sequences) or Path "
-      "(clips that walk an object along a Path).");
+      "Wait (clips that hold the timeline until something is true), Animation (clips that play sequences), Path "
+      "(clips that walk an object along a Path) or Scene (time of day, fog, wind and sky keys).");
    addField("target", TypeRealString, Offset(mTarget, TimelineTrack),
       "The object it drives: its persistent id, or its name. A Camera track without one drives a camera the "
       "timeline makes while its cutscene runs.");
@@ -265,6 +276,7 @@ TimelineTrack::Kind TimelineTrack::getKind()
    if (dStricmp(mKind, "Wait") == 0) return KindWait;
    if (dStricmp(mKind, "Animation") == 0) return KindAnimation;
    if (dStricmp(mKind, "Path") == 0) return KindPath;
+   if (dStricmp(mKind, "Scene") == 0) return KindScene;
    return KindUnknown;
 }
 
@@ -323,9 +335,45 @@ void TimelineTrack::parse()
          Key key;
          key.time = dAtoi(words[0]);
          key.ease = EaseSmooth;
+         key.mask = 0;
+         if (mKindId == KindScene)
+            key.value.setSize(SceneCount);
          for (S32 i = 1; i < words.size(); i++)
          {
-            if (isNumber(words[i]))
+            const S32 eq = mKindId == KindScene ? words[i].find('=') : -1;
+            if (eq > 0)
+            {
+               // A Scene key's named values: time=0.5 fog=0.02 fogColor=0.6,0.6,0.7 wind=2 sky=30 sun=1.
+               const String name = words[i].substr(0, eq);
+               const String value = words[i].substr(eq + 1);
+               if (dStricmp(name, "fogColor") == 0)
+               {
+                  String rgb = value;
+                  rgb.replace(',', ' ');
+                  Vector<String> parts;
+                  splitWords(rgb.c_str(), parts);
+                  for (S32 c = 0; c < 3 && c < parts.size(); c++)
+                  {
+                     key.value[SceneFogR + c] = dAtof(parts[c]);
+                     key.mask |= 1 << (SceneFogR + c);
+                  }
+                  continue;
+               }
+               static const char* names[] = { "time", "fog", NULL, NULL, NULL, "wind", "sky", "sun" };
+               bool known = false;
+               for (S32 c = 0; c < SceneCount && !known; c++)
+                  if (names[c] && dStricmp(name, names[c]) == 0 && isNumber(value))
+                  {
+                     key.value[c] = dAtof(value);
+                     key.mask |= 1 << c;
+                     known = true;
+                  }
+               if (!known)
+                  Con::warnf("%s: %s: a Scene key takes time=, fog=, fogColor=r,g,b, wind=, sky= and sun=, not \"%s\"",
+                             getIdString(), entry->slotName, words[i].c_str());
+               continue;
+            }
+            if (isNumber(words[i]) && mKindId != KindScene)
                key.value.push_back(dAtof(words[i]));
             else
             {
@@ -564,6 +612,17 @@ void TimelineTrack::valueAt(S32 time, Vector<F32>& out)
 {
    if (mDirty)
       parse();
+   if (mKindId == KindScene)
+   {
+      // A Scene track's values by name order: time fog fogR fogG fogB wind sky sun.
+      F32 v[SceneCount];
+      U32 mask;
+      evaluateScene(time, v, mask);
+      out.clear();
+      for (S32 c = 0; c < SceneCount; c++)
+         out.push_back((mask & (1 << c)) ? v[c] : 0.0f);
+      return;
+   }
    evaluate(time, out);
 }
 
@@ -866,6 +925,61 @@ namespace
       if (had)
          self->enableCollision();
       return out;
+   }
+
+   /// Objects of a class in the level: the root scene, then MissionCleanup.
+   SimObject* findInGroup(SimGroup* group, const char* className, S32 depth)
+   {
+      if (!group || depth > 16)
+         return NULL;
+      for (SimSetIterator it(group); *it; ++it)
+      {
+         SimObject* obj = *it;
+         if (isOfClass(obj, className))
+         {
+            NetObject* net = dynamic_cast<NetObject*>(obj);
+            if (!net || net->isServerObject())
+               return obj;
+         }
+      }
+      for (S32 i = 0; i < group->size(); i++)
+      {
+         SimGroup* child = dynamic_cast<SimGroup*>((*group)[i]);
+         if (child && !dynamic_cast<SimPath::Path*>(child))
+            if (SimObject* found = findInGroup(child, className, depth + 1))
+               return found;
+      }
+      return NULL;
+   }
+
+   SimObject* findLevelObject(const char* className)
+   {
+      SimObject* found = findInGroup(Scene::getRootScene(), className, 0);
+      if (!found)
+      {
+         SimGroup* cleanup = NULL;
+         if (Sim::findObject("MissionCleanup", cleanup))
+            found = findInGroup(cleanup, className, 0);
+      }
+      return found;
+   }
+
+   const char* sSceneNames[TimelineTrack::SceneCount] = { "time", "fog", "fogR", "fogG", "fogB", "wind", "sky", "sun" };
+
+   /// Each Scene value's object class and field.
+   void sceneTarget(S32 value, const char*& className, const char*& field)
+   {
+      switch (value)
+      {
+         case TimelineTrack::SceneTime: className = "TimeOfDay"; field = "time"; break;
+         case TimelineTrack::SceneFog: className = "LevelInfo"; field = "fogDensity"; break;
+         case TimelineTrack::SceneFogR:
+         case TimelineTrack::SceneFogG:
+         case TimelineTrack::SceneFogB: className = "LevelInfo"; field = "fogColor"; break;
+         case TimelineTrack::SceneWind: className = "ForestWindEmitter"; field = "strength"; break;
+         case TimelineTrack::SceneSky: className = "ScatterSky"; field = "skyBrightness"; break;
+         default: className = "ScatterSky"; field = "brightness"; break;
+      }
    }
 
 }
@@ -1461,6 +1575,134 @@ void TimelineTrack::applyPath(S32 time, SimObject* target)
    st.slot = a.slot;
 }
 
+void TimelineTrack::evaluateScene(S32 time, F32* out, U32& mask) const
+{
+   mask = 0;
+   for (S32 c = 0; c < SceneCount; c++)
+   {
+      const U32 bit = 1 << c;
+      const Key* before = NULL;
+      const Key* after = NULL;
+      for (S32 i = 0; i < mKeys.size(); i++)
+      {
+         if (!(mKeys[i].mask & bit) || mKeys[i].value.size() <= c)
+            continue;
+         if (mKeys[i].time <= time)
+            before = &mKeys[i];
+         else if (!after)
+            after = &mKeys[i];
+      }
+      if (!before && !after)
+         continue;
+      mask |= bit;
+      if (!before)
+         out[c] = after->value[c];
+      else if (!after)
+         out[c] = before->value[c];
+      else
+      {
+         const S32 span = after->time - before->time;
+         const F32 t = ease(before->ease, span > 0 ? F32(time - before->time) / F32(span) : 1.0f);
+         out[c] = before->value[c] + (after->value[c] - before->value[c]) * t;
+      }
+   }
+}
+
+void TimelineTrack::applyScene(S32 time, SimObject* target)
+{
+   F32 v[SceneCount];
+   U32 mask;
+   evaluateScene(time, v, mask);
+   if (!mask)
+      return;
+   // Each value goes to the first object of its kind in the level (or the
+   // track's target, if it is that kind); only changes are sent.
+   SimObject* touched[SceneCount];
+   S32 touchedCount = 0;
+   for (S32 c = 0; c < SceneCount; c++)
+   {
+      if (!(mask & (1 << c)))
+         continue;
+      const char* className;
+      const char* field;
+      sceneTarget(c, className, field);
+      SimObject* obj = (target && isOfClass(target, className)) ? target : findLevelObject(className);
+      if (!obj)
+      {
+         warnOnce(String::ToString("scene-%d-%s", getId(), className),
+                  String::ToString("%s: a Scene key sets %s, but the level has no %s", getIdString(), sSceneNames[c],
+                                   className));
+         continue;
+      }
+      StringTableEntry slot = StringTable->insert(field);
+      String text;
+      if (c >= SceneFogR && c <= SceneFogB)
+      {
+         if (c != SceneFogR && (mask & (1 << SceneFogR)))
+            continue;
+         // The colour as one field: values the keys don't set are kept.
+         Vector<String> old;
+         splitWords(obj->getDataField(slot, NULL), old);
+         F32 rgb[3];
+         for (S32 k = 0; k < 3; k++)
+            rgb[k] = (mask & (1 << (SceneFogR + k))) ? v[SceneFogR + k] : (old.size() > k ? (F32)dAtof(old[k]) : 0.0f);
+         const F32 alpha = old.size() > 3 ? dAtof(old[3]) : 1.0f;
+         bool same = old.size() >= 3;
+         for (S32 k = 0; k < 3 && same; k++)
+            same = mFabs(dAtof(old[k]) - rgb[k]) < 1e-5f;
+         if (same)
+            continue;
+         text = String::ToString("%g %g %g %g", rgb[0], rgb[1], rgb[2], alpha);
+      }
+      else
+      {
+         const F32 old = dAtof(obj->getDataField(slot, NULL));
+         if (mFabs(old - v[c]) < 1e-6f)
+            continue;
+         text = String::ToString("%g", v[c]);
+      }
+      obj->setDataField(slot, NULL, text.c_str());
+      bool have = false;
+      for (S32 k = 0; k < touchedCount; k++)
+         have = have || touched[k] == obj;
+      if (!have)
+         touched[touchedCount++] = obj;
+   }
+   for (S32 k = 0; k < touchedCount; k++)
+      if (!isOfClass(touched[k], "TimeOfDay"))
+         touched[k]->inspectPostApply();
+}
+
+void TimelineTrack::sceneFields(Vector<SimObject*>& objects, Vector<StringTableEntry>& fields)
+{
+   if (mDirty)
+      parse();
+   U32 mask = 0;
+   for (S32 i = 0; i < mKeys.size(); i++)
+      mask |= mKeys[i].mask;
+   SimObject* target = getTarget();
+   for (S32 c = 0; c < SceneCount; c++)
+   {
+      if (!(mask & (1 << c)))
+         continue;
+      const char* className;
+      const char* field;
+      sceneTarget(c, className, field);
+      SimObject* obj = (target && isOfClass(target, className)) ? target : findLevelObject(className);
+      if (!obj)
+         continue;
+      StringTableEntry slot = StringTable->insert(field);
+      bool have = false;
+      for (S32 k = 0; k < objects.size(); k++)
+         have = have || (objects[k] == obj && fields[k] == slot);
+      if (!have)
+      {
+         objects.push_back(obj);
+         fields.push_back(slot);
+      }
+   }
+}
+
 void TimelineTrack::apply(S32 time, SimObject* target)
 {
    if (mDirty)
@@ -1476,6 +1718,10 @@ void TimelineTrack::apply(S32 time, SimObject* target)
       case KindPath:
          if (target && !mClips.empty())
             applyPath(time, target);
+         return;
+      case KindScene:
+         if (!mKeys.empty())
+            applyScene(time, target);
          return;
       default:
          break;
@@ -1561,7 +1807,7 @@ void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forw
    }
 
    // Animation and Path clips are set by apply, as keys are.
-   if (mKindId == KindAnimation || mKindId == KindPath)
+   if (mKindId == KindAnimation || mKindId == KindPath || mKindId == KindScene)
       return;
 
    if (dStricmp(what, "event") == 0)

@@ -44,6 +44,7 @@ public:
       KindWait,      ///< clips that hold the timeline until something is true
       KindAnimation, ///< clips that play a sequence on a shape
       KindPath,      ///< clips that walk an object along a Path
+      KindScene,     ///< time of day, fog, wind and sky keys
       KindUnknown
    };
 
@@ -59,6 +60,19 @@ public:
       S32 time;
       Vector<F32> value;
       Ease ease;
+      U32 mask;      ///< a Scene key: which of its named values it sets
+   };
+
+   /// A Scene key's named values, in the order of a Key's value.
+   enum SceneValue
+   {
+      SceneTime,     ///< TimeOfDay time, 0 to 1 (more wraps)
+      SceneFog,      ///< LevelInfo fogDensity
+      SceneFogR, SceneFogG, SceneFogB,   ///< LevelInfo fogColor
+      SceneWind,     ///< ForestWindEmitter strength
+      SceneSky,      ///< ScatterSky skyBrightness
+      SceneSun,      ///< ScatterSky brightness (its light)
+      SceneCount
    };
 
    /// A Path clip's walk, built from its Path's markers and cached.
@@ -129,6 +143,8 @@ protected:
    void applyCamera(SimObject* target, const Vector<F32>& v);
    void applyAnimation(S32 time, SimObject* target);
    void applyPath(S32 time, SimObject* target);
+   void applyScene(S32 time, SimObject* target);
+   void evaluateScene(S32 time, F32* out, U32& mask) const;
    TargetState& stateFor(SimObject* target);
    /// The walk of a Path clip by index, built from the one before it.
    Walk* walkFor(S32 clip, SceneObject* object, TargetState& state);
@@ -176,6 +192,8 @@ public:
    /// Forget what the track did to an object (all of them if NULL): a
    /// timeline started again, or a preview put back.
    void resetState(SimObject* target = NULL);
+   /// The level objects and fields a Scene track sets, for previews.
+   void sceneFields(Vector<SimObject*>& objects, Vector<StringTableEntry>& fields);
 
    /// Set while the editor previews: sequences are posed, not played.
    static bool smPreview;
