@@ -29,7 +29,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <unistd.h>
 
 using namespace MayaAscii;
 
@@ -101,10 +104,10 @@ static void testCube(const std::string& dir)
    const Material& crate = sc.materials[size_t(body.material)];
    const Material& blue = sc.materials[size_t(trim.material)];
    CHECK(crate.name == "crateMat");
-   CHECK(crate.texture == "C:/projects/crate/sourceimages/crate_diffuse.png");
+   CHECK(crate.maps[MapBaseColor] == "C:/projects/crate/sourceimages/crate_diffuse.png");
    CHECK_NEAR(crate.color[0], 0.8, 1e-5);
    CHECK(blue.name == "trimMat");
-   CHECK(blue.texture.empty());
+   CHECK(blue.maps[MapBaseColor].empty());
    CHECK_NEAR(blue.color[2], 0.7, 1e-5);
    checkWindingAndNormals(body);
    checkWindingAndNormals(trim);
@@ -248,6 +251,85 @@ static void testSkinned(const std::string& dir)
    }
 }
 
+static const Material* materialNamed(const Scene& sc, const std::string& name, size_t* index)
+{
+   for (size_t i = 0; i < sc.materials.size(); ++i)
+      if (sc.materials[i].name == name)
+      {
+         *index = i;
+         return &sc.materials[i];
+      }
+   return nullptr;
+}
+
+static void testPbr(const std::string& dir)
+{
+   std::printf("pbr.ma\n");
+   Scene sc;
+   std::string err;
+   CHECK(loadFile(dir + "/pbr.ma", sc, &err));
+   CHECK(sc.meshes.size() == 3);
+   CHECK(sc.materials.size() == 3);
+   size_t pi = 0, si = 0, gi = 0;
+   const Material* panel = materialNamed(sc, "panelMat", &pi);
+   const Material* skin = materialNamed(sc, "Hero_Skin_mtrl", &si);
+   const Material* sting = materialNamed(sc, "stingrayMat", &gi);
+   CHECK(panel && skin && sting);
+   if (!panel || !skin || !sting)
+      return;
+
+   // what the shaders wire, as the file names it
+   CHECK(panel->shaderType == "aiStandardSurface");
+   CHECK(panel->maps[MapBaseColor] == "panel_albedo.png");
+   CHECK(panel->maps[MapNormal] == "sourceimages/panel_normal.tga");     // through a bump2d reading normals
+   CHECK(panel->maps[MapORM] == "C:/art/panel_orm.png");                 // one file on roughness and metalness
+   CHECK(panel->maps[MapRoughness].empty() && panel->maps[MapMetalness].empty());
+   CHECK(panel->maps[MapEmissive] == "panel_emissive.png");
+   CHECK(skin->maps[MapBaseColor] == "D:\\Work\\Clients\\Hero\\Hero_Skin_mtrl_BaceColor.png");   // MEL's \\ read back
+   CHECK(skin->maps[MapNormal].empty());                                 // a height bump is no normal map
+   CHECK(skin->maps[MapOpacity] == "D:\\Work\\Clients\\Hero\\Hero_Skin_mtrl_Opacity.png");
+   CHECK(sting->maps[MapBaseColor] == "stingray/crate_color.png");
+   CHECK(sting->maps[MapNormal] == "stingray/crate_normal.png");
+   CHECK(sting->maps[MapAO] == "stingray/crate_ao.png");
+
+   // the model moved to this machine: a folder of empty image files standing in for the textures
+   namespace fs = std::filesystem;
+   const fs::path root = fs::temp_directory_path() / ("mayaAsciiTest-" + std::to_string(::getpid()));
+   fs::remove_all(root);
+   auto touch = [&](const std::string& rel) { fs::create_directories((root / rel).parent_path()); std::ofstream(root / rel) << "x"; };
+   for (const char* f : { "panel_albedo.png", "sourceimages/panel_normal.png", "textures/panel_orm.png", "panel_emissive.png",
+           "textures/Hero/Hero_Skin_mtrl_BaceColor.png", "textures/Hero/Hero_Skin_mtrl_Normal.png",
+           "textures/Hero/Hero_Skin_mtrl_OcclusionRoughnessMetallic.png", "textures/Hero/Hero_Skin_mtrl_Emissive.png",
+           "textures/Hero/Hero_Skin_mtrl_Opacity.png", "Hero_Skin_mtrl_Normal.png", "textures/Hero/notes.txt",
+           "stingray/crate_color.png", "stingray/crate_normal.png", "stingray/crate_ao.png", "stingray/crate_roughness.png" })
+      touch(f);
+   const std::vector<TextureSet> found = findTextures(sc, root.string());
+   CHECK(found.size() == 3);
+   if (found.size() == 3)
+   {
+      auto at = [&](const std::string& rel) { return (root / rel).string(); };
+      const TextureSet& p = found[pi];
+      CHECK(p.maps[MapBaseColor] == at("panel_albedo.png"));
+      CHECK(p.maps[MapNormal] == at("sourceimages/panel_normal.png"));   // the .tga saved as a .png
+      CHECK(p.maps[MapORM] == at("textures/panel_orm.png"));             // another machine's path, by file name
+      CHECK(p.maps[MapEmissive] == at("panel_emissive.png"));
+      const TextureSet& h = found[si];
+      CHECK(h.maps[MapBaseColor] == at("textures/Hero/Hero_Skin_mtrl_BaceColor.png"));
+      CHECK(h.maps[MapNormal] == at("textures/Hero/Hero_Skin_mtrl_Normal.png"));   // beside the base colour first
+      CHECK(h.maps[MapORM] == at("textures/Hero/Hero_Skin_mtrl_OcclusionRoughnessMetallic.png"));
+      CHECK(h.maps[MapEmissive] == at("textures/Hero/Hero_Skin_mtrl_Emissive.png"));
+      CHECK(h.maps[MapOpacity] == at("textures/Hero/Hero_Skin_mtrl_Opacity.png"));
+      CHECK(h.maps[MapRoughness].empty() && h.maps[MapAO].empty());     // the packed map covers them
+      const TextureSet& g = found[gi];
+      CHECK(g.maps[MapBaseColor] == at("stingray/crate_color.png"));
+      CHECK(g.maps[MapNormal] == at("stingray/crate_normal.png"));
+      CHECK(g.maps[MapAO] == at("stingray/crate_ao.png"));
+      CHECK(g.maps[MapRoughness] == at("stingray/crate_roughness.png")); // found beside the colour
+      CHECK(g.maps[MapORM].empty() && g.maps[MapMetalness].empty());
+   }
+   fs::remove_all(root);
+}
+
 static void testRejects()
 {
    std::printf("rejects\n");
@@ -266,6 +348,7 @@ int main(int argc, char** argv)
    const std::string dir = argc > 1 ? argv[1] : ".";
    testCube(dir);
    testSkinned(dir);
+   testPbr(dir);
    testRejects();
    std::printf(sFailures ? "%d check(s) failed\n" : "all checks passed\n", sFailures);
    return sFailures ? 1 : 0;

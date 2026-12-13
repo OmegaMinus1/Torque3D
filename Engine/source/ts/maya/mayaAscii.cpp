@@ -28,7 +28,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
@@ -319,6 +321,7 @@ namespace
       float color[3] = { 0.5f, 0.5f, 0.5f };
       bool hasColor = false;
       string fileName;
+      int bumpInterp = 0;                   ///< bump2d: 0 bump, 1 tangent space normals, 2 object space normals
       // animCurve
       std::map<long, std::pair<double, double>> keys;   ///< key -> (time in frames, value as written)
       std::map<long, int> kit, kot;
@@ -370,14 +373,15 @@ namespace
    bool isShader(const string& t)
    {
       return t == "lambert" || t == "phong" || t == "blinn" || t == "phongE" || t == "anisotropic" ||
-         t == "aiStandardSurface" || t == "standardSurface" || t == "surfaceShader" || t == "usdPreviewSurface";
+         t == "aiStandardSurface" || t == "standardSurface" || t == "surfaceShader" || t == "usdPreviewSurface" ||
+         t == "StingrayPBS";
    }
 
    /// the node types read (the setAttrs of all others are skipped)
    bool kept(const string& t)
    {
       static const std::set<string> k = { "transform", "joint", "mesh", "skinCluster", "blendShape", "groupParts",
-         "shadingEngine", "file", "script" };
+         "shadingEngine", "file", "script", "bump2d", "aiNormalMap" };
       return k.count(t) > 0 || isCurve(t) || isShader(t);
    }
 
@@ -390,7 +394,83 @@ namespace
          return "oc";
       if (t == "usdPreviewSurface")
          return "dc";
+      if (t == "StingrayPBS")
+         return "base_color";
       return "c";
+   }
+
+   /// the attributes (long and short names) a shader type takes a slot's texture on
+   std::vector<const char*> slotAttrs(const string& t, int slot)
+   {
+      if (t == "StingrayPBS")
+      {
+         static const char* const a[MapSlotCount] = { "TEX_color_map", "TEX_normal_map", "TEX_roughness_map",
+            "TEX_metallic_map", "TEX_ao_map", nullptr, "TEX_emissive_map", nullptr };
+         return a[slot] ? std::vector<const char*>{ a[slot] } : std::vector<const char*>{};
+      }
+      if (t == "aiStandardSurface" || t == "standardSurface")
+      {
+         switch (slot)
+         {
+         case MapBaseColor: return { "base_color", "baseColor", "bc" };
+         case MapNormal: return { "normalCamera", "n" };
+         case MapRoughness: return { "specular_roughness", "specularRoughness", "sr" };
+         case MapMetalness: return { "metalness", "m" };
+         case MapEmissive: return { "emission_color", "emissionColor", "ec" };
+         case MapOpacity: return { "opacity", "o" };
+         default: return {};
+         }
+      }
+      if (t == "usdPreviewSurface")
+      {
+         switch (slot)
+         {
+         case MapBaseColor: return { "diffuseColor", "dc" };
+         case MapNormal: return { "normal" };
+         case MapRoughness: return { "roughness" };
+         case MapMetalness: return { "metallic" };
+         case MapAO: return { "occlusion" };
+         case MapEmissive: return { "emissiveColor" };
+         case MapOpacity: return { "opacity" };
+         default: return {};
+         }
+      }
+      if (t == "surfaceShader")
+      {
+         switch (slot)
+         {
+         case MapBaseColor: return { "outColor", "oc" };
+         case MapOpacity: return { "outTransparency", "ot" };
+         default: return {};
+         }
+      }
+      // lambert, blinn, phong, phongE, anisotropic
+      switch (slot)
+      {
+      case MapBaseColor: return { "color", "c" };
+      case MapNormal: return { "normalCamera", "n" };
+      case MapEmissive: return { "incandescence", "ic" };
+      case MapOpacity: return { "transparency", "it" };
+      default: return {};
+      }
+   }
+
+   /// a MEL string's text: \\ \" \n \t taken back to what they stand for
+   string unescape(string_view w)
+   {
+      string r;
+      r.reserve(w.size());
+      for (size_t i = 0; i < w.size(); ++i)
+      {
+         if (w[i] == '\\' && i + 1 < w.size())
+         {
+            const char c = w[++i];
+            r += c == 'n' ? '\n' : (c == 't' ? '\t' : c);
+         }
+         else
+            r += w[i];
+      }
+      return r;
    }
 
    void setAttr(RawNode& n, const std::vector<string_view>& w)
@@ -638,7 +718,8 @@ namespace
          return;
       }
 
-      if (t == "file" && attr == "ftn" && !vals.empty()) { n.fileName = string(vals[0]); return; }
+      if (t == "file" && attr == "ftn" && !vals.empty()) { n.fileName = unescape(vals[0]); return; }
+      if (t == "bump2d" && attr == "bi" && !vals.empty()) { n.bumpInterp = int(num(vals[0])); return; }
       if (t == "script" && attr == "b" && !vals.empty()) { n.script = string(vals[0]); return; }
 
       if (isCurve(t))
@@ -961,6 +1042,41 @@ namespace
          return -1;
       }
 
+      /// the file texture feeding node.attr: straight from a file node, through a bump2d (normal maps only when it
+      /// reads normals) or an aiNormalMap, or through a few hops of utility nodes the reader doesn't keep
+      string fileOn(const string& node, const string& attr, bool normal)
+      {
+         string at = sc.source(node, attr);
+         for (int hop = 0; !at.empty() && hop < 6; ++hop)
+         {
+            const string n = RawScene::plug(at).first;
+            const RawNode* r = sc.find(n);
+            if (r && r->type == "file")
+               return r->fileName;
+            if (r && r->type == "bump2d")
+            {
+               if (normal && r->bumpInterp == 0)
+                  return string();                   // a height bump, not a normal map
+               at = sc.source(n, "bv");
+               if (at.empty()) at = sc.source(n, "bumpValue");
+               continue;
+            }
+            if (r && r->type == "aiNormalMap")
+            {
+               at = sc.source(n, "input");
+               continue;
+            }
+            if (r)
+               return string();                      // another kept node (a shader ...): no file here
+            string next;
+            for (const char* in : { "i", "input", "input1", "inputValue", "inColor", "ic", "color", "c" })
+               if (next.empty())
+                  next = sc.source(n, in);
+            at = next;
+         }
+         return string();
+      }
+
       int material(const string& shadingGroup)
       {
          auto it = materialOf.find(shadingGroup);
@@ -975,10 +1091,22 @@ namespace
             if (s->hasColor)
                for (int k = 0; k < 3; ++k)
                   m.color[k] = s->color[k];
-            const string fileNode = RawScene::plug(sc.source(shader, colorAttr(s->type))).first;
-            if (const RawNode* f = sc.find(fileNode))
-               if (f->type == "file" && !f->fileName.empty())
-                  m.texture = f->fileName;
+            m.shaderType = s->type;
+            for (int slot = 0; slot < MapSlotCount; ++slot)
+               for (const char* a : slotAttrs(s->type, slot))
+                  if (m.maps[slot].empty())
+                     m.maps[slot] = fileOn(shader, a, slot == MapNormal);
+            // one file on roughness and metalness (and occlusion) is a packed map
+            string& r = m.maps[MapRoughness];
+            if (!r.empty() && r == m.maps[MapMetalness])
+            {
+               if (m.maps[MapORM].empty())
+                  m.maps[MapORM] = r;
+               if (m.maps[MapAO] == r)
+                  m.maps[MapAO].clear();
+               m.maps[MapMetalness].clear();
+               r.clear();
+            }
          }
          out.materials.push_back(m);
          return materialOf[shadingGroup] = int(out.materials.size() - 1);
@@ -1506,6 +1634,173 @@ bool parse(const std::string& text, Scene& out, std::string* error)
    out.animEnd = hi;
    return true;
 }
+
+//-----------------------------------------------------------------------------
+// Textures on this machine
+
+namespace
+{
+   namespace fs = std::filesystem;
+
+   string lower(string s)
+   {
+      for (char& c : s)
+         c = char(std::tolower((unsigned char)c));
+      return s;
+   }
+
+   bool isImage(const string& ext)
+   {
+      static const std::set<string> e = { ".png", ".jpg", ".jpeg", ".tga", ".dds", ".bmp", ".tif", ".tiff", ".exr",
+         ".hdr", ".psd", ".webp" };
+      return e.count(lower(ext)) > 0;
+   }
+
+   /// the image files under the model's folder, by lower-case stem, nearest first
+   struct ImageIndex
+   {
+      std::multimap<string, std::pair<int, string>> byStem;   ///< stem -> (depth, path)
+      std::multimap<string, std::pair<int, string>> byName;   ///< file name -> (depth, path)
+
+      explicit ImageIndex(const string& dir)
+      {
+         std::error_code ec;
+         const fs::path root(dir);
+         if (!fs::is_directory(root, ec))
+            return;
+         size_t seen = 0;
+         for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+              it != end && seen < 50000; it.increment(ec))
+         {
+            if (ec)
+               break;
+            if (it.depth() > 6)
+            {
+               it.disable_recursion_pending();
+               continue;
+            }
+            if (!it->is_regular_file(ec) || !isImage(it->path().extension().string()))
+               continue;
+            ++seen;
+            const int depth = int(it.depth());
+            byStem.insert({ lower(it->path().stem().string()), { depth, it->path().string() } });
+            byName.insert({ lower(it->path().filename().string()), { depth, it->path().string() } });
+         }
+      }
+
+      /// the nearest match, one in `prefer` (a folder) before any other
+      static string best(const std::multimap<string, std::pair<int, string>>& m, const string& key, const string& prefer)
+      {
+         string found;
+         int bestRank = 1 << 30;
+         for (auto [it, e] = m.equal_range(key); it != e; ++it)
+         {
+            const bool same = !prefer.empty() && fs::path(it->second.second).parent_path() == fs::path(prefer);
+            const int rank = same ? -1 : it->second.first;
+            if (rank < bestRank) { bestRank = rank; found = it->second.second; }
+         }
+         return found;
+      }
+   };
+
+   string resolveTexture(const string& raw, const string& modelDir, const ImageIndex& index)
+   {
+      if (raw.empty())
+         return string();
+      string p = raw;
+      std::replace(p.begin(), p.end(), '\\', '/');
+      std::error_code ec;
+      const fs::path given(p);
+      if (given.is_absolute() && fs::is_regular_file(given, ec))
+         return given.string();
+      if (!given.is_absolute() && fs::is_regular_file(fs::path(modelDir) / given, ec))
+         return (fs::path(modelDir) / given).string();
+      // a path on another machine (C:/..., D:\...): the file name under the model's folder
+      const string name = p.substr(p.find_last_of('/') == string::npos ? 0 : p.find_last_of('/') + 1);
+      string found = ImageIndex::best(index.byName, lower(name), string());
+      if (found.empty())                                // the same picture saved as another format
+         found = ImageIndex::best(index.byStem, lower(fs::path(name).stem().string()), string());
+      return found;
+   }
+
+   /// a map's name suffixes, lower case, longest first where one ends another
+   const std::vector<const char*>& suffixes(int slot)
+   {
+      static const std::vector<const char*> s[MapSlotCount] = {
+         { "basecolor", "base_color", "bacecolor", "albedo", "diffuse", "colour", "color", "diff", "alb", "dif", "col", "bc" },
+         { "normal_opengl", "normalgl", "normal", "norm", "nrm", "nor" },
+         { "roughness", "rough", "rgh" },
+         { "metallic", "metalness", "metal" },
+         { "ambientocclusion", "occlusion", "ao" },
+         { "occlusionroughnessmetallic", "ormconfig", "composite", "orm", "pbr" },
+         { "emissive", "emission", "glow" },
+         { "opacity", "alpha", "transparency" } };
+      return s[slot];
+   }
+}
+
+std::vector<TextureSet> findTextures(const Scene& scene, const std::string& modelDir)
+{
+   std::vector<TextureSet> out(scene.materials.size());
+   bool any = false;
+   for (const Material& m : scene.materials)
+      for (const string& raw : m.maps)
+         any |= !raw.empty();
+   if (!any)
+      return out;
+   const ImageIndex index(modelDir);
+   for (size_t i = 0; i < scene.materials.size(); ++i)
+   {
+      TextureSet& t = out[i];
+      for (int slot = 0; slot < MapSlotCount; ++slot)
+         t.maps[slot] = resolveTexture(scene.materials[i].maps[slot], modelDir, index);
+
+      // the maps the shader leaves out, from files that share the base colour's name
+      const string& base = t.maps[MapBaseColor];
+      if (base.empty())
+         continue;
+      const fs::path bp(base);
+      const string stem = bp.stem().string(), lowStem = lower(stem), dir = bp.parent_path().string();
+      string prefix;
+      for (const char* suf : suffixes(MapBaseColor))
+      {
+         const string sf(suf);
+         if (lowStem.size() > sf.size() + 1 && lowStem.compare(lowStem.size() - sf.size(), sf.size(), sf) == 0)
+         {
+            const char sep = lowStem[lowStem.size() - sf.size() - 1];
+            if (sep == '_' || sep == '-' || sep == ' ' || sep == '.')
+            {
+               prefix = lowStem.substr(0, lowStem.size() - sf.size());   // keeps the separator
+               break;
+            }
+         }
+      }
+      if (prefix.empty())
+         continue;
+      auto sibling = [&](int slot)
+      {
+         for (const char* suf : suffixes(slot))
+         {
+            const string f = ImageIndex::best(index.byStem, prefix + suf, dir);
+            if (!f.empty())
+               return f;
+         }
+         return string();
+      };
+      if (t.maps[MapORM].empty() && t.maps[MapRoughness].empty() && t.maps[MapMetalness].empty())
+         t.maps[MapORM] = sibling(MapORM);
+      for (int slot : { MapNormal, MapEmissive, MapOpacity })
+         if (t.maps[slot].empty())
+            t.maps[slot] = sibling(slot);
+      if (t.maps[MapORM].empty())
+         for (int slot : { MapRoughness, MapMetalness, MapAO })
+            if (t.maps[slot].empty())
+               t.maps[slot] = sibling(slot);
+   }
+   return out;
+}
+
+//-----------------------------------------------------------------------------
 
 bool loadFile(const std::string& path, Scene& out, std::string* error)
 {

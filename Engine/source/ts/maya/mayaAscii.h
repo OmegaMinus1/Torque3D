@@ -35,7 +35,8 @@
 //   - skinClusters: per vertex weights (the strongest four), the joints on the cluster's matrix inputs and their
 //     bind matrices (pm[i] and the cluster's geomMatrix)
 //   - blendShapes: each full-weight target's offsets, named from the alias list or the node driving the weight
-//   - materials: a shading group's surface shader, its colour and the file texture on that colour
+//   - materials: a shading group's surface shader, its colour, and the file textures on its base colour, normal
+//     (through bump2d or aiNormalMap), roughness, metalness, occlusion, emission and opacity
 //   - animation curves driven by time (animCurveTL / TA / TU) on translate, rotate, scale, and blend shape weights,
 //     with the playback range from the scene's playbackOptions
 //
@@ -101,11 +102,21 @@ namespace MayaAscii
       int curve[NumChannels] = { -1, -1, -1, -1, -1, -1, -1, -1, -1 }; ///< index in Scene::curves
    };
 
+   /// The texture slots a material's shader can have a file on
+   enum MapSlot
+   {
+      MapBaseColor, MapNormal, MapRoughness, MapMetalness, MapAO, MapORM, MapEmissive, MapOpacity, MapSlotCount
+   };
+
    struct Material
    {
       std::string name;              ///< the surface shader's name (or the shading group's, without a shader)
+      std::string shaderType;        ///< lambert, aiStandardSurface, StingrayPBS ...
       float color[3] = { 0.5f, 0.5f, 0.5f };
-      std::string texture;           ///< the file texture on the colour, as the file names it
+      /// The file texture on each slot, as the file names it (often a path on another machine). A normal map is
+      /// read through a bump2d set to tangent or object space normals (or an aiNormalMap); a bump2d used as a
+      /// height bump is not a normal map. Packed maps: one file on roughness, metalness and occlusion is MapORM.
+      std::string maps[MapSlotCount];
    };
 
    struct Vertex
@@ -166,6 +177,20 @@ namespace MayaAscii
       bool transformAnimated(int transform) const;
       int find(const std::string& name) const;   ///< a transform by name, -1 if none
    };
+
+   /// Where a material's maps are on this machine (empty where none was found), one per Scene::materials
+   struct TextureSet
+   {
+      std::string maps[MapSlotCount];
+   };
+
+   /// Find the scene's textures under the model's folder (an OS path). A path the file names is used when it
+   /// exists, else the same file name (or the same name with another image extension) anywhere under the folder,
+   /// nearest first, as a model moved off the artist's disk needs. Slots the shader leaves empty are filled from
+   /// files beside the base colour that share its name with another map's suffix: Hero_mtrl_BaseColor.png brings
+   /// Hero_mtrl_Normal, Hero_mtrl_OcclusionRoughnessMetallic (or _ORM, or separate _Roughness / _Metallic / _AO),
+   /// Hero_mtrl_Emissive and Hero_mtrl_Opacity. A packed map found this way stands for roughness, metalness and AO.
+   std::vector<TextureSet> findTextures(const Scene& scene, const std::string& modelDir);
 
    /// Read a .ma file's text into a scene. False with a reason when it isn't a Maya ASCII file or shows no mesh.
    bool parse(const std::string& text, Scene& out, std::string* error);
