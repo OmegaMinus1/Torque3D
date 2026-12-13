@@ -276,6 +276,13 @@ void RTWaterReflections::_dispatch(const Trace& t)
    c->setSafe(sh->getShaderConstHandle("$cubeMips"), skySpecular ? (F32)skySpecular->getMipLevels() : 1.0f);
    c->setSafe(sh->getShaderConstHandle("$pixelSpread"), t.pixelSpread);
    c->setSafe(sh->getShaderConstHandle("$maxDistance"), t.nearFar.y);
+   // The scene's fog, as the raster's mirrored render has it: far land fades into it, as above the
+   // water, rather than showing through in the reflection where the view shows only haze.
+   const FogData& fogData = gClientSceneGraph->getFogData();
+   c->setSafe(sh->getShaderConstHandle("$fogParams"),
+              Point4F(fogData.density, fogData.densityOffset,
+                      mIsZero(fogData.atmosphereHeight) ? 0.0f : 1.0f / fogData.atmosphereHeight, 0.0f));
+   c->setSafe(sh->getShaderConstHandle("$fogColor"), Point3F(fogData.color.red, fogData.color.green, fogData.color.blue));
    c->setSafe(sh->getShaderConstHandle("$giEnabled"), (S32)gi);
    if (gi)
       RTGI::get()->setVolumeConsts(sh, c);

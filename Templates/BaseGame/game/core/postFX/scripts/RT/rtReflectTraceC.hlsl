@@ -334,6 +334,18 @@ void main(uint3 id : SV_DispatchThreadID)
 // the plane. The water shader reads it at the screen position of its
 // surface, as it reads the rendered reflection.
 uniform float4 waterPlane;   // world normal, and w where dot(n, P) + w = 0
+// The scene's fog: density (0 none), its offset, 1 / atmosphere height; colour.
+uniform float4 fogParams;
+uniform float3 fogColor;
+
+// What the scene's fog lets through over dist to p, as the raster's fog pass
+// (computeSceneFog): thinner with height.
+float waterFogClear(float3 p, float dist)
+{
+   if (fogParams.x <= 0.0)
+      return 1.0;
+   return saturate(exp(-fogParams.x * (dist - fogParams.y) * (1.0 - p.z * fogParams.z)));
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
@@ -361,12 +373,22 @@ void main(uint3 id : SV_DispatchThreadID)
 
    RTHitInput hit;
    float hitT;
-   if (!traceClosest(origin, mirrorDir, 0.0, maxDistance, pixelSpread, toPlane * pixelSpread, hit, hitT))
+   // As far as the view sees, along the whole path: to the water, then up.
+   const float reach = max(maxDistance - toPlane, 0.0);
+   if (!traceClosest(origin, mirrorDir, 0.0, reach, pixelSpread, toPlane * pixelSpread, hit, hitT))
    {
-      outTex[tp] = float4(skyRadiance(mirrorDir, 0.0), 1.0);
+      // Open sky. The skylight's cubemap was captured at one place in the
+      // level, and its horizon holds the land seen from there; the water
+      // mirrors the view just above the horizon, so it showed those hills
+      // and trees hanging under an empty horizon. It's read no lower than
+      // a little above its horizon, where it holds sky.
+      const float3 skyDir = normalize(float3(mirrorDir.xy, max(mirrorDir.z, 0.25 * length(mirrorDir.xy))));
+      outTex[tp] = float4(skyRadiance(skyDir, 0.0), 1.0);
       return;
    }
-   outTex[tp] = float4(shadeHit(rtGetSurface(hit), mirrorDir), 1.0);
+   const RTSurface s = rtGetSurface(hit);
+   const float clear = waterFogClear(s.P, toPlane + hitT);
+   outTex[tp] = float4(lerp(fogColor, shadeHit(s, mirrorDir), clear), 1.0);
 }
 
 #endif // RT_WATER
