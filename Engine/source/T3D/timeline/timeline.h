@@ -17,6 +17,7 @@
 #endif
 
 class Timeline;
+class TimelineRunner;
 class GameConnection;
 class SceneObject;
 
@@ -88,7 +89,8 @@ protected:
    void applyLight(SimObject* target, const Vector<F32>& v);
    void applyField(SimObject* target, const Vector<F32>& v);
    void applyCamera(SimObject* target, const Vector<F32>& v);
-   void fireClip(Timeline* timeline, const Clip& clip, bool forward);
+   void fireClip(TimelineRunner* runner, const Clip& clip, bool forward);
+   friend class TimelineRunner;
 
 public:
    TimelineTrack();
@@ -104,10 +106,11 @@ public:
    SimObject* getTarget();
    static SimObject* findTarget(const String& name);
 
-   /// Set the track's continuous values at a time.
-   void apply(S32 time);
+   /// Set the track's continuous values at a time, on its target or another.
+   void apply(S32 time) { apply(time, getTarget()); }
+   void apply(S32 time, SimObject* target);
    /// Fire the clips whose time is crossed going from one time to another.
-   void fire(Timeline* timeline, S32 from, S32 to);
+   void fire(TimelineRunner* runner, S32 from, S32 to);
 
    /// The track's values at a time, as keys are eased.
    void valueAt(S32 time, Vector<F32>& out);
@@ -133,11 +136,8 @@ protected:
    S32 mLoopCount;
    bool mAutoPlay;
 
-   S32 mTime;
-   S32 mDirection;
-   bool mPlaying;
-   bool mPaused;
-   S32 mLoopsDone;
+   TimelineRunner* mRunner;     ///< the primary runner, which the script API drives
+   S32 mExtraRunners;           ///< its other runners not yet ended
    bool mAutoStarted;
 
    // Cutscenes.
@@ -150,18 +150,15 @@ protected:
    struct Viewer;
    Vector<Viewer*> mViewers;    ///< the audience while a cutscene runs
    bool mCutsceneOn;
+   U32 mCutsceneRunner;         ///< the runner whose Camera track drives the cutscene
    SimObjectPtr<SimObject> mStarter;          ///< the client whose object entered the trigger
    SimObjectPtr<SimObject> mNamedCamera;      ///< a Camera track's own camera, lent to the first viewer
    String mNamedCameraMode;
 
-   void applyAll(S32 time);
-   void fireAll(S32 from, S32 to);
-   /// Fire every clip crossed from one time to another, all tracks together
-   /// in time order: what a skip does.
-   void fireInOrder(S32 from, S32 to);
+   friend class TimelineRunner;
 
    TimelineTrack* cutsceneTrack();
-   void startCutscene();
+   void startCutscene(TimelineRunner* runner);
    void endCutscene();
    void updateViewers();
 
@@ -184,9 +181,13 @@ public:
 
    /// The length: the length field, or else the end of the last track.
    S32 getLength();
-   S32 getTime() const { return mTime; }
-   S32 getDirection() const { return mDirection; }
-   bool isPlaying() const { return mPlaying && !mPaused; }
+   S32 getTime() const;
+   S32 getDirection() const;
+   bool isPlaying() const;
+   TimelineRunner* getRunner() const { return mRunner; }
+   /// Tick or not: while any of its runners plays on its own (not held
+   /// inline by a parent), or an autoPlay is due.
+   void updateTicking();
 
    void play(S32 from = -1);
    void playBackward();
@@ -198,7 +199,8 @@ public:
    /// track's last value, then end as reaching the end does.
    void skip();
 
-   /// Advance by a time in ms: what a tick does, callable for tests.
+   /// Advance by a time in ms: what a tick does, callable for tests. Every
+   /// runner of this timeline that isn't held inline by a parent steps.
    void step(S32 ms);
 
    /// Play for one client: the audience when it is "trigger".
@@ -215,6 +217,85 @@ public:
    static void triggerEntered(StringTableEntry name, bool* playedOnce, bool once, SceneObject* enter = NULL);
    static void triggerEmptied(StringTableEntry name, bool reverse);
    static Timeline* find(const char* name);
+};
+
+/// A running timeline. Every running timeline is a runner with its own clock,
+/// all in one list. A Timeline has a primary runner, which its script API
+/// (play, stop, getTime ...) drives; a sub clip starts the child's primary
+/// runner if it is free, or another runner of the same timeline if not, so
+/// one timeline can run several times at once on different targets. Runners
+/// are not saved.
+class TimelineRunner
+{
+public:
+   struct MapEntry { String from; String to; };
+
+   U32 mId;
+   SimObjectPtr<Timeline> mTimeline;
+   bool mPrimary;
+   S32 mTime;
+   S32 mDirection;
+   bool mPlaying;
+   bool mPaused;
+   S32 mLoopsDone;
+   bool mLoopSet;          ///< a sub clip's loops= overrides the timeline's loop fields
+   bool mLoop;
+   S32 mLoopCount;
+
+   U32 mParent;            ///< the runner that started it, or 0
+   bool mInline;           ///< its parent holds until it ends
+   S32 mDepth;             ///< 1 for a timeline started on its own
+   String mChain;          ///< "Intro > Door opens", for messages
+   SimObjectPtr<TimelineTrack> mFromTrack;   ///< the sub clip that started it
+   S32 mFromClip;
+   Vector<MapEntry> mMap;  ///< retargeting, composed with its parents'
+
+   Vector<U32> mHolds;     ///< inline children it waits for
+   bool mSkipping;
+   bool mDone;             ///< ended, not primary: deleted when nothing runs
+   void markDone();
+
+   TimelineRunner(Timeline* timeline, bool primary);
+
+   static const S32 MaxDepth = 8;
+   static TimelineRunner* find(U32 id);
+   static const Vector<TimelineRunner*>& all();
+   /// Delete ended runners once nothing is running through them.
+   static void sweep();
+
+   S32 length();
+   bool isRoot() const;
+   /// A started-on-its-own runner: no parent, no map, the timeline's loops.
+   void reset();
+   void play(S32 from = -1);
+   void stop();
+   /// Advance by ms. Returns what's left of it if the runner ended, else 0.
+   S32 advance(S32 ms);
+   void skip();
+   void setDirection(S32 direction);
+   void setTime(S32 time);
+
+   void applyAll(S32 time);
+   void fireAll(S32 from, S32 to);
+   /// Fire every clip crossed from one time to another, all tracks together
+   /// in time order: what a skip does.
+   void fireInOrder(S32 from, S32 to);
+
+   /// The object a track drives on this runner: its target, retargeted.
+   SimObject* targetFor(TimelineTrack* track);
+   /// An object named in a clip, retargeted.
+   SimObject* findMapped(const String& name);
+   static SimObject* resolve(TimelineTrack* track, const Vector<MapEntry>& map);
+   static String mapName(const String& name, const Vector<MapEntry>& map);
+   static void parseMap(const String& text, Vector<MapEntry>& out);
+   /// The child's map in the parent's terms: each To through the parent's
+   /// map, and the parent's own entries the child doesn't name.
+   static void composeMap(const Vector<MapEntry>& child, const Vector<MapEntry>& parent, Vector<MapEntry>& out);
+
+private:
+   void finish();
+   /// Run the inline children. False while it holds for them.
+   bool releaseHolds(S32& budget);
 };
 
 #endif

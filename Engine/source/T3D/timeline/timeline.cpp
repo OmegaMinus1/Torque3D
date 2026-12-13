@@ -120,6 +120,31 @@ namespace
       return 0.5f * ((2.0f * p1) + (-p0 + p2) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
                      (-p0 + 3.0f * p1 - 3.0f * p2 + p3) * t3);
    }
+
+   // Every runner, playing or not, in one list.
+   Vector<TimelineRunner*> sRunners;
+   U32 sNextRunner = 1;
+   S32 sBusy = 0;
+   S32 sEnded = 0;    ///< runners marked done and not yet deleted
+
+   /// Held while runners run: ended runners are deleted only when the
+   /// outermost call returns, so none goes while a call is inside it.
+   struct Busy
+   {
+      Busy() { sBusy++; }
+      ~Busy()
+      {
+         if (--sBusy == 0 && sEnded > 0)
+            TimelineRunner::sweep();
+      }
+   };
+
+   String timelineName(Timeline* timeline)
+   {
+      if (!timeline)
+         return String("(gone)");
+      return timeline->getName() ? String(timeline->getName()) : String(timeline->getIdString());
+   }
 }
 
 //-----------------------------------------------------------------------------
@@ -468,14 +493,13 @@ void TimelineTrack::valueAt(S32 time, Vector<F32>& out)
    evaluate(time, out);
 }
 
-void TimelineTrack::apply(S32 time)
+void TimelineTrack::apply(S32 time, SimObject* target)
 {
    if (mDirty)
       parse();
    if (mMute || mKeys.empty() || mKindId == KindEvents)
       return;
 
-   SimObject* target = getTarget();
    if (mKindId == KindCamera)
    {
       // The values are kept for the cutscene's cameras; a named camera is
@@ -499,7 +523,7 @@ void TimelineTrack::apply(S32 time)
    }
 }
 
-void TimelineTrack::fire(Timeline* timeline, S32 from, S32 to)
+void TimelineTrack::fire(TimelineRunner* runner, S32 from, S32 to)
 {
    if (mDirty)
       parse();
@@ -512,19 +536,22 @@ void TimelineTrack::fire(Timeline* timeline, S32 from, S32 to)
    {
       for (S32 i = 0; i < mClips.size(); i++)
          if (mClips[i].time > from && mClips[i].time <= to)
-            fireClip(timeline, mClips[i], true);
+            fireClip(runner, mClips[i], true);
    }
    else
    {
       for (S32 i = mClips.size() - 1; i >= 0; i--)
          if (mClips[i].time >= to && mClips[i].time < from)
-            fireClip(timeline, mClips[i], false);
+            fireClip(runner, mClips[i], false);
    }
 }
 
-void TimelineTrack::fireClip(Timeline* timeline, const Clip& clip, bool forward)
+void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forward)
 {
-   SimObject* target = getTarget();
+   Timeline* timeline = runner->mTimeline;
+   if (!timeline)
+      return;
+   SimObject* target = runner->targetFor(this);
    const char* what = clip.what.c_str();
 
    if (dStricmp(what, "event") == 0)
@@ -550,7 +577,7 @@ void TimelineTrack::fireClip(Timeline* timeline, const Clip& clip, bool forward)
       if (!forward)
          return;
       SceneObject* object = dynamic_cast<SceneObject*>(target);
-      SceneObject* to = dynamic_cast<SceneObject*>(findTarget(clip.args));
+      SceneObject* to = dynamic_cast<SceneObject*>(runner->findMapped(clip.args));
       if (object && to)
          object->setTransform(to->getTransform());
       else
@@ -665,18 +692,16 @@ Timeline::Timeline()
      mLoop(false),
      mLoopCount(-1),
      mAutoPlay(false),
-     mTime(0),
-     mDirection(1),
-     mPlaying(false),
-     mPaused(false),
-     mLoopsDone(0),
+     mRunner(NULL),
+     mExtraRunners(0),
      mAutoStarted(false),
      mCutscene(true),
      mLetterbox(true),
      mLockInput(true),
      mSkippable(true),
      mAudience(StringTable->insert("all")),
-     mCutsceneOn(false)
+     mCutsceneOn(false),
+     mCutsceneRunner(0)
 {
 }
 
@@ -709,6 +734,7 @@ bool Timeline::onAdd()
 {
    if (!Parent::onAdd())
       return false;
+   mRunner = new TimelineRunner(this, true);
    // Ticks only to start an autoPlay; play() turns ticking on.
    setProcessTicks(mAutoPlay);
    return true;
@@ -716,7 +742,31 @@ bool Timeline::onAdd()
 
 void Timeline::onRemove()
 {
+   Busy busy;
+   // Its runners stop; what they started inline stops with them. A parent
+   // holding on one of them goes on.
+   const Vector<TimelineRunner*>& runners = TimelineRunner::all();
+   Vector<U32> ids;
+   for (S32 i = 0; i < runners.size(); i++)
+      if (runners[i]->mTimeline.getObject() == this && !runners[i]->mDone)
+         ids.push_back(runners[i]->mId);
+   for (S32 i = 0; i < ids.size(); i++)
+   {
+      TimelineRunner* runner = TimelineRunner::find(ids[i]);
+      if (runner && runner->mPlaying)
+         runner->stop();
+   }
    endCutscene();
+   if (mRunner)
+   {
+      // Deleted once nothing runs through it.
+      mRunner->markDone();
+      mRunner->mPrimary = false;
+      mRunner = NULL;
+   }
+   for (S32 i = 0; i < runners.size(); i++)
+      if (runners[i]->mTimeline.getObject() == this)
+         runners[i]->markDone();
    setProcessTicks(false);
    Parent::onRemove();
 }
@@ -735,136 +785,109 @@ S32 Timeline::getLength()
    return end;
 }
 
-void Timeline::applyAll(S32 time)
+S32 Timeline::getTime() const
 {
-   for (SimSetIterator it(this); *it; ++it)
-   {
-      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
-      if (track)
-         track->apply(time);
-   }
-   if (mCutsceneOn)
-      updateViewers();
+   return mRunner ? mRunner->mTime : 0;
 }
 
-void Timeline::fireAll(S32 from, S32 to)
+S32 Timeline::getDirection() const
 {
-   // Clips can delete things; walk a copy of the track list.
-   Vector<SimObjectPtr<TimelineTrack> > tracks;
-   for (SimSetIterator it(this); *it; ++it)
+   return mRunner ? mRunner->mDirection : 1;
+}
+
+bool Timeline::isPlaying() const
+{
+   return mRunner && mRunner->mPlaying && !mRunner->mPaused;
+}
+
+void Timeline::updateTicking()
+{
+   if (!isProperlyAdded() || isRemoved())
+      return;
+   bool tick = (mAutoPlay && !mAutoStarted) || (mRunner && mRunner->mPlaying && mRunner->isRoot());
+   if (mExtraRunners <= 0 || tick)
    {
-      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
-      if (track)
-         tracks.push_back(track);
+      setProcessTicks(tick);
+      return;
    }
-   SimObjectPtr<Timeline> self(this);
-   for (S32 i = 0; i < tracks.size() && !self.isNull(); i++)
-      if (!tracks[i].isNull())
-         tracks[i]->fire(this, from, to);
+   const Vector<TimelineRunner*>& runners = TimelineRunner::all();
+   for (S32 i = 0; i < runners.size() && !tick; i++)
+   {
+      TimelineRunner* runner = runners[i];
+      if (runner->mTimeline.getObject() == this && runner->mPlaying && !runner->mDone && runner->isRoot())
+         tick = true;
+   }
+   setProcessTicks(tick);
 }
 
 void Timeline::play(S32 from)
 {
-   const bool wasStopped = !mPlaying;
-   if (from >= 0)
-      mTime = mClamp(from, 0, getLength());
-   else if (wasStopped && mDirection > 0 && mTime >= getLength())
-      mTime = 0;
-   else if (wasStopped && mDirection < 0 && mTime <= 0)
-      mTime = getLength();
-
-   if (wasStopped)
-   {
-      mLoopsDone = 0;
-      startCutscene();
-      // Clips at the very start fire as it starts.
-      if (mDirection > 0 && mTime == 0)
-         fireAll(-1, 0);
-   }
-   mPlaying = true;
-   mPaused = false;
-   applyAll(mTime);
-   setProcessTicks(true);
-   if (wasStopped)
-      onStart_callback();
+   Busy busy;
+   if (!mRunner)
+      return;
+   // Played from script or a trigger, the primary runner is on its own.
+   if (!mRunner->mPlaying)
+      mRunner->reset();
+   mRunner->play(from);
 }
 
 void Timeline::playBackward()
 {
-   mDirection = -1;
-   if (!mPlaying && mTime <= 0)
+   if (!mRunner)
+      return;
+   mRunner->setDirection(-1);
+   if (!mRunner->mPlaying && mRunner->mTime <= 0)
       return;
    play();
 }
 
 void Timeline::stop()
 {
-   mPlaying = false;
-   mPaused = false;
-   setProcessTicks(false);
+   Busy busy;
+   // Every runner of this timeline stops, and what each started inline.
+   const Vector<TimelineRunner*>& runners = TimelineRunner::all();
+   Vector<U32> ids;
+   for (S32 i = 0; i < runners.size(); i++)
+      if (runners[i]->mTimeline.getObject() == this && runners[i]->mPlaying && !runners[i]->mDone)
+         ids.push_back(runners[i]->mId);
+   for (S32 i = 0; i < ids.size(); i++)
+   {
+      TimelineRunner* runner = TimelineRunner::find(ids[i]);
+      if (runner)
+         runner->stop();
+   }
+   if (mRunner)
+      mRunner->mPaused = false;
    endCutscene();
+   updateTicking();
 }
 
 void Timeline::playFor(GameConnection* client, S32 from)
 {
-   if (!mPlaying)
+   if (!mRunner || !mRunner->mPlaying)
       mStarter = client;
    play(from);
 }
 
-void Timeline::fireInOrder(S32 from, S32 to)
-{
-   if (from == to)
-      return;
-   struct Pending
-   {
-      SimObjectPtr<TimelineTrack> track;
-      TimelineTrack::Clip clip;
-   };
-   Vector<Pending> pending;
-   const bool forward = to > from;
-   for (SimSetIterator it(this); *it; ++it)
-   {
-      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
-      if (!track || track->mMute)
-         continue;
-      const Vector<TimelineTrack::Clip>& clips = track->getClips();
-      for (S32 i = 0; i < clips.size(); i++)
-      {
-         const S32 t = clips[i].time;
-         if (forward ? (t > from && t <= to) : (t >= to && t < from))
-         {
-            Pending p;
-            p.track = track;
-            p.clip = clips[i];
-            // Keep time order, and track order at equal times; backwards,
-            // the latest first.
-            S32 at = pending.size();
-            while (at > 0 && (forward ? pending[at - 1].clip.time > t : pending[at - 1].clip.time < t))
-               at--;
-            pending.insert(at, p);
-         }
-      }
-   }
-   SimObjectPtr<Timeline> self(this);
-   for (S32 i = 0; i < pending.size() && !self.isNull(); i++)
-      if (!pending[i].track.isNull())
-         pending[i].track->fireClip(this, pending[i].clip, forward);
-}
-
 void Timeline::skip()
 {
-   if (!mPlaying)
+   Busy busy;
+   // The cutscene's runner if one runs, else the primary; and if that is
+   // held inline by a parent, the outermost parent, so a skip skips the
+   // whole nested sequence.
+   TimelineRunner* runner = mCutsceneOn ? TimelineRunner::find(mCutsceneRunner) : NULL;
+   if (!runner || !runner->mPlaying)
+      runner = mRunner;
+   if (!runner)
       return;
-   SimObjectPtr<Timeline> self(this);
-   const S32 end = mDirection > 0 ? getLength() : 0;
-   fireInOrder(mTime, end);
-   if (self.isNull() || !mPlaying)
-      return;
-   mTime = end;
-   applyAll(mTime);
-   stop();
-   onEnd_callback();
+   for (S32 guard = 0; guard < TimelineRunner::MaxDepth * 2 && runner->mInline; guard++)
+   {
+      TimelineRunner* parent = TimelineRunner::find(runner->mParent);
+      if (!parent || !parent->mPlaying)
+         break;
+      runner = parent;
+   }
+   runner->skip();
 }
 
 //-----------------------------------------------------------------------------
@@ -882,7 +905,7 @@ TimelineTrack* Timeline::cutsceneTrack()
    return NULL;
 }
 
-void Timeline::startCutscene()
+void Timeline::startCutscene(TimelineRunner* runner)
 {
    if (mCutsceneOn || !mCutscene)
       return;
@@ -911,6 +934,7 @@ void Timeline::startCutscene()
       return;
 
    mCutsceneOn = true;
+   mCutsceneRunner = runner ? runner->mId : 0;
    sCutscenes.push_back(this);
 
    // A Camera track's own camera is lent to the first viewer.
@@ -1033,6 +1057,7 @@ void Timeline::endCutscene()
       named->setDataField(StringTable->insert("controlMode"), NULL, mNamedCameraMode.c_str());
    mNamedCamera = NULL;
    mStarter = NULL;
+   mCutsceneRunner = 0;
 }
 
 bool Timeline::hasViewer(GameConnection* client) const
@@ -1069,79 +1094,59 @@ S32 Timeline::skipFor(GameConnection* client)
 
 void Timeline::pause()
 {
-   if (mPlaying)
-      mPaused = true;
+   if (mRunner && mRunner->mPlaying)
+      mRunner->mPaused = true;
 }
 
 void Timeline::setTime(S32 time)
 {
-   // A seek: values move, clips between don't fire.
-   mTime = mClamp(time, 0, getLength());
-   applyAll(mTime);
+   Busy busy;
+   if (mRunner)
+      mRunner->setTime(time);
 }
 
 void Timeline::reverse()
 {
-   mDirection = -mDirection;
+   if (mRunner)
+      mRunner->setDirection(-mRunner->mDirection);
 }
 
 void Timeline::step(S32 ms)
 {
-   if (!mPlaying || mPaused)
-      return;
-
-   const S32 length = getLength();
-   S32 from = mTime;
-   S32 to = mTime + mDirection * ms;
+   Busy busy;
    SimObjectPtr<Timeline> self(this);
-
-   while (true)
+   // Most timelines have only their own runner.
+   if (mExtraRunners <= 0)
    {
-      const bool pastEnd = mDirection > 0 ? to >= length : to <= 0;
-      const S32 edge = mDirection > 0 ? length : 0;
-      if (!pastEnd)
-      {
-         fireAll(from, to);
-         if (self.isNull())
-            return;
-         mTime = to;
-         applyAll(mTime);
-         return;
-      }
-
-      // Reached the end: fire up to it and set every track's last value.
-      fireAll(from, edge);
-      if (self.isNull())
-         return;
-      mTime = edge;
-      applyAll(mTime);
-
-      const bool again = mLoop && (mLoopCount < 0 || mLoopsDone < mLoopCount) && length > 0;
-      if (!again)
-      {
-         stop();
-         onEnd_callback();
-         return;
-      }
-      mLoopsDone++;
-      onLoop_callback(mLoopsDone);
-      if (self.isNull() || !mPlaying)
-         return;
-
-      // Carry what's left of the step into the next time round.
-      const S32 rest = mAbs(to - edge);
-      from = mDirection > 0 ? 0 : length;
-      // The first clips of the new loop: (-1, 0] forwards.
-      if (mDirection > 0)
-         fireAll(-1, 0);
-      else
-         fireAll(length + 1, length);
-      to = from + mDirection * rest;
+      if (mRunner && mRunner->mPlaying && mRunner->isRoot())
+         mRunner->advance(ms);
+      if (!self.isNull())
+         updateTicking();
+      return;
    }
+   // Every runner of this timeline that runs on its own; inline children
+   // run inside their parents' steps.
+   const Vector<TimelineRunner*>& runners = TimelineRunner::all();
+   Vector<U32> ids;
+   for (S32 i = 0; i < runners.size(); i++)
+   {
+      TimelineRunner* runner = runners[i];
+      if (runner->mTimeline.getObject() == this && runner->mPlaying && !runner->mDone && runner->isRoot())
+         ids.push_back(runner->mId);
+   }
+   for (S32 i = 0; i < ids.size() && !self.isNull(); i++)
+   {
+      TimelineRunner* runner = TimelineRunner::find(ids[i]);
+      if (runner && runner->mPlaying && runner->isRoot())
+         runner->advance(ms);
+   }
+   if (!self.isNull())
+      updateTicking();
 }
 
 void Timeline::processTick()
 {
+   Busy busy;
    if (!mAutoStarted && mAutoPlay)
    {
       mAutoStarted = true;
@@ -1150,11 +1155,9 @@ void Timeline::processTick()
          play(0);
          return;
       }
-      if (!mPlaying)
-      {
-         setProcessTicks(false);
+      updateTicking();
+      if (!isProcessingTicks())
          return;
-      }
    }
    step(TickMs);
 }
@@ -1179,7 +1182,8 @@ void Timeline::triggerEntered(StringTableEntry name, bool* playedOnce, bool once
    if (playedOnce)
       *playedOnce = true;
    // Forwards again from wherever it is: a door half closed opens again.
-   timeline->mDirection = 1;
+   if (timeline->mRunner)
+      timeline->mRunner->setDirection(1);
    GameBase* object = dynamic_cast<GameBase*>(enter);
    timeline->playFor(object ? object->getControllingClient() : NULL);
 }
@@ -1191,6 +1195,495 @@ void Timeline::triggerEmptied(StringTableEntry name, bool reverse)
    Timeline* timeline = find(name);
    if (timeline)
       timeline->playBackward();
+}
+
+//-----------------------------------------------------------------------------
+// Runners
+//-----------------------------------------------------------------------------
+
+TimelineRunner::TimelineRunner(Timeline* timeline, bool primary)
+   : mId(sNextRunner++),
+     mTimeline(timeline),
+     mPrimary(primary),
+     mTime(0),
+     mDirection(1),
+     mPlaying(false),
+     mPaused(false),
+     mLoopsDone(0),
+     mLoopSet(false),
+     mLoop(false),
+     mLoopCount(-1),
+     mParent(0),
+     mInline(false),
+     mDepth(1),
+     mFromClip(-1),
+     mSkipping(false),
+     mDone(false)
+{
+   sRunners.push_back(this);
+   if (!primary && timeline)
+      timeline->mExtraRunners++;
+}
+
+void TimelineRunner::markDone()
+{
+   if (mDone)
+      return;
+   mDone = true;
+   mPlaying = false;
+   sEnded++;
+   Timeline* timeline = mTimeline;
+   if (!mPrimary && timeline)
+      timeline->mExtraRunners--;
+}
+
+TimelineRunner* TimelineRunner::find(U32 id)
+{
+   if (!id)
+      return NULL;
+   for (S32 i = 0; i < sRunners.size(); i++)
+      if (sRunners[i]->mId == id)
+         return sRunners[i]->mDone ? NULL : sRunners[i];
+   return NULL;
+}
+
+const Vector<TimelineRunner*>& TimelineRunner::all()
+{
+   return sRunners;
+}
+
+void TimelineRunner::sweep()
+{
+   sEnded = 0;
+   for (S32 i = sRunners.size() - 1; i >= 0; i--)
+      if (sRunners[i]->mDone)
+      {
+         delete sRunners[i];
+         sRunners.erase(i);
+      }
+}
+
+S32 TimelineRunner::length()
+{
+   Timeline* timeline = mTimeline;
+   return timeline ? timeline->getLength() : 0;
+}
+
+bool TimelineRunner::isRoot() const
+{
+   return !mInline;
+}
+
+void TimelineRunner::reset()
+{
+   mParent = 0;
+   mInline = false;
+   mDepth = 1;
+   mChain = timelineName(mTimeline);
+   mFromTrack = NULL;
+   mFromClip = -1;
+   mMap.clear();
+   mLoopSet = false;
+}
+
+void TimelineRunner::play(S32 from)
+{
+   Timeline* timeline = mTimeline;
+   if (!timeline || mDone)
+      return;
+   const S32 len = length();
+   const bool wasStopped = !mPlaying;
+   if (from >= 0)
+      mTime = mClamp(from, 0, len);
+   else if (wasStopped && mDirection > 0 && mTime >= len)
+      mTime = 0;
+   else if (wasStopped && mDirection < 0 && mTime <= 0)
+      mTime = len;
+
+   SimObjectPtr<Timeline> self(timeline);
+   if (wasStopped)
+   {
+      mLoopsDone = 0;
+      mHolds.clear();
+      mPlaying = true;
+      mPaused = false;
+      timeline->startCutscene(this);
+      // Clips at the very start fire as it starts.
+      if (mDirection > 0 && mTime == 0)
+         fireAll(-1, 0);
+      if (self.isNull() || !mPlaying)
+         return;
+   }
+   mPlaying = true;
+   mPaused = false;
+   applyAll(mTime);
+   timeline->updateTicking();
+   if (wasStopped)
+      timeline->onStart_callback();
+}
+
+void TimelineRunner::stop()
+{
+   mPlaying = false;
+   mPaused = false;
+   // What it started inline stops with it; what it started alongside goes on.
+   Vector<U32> holds = mHolds;
+   mHolds.clear();
+   for (S32 i = 0; i < holds.size(); i++)
+   {
+      TimelineRunner* child = find(holds[i]);
+      if (child && child->mPlaying && child->mInline && child->mParent == mId)
+         child->stop();
+   }
+   Timeline* timeline = mTimeline;
+   if (timeline)
+   {
+      if (timeline->mCutsceneOn && timeline->mCutsceneRunner == mId)
+         timeline->endCutscene();
+      timeline->updateTicking();
+   }
+   if (!mPrimary)
+      markDone();
+}
+
+void TimelineRunner::finish()
+{
+   SimObjectPtr<Timeline> timeline(mTimeline);
+   stop();
+   if (!timeline.isNull())
+      timeline->onEnd_callback();
+}
+
+void TimelineRunner::setDirection(S32 direction)
+{
+   mDirection = direction < 0 ? -1 : 1;
+   // A parent turning round turns round the children it holds for.
+   for (S32 i = 0; i < mHolds.size(); i++)
+   {
+      TimelineRunner* child = find(mHolds[i]);
+      if (child && child->mParent == mId && child->mInline)
+         child->setDirection(mDirection);
+   }
+}
+
+void TimelineRunner::setTime(S32 time)
+{
+   // A seek: values move, clips between don't fire.
+   mTime = mClamp(time, 0, length());
+   applyAll(mTime);
+}
+
+void TimelineRunner::applyAll(S32 time)
+{
+   Timeline* timeline = mTimeline;
+   if (!timeline)
+      return;
+   for (SimSetIterator it(timeline); *it; ++it)
+   {
+      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+      if (track)
+         track->apply(time, targetFor(track));
+   }
+   if (timeline->mCutsceneOn && timeline->mCutsceneRunner == mId)
+      timeline->updateViewers();
+}
+
+void TimelineRunner::fireAll(S32 from, S32 to)
+{
+   Timeline* timeline = mTimeline;
+   if (!timeline)
+      return;
+   // Clips can delete things; walk a copy of the track list.
+   Vector<SimObjectPtr<TimelineTrack> > tracks;
+   for (SimSetIterator it(timeline); *it; ++it)
+   {
+      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+      if (track)
+         tracks.push_back(track);
+   }
+   SimObjectPtr<Timeline> self(timeline);
+   for (S32 i = 0; i < tracks.size() && !self.isNull() && !mDone; i++)
+      if (!tracks[i].isNull())
+         tracks[i]->fire(this, from, to);
+}
+
+void TimelineRunner::fireInOrder(S32 from, S32 to)
+{
+   Timeline* timeline = mTimeline;
+   if (from == to || !timeline)
+      return;
+   struct Pending
+   {
+      SimObjectPtr<TimelineTrack> track;
+      TimelineTrack::Clip clip;
+   };
+   Vector<Pending> pending;
+   const bool forward = to > from;
+   for (SimSetIterator it(timeline); *it; ++it)
+   {
+      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+      if (!track || track->mMute)
+         continue;
+      const Vector<TimelineTrack::Clip>& clips = track->getClips();
+      for (S32 i = 0; i < clips.size(); i++)
+      {
+         const S32 t = clips[i].time;
+         if (forward ? (t > from && t <= to) : (t >= to && t < from))
+         {
+            Pending p;
+            p.track = track;
+            p.clip = clips[i];
+            // Keep time order, and track order at equal times; backwards,
+            // the latest first.
+            S32 at = pending.size();
+            while (at > 0 && (forward ? pending[at - 1].clip.time > t : pending[at - 1].clip.time < t))
+               at--;
+            pending.insert(at, p);
+         }
+      }
+   }
+   SimObjectPtr<Timeline> self(timeline);
+   for (S32 i = 0; i < pending.size() && !self.isNull() && !mDone; i++)
+      if (!pending[i].track.isNull())
+         pending[i].track->fireClip(this, pending[i].clip, forward);
+}
+
+bool TimelineRunner::releaseHolds(S32& budget)
+{
+   if (!mHolds.empty())
+   {
+      // The inline children run with this runner's time; it goes on with
+      // what's left when the last of them ends.
+      S32 left = budget;
+      bool running = false;
+      Vector<U32> holds = mHolds;
+      for (S32 i = 0; i < holds.size(); i++)
+      {
+         TimelineRunner* child = find(holds[i]);
+         if (!child || !child->mPlaying || child->mParent != mId || !child->mInline)
+            continue;
+         const S32 rest = child->advance(budget);
+         if (child->mPlaying && !child->mDone)
+            running = true;
+         else
+            left = getMin(left, rest);
+      }
+      for (S32 i = mHolds.size() - 1; i >= 0; i--)
+      {
+         TimelineRunner* child = find(mHolds[i]);
+         if (!child || !child->mPlaying || child->mParent != mId || !child->mInline)
+            mHolds.erase(i);
+      }
+      if (!mPlaying)
+         return true;
+      if (running)
+      {
+         budget = 0;
+         return false;
+      }
+      budget = left;
+   }
+   return true;
+}
+
+S32 TimelineRunner::advance(S32 ms)
+{
+   if (!mPlaying || mDone)
+      return ms;
+   if (mPaused)
+      return 0;
+   Timeline* timeline = mTimeline;
+   if (!timeline)
+   {
+      stop();
+      return ms;
+   }
+   SimObjectPtr<Timeline> self(timeline);
+   S32 budget = getMax(ms, 0);
+
+   // Bounded: each pass moves to a hold point, an end or the step's end.
+   for (S32 pass = 0; pass < 10000; pass++)
+   {
+      if (!releaseHolds(budget))
+         return 0;
+      if (self.isNull() || mDone)
+         return 0;
+      if (!mPlaying)
+         return budget;
+
+      const S32 len = length();
+      const S32 edge = mDirection > 0 ? len : 0;
+      if (mDirection > 0 ? mTime >= len : mTime <= 0)
+      {
+         // At the end (or the start, backwards): loop, or end.
+         mTime = edge;
+         const bool loop = mLoopSet ? mLoop : timeline->mLoop;
+         const S32 count = mLoopSet ? mLoopCount : timeline->mLoopCount;
+         const bool again = loop && (count < 0 || mLoopsDone < count) && len > 0;
+         if (!again)
+         {
+            finish();
+            return budget;
+         }
+         mLoopsDone++;
+         timeline->onLoop_callback(mLoopsDone);
+         if (self.isNull() || !mPlaying)
+            return 0;
+         mTime = mDirection > 0 ? 0 : len;
+         // The first clips of the new loop: (-1, 0] forwards.
+         if (mDirection > 0)
+            fireAll(-1, 0);
+         else
+            fireAll(len + 1, len);
+         if (self.isNull() || !mPlaying)
+            return 0;
+         applyAll(mTime);
+         continue;
+      }
+      if (budget <= 0)
+         return 0;
+
+      S32 to = mTime + mDirection * budget;
+      if (mDirection > 0 ? to > len : to < 0)
+         to = edge;
+      const S32 from = mTime;
+      fireAll(from, to);
+      if (self.isNull() || mDone)
+         return 0;
+      budget -= mAbs(to - from);
+      mTime = to;
+      applyAll(mTime);
+      if (!mPlaying)
+         return budget;
+      // The step's end, short of the timeline's end and with nothing to
+      // hold for: done.
+      if (budget <= 0 && to != edge && mHolds.empty())
+         return 0;
+   }
+   return 0;
+}
+
+void TimelineRunner::skip()
+{
+   Timeline* timeline = mTimeline;
+   if (!mPlaying || mDone || !timeline)
+      return;
+   SimObjectPtr<Timeline> self(timeline);
+   mSkipping = true;
+   // The inline children it holds for skip to their ends first.
+   Vector<U32> holds = mHolds;
+   mHolds.clear();
+   for (S32 i = 0; i < holds.size(); i++)
+   {
+      TimelineRunner* child = find(holds[i]);
+      if (child && child->mPlaying && child->mInline && child->mParent == mId)
+         child->skip();
+   }
+   if (self.isNull() || !mPlaying || mDone)
+   {
+      mSkipping = false;
+      return;
+   }
+   // Every clip not yet fired, in order.
+   const S32 end = mDirection > 0 ? length() : 0;
+   fireInOrder(mTime, end);
+   if (self.isNull() || !mPlaying || mDone)
+   {
+      mSkipping = false;
+      return;
+   }
+   mTime = end;
+   applyAll(mTime);
+   mSkipping = false;
+   finish();
+}
+
+SimObject* TimelineRunner::resolve(TimelineTrack* track, const Vector<MapEntry>& map)
+{
+   SimObject* own = track->getTarget();
+   for (S32 i = 0; i < map.size(); i++)
+   {
+      const MapEntry& e = map[i];
+      if (track->mTarget.equal(e.from, String::NoCase) ||
+          (own && TimelineTrack::findTarget(e.from) == own))
+         return TimelineTrack::findTarget(e.to);
+   }
+   return own;
+}
+
+String TimelineRunner::mapName(const String& name, const Vector<MapEntry>& map)
+{
+   if (map.empty() || name.isEmpty())
+      return name;
+   SimObject* object = NULL;
+   bool looked = false;
+   for (S32 i = 0; i < map.size(); i++)
+   {
+      if (name.equal(map[i].from, String::NoCase))
+         return map[i].to;
+      if (!looked)
+      {
+         object = TimelineTrack::findTarget(name);
+         looked = true;
+      }
+      if (object && TimelineTrack::findTarget(map[i].from) == object)
+         return map[i].to;
+   }
+   return name;
+}
+
+void TimelineRunner::parseMap(const String& text, Vector<MapEntry>& out)
+{
+   out.clear();
+   const char* p = text.c_str();
+   while (*p)
+   {
+      const char* end = p;
+      while (*end && *end != ',')
+         end++;
+      const String pair(p, end - p);
+      const S32 colon = pair.find(':');
+      if (colon > 0 && colon < (S32)pair.length() - 1)
+      {
+         MapEntry e;
+         e.from = pair.substr(0, colon);
+         e.to = pair.substr(colon + 1);
+         out.push_back(e);
+      }
+      else if (pair.isNotEmpty())
+         Con::warnf("Timeline: a sub clip's map takes From:To pairs, not \"%s\"", pair.c_str());
+      p = *end ? end + 1 : end;
+   }
+}
+
+void TimelineRunner::composeMap(const Vector<MapEntry>& child, const Vector<MapEntry>& parent, Vector<MapEntry>& out)
+{
+   out.clear();
+   for (S32 i = 0; i < child.size(); i++)
+   {
+      MapEntry e;
+      e.from = child[i].from;
+      e.to = mapName(child[i].to, parent);
+      out.push_back(e);
+   }
+   for (S32 i = 0; i < parent.size(); i++)
+   {
+      bool named = false;
+      for (S32 j = 0; j < child.size() && !named; j++)
+         named = child[j].from.equal(parent[i].from, String::NoCase);
+      if (!named)
+         out.push_back(parent[i]);
+   }
+}
+
+SimObject* TimelineRunner::targetFor(TimelineTrack* track)
+{
+   return mMap.empty() ? track->getTarget() : resolve(track, mMap);
+}
+
+SimObject* TimelineRunner::findMapped(const String& name)
+{
+   return TimelineTrack::findTarget(mapName(name, mMap));
 }
 
 //-----------------------------------------------------------------------------
@@ -1280,6 +1773,17 @@ DefineEngineMethod(Timeline, getCutsceneCamera, S32, (GameConnection* client), ,
 {
    SceneObject* camera = object->getViewCamera(client);
    return camera ? camera->getId() : 0;
+}
+
+DefineEngineMethod(Timeline, getRunnerCount, S32, (), ,
+   "How many runners of this timeline are playing: its own, and others that sub clips started while it was busy.\n")
+{
+   S32 count = 0;
+   const Vector<TimelineRunner*>& runners = TimelineRunner::all();
+   for (S32 i = 0; i < runners.size(); i++)
+      if (runners[i]->mTimeline.getObject() == object && runners[i]->mPlaying && !runners[i]->mDone)
+         count++;
+   return count;
 }
 
 DefineEngineFunction(timelineSkip, S32, (GameConnection* client), ,
