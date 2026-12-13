@@ -34,10 +34,14 @@ forwardDef(TORQUE_VULKAN)
 if (NOT WIN32)
   set(TORQUE_D3D12 OFF)
 endif()
+if (NOT APPLE)
+  set(TORQUE_METAL OFF)
+endif()
 forwardDef(TORQUE_D3D12)
+forwardDef(TORQUE_METAL)
 # HLSL shader generation is needed by every device that consumes HLSL:
-# D3D11, D3D12 and Vulkan.
-if ((WIN32 AND TORQUE_D3D11) OR TORQUE_D3D12 OR TORQUE_VULKAN)
+# D3D11, D3D12, Vulkan and Metal (which translates it).
+if ((WIN32 AND TORQUE_D3D11) OR TORQUE_D3D12 OR TORQUE_VULKAN OR TORQUE_METAL)
   set(TORQUE_HLSL_SHADERGEN ON)
 else()
   set(TORQUE_HLSL_SHADERGEN OFF)
@@ -138,6 +142,13 @@ if (TORQUE_D3D12)
   torqueAddSourceDirectories("gfx/D3D12")
   set(TORQUE_LINK_WINDOWS ${TORQUE_LINK_WINDOWS} d3d12 dxgi)
 endif (TORQUE_D3D12)
+
+if (TORQUE_METAL)
+  # .mm files are picked up on Apple platforms.
+  torqueAddSourceDirectories("gfx/Metal")
+  addFramework("Metal")
+  addFramework("QuartzCore")
+endif (TORQUE_METAL)
 
 if (TORQUE_VULKAN)
   torqueAddSourceDirectories("gfx/Vulkan")

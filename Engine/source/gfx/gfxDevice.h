@@ -421,6 +421,7 @@ public:
       {
          case Direct3D11:
          case Direct3D12:
+         case Metal:      // HLSL, translated to MSL (gfx/Metal/STATUS.md)
          case Vulkan:     return GFXShaderLanguage_HLSL;
          case OpenGL:     return GFXShaderLanguage_GLSL;
          default:         return GFXShaderLanguage_None;

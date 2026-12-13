@@ -83,6 +83,9 @@ inline static void _GFXInitReportAdapters(Vector<GFXAdapter*> &adapters)
       case Direct3D12:
          Con::printf("   Direct 3D (version 12) device found");
          break;
+      case Metal:
+         Con::printf("   Metal device found");
+         break;
       default :
          Con::printf("   Unknown device found");
          break;
@@ -249,7 +252,7 @@ GFXAdapter* GFXInit::chooseAdapter(GFXAdapterType type, S32 outputDeviceIndex)
 const char* GFXInit::getAdapterNameFromType(GFXAdapterType type)
 {
    // must match GFXAdapterType order
-   static const char* _names[] = { "OpenGL", "D3D11", "Vulkan", "NullDevice", "D3D12" };
+   static const char* _names[] = { "OpenGL", "D3D11", "Vulkan", "NullDevice", "D3D12", "Metal" };
    
    if( type < 0 || type >= GFXAdapterType_Count )
    {
@@ -373,7 +376,8 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
       // nor a skeleton device, which draws nothing and is used only when
       // asked for by name.
       for (S32 i = 0; i < smAdapters.size(); i++)
-         if (smAdapters[i]->mType != NullDevice && smAdapters[i]->mType != Direct3D12)
+         if (smAdapters[i]->mType != NullDevice && smAdapters[i]->mType != Direct3D12 &&
+             smAdapters[i]->mType != Metal)
             return smAdapters[i];
    }
    else

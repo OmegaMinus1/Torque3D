@@ -152,6 +152,11 @@ if(WIN32)
 	# adapters but draws nothing yet. Windows only; off until it renders.
 	advanced_option(TORQUE_D3D12 "Build the Direct3D 12 device (skeleton, draws nothing yet)" OFF)
 endif()
+if(APPLE)
+	# A skeleton device (gfx/Metal/STATUS.md), like D3D12 above. Apple only;
+	# off until it renders.
+	advanced_option(TORQUE_METAL "Build the Metal device (skeleton, draws nothing yet)" OFF)
+endif()
 if(NOT APPLE)
 	# On by default on Linux, where it is tested; Windows builds of it are
 	# not verified yet. GL (and D3D11 on Windows) are still built alongside,
