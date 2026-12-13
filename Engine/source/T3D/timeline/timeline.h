@@ -37,6 +37,8 @@ public:
       KindField,     ///< one plain number, colour or point field
       KindEvents,    ///< instant clips
       KindCamera,    ///< position, look and field of view of the cutscene camera
+      KindSub,       ///< clips that start other timelines
+      KindWait,      ///< clips that hold the timeline until something is true
       KindUnknown
    };
 
@@ -60,6 +62,7 @@ public:
       S32 length;
       String what;
       String args;
+      bool hold;     ///< an inline sub clip or a wait: the timeline may hold here
    };
 
 protected:
@@ -203,6 +206,21 @@ public:
    /// runner of this timeline that isn't held inline by a parent steps.
    void step(S32 ms);
 
+   /// The length with every inline sub-timeline's own full length added,
+   /// as the editor draws it. Waits count as nothing.
+   S32 getFullLength(S32 depth = 0);
+   /// Whether starting a timeline from this one would start this one again
+   /// through its sub clips: the chain ("A > B > A"), or "" if it wouldn't.
+   String nestingChain(const char* child);
+   /// Set the sub-timelines' targets to their values at a time of this
+   /// timeline, as the editor previews them (nothing fires). With apply
+   /// false, only list the tracks and the objects they would set.
+   struct PreviewTarget { SimObjectPtr<TimelineTrack> track; SimObjectPtr<SimObject> target; };
+   void previewSubs(S32 ms, bool apply, Vector<PreviewTarget>* touched);
+   /// A sub clip's child (from its arguments), whether it's inline, and the
+   /// length the editor draws for it: the child's full length times its plays.
+   static S32 subClipLength(const char* args, String* name = NULL, bool* isInline = NULL);
+
    /// Play for one client: the audience when it is "trigger".
    void playFor(GameConnection* client, S32 from = -1);
    bool isCutsceneOn() const { return mCutsceneOn; }
@@ -229,6 +247,7 @@ class TimelineRunner
 {
 public:
    struct MapEntry { String from; String to; };
+   struct Wait { SimObjectPtr<TimelineTrack> track; TimelineTrack::Clip clip; };
 
    U32 mId;
    SimObjectPtr<Timeline> mTimeline;
@@ -251,6 +270,7 @@ public:
    Vector<MapEntry> mMap;  ///< retargeting, composed with its parents'
 
    Vector<U32> mHolds;     ///< inline children it waits for
+   Vector<Wait> mWaits;    ///< waits not yet true
    bool mSkipping;
    bool mDone;             ///< ended, not primary: deleted when nothing runs
    void markDone();
@@ -292,9 +312,14 @@ public:
    /// map, and the parent's own entries the child doesn't name.
    static void composeMap(const Vector<MapEntry>& child, const Vector<MapEntry>& parent, Vector<MapEntry>& out);
 
+   /// A sub clip: start its child, inline or alongside.
+   void startSub(TimelineTrack* track, const TimelineTrack::Clip& clip, bool forward);
+   bool waitMet(const TimelineTrack::Clip& clip);
+
 private:
    void finish();
-   /// Run the inline children. False while it holds for them.
+   bool nextHold(S32 from, S32 to, S32& at);
+   /// Run the inline children and check the waits. False while it holds.
    bool releaseHolds(S32& budget);
 };
 

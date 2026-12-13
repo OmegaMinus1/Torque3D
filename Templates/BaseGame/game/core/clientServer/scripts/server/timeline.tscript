@@ -10,6 +10,12 @@
 if (!isObject(TimelineEvents))
    new ScriptObject(TimelineEvents);
 
+// Wait clips "time 0 wait script <name> [arguments]" call
+// TimelineScript::<name>(%this, %timeline, %args) each tick until it returns
+// true. A level's script adds its own: function TimelineScript::doorReady(...).
+if (!isObject(TimelineScript))
+   new ScriptObject(TimelineScript);
+
 // A line of text on every client's screen for the clip's length.
 function TimelineEvents::message(%this, %timeline, %target, %args, %forward, %length)
 {

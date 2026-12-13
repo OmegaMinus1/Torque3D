@@ -18,6 +18,7 @@
 #include "T3D/camera.h"
 #include "T3D/gameBase/gameConnection.h"
 #include "T3D/gameBase/processList.h"
+#include "T3D/trigger.h"
 
 IMPLEMENT_CONOBJECT(TimelineTrack);
 IMPLEMENT_CONOBJECT(Timeline);
@@ -145,6 +146,59 @@ namespace
          return String("(gone)");
       return timeline->getName() ? String(timeline->getName()) : String(timeline->getIdString());
    }
+
+   /// A sub clip's arguments: "<timeline> [inline|alongside] [loops=N] [map=From:To,...]".
+   /// plays is N, or -1 when not given.
+   void parseSub(const String& args, String& name, bool& inl, S32& plays, String& map, const char* warnFor)
+   {
+      Vector<String> words;
+      splitWords(args.c_str(), words);
+      name = words.empty() ? String() : words[0];
+      inl = true;
+      plays = -1;
+      map = String();
+      for (S32 i = 1; i < words.size(); i++)
+      {
+         const String& w = words[i];
+         if (dStricmp(w, "inline") == 0)
+            inl = true;
+         else if (dStricmp(w, "alongside") == 0)
+            inl = false;
+         else if (dStrnicmp(w, "loops=", 6) == 0)
+            plays = getMax(0, dAtoi(w.c_str() + 6));
+         else if (dStrnicmp(w, "map=", 4) == 0)
+            map = w.substr(4);
+         else if (warnFor)
+            Con::warnf("%s: a sub clip doesn't know \"%s\"", warnFor, w.c_str());
+      }
+   }
+
+   /// How many times a sub clip plays its child: its loops=, else the
+   /// child's own loop fields. 0 is for ever.
+   S32 subPlays(S32 plays, Timeline* child)
+   {
+      if (plays >= 0)
+         return plays;
+      const char* loop = child->getDataField(StringTable->insert("loop"), NULL);
+      if (!dAtob(loop))
+         return 1;
+      const S32 count = dAtoi(child->getDataField(StringTable->insert("loopCount"), NULL));
+      return count < 0 ? 0 : count + 1;
+   }
+
+   bool isIdentifier(const String& name)
+   {
+      if (name.isEmpty())
+         return false;
+      for (U32 i = 0; i < name.length(); i++)
+      {
+         const char c = name[i];
+         const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && c >= '0' && c <= '9');
+         if (!ok)
+            return false;
+      }
+      return true;
+   }
 }
 
 //-----------------------------------------------------------------------------
@@ -167,7 +221,8 @@ void TimelineTrack::initPersistFields()
 {
    docsURL;
    addField("kind", TypeCaseString, Offset(mKind, TimelineTrack),
-      "What the track drives: Object, Light, Field, Events or Camera.");
+      "What the track drives: Object, Light, Field, Events, Camera, Sub (clips that start other timelines) or "
+      "Wait (clips that hold the timeline until something is true).");
    addField("target", TypeRealString, Offset(mTarget, TimelineTrack),
       "The object it drives: its persistent id, or its name. A Camera track without one drives a camera the "
       "timeline makes while its cutscene runs.");
@@ -201,6 +256,8 @@ TimelineTrack::Kind TimelineTrack::getKind()
    if (dStricmp(mKind, "Field") == 0) return KindField;
    if (dStricmp(mKind, "Events") == 0) return KindEvents;
    if (dStricmp(mKind, "Camera") == 0) return KindCamera;
+   if (dStricmp(mKind, "Sub") == 0) return KindSub;
+   if (dStricmp(mKind, "Wait") == 0) return KindWait;
    return KindUnknown;
 }
 
@@ -285,12 +342,18 @@ void TimelineTrack::parse()
          clip.time = dAtoi(words[0]);
          clip.length = getMax(0, dAtoi(words[1]));
          clip.what = words[2];
+         bool alongside = false;
          for (S32 i = 3; i < words.size(); i++)
          {
             if (i > 3)
                clip.args += " ";
             clip.args += words[i];
+            if (i > 3 && dStricmp(words[i], "alongside") == 0)
+               alongside = true;
          }
+         // Where the timeline may hold: an inline sub clip, or a wait.
+         clip.hold = (mKindId == KindSub && dStricmp(clip.what, "sub") == 0 && !alongside) ||
+                     (mKindId == KindWait && dStricmp(clip.what, "wait") == 0);
          mClips.push_back(clip);
       }
    }
@@ -315,8 +378,11 @@ S32 TimelineTrack::getEnd()
    S32 end = 0;
    for (S32 i = 0; i < mKeys.size(); i++)
       end = getMax(end, mKeys[i].time);
+   // A sub or wait clip takes no time of its own: the timeline holds there,
+   // or goes on.
+   const bool instant = mKindId == KindSub || mKindId == KindWait;
    for (S32 i = 0; i < mClips.size(); i++)
-      end = getMax(end, mClips[i].time + mClips[i].length);
+      end = getMax(end, mClips[i].time + (instant ? 0 : mClips[i].length));
    return end;
 }
 
@@ -497,7 +563,7 @@ void TimelineTrack::apply(S32 time, SimObject* target)
 {
    if (mDirty)
       parse();
-   if (mMute || mKeys.empty() || mKindId == KindEvents)
+   if (mMute || mKeys.empty() || mKindId == KindEvents || mKindId == KindSub || mKindId == KindWait)
       return;
 
    if (mKindId == KindCamera)
@@ -553,6 +619,29 @@ void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forw
       return;
    SimObject* target = runner->targetFor(this);
    const char* what = clip.what.c_str();
+
+   if (mKindId == KindSub)
+   {
+      if (dStricmp(what, "sub") == 0)
+         runner->startSub(this, clip, forward);
+      else
+         Con::warnf("%s: a Sub track's clips are \"time length sub <timeline> ...\", not \"%s\"", getIdString(), what);
+      return;
+   }
+   if (mKindId == KindWait)
+   {
+      // Played backwards, or skipped, a wait doesn't hold.
+      if (dStricmp(what, "wait") != 0)
+         Con::warnf("%s: a Wait track's clips are \"time 0 wait <condition> ...\", not \"%s\"", getIdString(), what);
+      else if (forward && !runner->mSkipping && !runner->waitMet(clip))
+      {
+         TimelineRunner::Wait wait;
+         wait.track = this;
+         wait.clip = clip;
+         runner->mWaits.push_back(wait);
+      }
+      return;
+   }
 
    if (dStricmp(what, "event") == 0)
    {
@@ -1305,6 +1394,7 @@ void TimelineRunner::play(S32 from)
    {
       mLoopsDone = 0;
       mHolds.clear();
+      mWaits.clear();
       mPlaying = true;
       mPaused = false;
       timeline->startCutscene(this);
@@ -1329,6 +1419,7 @@ void TimelineRunner::stop()
    // What it started inline stops with it; what it started alongside goes on.
    Vector<U32> holds = mHolds;
    mHolds.clear();
+   mWaits.clear();
    for (S32 i = 0; i < holds.size(); i++)
    {
       TimelineRunner* child = find(holds[i]);
@@ -1364,6 +1455,8 @@ void TimelineRunner::setDirection(S32 direction)
       if (child && child->mParent == mId && child->mInline)
          child->setDirection(mDirection);
    }
+   if (mDirection < 0)
+      mWaits.clear();
 }
 
 void TimelineRunner::setTime(S32 time)
@@ -1448,6 +1541,38 @@ void TimelineRunner::fireInOrder(S32 from, S32 to)
          pending[i].track->fireClip(this, pending[i].clip, forward);
 }
 
+bool TimelineRunner::nextHold(S32 from, S32 to, S32& at)
+{
+   Timeline* timeline = mTimeline;
+   if (from == to || mSkipping || !timeline)
+      return false;
+   const bool forward = to > from;
+   bool found = false;
+   for (SimSetIterator it(timeline); *it; ++it)
+   {
+      TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+      if (!track || track->mMute)
+         continue;
+      const Vector<TimelineTrack::Clip>& clips = track->getClips();
+      const TimelineTrack::Kind kind = track->mKindId;
+      if (kind != TimelineTrack::KindSub && !(kind == TimelineTrack::KindWait && forward))
+         continue;
+      for (S32 i = 0; i < clips.size(); i++)
+      {
+         if (!clips[i].hold)
+            continue;
+         const S32 t = clips[i].time;
+         const bool in = forward ? (t > from && t <= to) : (t >= to && t < from);
+         if (in && (!found || (forward ? t < at : t > at)))
+         {
+            at = t;
+            found = true;
+         }
+      }
+   }
+   return found;
+}
+
 bool TimelineRunner::releaseHolds(S32& budget)
 {
    if (!mHolds.empty())
@@ -1482,6 +1607,22 @@ bool TimelineRunner::releaseHolds(S32& budget)
          return false;
       }
       budget = left;
+   }
+   if (!mWaits.empty())
+   {
+      if (mDirection < 0 || mSkipping)
+         mWaits.clear();
+      else
+      {
+         for (S32 i = mWaits.size() - 1; i >= 0; i--)
+            if (mWaits[i].track.isNull() || waitMet(mWaits[i].clip))
+               mWaits.erase(i);
+         if (!mWaits.empty())
+         {
+            budget = 0;
+            return false;
+         }
+      }
    }
    return true;
 }
@@ -1546,6 +1687,10 @@ S32 TimelineRunner::advance(S32 ms)
       S32 to = mTime + mDirection * budget;
       if (mDirection > 0 ? to > len : to < 0)
          to = edge;
+      // Stop at an inline sub clip or a wait on the way.
+      S32 hold;
+      if (nextHold(mTime, to, hold))
+         to = hold;
       const S32 from = mTime;
       fireAll(from, to);
       if (self.isNull() || mDone)
@@ -1557,7 +1702,7 @@ S32 TimelineRunner::advance(S32 ms)
          return budget;
       // The step's end, short of the timeline's end and with nothing to
       // hold for: done.
-      if (budget <= 0 && to != edge && mHolds.empty())
+      if (budget <= 0 && to != edge && mHolds.empty() && mWaits.empty())
          return 0;
    }
    return 0;
@@ -1570,6 +1715,7 @@ void TimelineRunner::skip()
       return;
    SimObjectPtr<Timeline> self(timeline);
    mSkipping = true;
+   mWaits.clear();
    // The inline children it holds for skip to their ends first.
    Vector<U32> holds = mHolds;
    mHolds.clear();
@@ -1584,7 +1730,8 @@ void TimelineRunner::skip()
       mSkipping = false;
       return;
    }
-   // Every clip not yet fired, in order.
+   // Every clip not yet fired, in order; inline sub clips crossed start
+   // their children and skip them too, and waits pass.
    const S32 end = mDirection > 0 ? length() : 0;
    fireInOrder(mTime, end);
    if (self.isNull() || !mPlaying || mDone)
@@ -1686,6 +1833,370 @@ SimObject* TimelineRunner::findMapped(const String& name)
    return TimelineTrack::findTarget(mapName(name, mMap));
 }
 
+void TimelineRunner::startSub(TimelineTrack* track, const TimelineTrack::Clip& clip, bool forward)
+{
+   String name, mapText;
+   bool inl;
+   S32 plays;
+   parseSub(clip.args, name, inl, plays, mapText, track->getIdString());
+   Timeline* child = dynamic_cast<Timeline*>(Sim::findObject(name));
+   if (!child)
+   {
+      Con::warnf("%s: no timeline \"%s\" for a sub clip", track->getIdString(), name.c_str());
+      return;
+   }
+   const String chain = mChain + " > " + timelineName(child);
+   if (mDepth + 1 > MaxDepth)
+   {
+      Con::errorf("Timeline: nesting stops at %d deep: %s", MaxDepth, chain.c_str());
+      return;
+   }
+
+   // Crossed again the other way, an alongside clip turns round the runner
+   // it started if that is still going, rather than starting another.
+   if (!inl)
+      for (S32 i = 0; i < sRunners.size(); i++)
+      {
+         TimelineRunner* r = sRunners[i];
+         if (!r->mDone && r->mPlaying && r->mParent == mId && !r->mInline && r->mFromTrack.getObject() == track &&
+             r->mFromClip == clip.time)
+         {
+            r->setDirection(forward ? 1 : -1);
+            return;
+         }
+      }
+
+   // The child's own runner if it's free, else another runner of it.
+   TimelineRunner* runner = child->mRunner;
+   if (!runner || runner->mPlaying)
+      runner = new TimelineRunner(child, false);
+   runner->mParent = mId;
+   runner->mInline = inl;
+   runner->mDepth = mDepth + 1;
+   runner->mChain = chain;
+   runner->mFromTrack = track;
+   runner->mFromClip = clip.time;
+   Vector<MapEntry> own;
+   parseMap(mapText, own);
+   composeMap(own, mMap, runner->mMap);
+   runner->mLoopSet = plays >= 0;
+   runner->mLoop = plays != 1;
+   runner->mLoopCount = plays == 0 ? -1 : plays - 1;
+   runner->mDirection = forward ? 1 : -1;
+   runner->mTime = forward ? 0 : runner->length();
+   const U32 id = runner->mId;
+   runner->play();
+   runner = find(id);
+   if (!runner)
+      return;
+   if (mSkipping && inl && runner->mPlaying)
+      runner->skip();
+   runner = find(id);
+   if (inl && runner && runner->mPlaying)
+      mHolds.push_back(id);
+}
+
+bool TimelineRunner::waitMet(const TimelineTrack::Clip& clip)
+{
+   Vector<String> words;
+   splitWords(clip.args.c_str(), words);
+   Timeline* timeline = mTimeline;
+   const char* who = timeline ? timeline->getIdString() : "Timeline";
+   if (words.empty())
+      return true;
+   const String& condition = words[0];
+
+   if (dStricmp(condition, "inTrigger") == 0)
+   {
+      // An object, or the named one, is in the trigger.
+      Trigger* trigger = words.size() > 1 ? dynamic_cast<Trigger*>(findMapped(words[1])) : NULL;
+      if (!trigger)
+      {
+         Con::warnf("%s: wait inTrigger: no trigger \"%s\"; not waiting", who, words.size() > 1 ? words[1].c_str() : "");
+         return true;
+      }
+      SimObject* object = NULL;
+      if (words.size() > 2)
+      {
+         object = findMapped(words[2]);
+         if (!object)
+            return false;
+      }
+      const Vector<GameBase*>& inside = trigger->getObjects();
+      for (S32 i = 0; i < inside.size(); i++)
+         if (!object || inside[i] == object)
+            return true;
+      return false;
+   }
+
+   if (dStricmp(condition, "gone") == 0)
+   {
+      // The object is deleted or hidden.
+      if (words.size() < 2)
+         return true;
+      SimObject* object = findMapped(words[1]);
+      return !object || object->isHidden();
+   }
+
+   if (dStricmp(condition, "script") == 0)
+   {
+      // A method of the TimelineScript object, called by name, never text
+      // to evaluate: TimelineScript::ready(%this, %timeline, %args).
+      String name = words.size() > 1 ? words[1] : String();
+      if (dStrnicmp(name, "TimelineScript::", 16) == 0)
+         name = name.substr(16);
+      SimObject* handlers = Sim::findObject("TimelineScript");
+      if (!isIdentifier(name) || !handlers || !handlers->isMethod(name))
+      {
+         Con::warnf("%s: wait script: no function TimelineScript::%s; not waiting", who, name.c_str());
+         return true;
+      }
+      String args;
+      for (S32 i = 2; i < words.size(); i++)
+         args += (i > 2 ? " " : "") + words[i];
+      return Con::executef(handlers, name.c_str(), who, args.c_str()).getBool();
+   }
+
+   Con::warnf("%s: no wait condition \"%s\" (inTrigger, gone or script); not waiting", who, condition.c_str());
+   return true;
+}
+
+//-----------------------------------------------------------------------------
+// Sub-timelines in the editor
+//-----------------------------------------------------------------------------
+
+namespace
+{
+   /// A sub clip of a timeline, for previews and lengths.
+   struct SubInfo
+   {
+      S32 time;
+      bool inl;
+      S32 plays;
+      S32 full;          ///< how long it plays: plays (at least once) times the child's full length
+      Timeline* child;
+      String map;
+   };
+
+   /// The sub clips of a timeline's tracks that aren't muted, in time order.
+   void gatherSubs(Timeline* timeline, S32 depth, Vector<SubInfo>& out)
+   {
+      out.clear();
+      for (SimSetIterator it(timeline); *it; ++it)
+      {
+         TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+         if (!track || track->getKind() != TimelineTrack::KindSub || dAtob(track->getDataField(StringTable->insert("mute"), NULL)))
+            continue;
+         const Vector<TimelineTrack::Clip>& clips = track->getClips();
+         for (S32 i = 0; i < clips.size(); i++)
+         {
+            if (dStricmp(clips[i].what, "sub") != 0)
+               continue;
+            SubInfo sub;
+            String name;
+            parseSub(clips[i].args, name, sub.inl, sub.plays, sub.map, NULL);
+            sub.child = dynamic_cast<Timeline*>(Sim::findObject(name));
+            if (!sub.child || sub.child == timeline)
+               continue;
+            sub.time = clips[i].time;
+            sub.plays = subPlays(sub.plays, sub.child);
+            sub.full = getMax(sub.plays, 1) * sub.child->getFullLength(depth + 1);
+            S32 at = out.size();
+            while (at > 0 && out[at - 1].time > sub.time)
+               at--;
+            out.insert(at, sub);
+         }
+      }
+   }
+
+   /// How long the timeline holds at each time with inline sub clips: the
+   /// longest of the clips there, since they run together.
+   void holdTimes(const Vector<SubInfo>& subs, Vector<S32>& times, Vector<S32>& holds)
+   {
+      times.clear();
+      holds.clear();
+      for (S32 i = 0; i < subs.size(); i++)
+      {
+         if (!subs[i].inl)
+            continue;
+         if (!times.empty() && times.last() == subs[i].time)
+            holds.last() = getMax(holds.last(), subs[i].full);
+         else
+         {
+            times.push_back(subs[i].time);
+            holds.push_back(subs[i].full);
+         }
+      }
+   }
+}
+
+S32 Timeline::getFullLength(S32 depth)
+{
+   S32 len = getLength();
+   if (depth >= TimelineRunner::MaxDepth)
+      return len;
+   Vector<SubInfo> subs;
+   gatherSubs(this, depth, subs);
+   Vector<S32> times, holds;
+   holdTimes(subs, times, holds);
+   for (S32 i = 0; i < holds.size(); i++)
+      len += holds[i];
+   return len;
+}
+
+namespace
+{
+   bool reaches(Timeline* from, Timeline* target, Vector<Timeline*>& path, Vector<Timeline*>& seen)
+   {
+      path.push_back(from);
+      if (from == target)
+         return true;
+      for (S32 i = 0; i < seen.size(); i++)
+         if (seen[i] == from)
+         {
+            path.pop_back();
+            return false;
+         }
+      seen.push_back(from);
+      for (SimSetIterator it(from); *it; ++it)
+      {
+         TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+         if (!track || track->getKind() != TimelineTrack::KindSub)
+            continue;
+         const Vector<TimelineTrack::Clip>& clips = track->getClips();
+         for (S32 i = 0; i < clips.size(); i++)
+         {
+            String name, map;
+            bool inl;
+            S32 plays;
+            parseSub(clips[i].args, name, inl, plays, map, NULL);
+            Timeline* child = dynamic_cast<Timeline*>(Sim::findObject(name));
+            if (child && reaches(child, target, path, seen))
+               return true;
+         }
+      }
+      path.pop_back();
+      return false;
+   }
+}
+
+String Timeline::nestingChain(const char* childName)
+{
+   Timeline* child = dynamic_cast<Timeline*>(Sim::findObject(childName));
+   if (!child)
+      return String();
+   Vector<Timeline*> path, seen;
+   path.push_back(this);
+   if (!reaches(child, this, path, seen))
+      return String();
+   String chain;
+   for (S32 i = 0; i < path.size(); i++)
+      chain += (i ? " > " : "") + timelineName(path[i]);
+   return chain;
+}
+
+namespace
+{
+   /// Preview a timeline a while after it started (elapsed ms), as it would
+   /// be: its clock holds at inline sub clips while their children play.
+   /// The top timeline's time is the panel's playhead, its own clock.
+   void previewNested(Timeline* timeline, S32 elapsed, const Vector<TimelineRunner::MapEntry>& map, S32 depth, bool apply,
+                      Vector<Timeline::PreviewTarget>* touched)
+   {
+      Vector<SubInfo> subs;
+      gatherSubs(timeline, depth, subs);
+      Vector<S32> times, holds;
+      holdTimes(subs, times, holds);
+
+      // Its clock at that elapsed time.
+      S32 clock = elapsed;
+      if (depth > 0)
+      {
+         S32 shift = 0;
+         for (S32 i = 0; i < times.size(); i++)
+         {
+            if (elapsed - shift <= times[i])
+               break;
+            if (elapsed - shift <= times[i] + holds[i])
+            {
+               shift = elapsed - times[i];
+               break;
+            }
+            shift += holds[i];
+         }
+         clock = mClamp(elapsed - shift, 0, timeline->getLength());
+
+         // Its own tracks (the top one's are set by setTime).
+         for (SimSetIterator it(timeline); *it; ++it)
+         {
+            TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+            if (!track || dAtob(track->getDataField(StringTable->insert("mute"), NULL)))
+               continue;
+            const TimelineTrack::Kind kind = track->getKind();
+            if (kind != TimelineTrack::KindObject && kind != TimelineTrack::KindLight && kind != TimelineTrack::KindField)
+               continue;
+            SimObject* target = TimelineRunner::resolve(track, map);
+            if (!target)
+               continue;
+            if (touched)
+            {
+               Timeline::PreviewTarget t;
+               t.track = track;
+               t.target = target;
+               touched->push_back(t);
+            }
+            if (apply)
+               track->apply(clock, target);
+         }
+      }
+      if (depth + 1 >= TimelineRunner::MaxDepth)
+         return;
+
+      // Its children, each from when its clip started.
+      for (S32 i = 0; i < subs.size(); i++)
+      {
+         const SubInfo& sub = subs[i];
+         S32 start = sub.time;
+         for (S32 h = 0; depth > 0 && h < times.size() && times[h] < sub.time; h++)
+            start += holds[h];
+         S32 since = elapsed - start;
+         if (since < 0)
+            continue;
+         const S32 once = sub.child->getFullLength(depth + 1);
+         if (once <= 0)
+            since = 0;
+         else if (sub.plays == 1 || (sub.plays > 1 && since >= sub.plays * once))
+            since = getMin(since, once);
+         else
+            since %= once;
+         Vector<TimelineRunner::MapEntry> own, composed;
+         TimelineRunner::parseMap(sub.map, own);
+         TimelineRunner::composeMap(own, map, composed);
+         previewNested(sub.child, since, composed, depth + 1, apply, touched);
+      }
+   }
+}
+
+S32 Timeline::subClipLength(const char* args, String* nameOut, bool* inlineOut)
+{
+   String name, map;
+   bool inl;
+   S32 plays;
+   parseSub(String(args), name, inl, plays, map, NULL);
+   if (nameOut)
+      *nameOut = name;
+   if (inlineOut)
+      *inlineOut = inl;
+   Timeline* child = dynamic_cast<Timeline*>(Sim::findObject(name));
+   return child ? getMax(subPlays(plays, child), 1) * child->getFullLength(1) : 0;
+}
+
+void Timeline::previewSubs(S32 ms, bool apply, Vector<PreviewTarget>* touched)
+{
+   Vector<TimelineRunner::MapEntry> none;
+   previewNested(this, ms, none, 0, apply, touched);
+}
+
 //-----------------------------------------------------------------------------
 // Script
 //-----------------------------------------------------------------------------
@@ -1784,6 +2295,26 @@ DefineEngineMethod(Timeline, getRunnerCount, S32, (), ,
       if (runners[i]->mTimeline.getObject() == object && runners[i]->mPlaying && !runners[i]->mDone)
          count++;
    return count;
+}
+
+DefineEngineMethod(Timeline, isHolding, bool, (), ,
+   "Whether it holds at a sub clip for an inline child, or at a wait.\n")
+{
+   TimelineRunner* runner = object->getRunner();
+   return runner && runner->mPlaying && (!runner->mHolds.empty() || !runner->mWaits.empty());
+}
+
+DefineEngineMethod(Timeline, getFullLength, S32, (), ,
+   "The length with each inline sub-timeline's full length added: how long it plays without waits.\n")
+{
+   return object->getFullLength();
+}
+
+DefineEngineMethod(Timeline, nestingChain, String, (const char* child), ,
+   "Whether a sub clip starting the named timeline would start this one again through sub clips: the chain "
+   "(\"A > B > A\"), or \"\" if it wouldn't.\n")
+{
+   return object->nestingChain(child);
 }
 
 DefineEngineFunction(timelineSkip, S32, (GameConnection* client), ,
