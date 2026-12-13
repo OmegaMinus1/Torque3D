@@ -85,6 +85,7 @@ void _initShaderGenGLSL( ShaderGen *shaderGen )
 	FEATUREMGR->registerFeature( MFT_HDROut, new HDROutGLSL );
 
 	FEATUREMGR->registerFeature( MFT_CoverageAlpha, new CoverageAlphaGLSL );
+	FEATUREMGR->registerFeature( MFT_RTSunShadow, new RTSunShadowFeatGLSL );
    FEATUREMGR->registerFeature( MFT_ComplexityViz, new ComplexityVizGLSL );
 	
    FEATUREMGR->registerFeature( MFT_ParaboloidVertTransform, new ParaboloidVertTransformGLSL );

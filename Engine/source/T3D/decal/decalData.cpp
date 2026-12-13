@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/decal/decalData.h"
+#include "materials/materialFeatureTypes.h"
 
 #include "console/consoleTypes.h"
 #include "core/stream/bitStream.h"
@@ -325,7 +326,10 @@ void DecalData::_initMaterial()
    //desc.zFunc = GFXCmpLess;
    matInst->addStateBlockDesc( desc );
 
-   matInst->init( MATMGR->getDefaultFeatures(), getGFXVertexFormat<DecalVertex>() );
+   // Shadowed where it lies when the sun's shadow is ray traced (it's shaded after the G-buffer).
+   FeatureSet features = MATMGR->getDefaultFeatures();
+   features.addFeature( MFT_RTSunShadow );
+   matInst->init( features, getGFXVertexFormat<DecalVertex>() );
    if ( !matInst->isValid() )
    {
       Con::errorf( "DecalData::_initMaterial - failed to create material instance for '%s'", mMaterialAssetRef.getAssetId() );

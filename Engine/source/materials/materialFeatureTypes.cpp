@@ -56,6 +56,7 @@ ImplementFeatureType( MFT_AccuMap, MFG_PreLighting, 2.0f, true );
 
 ImplementFeatureType(MFT_ReflectionProbes, MFG_Lighting, 1.0f, true);
 ImplementFeatureType( MFT_RTLighting, MFG_Lighting, 2.0f, true );
+ImplementFeatureType( MFT_RTSunShadow, MFG_Lighting, 1.5f, false );
 ImplementFeatureType( MFT_GlowMap, MFG_Lighting, 3.0f, true );
 ImplementFeatureType( MFT_GlowMask, MFG_Lighting, 3.1f, true );
 ImplementFeatureType( MFT_LightMap, MFG_Lighting, 4.0f, true );

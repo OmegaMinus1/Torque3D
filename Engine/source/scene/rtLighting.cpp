@@ -269,8 +269,11 @@ void RTLighting::_onBin(RenderBinManager* bin, const SceneRenderState* state, bo
       return;
    if (!wantsShadows(state) && !wantsAO(state))
    {
-      // Nothing is blended while off; start afresh when back on.
+      // Nothing is blended while off; start afresh when back on. Roads and decals reading the
+      // mask (MFT_RTSunShadow) get white while there's none.
       mHistoryValid = false;
+      mShadowTarget.setTexture(NULL);
+      mAOTarget.setTexture(NULL);
       return;
    }
    _render(state);
@@ -506,7 +509,7 @@ void RTLighting::_render(const SceneRenderState* state)
    GFX->setTexture(2, NULL);
 
    // The masks match the G-buffer texel for texel, viewport included.
-   mShadowTarget.setTexture(mShadowMask);
+   mShadowTarget.setTexture(shadows ? mShadowMask.getPointer() : NULL);
    mShadowTarget.setViewport(deferredTarget->getViewport());
    mAOTarget.setTexture(mAOMask);
    mAOTarget.setViewport(deferredTarget->getViewport());

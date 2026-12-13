@@ -119,6 +119,10 @@ DeclareFeatureType( MFT_AlphaTest );
 DeclareFeatureType( MFT_NormalMap );
 DeclareFeatureType( MFT_RTLighting );
 
+/// A translucent surface lying on what's behind it (a road, a decal) takes the sun's shadow
+/// there from the ray traced shadow mask, by its pixel. Asked for by the object; forward only.
+DeclareFeatureType( MFT_RTSunShadow );
+
 DeclareFeatureType( MFT_SubSurface );
 DeclareFeatureType( MFT_LightMap );
 DeclareFeatureType( MFT_ToneMap );

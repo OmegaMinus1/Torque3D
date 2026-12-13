@@ -532,6 +532,12 @@ void ProcessedShaderMaterial::_determineFeatures(  U32 stageNum,
         mMaterial->mTranslucentBlendOp == Material::PreMul )
       fd.features.addFeature( MFT_CoverageAlpha );
 
+   // A road or decal asks for the sun's ray traced shadow where it lies; only its forward
+   // (translucent) shading needs it, and only where there's a mask to read.
+   if ( features.hasFeature( MFT_RTSunShadow ) && mMaterial->isTranslucent() &&
+        NamedTexTarget::find( "rtShadowMask" ) )
+      fd.features.addFeature( MFT_RTSunShadow );
+
    // Allow features to add themselves.
    for ( U32 i = 0; i < FEATUREMGR->getFeatureCount(); i++ )
    {
@@ -884,6 +890,16 @@ void ProcessedShaderMaterial::setTextureStages( SceneRenderState *state, const S
             
          case Material::TexTarget:
             {
+               // The ray traced sun shadow (MFT_RTSunShadow): the mask while RT shadows are
+               // on, white (no shadow) while they aren't.
+               if ( rpd->mSamplerNames[i] == String( "rtShadowMask" ) )
+               {
+                  NamedTexTarget* mask = rpd->mTexSlot[i].texTarget;
+                  GFXTextureObject* maskTex = mask ? mask->getTexture() : NULL;
+                  GFX->setTexture( i, maskTex ? maskTex : GFXTexHandle::ONE.getPointer() );
+                  break;
+               }
+
                texTarget = rpd->mTexSlot[i].texTarget;
                if (!mMaterial->getDiffuseMap(0))
                {

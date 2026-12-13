@@ -567,6 +567,15 @@ public:
 /// @see LightManager
 /// @see torque.glsl
 /// MFT_CoverageAlpha: colour times the surface's alpha, which becomes the output's.
+/// MFT_RTSunShadow: nothing on GL, which has no ray traced shadows (the sun stays unshadowed,
+/// as it was).
+class RTSunShadowFeatGLSL : public ShaderFeatureGLSL
+{
+public:
+   Material::BlendOp getBlendOp() override { return Material::None; }
+   String getName() override { return "RT Sun Shadow"; }
+};
+
 class CoverageAlphaGLSL : public ShaderFeatureGLSL
 {
 public:

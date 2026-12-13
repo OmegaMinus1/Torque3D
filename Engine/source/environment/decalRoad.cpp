@@ -1135,6 +1135,8 @@ void DecalRoad::_initMaterial()
    // the default blend (PreMul) otherwise adds its lighting over all of it,
    // a lighter patch ending in hard edges.
    features.addFeature( MFT_CoverageAlpha );
+   // Shadowed where it lies when the sun's shadow is ray traced (it's shaded after the G-buffer).
+   features.addFeature( MFT_RTSunShadow );
    mMaterialInst->init( features, getGFXVertexFormat<DecalRoadVertex>() );
 }
 

@@ -570,6 +570,19 @@ public:
 /// @see LightManager
 /// @see torque.hlsl
 /// MFT_CoverageAlpha: colour times the surface's alpha, which becomes the output's.
+/// MFT_RTSunShadow: rtSunShadow, the ray traced sun shadow at this pixel (1 unshadowed), for
+/// RTLightingFeatHLSL to scale the sun by. Forward shading only.
+class RTSunShadowFeatHLSL : public ShaderFeatureHLSL
+{
+public:
+   void processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd ) override;
+   Resources getResources( const MaterialFeatureData &fd ) override;
+   void setTexData( Material::StageData &stageDat, const MaterialFeatureData &fd,
+                    RenderPassData &passData, U32 &texIndex ) override;
+   Material::BlendOp getBlendOp() override { return Material::None; }
+   String getName() override { return "RT Sun Shadow"; }
+};
+
 class CoverageAlphaHLSL : public ShaderFeatureHLSL
 {
 public:

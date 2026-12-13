@@ -88,6 +88,7 @@ void _initShaderGenHLSL( ShaderGen *shaderGen )
    FEATUREMGR->registerFeature( MFT_HDROut, new HDROutHLSL );
 
    FEATUREMGR->registerFeature( MFT_CoverageAlpha, new CoverageAlphaHLSL );
+   FEATUREMGR->registerFeature( MFT_RTSunShadow, new RTSunShadowFeatHLSL );
 
    FEATUREMGR->registerFeature( MFT_DebugViz, new DebugVizHLSL);
    FEATUREMGR->registerFeature( MFT_ComplexityViz, new ComplexityVizHLSL );

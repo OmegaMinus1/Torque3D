@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 #include "platform/platform.h"
+#include "materials/matTextureTarget.h"
 #include "shaderGen/HLSL/shaderFeatureHLSL.h"
 
 #include "shaderGen/langElement.h"
@@ -2299,11 +2300,19 @@ void RTLightingFeatHLSL::processPix(   Vector<ShaderComponent*> &componentList,
       ambient->constSortPos = cspPass;
    }
    
+   // The sun's ray traced shadow where the surface lies, if it asked for it (MFT_RTSunShadow).
+   Var* sunBrightness = vectorLightBrightness;
+   if (Var* sunShadow = (Var*)LangElement::find("rtSunShadow"))
+   {
+      sunBrightness = new Var("vectorLightShadowed", "float");
+      meta->addStatement(new GenOp("   @ = @ * @;\r\n", new DecOp(sunBrightness), vectorLightBrightness, sunShadow));
+   }
+
    Var* lighting = new Var("lighting", "float4");
    meta->addStatement(new GenOp("   @ = compute4Lights( @, @, @, @,\r\n"
       "      @, @, @, @, @, @, @);\r\n",
       new DecOp(lighting), surface, lightMask, inLightPos, inLightConfigData, inLightColor, inLightSpotDir, lightSpotParams,
-         hasVectorLight, vectorLightDirection, vectorLightColor, vectorLightBrightness));
+         hasVectorLight, vectorLightDirection, vectorLightColor, sunBrightness));
 
    // Without probes nothing has lit the colour yet: the ambient light
    // lights the albedo, and the lights add to that.
@@ -2661,6 +2670,60 @@ void RenderTargetZeroHLSL::processPix( Vector<ShaderComponent*> &componentList, 
 //****************************************************************************
 // HDR Output
 //****************************************************************************
+
+//****************************************************************************
+// RT sun shadow
+//****************************************************************************
+
+ShaderFeature::Resources RTSunShadowFeatHLSL::getResources( const MaterialFeatureData &fd )
+{
+   Resources res;
+   if ( !fd.features[MFT_isDeferred] )
+      res.numTex = 1;
+   return res;
+}
+
+void RTSunShadowFeatHLSL::setTexData( Material::StageData &stageDat, const MaterialFeatureData &fd,
+                                      RenderPassData &passData, U32 &texIndex )
+{
+   if ( fd.features[MFT_isDeferred] )
+      return;
+   // The binding (ProcessedShaderMaterial) puts white here while there's no mask this frame.
+   passData.mTexType[ texIndex ] = Material::TexTarget;
+   passData.mSamplerNames[ texIndex ] = "rtShadowMask";
+   passData.mTexSlot[ texIndex++ ].texTarget = NamedTexTarget::find( "rtShadowMask" );
+}
+
+void RTSunShadowFeatHLSL::processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd )
+{
+   if ( fd.features[MFT_isDeferred] )
+      return;
+   MultiLine *meta = new MultiLine;
+
+   Var *mask = new Var;
+   mask->setType( "SamplerState" );
+   mask->setName( "rtShadowMask" );
+   mask->uniform = true;
+   mask->sampler = true;
+   mask->constNum = Var::getTexUnitNum();
+
+   Var *maskTex = new Var;
+   maskTex->setName( "rtShadowMaskTex" );
+   maskTex->setType( "Texture2D" );
+   maskTex->uniform = true;
+   maskTex->texture = true;
+   maskTex->constNum = mask->constNum;
+
+   // The mask matches the scene target texel for texel; a small white stand-in samples white
+   // anywhere.
+   Var *vpos = getInVpos( meta, componentList );
+   Var *shadow = new Var( "rtSunShadow", "float" );
+   meta->addStatement( new GenOp( "   float2 rtShadowMaskSize;\r\n" ) );
+   meta->addStatement( new GenOp( "   @.GetDimensions( rtShadowMaskSize.x, rtShadowMaskSize.y );\r\n", maskTex ) );
+   meta->addStatement( new GenOp( "   @ = @.SampleLevel( @, @.xy / rtShadowMaskSize, 0 ).r;\r\n",
+                                  new DecOp( shadow ), maskTex, mask, vpos ) );
+   output = meta;
+}
 
 void CoverageAlphaHLSL::processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd )
 {
