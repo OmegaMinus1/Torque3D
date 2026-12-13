@@ -227,6 +227,43 @@ void MayaShapeLoader::enumerateScene()
       appSequences.push_back(new MayaAppSequence((F32)mScene->animStart, (F32)mScene->animEnd, (F32)mScene->fps));
 }
 
+bool MayaShapeLoader::getMaterialMaps(const Torque::Path& path, Vector<MaterialMaps>& out)
+{
+   out.clear();
+   char osPath[1024];
+   Platform::makeFullPathName(path.getFullPath().c_str(), osPath, sizeof(osPath));
+   MayaAscii::Scene scene;
+   std::string error;
+   if (!MayaAscii::loadFile(osPath, scene, &error))
+   {
+      Con::warnf("[MAYA] %s: %s", osPath, error.c_str());
+      return false;
+   }
+   const Torque::Path full(osPath);
+   const std::vector<MayaAscii::TextureSet> found = MayaAscii::findTextures(scene, full.getPath().c_str());
+   const String prefix = ColladaUtils::getOptions().matNamePrefix;
+   for (U32 i = 0; i < scene.materials.size() && i < found.size(); i++)
+   {
+      const std::string* m = found[i].maps;
+      MaterialMaps maps;
+      maps.name = prefix + String(scene.materials[i].name.c_str());
+      maps.albedo = m[MayaAscii::MapBaseColor].c_str();
+      maps.normal = m[MayaAscii::MapNormal].c_str();
+      maps.ormConfig = m[MayaAscii::MapORM].c_str();
+      maps.roughness = m[MayaAscii::MapRoughness].c_str();
+      maps.metalness = m[MayaAscii::MapMetalness].c_str();
+      maps.ao = m[MayaAscii::MapAO].c_str();
+      maps.glow = m[MayaAscii::MapEmissive].c_str();
+      maps.opacity = m[MayaAscii::MapOpacity].c_str();
+      for (S32 k = 0; k < MayaAscii::MapSlotCount; k++)
+         if (!scene.materials[i].maps[k].empty() && m[k].empty())
+            Con::warnf("[MAYA] %s: material %s names \"%s\", which isn't under %s", osPath, maps.name.c_str(),
+               scene.materials[i].maps[k].c_str(), full.getPath().c_str());
+      out.push_back(maps);
+   }
+   return true;
+}
+
 //-----------------------------------------------------------------------------
 
 static bool sReadMaya(const Torque::Path& path, TSShape*& resShape)

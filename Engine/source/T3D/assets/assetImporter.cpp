@@ -12,6 +12,7 @@
 #include "ts/collada/colladaShapeLoader.h"
 
 #include "ts/assimp/assimpShapeLoader.h"
+#include "ts/maya/mayaShapeLoader.h"
 #include "ts/tsShapeConstruct.h"
 #include "core/resourceManager.h"
 
@@ -2097,13 +2098,51 @@ void AssetImporter::processShapeAsset(AssetImportObject* assetItem)
 
    if (activeImportConfig->ImportMaterials && materialCount > 0)
    {
-      S32 materialId = assetItem->shapeInfo->getChildItem(matItem);
-      processShapeMaterialInfo(assetItem, materialId);
+      // A Maya ASCII shape names its textures in the .ma itself (often on the artist's disk): the Maya loader
+      // finds them on this machine, with the PBR maps that share the base colour's name
+      Vector<MayaShapeLoader::MaterialMaps> mayaMaps;
+      if (fileExt.equal("ma", String::NoCase))
+         MayaShapeLoader::getMaterialMaps(assetItem->filePath, mayaMaps);
 
-      materialId = assetItem->shapeInfo->getNextSiblingItem(materialId);
+      S32 materialId = assetItem->shapeInfo->getChildItem(matItem);
       while (materialId != 0)
       {
+         const MayaShapeLoader::MaterialMaps* maps = NULL;
+         const String matName = assetItem->shapeInfo->getItemText(materialId);
+         for (U32 i = 0; i < mayaMaps.size() && !maps; i++)
+            if (mayaMaps[i].name.equal(matName))
+               maps = &mayaMaps[i];
+         if (maps && maps->albedo.isNotEmpty())
+            assetItem->shapeInfo->setItemValue(materialId, StringTable->insert(maps->albedo.c_str()));
+
+         const U32 before = assetItem->childAssetItems.size();
          processShapeMaterialInfo(assetItem, materialId);
+
+         // the material just added gets the other maps, typed, so it doesn't rely on naming to find them
+         AssetImportObject* matAssetItem = NULL;
+         for (U32 i = before; i < assetItem->childAssetItems.size(); i++)
+            if (assetItem->childAssetItems[i]->assetType == String("MaterialAsset"))
+               matAssetItem = assetItem->childAssetItems[i];
+         if (maps && matAssetItem)
+         {
+            struct Slot { const String* file; ImageAsset::ImageTypes type; };
+            const Slot slots[] = { { &maps->normal, ImageAsset::Normal }, { &maps->ormConfig, ImageAsset::ORMConfig },
+               { &maps->roughness, ImageAsset::Roughness }, { &maps->metalness, ImageAsset::Metalness },
+               { &maps->ao, ImageAsset::AO }, { &maps->glow, ImageAsset::Glow } };
+            for (const Slot& slot : slots)
+            {
+               if (slot.file->isEmpty())
+                  continue;
+               AssetImportObject* image = addImportingAsset("ImageAsset", *slot.file, matAssetItem, "");
+               image->imageSuffixType = ImageAsset::getImageTypeNameFromType(slot.type);
+            }
+            if (maps->opacity.isNotEmpty())
+            {
+               dSprintf(importLogBuffer, sizeof(importLogBuffer), "   Material %s has an opacity map (%s): Torque reads opacity from the albedo's alpha, so it isn't imported", matName.c_str(), maps->opacity.c_str());
+               activityLog.push_back(importLogBuffer);
+            }
+         }
+
          materialId = assetItem->shapeInfo->getNextSiblingItem(materialId);
       }
    }

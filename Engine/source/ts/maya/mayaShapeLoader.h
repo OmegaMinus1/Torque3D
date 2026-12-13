@@ -68,6 +68,18 @@ public:
    ~MayaShapeLoader();
 
    void enumerateScene() override;
+
+   /// A material's texture files on this machine, for the asset importer
+   struct MaterialMaps
+   {
+      String name;                     ///< as the shape's material list names it (with matNamePrefix)
+      String albedo, normal, ormConfig, roughness, metalness, ao, glow, opacity;   ///< full paths, empty if none
+   };
+
+   /// Read a .ma's materials and find their maps under its folder: the paths the shaders name (on this machine,
+   /// or by file name when they point at another machine's disk) and the maps that share the base colour's name
+   /// (see MayaAscii::findTextures). False if the file can't be read.
+   static bool getMaterialMaps(const Torque::Path& path, Vector<MaterialMaps>& out);
 };
 
 #endif // _MAYA_SHAPELOADER_H_
