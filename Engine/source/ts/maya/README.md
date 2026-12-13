@@ -47,7 +47,10 @@ No library and no CMake option: the reader is plain C++.
   with `addAttr`) through driven key curves (`animCurveUU`, `UL`, `UA`, `LU` ... with the driver value as the key's
   time), `blendWeighted` sums and `unitConversion`. The weight at rest is worked out from the values the file gives
   the controls; a control keyed over time animates the weights it drives in the `ambient` sequence, so a face
-  animated on its controls plays in Torque. A network that goes through any other node is not read.
+  animated on its controls plays in Torque. A network that goes through any other node is not read. The controls
+  are kept on the shape (`TSShape::morphControls`, saved in the `.cached.dts`): `setMorphControl("node.attribute",
+  value)` on a TSStatic or ShapeBase sets the weights of the morphs a control drives, and the Shape Editor's Rig tab
+  has a slider for each.
 - **Animation**: curves driven by time (`animCurveTL`, `animCurveTA`, `animCurveTU`) on translate, rotate and scale
   channels and on blend shape weights, sampled into one sequence, `ambient`, over the playback range
   (`playbackOptions -min/-max` in the scene's configuration script, else the keys' span). Step, step-next, linear and

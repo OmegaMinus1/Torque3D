@@ -1913,6 +1913,44 @@ DefineEngineMethod( GuiShapeEdPreview, getMorphWeight, F32, ( S32 index ),,
    return object->getModel() ? object->getModel()->getMorphWeight( index ) : 0.0f;
 }
 
+DefineEngineMethod( GuiShapeEdPreview, getMorphControlCount, S32, (),,
+   "How many morph controls (a face rig's sliders, from set driven keys) the shape in the preview has.\n\n" )
+{
+   return object->getModel() ? object->getModel()->getMorphControlCount() : 0;
+}
+
+DefineEngineMethod( GuiShapeEdPreview, getMorphControlName, const char*, ( S32 index ),,
+   "A morph control's name (node.attribute) by its number; \"\" past the last.\n\n" )
+{
+   TSShapeInstance* si = object->getModel();
+   if ( !si || index < 0 || index >= si->getMorphControlCount() )
+      return "";
+   return si->getShape()->morphControls[index].name.c_str();
+}
+
+DefineEngineMethod( GuiShapeEdPreview, getMorphControlRange, Point3F, ( S32 index ),,
+   "A morph control's span and rest value, as \"min max rest\".\n\n" )
+{
+   TSShapeInstance* si = object->getModel();
+   if ( !si || index < 0 || index >= si->getMorphControlCount() )
+      return Point3F( 0, 1, 0 );
+   const TSShape::MorphControl& c = si->getShape()->morphControls[index];
+   return Point3F( c.min, c.max, c.rest );
+}
+
+DefineEngineMethod( GuiShapeEdPreview, setMorphControl, void, ( S32 index, F32 value ),,
+   "Sets a morph control in the preview only, and with it the weights of the morphs it drives.\n\n" )
+{
+   if ( object->getModel() )
+      object->getModel()->setMorphControl( index, value );
+}
+
+DefineEngineMethod( GuiShapeEdPreview, getMorphControl, F32, ( S32 index ),,
+   "A morph control's value in the preview.\n\n" )
+{
+   return object->getModel() ? object->getModel()->getMorphControl( index ) : 0.0f;
+}
+
 DefineEngineMethod( GuiShapeEdPreview, refreshShape, void, (),,
    "Refresh the shape (used when the shape meshes or nodes have been added or removed)\n\n" )
 {

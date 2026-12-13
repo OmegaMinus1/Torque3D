@@ -177,6 +177,9 @@ protected:
    void generateGroundAnimation(TSShape::Sequence& seq, const AppSequence* appSeq);
    void generateFrameTriggers(TSShape::Sequence& seq, const AppSequence* appSeq);
    void generateMorphAnimation(const AppSequence* appSeq);
+   /// The controls that work morph weights out (TSShape::morphControls), for a format that has them; called once
+   /// the morphs are on the shape
+   virtual void generateMorphControls() {}
 
    // Shape construction
    void sortDetails();

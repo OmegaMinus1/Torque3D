@@ -70,6 +70,7 @@ public:
    ~MayaShapeLoader();
 
    void enumerateScene() override;
+   void generateMorphControls() override;
 
    /// A material's texture files on this machine, for the asset importer
    struct MaterialMaps

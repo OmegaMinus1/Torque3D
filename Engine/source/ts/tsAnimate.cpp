@@ -1004,6 +1004,25 @@ void TSShapeInstance::setMorphWeight(S32 morph, F32 weight)
    animateMorphs();
 }
 
+Vector<S32> TSShapeInstance::setMorphControl(S32 control, F32 value)
+{
+   Vector<S32> set;
+   if (control < 0 || control >= mMorphControlSet.size())
+      return set;
+   mMorphControlSet[control] = value;
+   for (S32 m = 0; m < mMorphSet.size() && m < mShape->morphDriverOf.size(); m++)
+   {
+      const S32 d = mShape->morphDriverOf[m];
+      if (d >= 0 && mShape->morphDriverUses(d, control))
+      {
+         mMorphSet[m] = mShape->evaluateMorphDriver(d, mMorphControlSet);
+         set.push_back(m);
+      }
+   }
+   animateMorphs();
+   return set;
+}
+
 void TSShapeInstance::animateMorphs()
 {
    if (mMorphSet.empty())

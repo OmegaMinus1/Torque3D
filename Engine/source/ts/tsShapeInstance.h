@@ -302,6 +302,7 @@ protected:
    /// @name Morph targets
    /// @{
    Vector<F32> mMorphSet;        ///< the weights set on this instance (the shape's defaults to start)
+   Vector<F32> mMorphControlSet; ///< the morph controls' values on this instance (their rest values to start)
    Vector<F32> mMorphWeights;    ///< what's drawn: the set weights, with what playing sequences key over them
    U32 mMorphVersion;            ///< counts changes to mMorphWeights
    /// @}
@@ -482,6 +483,13 @@ public:
    /// All the weights drawn, and a count that changes when they do
    const Vector<F32>& getMorphWeights() const { return mMorphWeights; }
    U32 getMorphVersion() const { return mMorphVersion; }
+
+   /// Morph controls (a face rig's sliders): setting one sets the weights of the morphs it drives
+   S32 getMorphControlCount() const { return mMorphControlSet.size(); }
+   S32 findMorphControl(const String& name) const { return mShape->findMorphControl(name); }
+   F32 getMorphControl(S32 control) const { return (control >= 0 && control < mMorphControlSet.size()) ? mMorphControlSet[control] : 0.0f; }
+   /// returns the morphs whose weights it set
+   Vector<S32> setMorphControl(S32 control, F32 value);
    /// @}
 protected:
    void updateTransitionNodeTransforms(TSIntegerSet& transitionNodes);

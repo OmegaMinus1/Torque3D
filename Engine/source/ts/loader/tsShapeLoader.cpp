@@ -1224,6 +1224,7 @@ void TSShapeLoader::install()
    for (U32 m = 0; m < appMeshes.size(); m++)
       if (appMeshes[m] && shape->meshes[m])
          appMeshes[m]->attachMorphs(shape, shape->meshes[m]);
+   generateMorphControls();
    if (shape->hasMorphs())
    {
       U32 targets = 0;

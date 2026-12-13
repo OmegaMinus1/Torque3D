@@ -317,8 +317,68 @@ S32 TSShape::addMorph(const String& name, F32 defaultWeight)
    return morphNames.size() - 1;
 }
 
+S32 TSShape::findMorphControl(const String& name) const
+{
+   for (S32 i = 0; i < morphControls.size(); i++)
+      if (morphControls[i].name.equal(name, String::NoCase))
+         return i;
+   return -1;
+}
+
+F32 TSShape::MorphCurve::evaluate(F32 x) const
+{
+   if (values.empty())
+      return 0.0f;
+   if (values.size() == 1 || x <= start || end <= start)
+      return values.first();
+   if (x >= end)
+      return values.last();
+   const F32 f = (x - start) / (end - start) * (values.size() - 1);
+   const S32 k = mClamp((S32)f, 0, values.size() - 2);
+   return values[k] + (values[k + 1] - values[k]) * (f - k);
+}
+
+F32 TSShape::evaluateMorphDriver(S32 driver, const Vector<F32>& controls) const
+{
+   if (driver < 0 || driver >= morphDrivers.size())
+      return 0.0f;
+   const MorphDriver& d = morphDrivers[driver];
+   switch (d.kind)
+   {
+   case MorphDriver::Control:
+      return (d.index >= 0 && d.index < controls.size()) ? controls[d.index] : 0.0f;
+   case MorphDriver::Curve:
+      return (d.index >= 0 && d.index < morphCurves.size() && !d.args.empty()) ?
+         morphCurves[d.index].evaluate(evaluateMorphDriver(d.args[0], controls)) : 0.0f;
+   case MorphDriver::Sum:
+   {
+      F32 sum = 0.0f;
+      for (S32 i = 0; i < d.args.size(); i++)
+         sum += (i < d.weights.size() ? d.weights[i] : 1.0f) * evaluateMorphDriver(d.args[i], controls);
+      return sum;
+   }
+   case MorphDriver::Scale:
+      return d.args.empty() ? 0.0f : d.value * evaluateMorphDriver(d.args[0], controls);
+   default:
+      return d.value;
+   }
+}
+
+bool TSShape::morphDriverUses(S32 driver, S32 control) const
+{
+   if (driver < 0 || driver >= morphDrivers.size())
+      return false;
+   const MorphDriver& d = morphDrivers[driver];
+   if (d.kind == MorphDriver::Control)
+      return d.index == control;
+   for (S32 a : d.args)
+      if (morphDriverUses(a, control))
+         return true;
+   return false;
+}
+
 static const U32 sMorphMagic = 0x4850524D;   // "MRPH"
-static const U32 sMorphFormat = 1;
+static const U32 sMorphFormat = 2;            // 2: with the morph controls
 
 void TSShape::writeMorphs(Stream* s) const
 {
@@ -370,6 +430,41 @@ void TSShape::writeMorphs(Stream* s) const
       for (S32 k = 0; k < tr.weights.size(); k++)
          s->write(tr.weights[k]);
    }
+
+   s->write((U32)morphControls.size());
+   for (const MorphControl& c : morphControls)
+   {
+      s->write((U32)c.name.length());
+      s->write(c.name.length(), c.name.c_str());
+      s->write(c.rest);
+      s->write(c.min);
+      s->write(c.max);
+   }
+   s->write((U32)morphCurves.size());
+   for (const MorphCurve& c : morphCurves)
+   {
+      s->write(c.start);
+      s->write(c.end);
+      s->write((U32)c.values.size());
+      for (F32 v : c.values)
+         s->write(v);
+   }
+   s->write((U32)morphDrivers.size());
+   for (const MorphDriver& d : morphDrivers)
+   {
+      s->write(d.kind);
+      s->write(d.index);
+      s->write(d.value);
+      s->write((U32)d.args.size());
+      for (S32 i = 0; i < d.args.size(); i++)
+      {
+         s->write(d.args[i]);
+         s->write(i < d.weights.size() ? d.weights[i] : 1.0f);
+      }
+   }
+   s->write((U32)morphDriverOf.size());
+   for (S32 d : morphDriverOf)
+      s->write(d);
 }
 
 bool TSShape::readMorphs(Stream* s)
@@ -377,6 +472,7 @@ bool TSShape::readMorphs(Stream* s)
    morphNames.clear();
    morphDefaults.clear();
    morphTracks.clear();
+   clearMorphControls();
    mPendingMorphTargets.clear();
    mPendingMorphNames.clear();
 
@@ -386,7 +482,7 @@ bool TSShape::readMorphs(Stream* s)
    U32 magic = 0, format = 0;
    s->read(&magic);
    s->read(&format);
-   if (magic != sMorphMagic || format != sMorphFormat)
+   if (magic != sMorphMagic || format < 1 || format > sMorphFormat)
    {
       Con::warnf("TSShape::read: unknown data after the material list, ignored");
       return true;
@@ -454,7 +550,100 @@ bool TSShape::readMorphs(Stream* s)
          s->read(&tr.weights[k]);
       morphTracks.push_back(tr);
    }
+
+   if (format >= 2 && !readMorphControls(s))
+      return false;
    return s->getStatus() != Stream::IOError;
+}
+
+void TSShape::clearMorphControls()
+{
+   morphControls.clear();
+   morphCurves.clear();
+   morphDrivers.clear();
+   morphDriverOf.clear();
+}
+
+bool TSShape::readMorphControls(Stream* s)
+{
+   const U32 sanity = 1u << 20;
+   U32 count = 0;
+   s->read(&count);
+   if (count > 65536)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      U32 len = 0;
+      s->read(&len);
+      if (len > 4096)
+         return false;
+      Vector<char> buf;
+      buf.setSize(len + 1);
+      s->read(len, buf.address());
+      buf[len] = 0;
+      MorphControl c;
+      c.name = buf.address();
+      s->read(&c.rest);
+      s->read(&c.min);
+      s->read(&c.max);
+      morphControls.push_back(c);
+   }
+   s->read(&count);
+   if (count > sanity)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      MorphCurve c;
+      U32 n = 0;
+      s->read(&c.start);
+      s->read(&c.end);
+      s->read(&n);
+      if (n > 65536)
+         return false;
+      c.values.setSize(n);
+      for (U32 k = 0; k < n; k++)
+         s->read(&c.values[k]);
+      morphCurves.push_back(c);
+   }
+   s->read(&count);
+   if (count > sanity)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      MorphDriver d;
+      U32 n = 0;
+      s->read(&d.kind);
+      s->read(&d.index);
+      s->read(&d.value);
+      s->read(&n);
+      if (n > 4096)
+         return false;
+      for (U32 k = 0; k < n; k++)
+      {
+         S32 a = -1;
+         F32 w = 1.0f;
+         s->read(&a);
+         s->read(&w);
+         if (a < 0 || a >= (S32)i)   // each node reads only nodes before it: no loops
+            return false;
+         d.args.push_back(a);
+         d.weights.push_back(w);
+      }
+      if ((d.kind == MorphDriver::Control && (d.index < 0 || d.index >= morphControls.size())) ||
+          (d.kind == MorphDriver::Curve && (d.index < 0 || d.index >= morphCurves.size() || d.args.empty())))
+         return false;
+      morphDrivers.push_back(d);
+   }
+   s->read(&count);
+   if (count > 65536)
+      return false;
+   for (U32 i = 0; i < count; i++)
+   {
+      S32 d = -1;
+      s->read(&d);
+      morphDriverOf.push_back(d >= 0 && d < morphDrivers.size() ? d : -1);
+   }
+   return true;
 }
 
 S32 TSShape::findNode(S32 nameIndex) const
@@ -2262,6 +2451,7 @@ bool TSShape::read(Stream * s)
          morphNames.clear();
          morphDefaults.clear();
          morphTracks.clear();
+         clearMorphControls();
          mPendingMorphTargets.clear();
          mPendingMorphNames.clear();
       }

@@ -35,6 +35,8 @@
 #include "core/volume.h"
 #include "ts/collada/colladaUtils.h"
 #include "ts/tsShape.h"
+#include <functional>
+#include <map>
 #include "ts/tsShapeConstruct.h"
 
 #if !defined(TORQUE_DISABLE_MEMORY_MANAGER)
@@ -329,4 +331,135 @@ static bool sReadMaya(const Torque::Path& path, TSShape*& resShape)
 
    resShape = tss;
    return true;
+}
+
+//-----------------------------------------------------------------------------
+// Set driven keys: the face controls, kept on the shape so they can be set in Torque
+
+void MayaShapeLoader::generateMorphControls()
+{
+   using namespace MayaAscii;
+   if (!mScene || mScene->drivers.empty() || !shape->hasMorphs())
+      return;
+
+   std::map<int, S32> driverMap, curveMap, controlMap;
+   // each control's span: where the key curves that read it straight (or through a unit conversion) have keys
+   std::map<S32, std::pair<F32, F32> > spans;
+
+   std::function<S32(int)> add = [&](int index) -> S32
+   {
+      auto known = driverMap.find(index);
+      if (known != driverMap.end())
+         return known->second;
+      const Driver& d = mScene->drivers[(size_t)index];
+      TSShape::MorphDriver md;
+      md.value = (F32)d.value;
+      for (int a : d.args)
+      {
+         const S32 arg = add(a);
+         if (arg < 0)
+            return driverMap[index] = -1;
+         md.args.push_back(arg);
+      }
+      for (double w : d.weights)
+         md.weights.push_back((F32)w);
+      switch (d.kind)
+      {
+      case Driver::Input:
+      {
+         auto c = controlMap.find(d.input);
+         if (c == controlMap.end())
+         {
+            const DriverInput& in = mScene->driverInputs[(size_t)d.input];
+            TSShape::MorphControl mc;
+            mc.name = String::ToString("%s.%s", in.node.c_str(), in.attr.c_str());
+            mc.rest = mc.min = mc.max = (F32)in.value;
+            shape->morphControls.push_back(mc);
+            c = controlMap.emplace(d.input, shape->morphControls.size() - 1).first;
+         }
+         md.kind = TSShape::MorphDriver::Control;
+         md.index = c->second;
+         break;
+      }
+      case Driver::Keyed:
+      {
+         auto c = curveMap.find(d.curve);
+         const Curve& curve = mScene->curves[(size_t)d.curve];
+         if (c == curveMap.end())
+         {
+            // sampled evenly over its keys: exact for the linear keys face rigs mostly use
+            TSShape::MorphCurve mc;
+            if (!curve.time.empty())
+            {
+               mc.start = (F32)curve.time.front();
+               mc.end = (F32)curve.time.back();
+               const S32 n = curve.time.size() > 1 ? 64 : 1;
+               for (S32 k = 0; k < n; k++)
+                  mc.values.push_back((F32)curve.evaluate(n > 1 ? mc.start + (mc.end - mc.start) * k / (n - 1) : mc.start));
+            }
+            shape->morphCurves.push_back(mc);
+            c = curveMap.emplace(d.curve, shape->morphCurves.size() - 1).first;
+         }
+         md.kind = TSShape::MorphDriver::Curve;
+         md.index = c->second;
+         // the control it reads, straight or through a unit conversion: the keys' span is where it acts
+         const TSShape::MorphDriver* arg = &shape->morphDrivers[md.args[0]];
+         F32 factor = 1.0f;
+         if (arg->kind == TSShape::MorphDriver::Scale && arg->value != 0.0f)
+         {
+            factor = arg->value;
+            arg = &shape->morphDrivers[arg->args[0]];
+         }
+         if (arg->kind == TSShape::MorphDriver::Control && !curve.time.empty())
+         {
+            const F32 a = (F32)curve.time.front() / factor, b = (F32)curve.time.back() / factor;
+            auto& sp = spans.emplace(arg->index, std::make_pair(getMin(a, b), getMax(a, b))).first->second;
+            sp.first = getMin(sp.first, getMin(a, b));
+            sp.second = getMax(sp.second, getMax(a, b));
+         }
+         break;
+      }
+      case Driver::Sum:      md.kind = TSShape::MorphDriver::Sum; break;
+      case Driver::Scale:    md.kind = TSShape::MorphDriver::Scale; break;
+      default:               md.kind = TSShape::MorphDriver::Constant; break;
+      }
+      shape->morphDrivers.push_back(md);
+      return driverMap[index] = shape->morphDrivers.size() - 1;
+   };
+
+   shape->morphDriverOf.setSize(shape->morphNames.size());
+   for (S32 i = 0; i < shape->morphDriverOf.size(); i++)
+      shape->morphDriverOf[i] = -1;
+   bool any = false;
+   for (const Mesh& mesh : mScene->meshes)
+      for (const MeshPart& part : mesh.parts)
+         for (const Morph& mo : part.morphs)
+         {
+            const S32 morph = shape->findMorph(mo.name.c_str());
+            if (mo.driver < 0 || morph < 0 || shape->morphDriverOf[morph] >= 0)
+               continue;
+            shape->morphDriverOf[morph] = add(mo.driver);
+            any |= shape->morphDriverOf[morph] >= 0;
+         }
+   if (!any)
+   {
+      shape->clearMorphControls();
+      return;
+   }
+   for (S32 c = 0; c < shape->morphControls.size(); c++)
+   {
+      TSShape::MorphControl& mc = shape->morphControls[c];
+      auto sp = spans.find(c);
+      if (sp != spans.end())
+      {
+         mc.min = getMin(mc.min, sp->second.first);
+         mc.max = getMax(mc.max, sp->second.second);
+      }
+      if (mc.max <= mc.min)
+         mc.max = mc.min + 1.0f;
+   }
+   S32 driven = 0;
+   for (S32 d : shape->morphDriverOf)
+      driven += d >= 0;
+   Con::printf("[MAYA] %d morph controls drive %d morphs", shape->morphControls.size(), driven);
 }

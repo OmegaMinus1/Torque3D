@@ -206,6 +206,9 @@ void TSShapeInstance::buildInstanceData(TSShape * _shape, bool loadMaterials)
 
    // morph targets: weights per instance, drawn from this instance's own copy of the vertex buffer
    mMorphSet = mShape->morphDefaults;
+   mMorphControlSet.setSize(mShape->morphControls.size());
+   for (S32 i = 0; i < mMorphControlSet.size(); i++)
+      mMorphControlSet[i] = mShape->morphControls[i].rest;
    mMorphWeights = mShape->morphDefaults;
    mMorphVersion = 1;
    for (S32 i = 0; i < mMeshObjects.size(); i++)

@@ -48,6 +48,21 @@ struct ShapeMorphs
       return i;
    }
 
+   /// a morph control by its name, or by its number
+   static S32 resolveControl(const TSShapeInstance* si, const char* nameOrIndex)
+   {
+      if (!si || !nameOrIndex || !nameOrIndex[0])
+         return -1;
+      S32 i = si->findMorphControl(nameOrIndex);
+      if (i < 0 && dIsdigit(nameOrIndex[0]))
+      {
+         i = dAtoi(nameOrIndex);
+         if (i >= si->getMorphControlCount())
+            i = -1;
+      }
+      return i;
+   }
+
    bool set(TSShapeInstance* si, S32 morph, F32 weight)
    {
       if (!si || morph < 0 || morph >= si->getMorphCount())
@@ -112,6 +127,38 @@ struct ShapeMorphs
       if (!si || index < 0 || index >= si->getMorphCount()) \
          return ""; \
       return si->getShape()->getName(si->getShape()->morphNames[index]).c_str(); \
+   } \
+   DefineEngineMethod(ClassName, setMorphControl, bool, (const char* control, F32 value), , \
+      "@brief Set a morph control (a face rig's slider, read from the shape's set driven keys): the weights of the " \
+      "morphs it drives follow, as setMorphWeight sets them.\n" \
+      "@param control its name (node.attribute), or its number\n@param value the value\n" \
+      "@return false if there's no such control\n") \
+   { \
+      TSShapeInstance* si = object->getShapeInstance(); \
+      const S32 c = ShapeMorphs::resolveControl(si, control); \
+      if (c < 0) \
+         return false; \
+      for (S32 m : si->setMorphControl(c, value)) \
+         object->setMorph(m, si->getMorphWeight(m)); \
+      return true; \
+   } \
+   DefineEngineMethod(ClassName, getMorphControl, F32, (const char* control), , \
+      "@brief A morph control's value as set (0 for no such control).\n@param control its name, or its number\n") \
+   { \
+      TSShapeInstance* si = object->getShapeInstance(); \
+      return si ? si->getMorphControl(ShapeMorphs::resolveControl(si, control)) : 0.0f; \
+   } \
+   DefineEngineMethod(ClassName, getMorphControlCount, S32, (), , "@brief How many morph controls the shape has.\n") \
+   { \
+      return object->getShapeInstance() ? object->getShapeInstance()->getMorphControlCount() : 0; \
+   } \
+   DefineEngineMethod(ClassName, getMorphControlName, const char*, (S32 index), , \
+      "@brief A morph control's name by its number (\"\" past the last).\n") \
+   { \
+      TSShapeInstance* si = object->getShapeInstance(); \
+      if (!si || index < 0 || index >= si->getMorphControlCount()) \
+         return ""; \
+      return si->getShape()->morphControls[index].name.c_str(); \
    }
 
 #endif // _SHAPEMORPHS_H_

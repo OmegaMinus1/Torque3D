@@ -359,6 +359,41 @@ public:
    };
    Vector<MorphTrack> morphTracks;
 
+   /// Controls that work morph weights out, as a face rig's sliders do: a driven morph's weight is an expression
+   /// of the controls (morphDriverOf), held as small nodes, each after the nodes it reads (args).
+   struct MorphControl
+   {
+      String name;
+      F32 rest = 0.0f;              ///< its value before anything sets it
+      F32 min = 0.0f, max = 1.0f;   ///< the span its morphs answer over
+   };
+   struct MorphDriver
+   {
+      enum Kind { Control, Curve, Sum, Scale, Constant };
+      S32 kind = Constant;
+      S32 index = -1;       ///< Control: the control; Curve: the curve (of args[0])
+      Vector<S32> args;     ///< Curve and Scale: one; Sum: each term
+      Vector<F32> weights;  ///< Sum: each term's weight
+      F32 value = 0.0f;     ///< Scale: the factor; Constant: the value
+   };
+   /// a curve sampled evenly from start to end; its first and last samples hold outside
+   struct MorphCurve
+   {
+      F32 start = 0.0f, end = 0.0f;
+      Vector<F32> values;
+      F32 evaluate(F32 x) const;
+   };
+   Vector<MorphControl> morphControls;
+   Vector<MorphDriver> morphDrivers;
+   Vector<MorphCurve> morphCurves;
+   Vector<S32> morphDriverOf;   ///< per morph: the driver working its weight out, or -1 (empty if none are driven)
+
+   S32 findMorphControl(const String& name) const;
+   F32 evaluateMorphDriver(S32 driver, const Vector<F32>& controls) const;
+   bool morphDriverUses(S32 driver, S32 control) const;
+   void clearMorphControls();
+   bool readMorphControls(Stream* s);
+
    S32 findMorph(const String& name) const;
    S32 addMorph(const String& name, F32 defaultWeight);
    bool hasMorphs() const { return !morphNames.empty(); }
