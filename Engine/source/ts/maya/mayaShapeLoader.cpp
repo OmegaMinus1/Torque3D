@@ -231,7 +231,14 @@ bool MayaShapeLoader::getMaterialMaps(const Torque::Path& path, Vector<MaterialM
 {
    out.clear();
    char osPath[1024];
-   Platform::makeFullPathName(path.getFullPath().c_str(), osPath, sizeof(osPath));
+   // the file on disk: a relative path is from Torque's working folder, as the shape itself is read, and a
+   // mounted one (game:/...) goes through its file system
+   Torque::Path torquePath = path;
+   if (torquePath.isRelative())
+      torquePath = Torque::Path::Join(Torque::FS::GetCwd().getFullPath(), '/', path.getFullPath());
+   Torque::FS::FileSystemRef fs = Torque::FS::GetFileSystem(torquePath);
+   const String native = fs ? fs->mapTo(torquePath).getFullPath() : String(path.getFullPath());
+   Platform::makeFullPathName(native.c_str(), osPath, sizeof(osPath));
    MayaAscii::Scene scene;
    std::string error;
    if (!MayaAscii::loadFile(osPath, scene, &error))
