@@ -116,6 +116,13 @@ function isShapeFormat(%fileExt)
    return false;
 }
 
+/// a file dialog filter for every shape format isShapeFormat takes
+function getShapeFileFilter()
+{
+   return "Shape Files(*.dae, *.fbx, *.gltf, *.glb, *.obj, *.blend, *.ma, *.dts, *.dsq)|" @
+      "*.dae;*.fbx;*.gltf;*.glb;*.obj;*.blend;*.ma;*.dts;*.dsq";
+}
+
 function isSoundFormat(%fileExt)
 {
    if( (%fileExt $= ".ogg") || (%fileExt $= ".wav") || (%fileExt $= ".mp3"))
@@ -749,7 +756,7 @@ function ImportAssetWindow::addNewImportingAsset(%this, %filterType)
    if(%filterType $= "Image" || %filterType $= "")
       %filter = "Images Files(*.jpg,*.png,*.tga,*.bmp,*.dds)|*.jpg;*.png;*.tga;*.bmp;*.dds|" @ %filter;
    if(%filterType $= "Shape" || %filterType $= "")
-      %filter = "Shape Files(*.dae, *.cached.dts)|*.dae;*.cached.dts|" @ %filter;
+      %filter = getShapeFileFilter() @ "|" @ %filter;
       
    //get our item depending on which action we're trying for
    if(ImportAssetActions.visible)
@@ -869,7 +876,7 @@ function ImportAssetWindow::ImportAssets(%this)
 function ImportAssetWindow::findMissingFile(%this, %assetItem)
 {
    if(%assetItem.assetType $= "ShapeAsset")
-      %filters = "Shape Files(*.dae, *.cached.dts)|*.dae;*.cached.dts";
+      %filters = getShapeFileFilter();
    else if(%assetItem.assetType $= "ImageAsset")
       %filters = "Images Files(*.jpg,*.png,*.tga,*.bmp,*.dds)|*.jpg;*.png;*.tga;*.bmp;*.dds";
       
