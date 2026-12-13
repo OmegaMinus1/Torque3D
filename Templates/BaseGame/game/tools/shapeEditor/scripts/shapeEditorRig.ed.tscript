@@ -5,7 +5,9 @@
 // blend their bones, twist joints, generated detail levels, and a preview of
 // the shape's morph targets. Skinning, twist and LOD changes are shape edits
 // like the others: undone with Ctrl Z and saved to the shape's
-// TSShapeConstructor script. Morph weights only pose the preview.
+// TSShapeConstructor script. Morph weights only pose the preview, and so do
+// morph controls: a face rig's sliders, read from the shape's set driven keys,
+// each setting the weights of the morphs it drives.
 //-----------------------------------------------------------------------------
 
 function ShapeEdRig::label( %page, %text, %x, %y, %w )
@@ -93,30 +95,30 @@ function ShapeEdRig::build()
    ShapeEdRig::button( %page, "Auto Twist", "ShapeEdRigPage.autoTwist();", 166, 80, 70,
       "Make the usual rules for joints named like twist joints." );
 
-   ShapeEdRig::label( %page, "LODs", 6, 112, 80 );
-   ShapeEdRig::edit( %page, "lodLevels", "3", 90, 112, 28 );
-   ShapeEdRig::label( %page, "keep", 122, 112, 30 );
-   ShapeEdRig::edit( %page, "lodRatio", "0.5", 152, 112, 34 );
-   ShapeEdRig::label( %page, "error", 192, 112, 30 );
-   ShapeEdRig::edit( %page, "lodError", "0.05", 224, 112, 40 );
-   ShapeEdRig::button( %page, "Generate LODs", "ShapeEdRigPage.generateLODs();", 90, 136, 100,
+   ShapeEdRig::label( %page, "LODs", 6, 108, 80 );
+   ShapeEdRig::edit( %page, "lodLevels", "3", 90, 108, 28 );
+   ShapeEdRig::label( %page, "keep", 122, 108, 30 );
+   ShapeEdRig::edit( %page, "lodRatio", "0.5", 152, 108, 34 );
+   ShapeEdRig::label( %page, "error", 192, 108, 30 );
+   ShapeEdRig::edit( %page, "lodError", "0.05", 224, 108, 40 );
+   ShapeEdRig::button( %page, "Generate", "ShapeEdRigPage.generateLODs();", 270, 107, 66,
       "Simplify the top detail level into this many more levels, each keeping this share of the triangles above it." );
 
-   ShapeEdRig::label( %page, "Morph", 6, 170, 80 );
+   ShapeEdRig::label( %page, "Morph", 6, 138, 80 );
    %page.add( new GuiPopUpMenuCtrl()
    {
       profile = "ToolsGuiPopUpMenuProfile";
       internalName = "morphList";
-      position = "90 170";
+      position = "90 138";
       extent = "216 20";
       command = "ShapeEdRigPage.onMorphPicked();";
    } );
-   ShapeEdRig::label( %page, "Weight", 6, 194, 80 );
+   ShapeEdRig::label( %page, "Weight", 6, 160, 80 );
    %page.add( new GuiSliderCtrl()
    {
       profile = "ToolsGuiSliderProfile";
       internalName = "morphWeight";
-      position = "90 196";
+      position = "90 162";
       extent = "170 18";
       range = "0 1";
       ticks = "0";
@@ -124,15 +126,40 @@ function ShapeEdRig::build()
       command = "ShapeEdRigPage.onMorphWeight();";
       altCommand = "ShapeEdRigPage.onMorphWeight();";
    } );
-   ShapeEdRig::label( %page, "", 266, 194, 40 );
+   ShapeEdRig::label( %page, "", 266, 160, 40 );
    ShapeEdRigPage.weightText = %page.getObject( %page.getCount() - 1 );
+
+   ShapeEdRig::label( %page, "Control", 6, 186, 80 );
+   %page.add( new GuiPopUpMenuCtrl()
+   {
+      profile = "ToolsGuiPopUpMenuProfile";
+      internalName = "controlList";
+      position = "90 186";
+      extent = "216 20";
+      command = "ShapeEdRigPage.onControlPicked();";
+   } );
+   ShapeEdRig::label( %page, "Value", 6, 208, 80 );
+   %page.add( new GuiSliderCtrl()
+   {
+      profile = "ToolsGuiSliderProfile";
+      internalName = "controlValue";
+      position = "90 210";
+      extent = "170 18";
+      range = "0 1";
+      ticks = "0";
+      value = "0";
+      command = "ShapeEdRigPage.onControlValue();";
+      altCommand = "ShapeEdRigPage.onControlValue();";
+   } );
+   ShapeEdRig::label( %page, "", 266, 208, 40 );
+   ShapeEdRigPage.controlText = %page.getObject( %page.getCount() - 1 );
 
    %page.add( new GuiTextCtrl()
    {
       profile = "ToolsGuiTextProfile";
       internalName = "status";
       text = "";
-      position = "6 222";
+      position = "6 230";
       extent = "330 18";
       horizSizing = "width";
    } );
@@ -158,6 +185,20 @@ function ShapeEdRigPage::refresh( %this )
       %list.setText( "(no morph targets)" );
       %this-->morphWeight.setValue( 0 );
       %this.weightText.setText( "" );
+   }
+
+   %list = %this-->controlList;
+   %list.clear();
+   %count = ShapeEdShapeView.getMorphControlCount();
+   for ( %i = 0; %i < %count; %i++ )
+      %list.add( ShapeEdShapeView.getMorphControlName( %i ), %i );
+   if ( %count > 0 )
+      %list.setSelected( 0 );
+   else
+   {
+      %list.setText( "(no morph controls)" );
+      %this-->controlValue.setValue( 0 );
+      %this.controlText.setText( "" );
    }
    %this-->status.setText( "" );
 }
@@ -357,6 +398,32 @@ function ShapeEdRigPage::onMorphWeight( %this )
       return;
    %w = %this-->morphWeight.getValue();
    ShapeEdShapeView.setMorphWeight( %this-->morphList.getSelected(), %w );
+   %this.weightText.setText( mFloatLength( %w, 2 ) );
+}
+
+function ShapeEdRigPage::onControlPicked( %this )
+{
+   %i = %this-->controlList.getSelected();
+   %range = ShapeEdShapeView.getMorphControlRange( %i );
+   %slider = %this-->controlValue;
+   %this.settingControl = true;
+   %slider.range = getWord( %range, 0 ) SPC getWord( %range, 1 );
+   %v = ShapeEdShapeView.getMorphControl( %i );
+   %slider.setValue( %v );
+   %this.settingControl = false;
+   %this.controlText.setText( mFloatLength( %v, 2 ) );
+}
+
+function ShapeEdRigPage::onControlValue( %this )
+{
+   if ( %this.settingControl || ShapeEdShapeView.getMorphControlCount() == 0 )
+      return;
+   %v = %this-->controlValue.getValue();
+   ShapeEdShapeView.setMorphControl( %this-->controlList.getSelected(), %v );
+   %this.controlText.setText( mFloatLength( %v, 2 ) );
+   // the morph shown above may be one this control drives
+   %w = ShapeEdShapeView.getMorphWeight( %this-->morphList.getSelected() );
+   %this-->morphWeight.setValue( %w );
    %this.weightText.setText( mFloatLength( %w, 2 ) );
 }
 
