@@ -773,7 +773,7 @@ void Trigger::potentialEnterObject(GameBase* enter)
       mTripped = true;
 
       if (isServerObject() && mTimeline && *mTimeline && mObjects.size() == 1)
-         Timeline::triggerEntered(mTimeline, &mTimelinePlayed, mTimelineOnce);
+         Timeline::triggerEntered(mTimeline, &mTimelinePlayed, mTimelineOnce, enter);
    }
 }
 

@@ -17,6 +17,8 @@
 #endif
 
 class Timeline;
+class GameConnection;
+class SceneObject;
 
 /// One track of a timeline: a target and its keys (continuous values) or
 /// clips (things that happen at a time). Keys and clips are the dynamic
@@ -33,6 +35,7 @@ public:
       KindLight,     ///< brightness, colour and range of a LightBase
       KindField,     ///< one plain number, colour or point field
       KindEvents,    ///< instant clips
+      KindCamera,    ///< position, look and field of view of the cutscene camera
       KindUnknown
    };
 
@@ -74,6 +77,9 @@ protected:
    String mTargetResolved;
    bool mFieldChecked;
    bool mFieldAllowed;
+   Vector<F32> mCameraValue;   ///< a Camera track's last values
+
+   friend class Timeline;
 
    void parse();
    void evaluate(S32 time, Vector<F32>& out) const;
@@ -81,6 +87,7 @@ protected:
    void applyObject(SimObject* target, const Vector<F32>& v);
    void applyLight(SimObject* target, const Vector<F32>& v);
    void applyField(SimObject* target, const Vector<F32>& v);
+   void applyCamera(SimObject* target, const Vector<F32>& v);
    void fireClip(Timeline* timeline, const Clip& clip, bool forward);
 
 public:
@@ -101,6 +108,11 @@ public:
    void apply(S32 time);
    /// Fire the clips whose time is crossed going from one time to another.
    void fire(Timeline* timeline, S32 from, S32 to);
+
+   /// The track's values at a time, as keys are eased.
+   void valueAt(S32 time, Vector<F32>& out);
+   /// A Camera track's values as last applied: x y z ax ay az angle [fov].
+   const Vector<F32>& getCameraValue() const { return mCameraValue; }
 
    const Vector<Key>& getKeys() { if (mDirty) parse(); return mKeys; }
    const Vector<Clip>& getClips() { if (mDirty) parse(); return mClips; }
@@ -128,8 +140,30 @@ protected:
    S32 mLoopsDone;
    bool mAutoStarted;
 
+   // Cutscenes.
+   bool mCutscene;
+   bool mLetterbox;
+   bool mLockInput;
+   bool mSkippable;
+   StringTableEntry mAudience;
+
+   struct Viewer;
+   Vector<Viewer*> mViewers;    ///< the audience while a cutscene runs
+   bool mCutsceneOn;
+   SimObjectPtr<SimObject> mStarter;          ///< the client whose object entered the trigger
+   SimObjectPtr<SimObject> mNamedCamera;      ///< a Camera track's own camera, lent to the first viewer
+   String mNamedCameraMode;
+
    void applyAll(S32 time);
    void fireAll(S32 from, S32 to);
+   /// Fire every clip crossed from one time to another, all tracks together
+   /// in time order: what a skip does.
+   void fireInOrder(S32 from, S32 to);
+
+   TimelineTrack* cutsceneTrack();
+   void startCutscene();
+   void endCutscene();
+   void updateViewers();
 
 public:
    Timeline();
@@ -160,12 +194,25 @@ public:
    void pause();
    void setTime(S32 time);
    void reverse();
+   /// Jump to the end: fire every clip not yet fired, in order, set every
+   /// track's last value, then end as reaching the end does.
+   void skip();
 
    /// Advance by a time in ms: what a tick does, callable for tests.
    void step(S32 ms);
 
+   /// Play for one client: the audience when it is "trigger".
+   void playFor(GameConnection* client, S32 from = -1);
+   bool isCutsceneOn() const { return mCutsceneOn; }
+   bool isSkippable() const { return mSkippable; }
+   bool hasViewer(GameConnection* client) const;
+   /// The camera a client looks through while the cutscene runs, or NULL.
+   SceneObject* getViewCamera(GameConnection* client) const;
+   /// Skip every skippable cutscene a client is watching. Returns how many.
+   static S32 skipFor(GameConnection* client);
+
    /// What a Trigger with a timeline field calls.
-   static void triggerEntered(StringTableEntry name, bool* playedOnce, bool once);
+   static void triggerEntered(StringTableEntry name, bool* playedOnce, bool once, SceneObject* enter = NULL);
    static void triggerEmptied(StringTableEntry name, bool reverse);
    static Timeline* find(const char* name);
 };

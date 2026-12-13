@@ -283,6 +283,10 @@ public:
    
    void setCameraObject(GameBase *);
    GameBase* getCameraObject();
+   /// The camera object as set, without falling back to the control object.
+   GameBase* getCameraObjectSet() { return mCameraObject; }
+   /// Whether first person is asked for (isFirstPerson() says where the camera is now).
+   bool getFirstPersonSetting() const { return mFirstPerson; }
    
    bool getControlCameraTransform(F32 dt,MatrixF* mat);
    bool getControlCameraVelocity(Point3F *vel);

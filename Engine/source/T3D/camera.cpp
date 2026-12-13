@@ -1144,8 +1144,28 @@ void Camera::readPacketData(GameConnection *connection, BitStream *bstream)
    }
 
    _setPosition(pos,rot);
+   if (mMode == StationaryMode && connection->getControlObject() != this)
+   {
+      // A stationary camera that isn't this client's control object only
+      // moves when the server moves it (a timeline's cutscene camera): ease
+      // from where it was to the new place over the tick, unless it jumped.
+      Point3F posVec = mDelta.pos - pos;
+      Point3F rotVec = mDelta.rot - rot;
+      for (U32 i = 0; i < 3; i++)
+      {
+         if (rotVec[i] > M_PI_F)
+            rotVec[i] -= M_2PI_F;
+         else if (rotVec[i] < -M_PI_F)
+            rotVec[i] += M_2PI_F;
+      }
+      const bool jumped = posVec.lenSquared() > 10.0f * 10.0f || mFabs(rotVec.x) > M_HALFPI_F || mFabs(rotVec.z) > M_HALFPI_F;
+      mDelta.pos = pos;
+      mDelta.rot = rot;
+      mDelta.posVec = jumped ? Point3F(0.0f, 0.0f, 0.0f) : posVec;
+      mDelta.rotVec = jumped ? Point3F(0.0f, 0.0f, 0.0f) : rotVec;
+   }
    // Movement in OrbitObjectMode is not input-based - don't reset interpolation
-   if(mMode != OrbitObjectMode)
+   else if(mMode != OrbitObjectMode)
    {
       mDelta.pos = pos;
       mDelta.posVec.set(0.0f, 0.0f, 0.0f);
