@@ -120,6 +120,10 @@ TSStatic::TSStatic()
 
    mPlayAmbient = true;
    mAmbientThread = NULL;
+   mAmbientSequence = StringTable->EmptyString();
+   mSeqDriven = false;
+   mSeqTimeScale = 1.0f;
+   mSeqTransition = 0.0f;
 
    mAllowPlayerStep = false;
 
@@ -228,6 +232,8 @@ void TSStatic::initPersistFields()
       "Percent Animation Offset.");
    addFieldV("AnimSpeed", TypeRangedF32, Offset(mAnimSpeed, TSStatic), &speedValidator,
       "Percent Animation Speed.");
+   addField("ambientSequence", TypeString, Offset(mAmbientSequence, TSStatic),
+      "The sequence playAmbient plays; empty for the one named \"ambient\". playSequence() sets it.");
    endGroup("Animation");
 
    addGroup("Rendering");
@@ -441,8 +447,8 @@ bool TSStatic::_createShape()
 
       prepCollision();
 
-      // Find the "ambient" animation if it exists
-      S32 ambientSeq = shape->findSequence("ambient");
+      // Find the "ambient" animation (or the one ambientSequence names) if it exists
+      S32 ambientSeq = shape->findSequence((mAmbientSequence && *mAmbientSequence) ? mAmbientSequence : "ambient");
 
       if (ambientSeq > -1 && !mAmbientThread)
          mAmbientThread = mShapeInstance->addThread();
@@ -643,7 +649,7 @@ void TSStatic::processTick(const Move* move)
          _pinAmbientToRenderTime();
       else
       {
-         mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
+         mShapeInstance->setTimeScale(mAmbientThread, getSequenceTimeScale());
          mShapeInstance->advanceTime( TickSec, mAmbientThread );
       }
    }
@@ -667,7 +673,7 @@ void TSStatic::advanceTime(F32 dt)
          _pinAmbientToRenderTime();
       else
       {
-         mShapeInstance->setTimeScale(mAmbientThread, mAnimSpeed);
+         mShapeInstance->setTimeScale(mAmbientThread, getSequenceTimeScale());
          mShapeInstance->advanceTime( dt, mAmbientThread );
       }
    }
@@ -966,6 +972,8 @@ U32 TSStatic::packUpdate(NetConnection* con, U32 mask, BitStream* stream)
 
       stream->write(mForceDetail);
 
+      stream->writeString(mAmbientSequence);
+
       if (stream->writeFlag(mPlayAmbient && hasAnim()))
       {
          if (stream->writeFlag(mAnimOffset != 0.0f))
@@ -999,6 +1007,17 @@ U32 TSStatic::packUpdate(NetConnection* con, U32 mask, BitStream* stream)
    }
 
    stream->write(mOverrideColor);
+
+   // A sequence set by playSequence, after the options above so it wins
+   // over their ambient settings.
+   if (stream->writeFlag((mask & AnimationMask) && mSeqDriven))
+   {
+      stream->writeString(mAmbientSequence);
+      stream->writeFlag(mPlayAmbient);
+      stream->write(mSeqTimeScale);
+      stream->write(mAmbientThread && mShapeInstance ? mShapeInstance->getPos(mAmbientThread) : 0.0f);
+      stream->write(mSeqTransition);
+   }
 
    if (stream->writeFlag(mask & MaterialMask))
    {
@@ -1091,6 +1110,8 @@ void TSStatic::unpackUpdate(NetConnection* con, BitStream* stream)
 
       stream->read(&mForceDetail);
 
+      mAmbientSequence = stream->readSTString();
+
       mPlayAmbient = stream->readFlag();
       if (mPlayAmbient)
       {
@@ -1133,6 +1154,35 @@ void TSStatic::unpackUpdate(NetConnection* con, BitStream* stream)
 
    stream->read(&mOverrideColor);
 
+   if (stream->readFlag()) // AnimationMask
+   {
+      StringTableEntry seqName = stream->readSTString();
+      mPlayAmbient = stream->readFlag();
+      stream->read(&mSeqTimeScale);
+      F32 pos = 0.0f, transition = 0.0f;
+      stream->read(&pos);
+      stream->read(&transition);
+      mSeqDriven = true;
+      const bool changed = seqName != mAmbientSequence;
+      mAmbientSequence = seqName;
+      S32 seq = (mShapeInstance && *seqName) ? mShapeInstance->getShape()->findSequence(seqName) : -1;
+      if (!*seqName && mShapeInstance && mAmbientThread)
+      {
+         // Taken away: the rest pose.
+         mShapeInstance->destroyThread(mAmbientThread);
+         mAmbientThread = NULL;
+      }
+      if (seq >= 0)
+      {
+         if (!mAmbientThread)
+            mAmbientThread = mShapeInstance->addThread();
+         if (changed && transition > 0.0f && mAmbientThread->getSeqIndex() != seq)
+            mShapeInstance->transitionToSequence(mAmbientThread, seq, pos, transition, true);
+         else if (mAmbientThread->getSeqIndex() != seq || mFabs(mShapeInstance->getPos(mAmbientThread) - pos) > 0.002f)
+            mShapeInstance->setSequence(mAmbientThread, seq, pos);
+      }
+   }
+
    if (stream->readFlag())
    {
       mChangingMaterials.clear();
@@ -1158,6 +1208,141 @@ void TSStatic::unpackUpdate(NetConnection* con, BitStream* stream)
    if (isProperlyAdded())
       _updateShouldTick();
    set_special_typing();
+}
+
+//----------------------------------------------------------------------------
+// Sequences played from code (timelines)
+//----------------------------------------------------------------------------
+
+bool TSStatic::playSequence(const char* name, F32 timeScale, F32 pos, F32 transition)
+{
+   if (!mShapeInstance || !name || !*name)
+      return false;
+   const S32 seq = mShapeInstance->getShape()->findSequence(name);
+   if (seq < 0)
+      return false;
+   pos = mClampF(pos, 0.0f, 1.0f);
+   const bool blend = transition > 0.0f && mAmbientThread && mAmbientThread->getSeqIndex() != seq;
+   if (!mAmbientThread)
+      mAmbientThread = mShapeInstance->addThread();
+   if (blend)
+      mShapeInstance->transitionToSequence(mAmbientThread, seq, pos, transition, true);
+   else
+      mShapeInstance->setSequence(mAmbientThread, seq, pos);
+   mAmbientSequence = StringTable->insert(name);
+   mPlayAmbient = true;
+   mSeqDriven = true;
+   mSeqTimeScale = timeScale;
+   mSeqTransition = blend ? transition : 0.0f;
+   setMaskBits(AnimationMask);
+   _updateShouldTick();
+   return true;
+}
+
+void TSStatic::stopSequence()
+{
+   if (!mPlayAmbient)
+      return;
+   mPlayAmbient = false;
+   mSeqDriven = true;
+   mSeqTransition = 0.0f;
+   setMaskBits(AnimationMask);
+   _updateShouldTick();
+}
+
+void TSStatic::clearSequence()
+{
+   if (mShapeInstance && mAmbientThread)
+      mShapeInstance->destroyThread(mAmbientThread);
+   mAmbientThread = NULL;
+   mAmbientSequence = StringTable->EmptyString();
+   mPlayAmbient = false;
+   mSeqDriven = true;
+   mSeqTransition = 0.0f;
+   setMaskBits(AnimationMask);
+   _updateShouldTick();
+}
+
+void TSStatic::setSequencePosition(F32 pos)
+{
+   if (!mShapeInstance || !mAmbientThread)
+      return;
+   mShapeInstance->setSequence(mAmbientThread, mAmbientThread->getSeqIndex(), mClampF(pos, 0.0f, 1.0f));
+   mSeqDriven = true;
+   mSeqTransition = 0.0f;
+   setMaskBits(AnimationMask);
+}
+
+void TSStatic::setSequenceTimeScale(F32 timeScale)
+{
+   if (mSeqDriven && mSeqTimeScale == timeScale)
+      return;
+   mSeqDriven = true;
+   mSeqTimeScale = timeScale;
+   mSeqTransition = 0.0f;
+   setMaskBits(AnimationMask);
+}
+
+const char* TSStatic::getSequenceName()
+{
+   if (!mShapeInstance || !mAmbientThread)
+      return "";
+   const TSShape* shape = mShapeInstance->getShape();
+   return shape->getName(shape->sequences[mAmbientThread->getSeqIndex()].nameIndex);
+}
+
+F32 TSStatic::getSequencePosition()
+{
+   return (mShapeInstance && mAmbientThread) ? mShapeInstance->getPos(mAmbientThread) : 0.0f;
+}
+
+DefineEngineMethod(TSStatic, playSequence, bool, (const char* name, F32 timeScale, F32 pos, F32 transition), (1.0f, 0.0f, 0.0f),
+   "@brief Play a sequence on the shape's ambient thread.\n\n"
+   "@param name The sequence.\n@param timeScale Its speed; negative plays it backwards.\n"
+   "@param pos Where to start, 0 to 1.\n@param transition Seconds to blend from the sequence it played.\n"
+   "@return False if the shape has no such sequence.\n")
+{
+   return object->playSequence(name, timeScale, pos, transition);
+}
+
+DefineEngineMethod(TSStatic, stopSequence, void, (), , "Stop the ambient thread where it is.\n")
+{
+   object->stopSequence();
+}
+
+DefineEngineMethod(TSStatic, clearSequence, void, (), , "Take the ambient thread away: the shape goes back to its rest pose.\n")
+{
+   object->clearSequence();
+}
+
+DefineEngineMethod(TSStatic, setSequencePosition, void, (F32 pos), , "Set the ambient thread's position, 0 to 1.\n")
+{
+   object->setSequencePosition(pos);
+}
+
+DefineEngineMethod(TSStatic, setSequenceTimeScale, void, (F32 timeScale), , "Set the ambient thread's time scale.\n")
+{
+   object->setSequenceTimeScale(timeScale);
+}
+
+DefineEngineMethod(TSStatic, getSequence, const char*, (), , "The sequence the ambient thread plays, or \"\".\n")
+{
+   return object->getSequenceName();
+}
+
+DefineEngineMethod(TSStatic, getSequencePosition, F32, (), , "The ambient thread's position, 0 to 1.\n")
+{
+   return object->getSequencePosition();
+}
+
+DefineEngineMethod(TSStatic, getSequenceTimeScale, F32, (), , "The ambient thread's time scale.\n")
+{
+   return object->getSequenceTimeScale();
+}
+
+DefineEngineMethod(TSStatic, isSequencePlaying, bool, (), , "Whether the ambient thread is playing.\n")
+{
+   return object->isAnimated() && object->hasAnim();
 }
 
 //----------------------------------------------------------------------------

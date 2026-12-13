@@ -1036,6 +1036,7 @@ ShapeBase::ShapeBase()
       mScriptThread[i].atEnd = false;
       mScriptThread[i].timescale = 1.f;
       mScriptThread[i].position = -1.f;
+      mScriptThread[i].transition = 0.f;
    }
 
    for (i = 0; i < MaxTriggerKeys; i++)
@@ -2450,6 +2451,55 @@ const char *ShapeBase::getThreadSequenceName( U32 slot )
    return getShape()->getName( nameIndex );
 }
 
+F32 ShapeBase::getThreadPos( U32 slot )
+{
+   if (slot >= MaxScriptThreads)
+      return 0.0f;
+   Thread& st = mScriptThread[slot];
+   if (st.thread && mShapeInstance)
+      return mShapeInstance->getPos(st.thread);
+   return st.position < 0.0f ? 0.0f : st.position;
+}
+
+bool ShapeBase::isThreadInTransition( U32 slot )
+{
+   if (slot >= MaxScriptThreads || !mScriptThread[slot].thread || !mShapeInstance)
+      return false;
+   return mShapeInstance->isInTransition(mScriptThread[slot].thread);
+}
+
+bool ShapeBase::transitionThread( U32 slot, S32 seq, F32 pos, F32 timeScale, F32 duration )
+{
+   if (slot >= MaxScriptThreads || seq < 0 || seq >= MaxSequenceIndex)
+      return false;
+   Thread& st = mScriptThread[slot];
+   const bool blend = duration > 0.0f && st.thread && st.sequence != -1 && st.sequence != seq &&
+                      st.state != Thread::Destroy;
+   setMaskBits(ThreadMaskN << slot);
+   st.sequence = seq;
+   st.state = Thread::Play;
+   st.atEnd = false;
+   st.timescale = timeScale;
+   st.position = mClampF(pos, 0.0f, 1.0f);
+   st.transition = blend ? duration : 0.0f;
+   if (mShapeInstance)
+   {
+      if (!st.thread)
+         st.thread = mShapeInstance->addThread();
+      if (blend)
+      {
+         mShapeInstance->transitionToSequence(st.thread, seq, st.position, duration, true);
+         mShapeInstance->setTimeScale(st.thread, st.timescale);
+      }
+      else
+      {
+         mShapeInstance->setSequence(st.thread, seq, st.position);
+         updateThread(st);
+      }
+   }
+   return true;
+}
+
 bool ShapeBase::setThreadSequence(U32 slot, S32 seq, bool reset)
 {
    Thread& st = mScriptThread[slot];
@@ -2463,6 +2513,7 @@ bool ShapeBase::setThreadSequence(U32 slot, S32 seq, bool reset)
    if (seq < MaxSequenceIndex) {
       setMaskBits(ThreadMaskN << slot);
       st.sequence = seq;
+      st.transition = 0.f;
       if (reset) {
          st.state = Thread::Play;
          st.atEnd = false;
@@ -3363,6 +3414,8 @@ U32 ShapeBase::packUpdate(NetConnection *con, U32 mask, BitStream *stream)
             stream->write(st.timescale);
             stream->write(st.position);
             stream->writeFlag(st.atEnd);
+            if (stream->writeFlag(st.transition > 0.f))
+               stream->write(st.transition);
          }
       }
    }
@@ -3480,7 +3533,17 @@ void ShapeBase::unpackUpdate(NetConnection *con, BitStream *stream)
             stream->read( &st.timescale );
             stream->read( &st.position );
             st.atEnd = stream->readFlag();
-            if (st.sequence != seq && st.state != Thread::Destroy)
+            F32 transition = 0.f;
+            if (stream->readFlag())
+               stream->read(&transition);
+            if (st.sequence != seq && st.state != Thread::Destroy && transition > 0.f && st.thread && mShapeInstance)
+            {
+               // Blend from the sequence it plays, as the server did.
+               st.sequence = seq;
+               mShapeInstance->transitionToSequence(st.thread, seq, mClampF(st.position, 0.f, 1.f), transition, true);
+               mShapeInstance->setTimeScale(st.thread, st.state == Thread::Play ? st.timescale : 0.f);
+            }
+            else if (st.sequence != seq && st.state != Thread::Destroy)
                setThreadSequence(i,seq,false);
             else
                updateThread(st);
@@ -4203,6 +4266,52 @@ DefineEngineMethod( ShapeBase, pauseThread, bool, ( S32 slot ),,
          return true;
    }
    return false;
+}
+
+DefineEngineMethod( ShapeBase, getThreadSequence, const char*, ( S32 slot ),,
+   "@brief The name of the sequence an animation thread plays, or \"\" if none.\n\n"
+   "@param slot thread slot\n" )
+{
+   if (slot >= 0 && slot < ShapeBase::MaxScriptThreads)
+      return object->getThreadSequenceName(slot);
+   return "";
+}
+
+DefineEngineMethod( ShapeBase, getThreadTimeScale, F32, ( S32 slot ),,
+   "@brief The time scale of an animation thread (negative plays it backwards).\n\n"
+   "@param slot thread slot\n" )
+{
+   if (slot >= 0 && slot < ShapeBase::MaxScriptThreads)
+      return object->getThreadTimeScale(slot);
+   return 0.0f;
+}
+
+DefineEngineMethod( ShapeBase, getThreadPosition, F32, ( S32 slot ),,
+   "@brief The position within an animation thread, 0 to 1.\n\n"
+   "@param slot thread slot\n" )
+{
+   if (slot >= 0 && slot < ShapeBase::MaxScriptThreads)
+      return object->getThreadPos(slot);
+   return 0.0f;
+}
+
+DefineEngineMethod( ShapeBase, isThreadInTransition, bool, ( S32 slot ),,
+   "@brief Whether an animation thread is blending from its last sequence to its new one.\n\n"
+   "@param slot thread slot\n" )
+{
+   if (slot >= 0 && slot < ShapeBase::MaxScriptThreads)
+      return object->isThreadInTransition(slot);
+   return false;
+}
+
+DefineEngineMethod( ShapeBase, getThreadState, const char*, ( S32 slot ),,
+   "@brief The state of an animation thread: play, stop, pause, or \"\" if it plays no sequence.\n\n"
+   "@param slot thread slot\n" )
+{
+   if (slot < 0 || slot >= ShapeBase::MaxScriptThreads || object->getThreadSequence(slot) == -1)
+      return "";
+   static const char* names[] = { "play", "stop", "pause", "destroy" };
+   return names[object->getThreadState(slot) & 3];
 }
 
 //----------------------------------------------------------------------------

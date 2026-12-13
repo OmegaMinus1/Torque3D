@@ -39,6 +39,7 @@ public:
       KindCamera,    ///< position, look and field of view of the cutscene camera
       KindSub,       ///< clips that start other timelines
       KindWait,      ///< clips that hold the timeline until something is true
+      KindAnimation, ///< clips that play a sequence on a shape
       KindUnknown
    };
 
@@ -54,6 +55,18 @@ public:
       S32 time;
       Vector<F32> value;
       Ease ease;
+   };
+
+   /// What an Animation track last did to one object.
+   struct TargetState
+   {
+      SimObjectPtr<SimObject> target;
+      S32 clip;          ///< the clip in force, -1 for none
+      bool ended;        ///< past that clip's end
+      S32 lastTime;
+      S32 dir;
+      S32 seq;           ///< the sequence it last set
+      S32 slot;
    };
 
    struct Clip
@@ -82,6 +95,7 @@ protected:
    bool mFieldChecked;
    bool mFieldAllowed;
    Vector<F32> mCameraValue;   ///< a Camera track's last values
+   Vector<TargetState> mStates;
 
    friend class Timeline;
 
@@ -92,6 +106,9 @@ protected:
    void applyLight(SimObject* target, const Vector<F32>& v);
    void applyField(SimObject* target, const Vector<F32>& v);
    void applyCamera(SimObject* target, const Vector<F32>& v);
+   void applyAnimation(S32 time, SimObject* target);
+   TargetState& stateFor(SimObject* target);
+
    void fireClip(TimelineRunner* runner, const Clip& clip, bool forward);
    friend class TimelineRunner;
 
@@ -125,6 +142,24 @@ public:
 
    static Ease easeFromName(const char* name, bool* known = NULL);
    static F32 ease(Ease ease, F32 t);
+
+   /// How long a clip lasts: its length, or for an Animation clip of length
+   /// 0 the sequence to its end.
+   S32 clipLength(const Clip& clip);
+   /// The same for the clip with this time and arguments, as the panel
+   /// draws it, or length if there's none.
+   S32 clipLength(S32 time, S32 length, const char* what, const char* args);
+   /// Forget what the track did to an object (all of them if NULL): a
+   /// timeline started again, or a preview put back.
+   void resetState(SimObject* target = NULL);
+
+   /// Set while the editor previews: sequences are posed, not played.
+   static bool smPreview;
+
+   /// A shape's script thread state, saved and put back by previews.
+   static String saveAnimation(SimObject* object);
+   static void restoreAnimation(SimObject* object, const String& saved);
+
 };
 
 /// A timeline: TimelineTracks as children, its own clock, and the playing

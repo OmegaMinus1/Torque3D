@@ -19,6 +19,8 @@
 #include "T3D/gameBase/gameConnection.h"
 #include "T3D/gameBase/processList.h"
 #include "T3D/trigger.h"
+#include "T3D/tsStatic.h"
+#include "ts/tsShapeInstance.h"
 
 IMPLEMENT_CONOBJECT(TimelineTrack);
 IMPLEMENT_CONOBJECT(Timeline);
@@ -221,8 +223,8 @@ void TimelineTrack::initPersistFields()
 {
    docsURL;
    addField("kind", TypeCaseString, Offset(mKind, TimelineTrack),
-      "What the track drives: Object, Light, Field, Events, Camera, Sub (clips that start other timelines) or "
-      "Wait (clips that hold the timeline until something is true).");
+      "What the track drives: Object, Light, Field, Events, Camera, Sub (clips that start other timelines), "
+      "Wait (clips that hold the timeline until something is true) or Animation (clips that play sequences).");
    addField("target", TypeRealString, Offset(mTarget, TimelineTrack),
       "The object it drives: its persistent id, or its name. A Camera track without one drives a camera the "
       "timeline makes while its cutscene runs.");
@@ -258,6 +260,7 @@ TimelineTrack::Kind TimelineTrack::getKind()
    if (dStricmp(mKind, "Camera") == 0) return KindCamera;
    if (dStricmp(mKind, "Sub") == 0) return KindSub;
    if (dStricmp(mKind, "Wait") == 0) return KindWait;
+   if (dStricmp(mKind, "Animation") == 0) return KindAnimation;
    return KindUnknown;
 }
 
@@ -381,8 +384,9 @@ S32 TimelineTrack::getEnd()
    // A sub or wait clip takes no time of its own: the timeline holds there,
    // or goes on.
    const bool instant = mKindId == KindSub || mKindId == KindWait;
+   const bool measured = mKindId == KindAnimation;
    for (S32 i = 0; i < mClips.size(); i++)
-      end = getMax(end, mClips[i].time + (instant ? 0 : mClips[i].length));
+      end = getMax(end, mClips[i].time + (instant ? 0 : measured ? clipLength(mClips[i]) : mClips[i].length));
    return end;
 }
 
@@ -559,11 +563,416 @@ void TimelineTrack::valueAt(S32 time, Vector<F32>& out)
    evaluate(time, out);
 }
 
+//-----------------------------------------------------------------------------
+// Animation tracks
+//-----------------------------------------------------------------------------
+
+bool TimelineTrack::smPreview = false;
+
+namespace
+{
+   Vector<String> sWarned;
+
+   /// Warn about something once a run, keyed by what it is about.
+   void warnOnce(const String& key, const String& text)
+   {
+      for (S32 i = 0; i < sWarned.size(); i++)
+         if (sWarned[i].equal(key, String::NoCase))
+            return;
+      if (sWarned.size() < 1024)
+         sWarned.push_back(key);
+      Con::warnf("%s", text.c_str());
+   }
+
+   /// "name=value" words of clip arguments.
+   bool argValue(const String& word, const char* name, String& out)
+   {
+      const U32 len = dStrlen(name);
+      if (word.length() <= len || dStrnicmp(word.c_str(), name, len) != 0 || word[len] != '=')
+         return false;
+      out = word.substr(len + 1);
+      return true;
+   }
+
+   struct AnimArgs
+   {
+      String seq;
+      F32 speed;
+      F32 blend;
+      bool loop;
+      S32 slot;
+   };
+
+   /// "play <sequence> [speed=1] [blend=0.25] [loop] [slot=0]"
+   void parseAnim(const String& args, AnimArgs& a)
+   {
+      Vector<String> words;
+      splitWords(args.c_str(), words);
+      a.seq = words.empty() ? String() : words[0];
+      a.speed = 1.0f;
+      a.blend = 0.25f;
+      a.loop = false;
+      a.slot = 0;
+      String v;
+      for (S32 i = 1; i < words.size(); i++)
+      {
+         if (argValue(words[i], "speed", v)) a.speed = dAtof(v);
+         else if (argValue(words[i], "blend", v)) a.blend = getMax(0.0f, (F32)dAtof(v));
+         else if (argValue(words[i], "slot", v)) a.slot = mClamp(dAtoi(v), 0, (S32)ShapeBase::MaxScriptThreads - 1);
+         else if (dStricmp(words[i], "loop") == 0) a.loop = true;
+      }
+      if (mFabs(a.speed) < 0.001f)
+         a.speed = 0.001f;
+   }
+
+   // Shapes: a ShapeBase's script threads, or a TSStatic's ambient thread.
+
+   const TSShape* animShape(SimObject* object)
+   {
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+         return sb->getShape();
+      if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+         return ts->getShapeInstance() ? ts->getShapeInstance()->getShape() : NULL;
+      return NULL;
+   }
+
+   struct SeqInfo
+   {
+      S32 index;
+      F32 duration;        ///< seconds
+      F32 cycleDistance;   ///< metres the ground transform covers in one cycle, 0 if none
+      bool cyclic;
+   };
+
+   bool seqInfo(const TSShape* shape, const String& name, SeqInfo& out)
+   {
+      out.index = shape && name.isNotEmpty() ? shape->findSequence(name) : -1;
+      if (out.index < 0)
+         return false;
+      const TSShape::Sequence& seq = shape->sequences[out.index];
+      out.duration = getMax(seq.duration, 0.001f);
+      out.cyclic = seq.isCyclic();
+      out.cycleDistance = 0.0f;
+      if (seq.numGroundFrames > 0)
+      {
+         const Point3F& g = shape->groundTranslations[seq.firstGroundFrame + seq.numGroundFrames - 1];
+         out.cycleDistance = Point2F(g.x, g.y).len();
+      }
+      return true;
+   }
+
+   S32 animSeq(SimObject* object, S32 slot)
+   {
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+         return sb->getThreadSequence(slot);
+      if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+      {
+         const char* name = ts->getSequenceName();
+         return *name && ts->getShapeInstance() ? ts->getShapeInstance()->getShape()->findSequence(name) : -1;
+      }
+      return -1;
+   }
+
+   F32 animPos(SimObject* object, S32 slot)
+   {
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+         return sb->getThreadPos(slot);
+      if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+         return ts->getSequencePosition();
+      return 0.0f;
+   }
+
+   void animPlay(SimObject* object, S32 slot, S32 seq, F32 pos, F32 timeScale, F32 blend)
+   {
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+         sb->transitionThread(slot, seq, pos, timeScale, blend);
+      else if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+      {
+         const TSShape* shape = animShape(object);
+         if (shape)
+            ts->playSequence(shape->getName(shape->sequences[seq].nameIndex), timeScale, pos, blend);
+      }
+   }
+
+   /// Whether the thread blends from its last sequence: its position is then
+   /// the blend's, and isn't set.
+   bool animBlending(SimObject* object, S32 slot)
+   {
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+         return sb->isThreadInTransition(slot);
+      if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+         return ts->isSequenceInTransition();
+      return false;
+   }
+
+   /// Keep a playing thread at a time scale, and at a position if asked.
+   void animKeep(SimObject* object, S32 slot, F32 timeScale, bool setPos, F32 pos)
+   {
+      if (setPos && animBlending(object, slot))
+         setPos = false;
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+      {
+         if (sb->getThreadState(slot) != 0)  // not playing: play from where it is
+            sb->playThread(slot);
+         sb->setThreadTimeScale(slot, timeScale);
+         if (setPos)
+            sb->setThreadPosition(slot, mClampF(pos, 0.0f, 1.0f));
+      }
+      else if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+      {
+         ts->setSequenceTimeScale(timeScale);
+         if (setPos)
+            ts->setSequencePosition(pos);
+      }
+   }
+
+   /// Take a sequence off a shape: a ShapeBase's thread goes, a TSStatic's
+   /// ambient thread stops where it is.
+   void animClear(SimObject* object, S32 slot)
+   {
+      if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+         sb->destroyThread(slot);
+      else if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+         ts->clearSequence();
+   }
+
+}
+
+TimelineTrack::TargetState& TimelineTrack::stateFor(SimObject* target)
+{
+   for (S32 i = mStates.size() - 1; i >= 0; i--)
+      if (mStates[i].target.isNull())
+         mStates.erase(i);
+   for (S32 i = 0; i < mStates.size(); i++)
+      if (mStates[i].target.getObject() == target)
+         return mStates[i];
+   mStates.increment();
+   TargetState& s = mStates.last();
+   s.target = target;
+   s.clip = -1;
+   s.ended = false;
+   s.lastTime = 0;
+   s.dir = 1;
+   s.seq = -1;
+   s.slot = 0;
+   return s;
+}
+
+void TimelineTrack::resetState(SimObject* target)
+{
+   if (!target)
+   {
+      mStates.clear();
+      return;
+   }
+   for (S32 i = mStates.size() - 1; i >= 0; i--)
+      if (mStates[i].target.isNull() || mStates[i].target.getObject() == target)
+         mStates.erase(i);
+}
+
+String TimelineTrack::saveAnimation(SimObject* object)
+{
+   String out;
+   if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+   {
+      for (U32 i = 0; i < ShapeBase::MaxScriptThreads; i++)
+         out += String::ToString("%d %d %g %g ", sb->getThreadSequence(i), sb->getThreadState(i),
+                                 sb->getThreadTimeScale(i), sb->getThreadPos(i));
+   }
+   else if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+   {
+      const char* name = ts->getSequenceName();
+      out = String::ToString("%s %d %g %g", *name ? name : "-", ts->isAnimated() ? 1 : 0,
+                             ts->getSequenceTimeScale(), ts->getSequencePosition());
+   }
+   return out;
+}
+
+void TimelineTrack::restoreAnimation(SimObject* object, const String& saved)
+{
+   Vector<String> w;
+   splitWords(saved.c_str(), w);
+   if (ShapeBase* sb = dynamic_cast<ShapeBase*>(object))
+   {
+      for (U32 i = 0; i < ShapeBase::MaxScriptThreads && (S32)(i * 4 + 3) < w.size(); i++)
+      {
+         const S32 seq = dAtoi(w[i * 4]);
+         const S32 state = dAtoi(w[i * 4 + 1]);
+         const F32 scale = dAtof(w[i * 4 + 2]);
+         const F32 pos = dAtof(w[i * 4 + 3]);
+         if (seq < 0)
+         {
+            if (sb->getThreadSequence(i) >= 0)
+               sb->destroyThread(i);
+            continue;
+         }
+         sb->transitionThread(i, seq, pos, scale, 0.0f);
+         if (state == 1)
+            sb->stopThread(i);
+         else if (state == 2)
+            sb->pauseThread(i);
+      }
+   }
+   else if (TSStatic* ts = dynamic_cast<TSStatic*>(object))
+   {
+      if (w.size() < 4 || w[0] == String("-"))
+      {
+         if (*ts->getSequenceName())
+            ts->clearSequence();
+         return;
+      }
+      ts->playSequence(w[0], dAtof(w[2]), dAtof(w[3]), 0.0f);
+      if (!dAtob(w[1]))
+         ts->stopSequence();
+   }
+}
+
+S32 TimelineTrack::clipLength(const Clip& clip)
+{
+   if (mKindId == KindAnimation && clip.length == 0 && dStricmp(clip.what, "play") == 0)
+   {
+      AnimArgs a;
+      parseAnim(clip.args, a);
+      SeqInfo info;
+      if (a.loop || !seqInfo(animShape(getTarget()), a.seq, info))
+         return 0;
+      return (S32)mCeil(info.duration / mFabs(a.speed) * 1000.0f);
+   }
+   return clip.length;
+}
+
+S32 TimelineTrack::clipLength(S32 time, S32 length, const char* what, const char* args)
+{
+   if (mDirty)
+      parse();
+   Vector<String> words;
+   splitWords(args, words);
+   String joined;
+   for (S32 i = 0; i < words.size(); i++)
+      joined += (i ? " " : "") + words[i];
+   for (S32 i = 0; i < mClips.size(); i++)
+      if (mClips[i].time == time && mClips[i].length == length && dStricmp(mClips[i].what, what) == 0 &&
+          mClips[i].args.equal(joined, String::NoCase))
+         return clipLength(mClips[i]);
+   return length;
+}
+
+void TimelineTrack::applyAnimation(S32 time, SimObject* target)
+{
+   const TSShape* shape = animShape(target);
+   if (!shape)
+   {
+      warnOnce(String::ToString("anim-shape-%d", getId()),
+               String::ToString("%s: an Animation track needs a shape (ShapeBase or TSStatic), not %s", getIdString(),
+                                target->getClassName()));
+      return;
+   }
+   TargetState& st = stateFor(target);
+   if (time != st.lastTime)
+      st.dir = time > st.lastTime ? 1 : -1;
+   st.lastTime = time;
+
+   // The clip in force: the last that has started.
+   S32 active = -1;
+   for (S32 i = 0; i < mClips.size(); i++)
+      if (mClips[i].time <= time && dStricmp(mClips[i].what, "play") == 0)
+         active = i;
+   AnimArgs a;
+   SeqInfo info;
+   info.index = -1;
+   bool ended = false;
+   F32 pos = 0.0f;
+   if (active >= 0)
+   {
+      const Clip& clip = mClips[active];
+      parseAnim(clip.args, a);
+      if (!seqInfo(shape, a.seq, info))
+      {
+         warnOnce(String::ToString("anim-seq-%d-%s", getId(), a.seq.c_str()),
+                  String::ToString("%s: the shape of %s has no sequence \"%s\"", getIdString(), target->getIdString(),
+                                   a.seq.c_str()));
+         active = -1;
+      }
+      else
+      {
+         const S32 len = clipLength(clip);
+         const S32 local = time - clip.time;
+         if (len > 0 && local >= len)
+            ended = true;
+         const F32 elapsed = F32(ended ? len : local) / 1000.0f * a.speed;
+         pos = (a.speed >= 0.0f ? 0.0f : 1.0f) + elapsed / info.duration;
+         if (a.loop)
+            pos -= mFloor(pos);
+         else
+            pos = mClampF(pos, 0.0f, 1.0f);
+         // A loop clip's end shows its last frame, not its first.
+         if (ended && a.loop && pos < 0.0001f && len > 0)
+            pos = 1.0f;
+      }
+   }
+
+   const S32 current = animSeq(target, st.slot);
+   const bool mine = current < 0 || current == st.seq;
+   const F32 scale = smPreview ? 0.0f : a.speed * st.dir;
+
+   if (active != st.clip || ended != st.ended)
+   {
+      if (active < 0)
+      {
+         // Before its first clip: the sequence comes off.
+         if (st.clip >= 0 && current >= 0 && current == st.seq)
+            animClear(target, st.slot);
+      }
+      else if (ended)
+      {
+         // After a clip: its last frame stays.
+         const S32 now = animSeq(target, a.slot);
+         if (now < 0 || now == info.index || now == st.seq)
+         {
+            if (now != info.index)
+               animPlay(target, a.slot, info.index, pos, 0.0f, 0.0f);
+            animKeep(target, a.slot, 0.0f, true, pos);
+         }
+      }
+      else
+      {
+         // A clip starts: blend from what plays, unless the editor poses it.
+         const S32 now = animSeq(target, a.slot);
+         const F32 blend = (smPreview || now < 0 || now == info.index) ? 0.0f : a.blend;
+         animPlay(target, a.slot, info.index, pos, scale, blend);
+      }
+      st.clip = active;
+      st.ended = ended;
+      st.seq = active >= 0 ? info.index : -1;
+      st.slot = active >= 0 ? a.slot : st.slot;
+      return;
+   }
+
+   if (active < 0 || ended || !mine)
+      return;
+   // Within a clip: keep the thread in step with the timeline.
+   F32 off = mFabs(animPos(target, a.slot) - pos);
+   if (a.loop)
+      off = getMin(off, 1.0f - off);
+   animKeep(target, a.slot, scale, smPreview || off * info.duration > 0.1f, pos);
+}
+
 void TimelineTrack::apply(S32 time, SimObject* target)
 {
    if (mDirty)
       parse();
-   if (mMute || mKeys.empty() || mKindId == KindEvents || mKindId == KindSub || mKindId == KindWait)
+   if (mMute)
+      return;
+   switch (mKindId)
+   {
+      case KindAnimation:
+         if (target && !mClips.empty())
+            applyAnimation(time, target);
+         return;
+      default:
+         break;
+   }
+   if (mKeys.empty() || mKindId == KindEvents || mKindId == KindSub || mKindId == KindWait)
       return;
 
    if (mKindId == KindCamera)
@@ -642,6 +1051,10 @@ void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forw
       }
       return;
    }
+
+   // Animation clips are set by apply, as keys are.
+   if (mKindId == KindAnimation)
+      return;
 
    if (dStricmp(what, "event") == 0)
    {
@@ -1392,6 +1805,17 @@ void TimelineRunner::play(S32 from)
    SimObjectPtr<Timeline> self(timeline);
    if (wasStopped)
    {
+      // Animation tracks start afresh on their objects.
+      for (SimSetIterator it(timeline); *it; ++it)
+      {
+         TimelineTrack* track = dynamic_cast<TimelineTrack*>(*it);
+         if (track && track->mKindId == TimelineTrack::KindAnimation)
+         {
+            SimObject* target = targetFor(track);
+            if (target)
+               track->resetState(target);
+         }
+      }
       mLoopsDone = 0;
       mHolds.clear();
       mWaits.clear();
@@ -2133,7 +2557,8 @@ namespace
             if (!track || dAtob(track->getDataField(StringTable->insert("mute"), NULL)))
                continue;
             const TimelineTrack::Kind kind = track->getKind();
-            if (kind != TimelineTrack::KindObject && kind != TimelineTrack::KindLight && kind != TimelineTrack::KindField)
+            if (kind != TimelineTrack::KindObject && kind != TimelineTrack::KindLight && kind != TimelineTrack::KindField &&
+                kind != TimelineTrack::KindAnimation)
                continue;
             SimObject* target = TimelineRunner::resolve(track, map);
             if (!target)
@@ -2383,4 +2808,31 @@ DefineEngineMethod(TimelineTrack, getTargetObject, S32, (), ,
 {
    SimObject* target = object->getTarget();
    return target ? target->getId() : 0;
+}
+
+DefineEngineMethod(TimelineTrack, getClipLength, S32, (S32 index), ,
+   "How long the clip with this index (in time order) lasts, in ms: its length, or for an Animation clip of length "
+   "0 its sequence to the end.\n")
+{
+   const Vector<TimelineTrack::Clip>& clips = object->getClips();
+   if (index < 0 || index >= clips.size())
+      return 0;
+   return object->clipLength(clips[index]);
+}
+
+DefineEngineMethod(TimelineTrack, resetState, void, (), ,
+   "Forget what the track's Animation clips did to their objects, as starting the timeline again does.\n")
+{
+   object->resetState();
+}
+
+DefineEngineFunction(timelineSequenceInfo, String, (SimObject* object, const char* sequence), ,
+   "A shape's sequence as timeline clips see it: \"index duration cyclic cycleDistance\", where duration is in "
+   "seconds and cycleDistance is the metres its ground transform covers in one cycle (0 if it has none); \"\" if the "
+   "object is no ShapeBase or TSStatic or has no such sequence.\n@ingroup Timeline\n")
+{
+   SeqInfo info;
+   if (!object || !seqInfo(animShape(object), sequence, info))
+      return String();
+   return String::ToString("%d %g %d %g", info.index, info.duration, info.cyclic ? 1 : 0, info.cycleDistance);
 }

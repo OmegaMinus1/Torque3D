@@ -784,6 +784,7 @@ protected:
       F32 timescale;    ///< Timescale
       bool atEnd;       ///< Are we at the end of this thread?
       F32 position;
+      F32 transition;   ///< Seconds to blend from the last sequence when the sequence changes; 0 to cut
    };
    Thread mScriptThread[MaxScriptThreads];
 
@@ -1365,6 +1366,19 @@ public:
    /// @{
 
    const char *getThreadSequenceName( U32 slot );
+
+   /// A script thread's sequence (-1 for none), state, time scale and position.
+   S32 getThreadSequence( U32 slot ) const { return slot < MaxScriptThreads ? mScriptThread[slot].sequence : -1; }
+   S32 getThreadState( U32 slot ) const { return slot < MaxScriptThreads ? (S32)mScriptThread[slot].state : (S32)Thread::Stop; }
+   F32 getThreadTimeScale( U32 slot ) const { return slot < MaxScriptThreads ? mScriptThread[slot].timescale : 0.0f; }
+   F32 getThreadPos( U32 slot );
+   /// Whether a script thread is blending from its last sequence.
+   bool isThreadInTransition( U32 slot );
+
+   /// Change a script thread's sequence, blending from the one it plays over
+   /// a time in seconds (a cut if 0 or if it plays nothing), starting at a
+   /// position and playing at a time scale. Sent to clients, which blend too.
+   bool transitionThread( U32 slot, S32 seq, F32 pos, F32 timeScale, F32 duration );
 
    /// Sets the animation thread for a mounted object
    /// @param   slot   Mount slot ID

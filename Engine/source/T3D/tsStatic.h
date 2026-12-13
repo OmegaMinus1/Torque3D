@@ -118,7 +118,8 @@ class TSStatic : public SceneObject, protected AssetPtrCallback
       SkinMask = Parent::NextFreeMask << 3,
       MaterialMask = Parent::NextFreeMask << 4,
       MorphMask = Parent::NextFreeMask << 5,
-      NextFreeMask = Parent::NextFreeMask << 6
+      AnimationMask = Parent::NextFreeMask << 6,
+      NextFreeMask = Parent::NextFreeMask << 7
    };
 
 public:
@@ -218,6 +219,10 @@ protected:
    TSThread*         mAmbientThread;
    F32               mAnimOffset;
    F32               mAnimSpeed;
+   StringTableEntry  mAmbientSequence;   ///< the sequence the ambient thread plays; "" is "ambient"
+   bool              mSeqDriven;         ///< playSequence set it: mSeqTimeScale, not mAnimSpeed
+   F32               mSeqTimeScale;
+   F32               mSeqTransition;     ///< seconds of blend for the last sequence change, sent once
    S16      mCollisionLOD;
    /// The type of mesh data to return for collision queries.
    MeshType mCollisionType;
@@ -296,6 +301,23 @@ public:
    void updateMaterials();
 
    bool isAnimated() { return mPlayAmbient; }
+
+   /// Play a sequence on the ambient thread at a time scale (negative plays
+   /// it backwards) from a position, blending from the sequence it played
+   /// over a time in seconds. Sent to clients. False if there's no such
+   /// sequence.
+   bool playSequence(const char* name, F32 timeScale, F32 pos, F32 transition);
+   /// Stop the ambient thread where it is; it keeps its pose.
+   void stopSequence();
+   /// Take the ambient thread away: the shape goes back to its rest pose.
+   void clearSequence();
+   void setSequencePosition(F32 pos);
+   void setSequenceTimeScale(F32 timeScale);
+   /// The ambient thread's sequence name ("" if none), position and time scale.
+   const char* getSequenceName();
+   F32 getSequencePosition();
+   bool isSequenceInTransition() { return mShapeInstance && mAmbientThread && mShapeInstance->isInTransition(mAmbientThread); }
+   F32 getSequenceTimeScale() const { return mSeqDriven ? mSeqTimeScale : mAnimSpeed; }
    bool hasNode(const char* nodeName);
    void getNodeTransform(const char *nodeName, const MatrixF &xfm, MatrixF *outMat);
 
