@@ -64,3 +64,21 @@ function TimelineEvents::endLevel(%this, %timeline, %target, %args, %forward, %l
    if (%forward)
       endMission();
 }
+
+//-----------------------------------------------------------------------------
+// Cutscenes
+//-----------------------------------------------------------------------------
+
+// The engine calls this when a cutscene starts or ends for a client: the
+// client shows or hides the letterbox and the skip prompt.
+function timelineCutsceneClient(%client, %on, %letterbox, %skippable)
+{
+   if (isObject(%client) && !%client.isAIControlled())
+      commandToClient(%client, 'TimelineCutscene', %on, %letterbox, %skippable);
+}
+
+// A client asked to skip (Enter while a skippable cutscene runs).
+function serverCmdTimelineSkip(%client)
+{
+   timelineSkip(%client);
+}

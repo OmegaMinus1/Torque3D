@@ -1,0 +1,156 @@
+//-----------------------------------------------------------------------------
+// Cutscenes on the client: black bars at the top and bottom of the screen,
+// and Enter to skip. The server turns them on and off with
+// commandToClient(%client, 'TimelineCutscene', %on, %letterbox, %skippable).
+//-----------------------------------------------------------------------------
+
+$Timeline::letterboxSize = 0.12;    // each bar, as a part of the screen's height
+$Timeline::skipKey = "enter";
+
+if (!isObject(TimelineLetterboxProfile))
+   new GuiControlProfile(TimelineLetterboxProfile)
+   {
+      opaque = true;
+      fillColor = "0 0 0 255";
+      border = 0;
+      modal = false;
+   };
+
+if (!isObject(TimelineClearProfile))
+   new GuiControlProfile(TimelineClearProfile)
+   {
+      opaque = false;
+      border = 0;
+      modal = false;
+   };
+
+if (!isObject(TimelineSkipTextProfile))
+   new GuiControlProfile(TimelineSkipTextProfile)
+   {
+      fontType = "Arial";
+      fontSize = 18;
+      fontColor = "200 200 200 255";
+      justify = "right";
+      modal = false;
+   };
+
+if (!isObject(TimelineCutsceneMap))
+{
+   new ActionMap(TimelineCutsceneMap);
+   TimelineCutsceneMap.bindCmd(keyboard, $Timeline::skipKey, "commandToServer('TimelineSkip');", "");
+}
+
+function timelineLetterboxGui()
+{
+   if (isObject(TimelineLetterbox))
+      return TimelineLetterbox;
+   %gui = new GuiControl(TimelineLetterbox)
+   {
+      profile = "TimelineClearProfile";
+      horizSizing = "width";
+      vertSizing = "height";
+      position = "0 0";
+      extent = "640 480";
+
+      new GuiControl(TimelineLetterboxTop)
+      {
+         profile = "TimelineLetterboxProfile";
+         position = "0 0";
+         extent = "640 0";
+      };
+      new GuiControl(TimelineLetterboxBottom)
+      {
+         profile = "TimelineLetterboxProfile";
+         position = "0 480";
+         extent = "640 0";
+      };
+      new GuiTextCtrl(TimelineSkipText)
+      {
+         profile = "TimelineSkipTextProfile";
+         position = "0 0";
+         extent = "300 24";
+         text = "Enter: skip";
+         visible = false;
+      };
+   };
+   return %gui;
+}
+
+function clientCmdTimelineCutscene(%on, %letterbox, %skippable)
+{
+   %gui = timelineLetterboxGui();
+   $Timeline::cutscene = %on;
+   $Timeline::letterbox = %on && %letterbox;
+   $Timeline::skippable = %on && %skippable;
+
+   TimelineSkipText.setText(strupr(getSubStr($Timeline::skipKey, 0, 1)) @ getSubStr($Timeline::skipKey, 1, 100) @ ": skip");
+   TimelineSkipText.setVisible($Timeline::skippable);
+   if ($Timeline::skippable)
+      TimelineCutsceneMap.push();
+   else
+      TimelineCutsceneMap.pop();
+
+   if (%on && (%letterbox || %skippable))
+   {
+      // On top of the game's view.
+      %content = Canvas.getContent();
+      if (isObject(%content) && %gui.getGroup() != %content.getId())
+         %content.add(%gui);
+      else if (isObject(%content))
+         %content.pushToBack(%gui);
+      %gui.target = %letterbox ? 1 : 0;
+   }
+   else
+      %gui.target = 0;
+   timelineLetterboxStep();
+}
+
+// The bars slide in and out over a few frames.
+function timelineLetterboxStep()
+{
+   cancel($Timeline::letterboxSchedule);
+   %gui = TimelineLetterbox;
+   if (!isObject(%gui))
+      return;
+   %parent = %gui.getGroup();
+   if (!isObject(%parent) || !%parent.isMemberOfClass("GuiControl"))
+      return;
+
+   %step = 0.2;
+   if (%gui.amount < %gui.target)
+      %gui.amount = getMin(%gui.target, %gui.amount + %step);
+   else if (%gui.amount > %gui.target)
+      %gui.amount = getMax(%gui.target, %gui.amount - %step);
+
+   %w = getWord(%parent.extent, 0);
+   %h = getWord(%parent.extent, 1);
+   %gui.resize(0, 0, %w, %h);
+   %bar = mRound(%h * $Timeline::letterboxSize * %gui.amount);
+   TimelineLetterboxTop.resize(0, 0, %w, %bar);
+   TimelineLetterboxBottom.resize(0, %h - %bar, %w, %bar);
+   %textY = %bar > 30 ? %h - %bar + (%bar - 24) / 2 : %h - 34;
+   TimelineSkipText.resize(%w - 320, %textY, 300, 24);
+
+   if (%gui.amount != %gui.target)
+      $Timeline::letterboxSchedule = schedule(30, 0, timelineLetterboxStep);
+   else if (%gui.amount == 0 && !$Timeline::skippable)
+      %parent.remove(%gui);
+}
+
+// Ending a session takes the bars away.
+function timelineCutsceneClear()
+{
+   cancel($Timeline::letterboxSchedule);
+   $Timeline::cutscene = false;
+   $Timeline::letterbox = false;
+   $Timeline::skippable = false;
+   if (isObject(TimelineCutsceneMap))
+      TimelineCutsceneMap.pop();
+   if (isObject(TimelineLetterbox))
+   {
+      TimelineLetterbox.amount = 0;
+      TimelineLetterbox.target = 0;
+      if (isObject(TimelineLetterbox.getGroup()) && TimelineLetterbox.getGroup().isMemberOfClass("GuiControl"))
+         TimelineLetterbox.getGroup().remove(TimelineLetterbox);
+   }
+}

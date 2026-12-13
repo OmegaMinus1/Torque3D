@@ -15,6 +15,7 @@ function initClient()
    exec( "./levelLoad." @ $TorqueScriptFileExtension );
    exec( "./movieMaker." @ $TorqueScriptFileExtension );
    exec( "./hitchLog." @ $TorqueScriptFileExtension );
+   exec( "./timeline." @ $TorqueScriptFileExtension );
    exec( "data/defaults." @ $TorqueScriptFileExtension );
 
    moduleExec("initClient");

@@ -61,6 +61,10 @@ function clientEndMission()
    
    // Delete all the decals.
    decalManagerClear();
+
+   // Take away a cutscene's letterbox.
+   if (isFunction("timelineCutsceneClear"))
+      timelineCutsceneClear();
   
    // Delete client mission cleanup group. 
    if( isObject( ClientMissionCleanup ) )
