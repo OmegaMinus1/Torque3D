@@ -1,0 +1,66 @@
+//-----------------------------------------------------------------------------
+// Timelines: what Events clips other than hide, show, teleport and event do.
+//
+// A clip "time length what arguments" calls TimelineEvents::what(%this,
+// %timeline, %target, %args, %forward, %length). A level's script can add its
+// own the same way: function TimelineEvents::openGate(%this, ...) { ... }
+// A clip names a function; it never holds script to run.
+//-----------------------------------------------------------------------------
+
+if (!isObject(TimelineEvents))
+   new ScriptObject(TimelineEvents);
+
+// A line of text on every client's screen for the clip's length.
+function TimelineEvents::message(%this, %timeline, %target, %args, %forward, %length)
+{
+   if (!%forward)
+      return;
+   %seconds = %length > 0 ? %length / 1000 : 3;
+   if (isFunction("centerPrintAll"))
+      centerPrintAll(%args, %seconds, 1);
+   else
+      messageAll('MsgTimeline', %args);
+}
+
+// A sound asset: at the target if there is one, everywhere if not.
+function TimelineEvents::sound(%this, %timeline, %target, %args, %forward, %length)
+{
+   if (!%forward)
+      return;
+   %asset = getWord(%args, 0);
+   if (!AssetDatabase.isDeclaredAsset(%asset))
+   {
+      warn("Timeline" SPC %timeline.getName() @ ": no sound asset" SPC %asset);
+      return;
+   }
+   if (isObject(%target) && %target.isMethod("getTransform"))
+      ServerPlay3D(%asset, %target.getTransform());
+   else
+      ServerPlay2D(%asset);
+}
+
+// Damage to the target: "damage 25".
+function TimelineEvents::damage(%this, %timeline, %target, %args, %forward, %length)
+{
+   if (%forward && isObject(%target) && %target.isMethod("applyDamage"))
+      %target.applyDamage(getWord(%args, 0));
+}
+
+// Spawn from a SpawnSphere: "spawn RaptorSpawn".
+function TimelineEvents::spawn(%this, %timeline, %target, %args, %forward, %length)
+{
+   if (!%forward)
+      return;
+   %sphere = getWord(%args, 0);
+   if (isObject(%sphere) && %sphere.isMemberOfClass("SpawnSphere"))
+      %sphere.spawnObject();
+   else
+      warn("Timeline" SPC %timeline.getName() @ ": no SpawnSphere" SPC %sphere);
+}
+
+// End the level.
+function TimelineEvents::endLevel(%this, %timeline, %target, %args, %forward, %length)
+{
+   if (%forward)
+      endMission();
+}

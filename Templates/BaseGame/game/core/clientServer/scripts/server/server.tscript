@@ -42,6 +42,7 @@ function initServer()
    exec( "./levelLoad." @ $TorqueScriptFileExtension );
    exec( "./levelInfo." @ $TorqueScriptFileExtension );
    exec( "./connectionToClient." @ $TorqueScriptFileExtension );
+   exec( "./timeline." @ $TorqueScriptFileExtension );
 
    // Server::Status is returned in the Game Info Query and represents the
    // current status of the server. This string sould be very short.
