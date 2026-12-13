@@ -340,6 +340,17 @@ float4 main( ConnectData IN ) : TORQUE_TARGET0
    // @param WET_DEPTH The depth in world units at which full darkening will be recieved.
    // @param WET_COLOR_FACTOR The refract color is scaled down by this amount when at WET_DEPTH
    refractColor.rgb *= 1.0f - ( saturate( delta / WET_DEPTH ) * WET_COLOR_FACTOR );
+
+   // Even a film of water wets what it covers: from the waterline it is
+   // a little darker, and takes on a hint of the water's shallowest colour, so
+   // pale sand under the shallows doesn't come out brighter than the dry
+   // sand beside it. Faded in over the first few centimetres: no line at
+   // the edge.
+   float shoreWet = saturate( delta / 0.05 );
+   float3 shallowTint = baseColor.rgb * TORQUE_TEX1D( depthGradMap, 0.0 ).rgb;
+   float tintMax = max( max( shallowTint.r, shallowTint.g ), shallowTint.b );
+   shallowTint = tintMax > 0.001 ? shallowTint / tintMax : float3( 1.0, 1.0, 1.0 );
+   refractColor.rgb *= lerp( float3( 1.0, 1.0, 1.0 ), lerp( float3( 1.0, 1.0, 1.0 ), shallowTint, 0.35 ) * 0.8, shoreWet );
    
    // Add Water fog/haze.
    float fogDelta = delta - FOG_DENSITY_OFFSET;
