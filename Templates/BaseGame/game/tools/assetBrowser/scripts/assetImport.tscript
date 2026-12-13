@@ -109,6 +109,7 @@ function isShapeFormat(%fileExt)
    (%fileExt $= ".glb") || 
    (%fileExt $= ".obj") || 
    (%fileExt $= ".blend") || 
+   (%fileExt $= ".ma") || 
    (%fileExt $= ".dsq"))
       return true;
       

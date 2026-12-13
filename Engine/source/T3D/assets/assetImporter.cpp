@@ -815,7 +815,7 @@ String AssetImporter::getAssetTypeByFile(Torque::Path filePath)
 
    if (fileExt == String("png") || fileExt == String("jpg") || fileExt == String("jpeg") || fileExt == String("dds"))
       return "ImageAsset";
-   else if (fileExt == String("dae") || fileExt == String("fbx") || fileExt == String("blend") || fileExt == String("obj") || fileExt == String("dts") || fileExt == String("gltf") || fileExt == String("glb"))
+   else if (fileExt == String("dae") || fileExt == String("fbx") || fileExt == String("blend") || fileExt == String("obj") || fileExt == String("dts") || fileExt == String("gltf") || fileExt == String("glb") || fileExt == String("ma"))
       return "ShapeAsset";
    else if (fileExt == String("dsq"))
       return "ShapeAnimationAsset";
@@ -2034,6 +2034,10 @@ void AssetImporter::processShapeAsset(AssetImportObject* assetItem)
          {
          	if(!ColladaShapeLoader::canLoadCachedDTS(path))
          		handled = enumColladaForImport(filePath, shapeInfo, false);
+         }
+         else if (fileExt.equal("ma", String::NoCase))
+         {
+            // Maya ASCII has its own loader: the shape it makes is listed below as a DTS is
          }
          else
          {
