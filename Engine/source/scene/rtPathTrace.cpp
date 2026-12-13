@@ -41,6 +41,7 @@
 #include "materials/shaderData.h"
 #include "postFx/postEffectManager.h"
 #include "console/consoleTypes.h"
+#include "console/sim.h"
 #include "console/engineAPI.h"
 #include "core/module.h"
 #include "gfx/video/videoCapture.h"
@@ -508,6 +509,17 @@ void RTPathTrace::_render(const SceneRenderState* state)
    // Foam near the shore, as it lays it: two layers' texture scales, and
    // (opacity, max depth, ambient lerp, ripple influence).
    AlignedArray<Point4F> foamScale(MaxWater, sizeof(Point4F));
+   // How far each ripple layer and foam layer has scrolled, as the raster's
+   // water moves them, by render time (which holds still while a captured
+   // frame waits for its samples). The time moves on only when the picture
+   // does: a new average (each captured frame's), or the camera moving. A
+   // view held still averages one moment of the water, so it comes out sharp
+   // rather than the ripples smeared flat over the seconds it gathers.
+   AlignedArray<Point4F> rippleShift(MaxWater * 3, sizeof(Point4F));
+   AlignedArray<Point4F> foamShift(MaxWater, sizeof(Point4F));
+   if (mSamples == 0 || mWaterTimeFollows || mWaterTime < 0.0f)
+      mWaterTime = (F32)Sim::getRenderTime() / 1000.0f;
+   const F32 waterTime = mWaterTime;
    AlignedArray<Point4F> foamParams(MaxWater, sizeof(Point4F));
    GFXTexHandle foamTex[MaxWater];
    U32 waterCount = 0;
@@ -562,10 +574,16 @@ void RTPathTrace::_render(const SceneRenderState* state)
             const Point2F f0 = w->getFoamTexScale(0), f1 = w->getFoamTexScale(1);
             foamScale[slot] = Point4F(f0.x > 0.0f ? 1.0f / f0.x : 0.0f, f0.y > 0.0f ? 1.0f / f0.y : 0.0f,
                                       f1.x > 0.0f ? 1.0f / f1.x : 0.0f, f1.y > 0.0f ? 1.0f / f1.y : 0.0f);
+            const Point2F d0 = w->getFoamDir(0) * (w->getFoamSpeed(0) * waterTime);
+            const Point2F d1 = w->getFoamDir(1) * (w->getFoamSpeed(1) * waterTime);
+            foamShift[slot] = Point4F(d0.x, d0.y, d1.x, d1.y);
          }
          for (U32 l = 0; l < 3; l++)
          {
             const Point2F dir = w->getRippleDir(l);
+            // The raster scrolls against the ripple's direction (waterV: -rippleDir).
+            const Point2F shift = dir * (-w->getRippleSpeed(l) * waterTime);
+            rippleShift[slot * 3 + l] = Point4F(shift.x, shift.y, 0.0f, 0.0f);
             const F32 angle = mAtan2(dir.x, -dir.y);
             rippleMat[slot * 3 + l] = Point4F(mCos(angle), mSin(angle), -mSin(angle), mCos(angle));
             const Point2F size = w->getRippleTexScale(l);
@@ -724,6 +742,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
    // the sun and the lights still start it over.
    GFXTextureObject* velocity = smReproject ? RTMotion::get()->update(state) : NULL;
    const bool cameraMoved = cameraChanged || stats.movingSelf > 0;
+   // The water's time follows the clock next frame while the camera moves.
+   mWaterTimeFollows = cameraMoved;
    const bool reproject = smReproject && (cameraMoved || contentChanged || stats.pendingBuilds > 0 || othersMoved) &&
                           !otherChanged && (!othersMoved || velocity) && mSamples > 0 && mPrevCameraValid &&
                           !RTPathTrace::smDebug;
@@ -916,6 +936,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
                c->setSafe(p.shader->getShaderConstHandle("$rippleMat"), rippleMat);
                c->setSafe(p.shader->getShaderConstHandle("$rippleScale"), rippleScale);
                c->setSafe(p.shader->getShaderConstHandle("$foamScale"), foamScale);
+               c->setSafe(p.shader->getShaderConstHandle("$rippleShift"), rippleShift);
+               c->setSafe(p.shader->getShaderConstHandle("$foamShift"), foamShift);
                c->setSafe(p.shader->getShaderConstHandle("$foamParams"), foamParams);
                if (riverSlices > 0)
                {

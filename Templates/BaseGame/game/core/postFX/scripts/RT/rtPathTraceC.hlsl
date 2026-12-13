@@ -137,6 +137,8 @@ Texture2D waterRipple2 : register(t9);
 Texture2D waterRipple3 : register(t10);
 uniform float4 rippleMat[PT_MAX_WATER * 3];
 uniform float4 rippleScale[PT_MAX_WATER * 3];
+// How far each ripple layer has scrolled (xy, in its texture's repeats), as the raster's water moves it.
+uniform float4 rippleShift[PT_MAX_WATER * 3];
 // Each body's foam map (foamParams.x 0: none), its two layers' texture scales,
 // and (opacity, max depth, ambient lerp, ripple influence).
 Texture2D waterFoam0 : register(t11);
@@ -145,6 +147,8 @@ Texture2D waterFoam2 : register(t13);
 Texture2D waterFoam3 : register(t14);
 uniform float4 foamScale[PT_MAX_WATER];
 uniform float4 foamParams[PT_MAX_WATER];
+// How far the two foam layers have scrolled (xy, zw), as the raster's water moves them.
+uniform float4 foamShift[PT_MAX_WATER];
 
 #define PT_VIEW 0
 #define PT_FISHEYE 1
@@ -603,7 +607,7 @@ float3 waterNormal(int w, float3 p, float3 up, float footprint)
    {
       const float4 m = rippleMat[w * 3 + l];
       const float4 sc = rippleScale[w * 3 + l];
-      float2 uv = p.xy * sc.xy;
+      float2 uv = p.xy * sc.xy + rippleShift[w * 3 + l].xy;
       uv = float2(m.x * uv.x + m.y * uv.y, m.z * uv.x + m.w * uv.y);
       const float lod = log2(max(footprint * max(sc.x, sc.y) * texSize, 1.0));
       n += (sampleRipple(w, uv, lod) * 2.0 - 1.0) * sc.z;
@@ -640,7 +644,9 @@ float3 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
    const float lod0 = log2(max(footprint * max(sc.x, sc.y) * 512.0, 1.0));
    const float lod1 = log2(max(footprint * max(sc.z, sc.w) * 512.0, 1.0));
    const float2 offset = rippled * fp.w;
-   float4 foam = saturate(sampleFoam(w, p.xy * sc.xy + offset, lod0) + sampleFoam(w, p.xy * sc.zw + offset, lod1));
+   const float4 shift = foamShift[w];
+   float4 foam = saturate(sampleFoam(w, p.xy * sc.xy + shift.xy + offset, lod0) +
+                          sampleFoam(w, p.xy * sc.zw + shift.zw + offset, lod1));
    // Lit as a diffuse surface on the water by the sky and the sun, as the
    // raster's water lights it (foamAmbientLerp of it; the rest the map's own colour).
    const float3 foamLight = ambientColor + sunColor * saturate(sunDir.z);

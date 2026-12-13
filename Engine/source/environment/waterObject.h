@@ -290,6 +290,9 @@ public:
    const Point2F& getRippleDir( U32 i ) const { return mRippleDir[i]; }
    const Point2F& getRippleTexScale( U32 i ) const { return mRippleTexScale[i]; }
    F32 getRippleMagnitude( U32 i ) const { return mRippleMagnitude[i]; }
+   F32 getRippleSpeed( U32 i ) const { return mRippleSpeed[i]; }
+   const Point2F& getFoamDir( U32 i ) const { return mFoamDir[i]; }
+   F32 getFoamSpeed( U32 i ) const { return mFoamSpeed[i]; }
    F32 getOverallRippleMagnitude() const { return mOverallRippleMagnitude; }
    /// Foam layer i's repeat size (of 2), and (opacity, max depth, ambient
    /// lerp, ripple influence) as the water shader's foamParams.
