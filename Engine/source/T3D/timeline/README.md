@@ -2,8 +2,8 @@
 
 Named sequences of keys and clips, saved in the level, that run on the server: doors that open when you walk in,
 lights that dim, an event at a time. The design, and what comes after this first step, is in [DESIGN.md](DESIGN.md).
-Steps T1, the runtime, T2, the editor panel, and T3, cameras and cutscenes, are done. Sub-timelines and waits (T4),
-and animation, path and scene tracks (T5) are still to come.
+Steps T1, the runtime, T2, the editor panel, T3, cameras and cutscenes, and T4, sub-timelines and waits, are done.
+Animation, path and scene tracks (T5) are still to come.
 
 ## A timeline in a level
 
@@ -50,6 +50,8 @@ otherwise. `loop` and `loopCount` (-1 for ever) repeat it.
 | `Field` | the field's numbers | one number, colour or point field, named by `field`. Script and command fields, and other types, are refused. |
 | `Events` | clips: `time length what arguments` | see below |
 | `Camera` | `x y z ax ay az angle` [`fov`] | the cutscene camera: see "Cameras and cutscenes" |
+| `Sub` | clips: `time length sub <timeline> ...` | other timelines: see "Sub-timelines and waits" |
+| `Wait` | clips: `time 0 wait <condition> ...` | holds the timeline until something is true |
 
 A key ends with an optional ease, `smooth` (the default), `linear` or `step`. It says how the value leaves that key on
 its way to the next. Before the first key and after the last, a track holds its value. `mute = "1"` turns a track off.
@@ -68,7 +70,8 @@ A clip fires when the playhead crosses its time, forwards or backwards.
 
 ## Script
 
-- `%timeline.play([fromMs])`, `playBackward()`, `stop()`, `pause()`, `reverse()`.
+- `%timeline.play([fromMs])`, `playBackward()`, `stop()`, `pause()`, `reverse()`. `stop()` stops every runner of the
+  timeline (see "Sub-timelines and waits"); the others act on its own runner.
 - `setTime(ms)` seeks: values move, but the clips in between don't fire.
 - `getTime()`, `getLength()`, `getDirection()`, `isPlaying()`.
 - `step(ms)` advances as a tick does; for tests.
@@ -180,10 +183,100 @@ same objects.
 The panel doesn't yet show keys in the Inspector, take objects dragged from the scene tree, or make Field and Events
 tracks; those are made in the level file or from script for now.
 
+## Sub-timelines and waits
+
+```
+new Timeline(DoorOpens) {
+   new TimelineTrack() { kind = "Object"; target = "DoorA";
+      key[0] = "0    10 20 0"; key[1] = "1500 10 20 4"; };
+};
+
+new Timeline(Alarm) {
+   new TimelineTrack() {
+      kind = "Sub";
+      clip[0] = "0    0 sub DoorOpens alongside map=DoorA:GateEast";
+      clip[1] = "0    0 sub DoorOpens inline map=DoorA:GateWest";
+      clip[2] = "2000 0 sub Sirens loops=3";
+   };
+   new TimelineTrack() {
+      kind = "Wait";
+      clip[0] = "2500 0 wait inTrigger ControlRoom";
+   };
+};
+```
+
+### Runners
+
+Every running timeline is a runner with its own clock, all in one list on the server. A timeline's own runner is what
+`play`, `stop`, `getTime` and the rest act on. When a sub clip starts a timeline whose own runner is busy, it starts
+another runner of it, so one timeline can run several times at once: above, `DoorOpens` opens both gates together.
+Runners are not saved. `%timeline.getRunnerCount()` says how many of a timeline's runners are playing, and `stop()`
+stops all of them.
+
+### Sub clips
+
+A Sub track's clips are `time length sub <timeline> [inline|alongside] [loops=N] [map=From:To,From2:To2]`.
+
+- **Inline** (the default): the parent's clock holds at the clip's time until the child ends, then goes on with what
+  is left of the tick. Inline clips at the same time run together, and the parent waits for the last of them.
+- **Alongside**: the parent goes on. The child keeps running after the parent ends or stops.
+- `loops=N` plays the child N times; `loops=0` plays it for ever. Without it, the child's own `loop` fields apply.
+- `map=From:To,...` retargets: the child's tracks whose target is `From`, by name or persistent id, drive `To`
+  instead, and the clips' objects (a teleport's place, a wait's trigger or object) are mapped the same way. Maps pass
+  down through nested children.
+- The clip's length isn't used. The panel draws the clip as long as the child plays.
+- **Backwards.** Crossed backwards, an inline clip plays its child backwards from its end, and the parent holds until
+  the child is back at its start. Turning a parent round while it holds turns its inline children round too. An
+  alongside clip crossed backwards turns round the runner it started if that is still playing; if not, it starts the
+  child backwards from its end. So a door opened alongside closes again when its trigger plays the parent backwards.
+- **Stop and skip.** Stopping a timeline stops what it started inline; what it started alongside goes on. Skipping
+  skips the inline children it holds for first, firing their clips in time order and setting their end values, then
+  the rest of the parent. Inline clips crossed during a skip start their children and skip them too, in order.
+  Alongside clips crossed during a skip start their children as normal. Skipping a timeline that runs as an inline
+  child, by Enter in its cutscene or by `skip()`, skips the outermost parent that holds for it.
+- **Nesting.** A timeline may not start itself through its children. The panel refuses such a clip. At run time,
+  nesting stops at 8 deep and the console says where:
+  `Timeline: nesting stops at 8 deep: Intro > Loop > Loop > ...`.
+  `%timeline.nestingChain(%child)` gives the chain a sub clip to `%child` would make, or "".
+
+### Wait clips
+
+A Wait track's clips are `time 0 wait <condition> <arguments>`. The timeline holds at that time until the condition is
+true, checked each tick. While it waits its clock doesn't move. `%timeline.isHolding()` says whether it is waiting, for
+a wait or an inline child.
+
+| condition | true when |
+|---|---|
+| `inTrigger <trigger> [object]` | an object, or the named one, is in the trigger |
+| `gone <object>` | the object is deleted or hidden |
+| `script <function> [arguments]` | `TimelineScript::<function>(%this, %timeline, %args)` returns true |
+
+A script wait names a method of the `TimelineScript` object, which the core scripts make; a level adds its own as
+`function TimelineScript::vaultOpen(%this, %timeline, %args)`. It is called by name and never evaluates text. A
+condition that can't be checked (no such trigger or function) warns once and doesn't hold. Played backwards, waits
+don't hold, and a skip passes them. There is no `switches` condition: the engine has no switch object for it to read.
+
+### In the editor
+
+- Sub clips are violet blocks with the child's name, as long as the child plays (its length, with its own inline
+  children, times its loops); alongside ones are darker. Waits are orange, with their condition beside them.
+- Double-click a sub clip to open its timeline. The trail under the buttons shows how you got there
+  ("Level > Alarm > DoorOpens"), and Back goes up a step. Picking a timeline from the list starts a new trail.
+- Type in the box on the third row and press **Add sub** (`DoorOpens alongside map=DoorA:GateEast`) or **Add wait**
+  (`inTrigger ControlRoom`) for a clip at the playhead. It goes on the selected Sub or Wait track, or the first, or a
+  new one. Each is one undo. The fields row edits a sub or wait clip as it does any clip.
+- A sub clip that would make the timeline start itself is refused when added or edited, and the status bar shows the
+  chain.
+- Scrubbing a parent previews its sub-timelines, retargeted, as they would be at that time: each child starts at its
+  clip and runs on from there, holding at its own inline clips while their children play. Nothing fires. Stop puts
+  them back. At the top, the playhead is the parent's own clock, so the parent's own keys after an inline clip show
+  at their times while the child previews over the clip's block; when it runs, those keys come after the child ends.
+
 ## How it runs
 
 Timelines are server objects and aren't ghosted. A playing timeline ticks with the server every 32 ms and moves real
-objects, which reach clients as any move does. A timeline that isn't playing doesn't tick.
+objects, which reach clients as any move does. A timeline ticks while one of its runners plays on its own; inline
+children run inside their parents' ticks.
 
 ## Test
 
@@ -216,3 +309,15 @@ After the end, control, camera, field of view and first person are handed back, 
 plays a trigger-started cutscene with `audience = "trigger"`, and deletes a second connection mid-cutscene. In the
 editor it checks Add camera, Key here on a Camera track with undo and redo, and that Preview camera moves the editor
 camera on scrub and Play and that Stop puts it back. 55 checks, all passing on Vulkan with no validation errors.
+
+The T4 test plays sub-timelines and waits in an empty level with fixed steps. It checks that an inline child holds the
+parent at the clip's time and hands back the rest of the step, that alongside doesn't hold and outlives the parent,
+one door timeline retargeted onto two doors at once (with its hide clip), nesting stopped at 8 deep for a timeline
+that starts itself and for two that start each other, that stop stops inline children and not alongside ones, skip on
+a parent (its inline child's clips in order, end values), an inline child played backwards, and each wait: `gone` by
+deleting and by hiding, `script` with a global flipped, `inTrigger` with the player teleported in, waits passed
+backwards and by a skip. In the editor it opens sub clips by double-click three deep, checks the trail, Back and the
+trail's first step, the refused self-nesting clip on Add sub and on editing a clip, Add sub and Add wait with undo and
+redo, and the preview of a child two deep, retargeted, before, during and after its clip, with no clips fired. 67
+checks, all passing on Vulkan with no validation errors. T1 to T3 still pass, and fifty timelines still cost about
+0.16 ms a tick.
