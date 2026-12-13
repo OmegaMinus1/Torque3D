@@ -123,6 +123,10 @@ function loadMissionStage2()
       return;
    }
 
+   // The level's own script for its timelines, if it brings one.
+   if (isFunction("timelineLoadLevelScript"))
+      timelineLoadLevelScript(%file);
+
    // Set mission name.
    if( isObject( theLevelInfo ) )
       $Server::MissionName = theLevelInfo.levelName;
@@ -182,6 +186,7 @@ function endMission()
    }
    
    // Delete everything
+   $Timeline::levelScript = "";
    getScene(0).delete();
    MissionCleanup.delete();
    

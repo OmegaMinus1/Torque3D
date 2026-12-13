@@ -45,6 +45,7 @@ public:
       KindAnimation, ///< clips that play a sequence on a shape
       KindPath,      ///< clips that walk an object along a Path
       KindScene,     ///< time of day, fog, wind and sky keys
+      KindScript,    ///< clips that call a level script function
       KindUnknown
    };
 
@@ -148,7 +149,7 @@ protected:
    TargetState& stateFor(SimObject* target);
    /// The walk of a Path clip by index, built from the one before it.
    Walk* walkFor(S32 clip, SceneObject* object, TargetState& state);
-
+   void callScript(TimelineRunner* runner, const Clip& clip, SimObject* target);
    void fireClip(TimelineRunner* runner, const Clip& clip, bool forward);
    friend class TimelineRunner;
 
@@ -202,6 +203,11 @@ public:
    static String saveAnimation(SimObject* object);
    static void restoreAnimation(SimObject* object, const String& saved);
 
+   /// Whether a Script clip or a script wait may call a function: a
+   /// TimelineScript method, or a function the level's script defines.
+   static bool canCall(const char* name);
+   /// The functions it may call, space separated.
+   static String callableFunctions();
 };
 
 /// A timeline: TimelineTracks as children, its own clock, and the playing

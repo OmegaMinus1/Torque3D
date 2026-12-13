@@ -24,6 +24,8 @@
 #include "scene/simPath.h"
 #include "ts/tsShapeInstance.h"
 #include "collision/collision.h"
+#include "console/consoleInternal.h"
+#include "console/module.h"
 
 namespace
 {
@@ -201,6 +203,18 @@ namespace
       return count < 0 ? 0 : count + 1;
    }
 
+   /// A script function of the named object's own namespace (as level and
+   /// core scripts define them: function TimelineScript::ready(...)), not an
+   /// engine method it inherits, such as delete or schedule.
+   bool isScriptMethod(SimObject* object, const String& name)
+   {
+      if (!object || !object->getNamespace() || name.isEmpty())
+         return false;
+      Namespace::Entry* entry = object->getNamespace()->lookup(StringTable->insert(name.c_str()));
+      return entry && entry->mModule && entry->mType == Namespace::Entry::ConsoleFunctionType && entry->mNamespace &&
+             entry->mNamespace->mName && object->getName() && dStricmp(entry->mNamespace->mName, object->getName()) == 0;
+   }
+
    bool isIdentifier(const String& name)
    {
       if (name.isEmpty())
@@ -238,7 +252,8 @@ void TimelineTrack::initPersistFields()
    addField("kind", TypeCaseString, Offset(mKind, TimelineTrack),
       "What the track drives: Object, Light, Field, Events, Camera, Sub (clips that start other timelines), "
       "Wait (clips that hold the timeline until something is true), Animation (clips that play sequences), Path "
-      "(clips that walk an object along a Path) or Scene (time of day, fog, wind and sky keys).");
+      "(clips that walk an object along a Path), Scene (time of day, fog, wind and sky keys) or Script (clips that "
+      "call the level script's functions).");
    addField("target", TypeRealString, Offset(mTarget, TimelineTrack),
       "The object it drives: its persistent id, or its name. A Camera track without one drives a camera the "
       "timeline makes while its cutscene runs.");
@@ -277,6 +292,7 @@ TimelineTrack::Kind TimelineTrack::getKind()
    if (dStricmp(mKind, "Animation") == 0) return KindAnimation;
    if (dStricmp(mKind, "Path") == 0) return KindPath;
    if (dStricmp(mKind, "Scene") == 0) return KindScene;
+   if (dStricmp(mKind, "Script") == 0) return KindScript;
    return KindUnknown;
 }
 
@@ -982,6 +998,30 @@ namespace
       }
    }
 
+   /// The level script's path, as exec gave it, with ".dso" taken off.
+   bool samePath(const char* a, const char* b)
+   {
+      if (!a || !b || !*a || !*b)
+         return false;
+      char fa[1024], fb[1024];
+      Platform::makeFullPathName(a, fa, sizeof(fa));
+      Platform::makeFullPathName(b, fb, sizeof(fb));
+      String sa(fa), sb(fb);
+      if (String::ToLower(sa).endsWith(".dso")) sa = sa.substr(0, sa.length() - 4);
+      if (String::ToLower(sb).endsWith(".dso")) sb = sb.substr(0, sb.length() - 4);
+      return sa.equal(sb, String::NoCase);
+   }
+
+   bool levelScriptDefines(const String& name)
+   {
+      const char* script = Con::getVariable("$Timeline::levelScript");
+      if (!script || !*script || !isIdentifier(name))
+         return false;
+      Namespace::Entry* entry = Namespace::global()->lookup(StringTable->insert(name.c_str()));
+      if (!entry || !entry->mModule || entry->mType != Namespace::Entry::ConsoleFunctionType)
+         return false;
+      return samePath(entry->mModule->getPath(), script);
+   }
 }
 
 TimelineTrack::TargetState& TimelineTrack::stateFor(SimObject* target)
@@ -1703,6 +1743,79 @@ void TimelineTrack::sceneFields(Vector<SimObject*>& objects, Vector<StringTableE
    }
 }
 
+//-----------------------------------------------------------------------------
+// Script clips
+//-----------------------------------------------------------------------------
+
+bool TimelineTrack::canCall(const char* text)
+{
+   String name(text ? text : "");
+   if (dStrnicmp(name, "TimelineScript::", 16) == 0)
+      name = name.substr(16);
+   if (!isIdentifier(name))
+      return false;
+   SimObject* handlers = Sim::findObject("TimelineScript");
+   if (isScriptMethod(handlers, name))
+      return true;
+   return levelScriptDefines(name);
+}
+
+String TimelineTrack::callableFunctions()
+{
+   String out;
+   VectorPtr<Namespace::Entry*> entries;
+   SimObject* handlers = Sim::findObject("TimelineScript");
+   if (handlers && handlers->getNamespace())
+   {
+      handlers->getNamespace()->getEntryList(&entries);
+      for (S32 i = 0; i < entries.size(); i++)
+      {
+         Namespace::Entry* e = entries[i];
+         if (e->mModule && e->mNamespace && e->mNamespace->mName && dStricmp(e->mNamespace->mName, "TimelineScript") == 0)
+            out += String(out.isEmpty() ? "" : " ") + e->mFunctionName;
+      }
+   }
+   const char* script = Con::getVariable("$Timeline::levelScript");
+   if (script && *script)
+   {
+      entries.clear();
+      Namespace::global()->getEntryList(&entries);
+      for (S32 i = 0; i < entries.size(); i++)
+      {
+         Namespace::Entry* e = entries[i];
+         if (e->mModule && e->mType == Namespace::Entry::ConsoleFunctionType && samePath(e->mModule->getPath(), script))
+            out += String(out.isEmpty() ? "" : " ") + e->mFunctionName;
+      }
+   }
+   return out;
+}
+
+void TimelineTrack::callScript(TimelineRunner* runner, const Clip& clip, SimObject* target)
+{
+   Timeline* timeline = runner->mTimeline;
+   Vector<String> words;
+   splitWords(clip.args.c_str(), words);
+   String name = words.empty() ? String() : words[0];
+   String args;
+   for (S32 i = 1; i < words.size(); i++)
+      args += (i > 1 ? " " : "") + words[i];
+   if (dStrnicmp(name, "TimelineScript::", 16) == 0)
+      name = name.substr(16);
+
+   // A function by name, never text to evaluate: a TimelineScript method,
+   // or one the level's script defines.
+   SimObject* handlers = Sim::findObject("TimelineScript");
+   if (isIdentifier(name) && isScriptMethod(handlers, name))
+      Con::executef(handlers, name.c_str(), timeline->getIdString(), target ? target->getIdString() : "", args.c_str());
+   else if (levelScriptDefines(name))
+      Con::executef(name.c_str(), timeline->getIdString(), target ? target->getIdString() : "", args.c_str());
+   else
+      warnOnce(String::ToString("call-%s", name.c_str()),
+               String::ToString("%s: a Script clip can't call \"%s\": it is neither a TimelineScript method nor a "
+                                "function of the level's script", getIdString(), name.c_str()));
+}
+
+
 void TimelineTrack::apply(S32 time, SimObject* target)
 {
    if (mDirty)
@@ -1726,7 +1839,7 @@ void TimelineTrack::apply(S32 time, SimObject* target)
       default:
          break;
    }
-   if (mKeys.empty() || mKindId == KindEvents || mKindId == KindSub || mKindId == KindWait)
+   if (mKeys.empty() || mKindId == KindEvents || mKindId == KindSub || mKindId == KindWait || mKindId == KindScript)
       return;
 
    if (mKindId == KindCamera)
@@ -1809,6 +1922,15 @@ void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forw
    // Animation and Path clips are set by apply, as keys are.
    if (mKindId == KindAnimation || mKindId == KindPath || mKindId == KindScene)
       return;
+   if (mKindId == KindScript)
+   {
+      // Played backwards, a call doesn't happen.
+      if (dStricmp(what, "call") != 0)
+         Con::warnf("%s: a Script track's clips are \"time 0 call <function> [arguments]\", not \"%s\"", getIdString(), what);
+      else if (forward)
+         callScript(runner, clip, target);
+      return;
+   }
 
    if (dStricmp(what, "event") == 0)
    {
@@ -1845,7 +1967,7 @@ void TimelineTrack::fireClip(TimelineRunner* runner, const Clip& clip, bool forw
    // sound, damage, endLevel, spawn ... and any the level's script adds). A
    // clip names a function; it never holds script to run.
    SimObject* handlers = Sim::findObject("TimelineEvents");
-   if (handlers && handlers->isMethod(what))
+   if (isScriptMethod(handlers, what))
       Con::executef(handlers, what, timeline->getIdString(), target ? target->getIdString() : "",
                     clip.args.c_str(), forward ? "1" : "0", String::ToString(clip.length).c_str());
    else
@@ -3124,16 +3246,19 @@ bool TimelineRunner::waitMet(const TimelineTrack::Clip& clip)
       String name = words.size() > 1 ? words[1] : String();
       if (dStrnicmp(name, "TimelineScript::", 16) == 0)
          name = name.substr(16);
-      SimObject* handlers = Sim::findObject("TimelineScript");
-      if (!isIdentifier(name) || !handlers || !handlers->isMethod(name))
-      {
-         Con::warnf("%s: wait script: no function TimelineScript::%s; not waiting", who, name.c_str());
-         return true;
-      }
       String args;
       for (S32 i = 2; i < words.size(); i++)
          args += (i > 2 ? " " : "") + words[i];
-      return Con::executef(handlers, name.c_str(), who, args.c_str()).getBool();
+      SimObject* handlers = Sim::findObject("TimelineScript");
+      if (isIdentifier(name) && isScriptMethod(handlers, name))
+         return Con::executef(handlers, name.c_str(), who, args.c_str()).getBool();
+      // Or a function the level's script defines: name(%timeline, %args).
+      if (levelScriptDefines(name))
+         return Con::executef(name.c_str(), who, args.c_str()).getBool();
+      warnOnce(String::ToString("wait-%s", name.c_str()),
+               String::ToString("%s: wait script: no function TimelineScript::%s, nor %s in the level's script; not "
+                                "waiting", who, name.c_str(), name.c_str()));
+      return true;
    }
 
    Con::warnf("%s: no wait condition \"%s\" (inTrigger, gone or script); not waiting", who, condition.c_str());
@@ -3579,6 +3704,20 @@ DefineEngineMethod(TimelineTrack, resetState, void, (), ,
    "Forget what the track's Animation or Path clips did to their objects, as starting the timeline again does.\n")
 {
    object->resetState();
+}
+
+DefineEngineFunction(timelineCanCall, bool, (const char* name), ,
+   "Whether a Script clip or a script wait may call this function: a TimelineScript method, or a function the "
+   "level's script defines.\n@ingroup Timeline\n")
+{
+   return TimelineTrack::canCall(name);
+}
+
+DefineEngineFunction(timelineCallableFunctions, String, (), ,
+   "The functions Script clips and script waits may call, space separated: TimelineScript methods, then the level "
+   "script's functions.\n@ingroup Timeline\n")
+{
+   return TimelineTrack::callableFunctions();
 }
 
 DefineEngineFunction(timelineSequenceInfo, String, (SimObject* object, const char* sequence), ,

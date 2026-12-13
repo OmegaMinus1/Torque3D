@@ -16,6 +16,35 @@ if (!isObject(TimelineEvents))
 if (!isObject(TimelineScript))
    new ScriptObject(TimelineScript);
 
+//-----------------------------------------------------------------------------
+// The level's script
+//
+// A level can bring <level>.timeline.tscript next to its .mis. It runs when
+// the level loads on the server, after the level's objects exist. Script
+// clips ("time 0 call <function> [arguments]") and script waits call its
+// functions by name: <function>(%timeline, %target, %args) for a clip,
+// <function>(%timeline, %args) for a wait. They may also call TimelineScript
+// methods. TorqueScript has no sandbox, so a level's script is trusted like
+// any other script the game runs; the editor says so when a level brings one.
+//-----------------------------------------------------------------------------
+
+function timelineLevelScriptFor(%missionFile)
+{
+   return filePath(%missionFile) @ "/" @ fileBase(%missionFile) @ ".timeline.tscript";
+}
+
+function timelineLoadLevelScript(%missionFile)
+{
+   $Timeline::levelScript = "";
+   %file = timelineLevelScriptFor(%missionFile);
+   if (!isFile(%file))
+      return "";
+   $Timeline::levelScript = makeFullPath(%file);
+   echo("Timeline: running the level's script " @ %file);
+   exec(%file);
+   return %file;
+}
+
 // A line of text on every client's screen for the clip's length.
 function TimelineEvents::message(%this, %timeline, %target, %args, %forward, %length)
 {
