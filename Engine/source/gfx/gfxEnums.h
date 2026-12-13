@@ -244,6 +244,7 @@ enum GFXAdapterType
    Direct3D11,
    Vulkan,
    NullDevice,
+   Direct3D12,    ///< Skeleton (gfx/D3D12/STATUS.md); built with TORQUE_D3D12.
    GFXAdapterType_Count
 };
 

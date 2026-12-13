@@ -1,0 +1,76 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#ifndef _GFXD3D12TARGET_H_
+#define _GFXD3D12TARGET_H_
+
+#include "gfx/gfxTarget.h"
+#include "gfx/gfxTextureHandle.h"
+#include "gfx/gfxCubemap.h"
+
+/// Window target. Milestone 1 (STATUS.md) gives it a flip-model DXGI swap
+/// chain on the window's HWND, frames in flight with a fence, and present.
+class GFXD3D12WindowTarget : public GFXWindowTarget
+{
+public:
+   GFXD3D12WindowTarget(PlatformWindow* window);
+   virtual ~GFXD3D12WindowTarget();
+
+   const Point2I getSize() override;
+   GFXFormat getFormat() override { return GFXFormatR8G8B8A8_SRGB; }
+   bool present() override;
+   void resetMode() override;
+   void resolveTo(GFXTextureObject* tex) override;
+
+   void zombify() override {}
+   void resurrect() override {}
+
+private:
+   Point2I mSize;
+};
+
+/// Render-to-texture target. Keeps what is attached to each slot; milestone
+/// 3 creates the RTVs and DSV and records the clears, resolves and mips.
+class GFXD3D12TextureTarget : public GFXTextureTarget
+{
+public:
+   GFXD3D12TextureTarget(bool genMips);
+   virtual ~GFXD3D12TextureTarget();
+
+   const Point2I getSize() override;
+   GFXFormat getFormat() override;
+   void attachTexture(RenderSlot slot, GFXTextureObject* tex, U32 mipLevel = 0, U32 zOffset = 0, U32 faceIndex = 0) override;
+   void attachTexture(RenderSlot slot, GFXCubemap* tex, U32 face, U32 mipLevel = 0) override;
+   void resolve() override;
+   void resolveTo(GFXTextureObject* tex) override;
+   void activate() override;
+
+   void zombify() override {}
+   void resurrect() override {}
+
+private:
+   GFXTexHandle mTextures[MaxRenderSlotId];
+   GFXCubemapHandle mCubemaps[MaxRenderSlotId];
+   U32 mMipLevels[MaxRenderSlotId];
+};
+
+#endif // _GFXD3D12TARGET_H_

@@ -30,9 +30,14 @@ set(TORQUE_SHARED_IMPORTS SndFile::sndfile)
 forwardDef(TORQUE_OPENGL)
 forwardDef(TORQUE_D3D11)
 forwardDef(TORQUE_VULKAN)
+# The skeleton devices are never built where their API doesn't exist.
+if (NOT WIN32)
+  set(TORQUE_D3D12 OFF)
+endif()
+forwardDef(TORQUE_D3D12)
 # HLSL shader generation is needed by every device that consumes HLSL:
-# D3D11 and Vulkan.
-if ((WIN32 AND TORQUE_D3D11) OR TORQUE_VULKAN)
+# D3D11, D3D12 and Vulkan.
+if ((WIN32 AND TORQUE_D3D11) OR TORQUE_D3D12 OR TORQUE_VULKAN)
   set(TORQUE_HLSL_SHADERGEN ON)
 else()
   set(TORQUE_HLSL_SHADERGEN OFF)
@@ -128,6 +133,11 @@ endif (TORQUE_OPENGL)
 if (WIN32 AND TORQUE_D3D11)
   torqueAddSourceDirectories("gfx/D3D11")
 endif (WIN32 AND TORQUE_D3D11)
+
+if (TORQUE_D3D12)
+  torqueAddSourceDirectories("gfx/D3D12")
+  set(TORQUE_LINK_WINDOWS ${TORQUE_LINK_WINDOWS} d3d12 dxgi)
+endif (TORQUE_D3D12)
 
 if (TORQUE_VULKAN)
   torqueAddSourceDirectories("gfx/Vulkan")

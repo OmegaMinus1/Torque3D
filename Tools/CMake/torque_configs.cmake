@@ -148,6 +148,9 @@ advanced_option(TORQUE_OPENGL "Allow OpenGL render" ON) # we need OpenGL to rend
 if(WIN32)
 	advanced_option(TORQUE_D3D11 "Allow Direct3D 11 render" ON)
 	addDef(TORQUE_D3D11)
+	# A skeleton device (gfx/D3D12/STATUS.md): it builds and registers its
+	# adapters but draws nothing yet. Windows only; off until it renders.
+	advanced_option(TORQUE_D3D12 "Build the Direct3D 12 device (skeleton, draws nothing yet)" OFF)
 endif()
 if(NOT APPLE)
 	# On by default on Linux, where it is tested; Windows builds of it are

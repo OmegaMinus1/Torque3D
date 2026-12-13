@@ -6,7 +6,7 @@ Goal: on Windows, machines whose GPU and driver support DirectX Raytracing get a
 
 * **The fallback mostly exists already.** The ray tracing entry points (`supportsCompute`, `dispatch`, `setStorageTexture`, `createStorageBuffer`, `allocFrameStorage`, `getBindlessIndex`, `createBottomAccel`, `buildTopAccel`, `setAccelStructure`, `getRayTracingCaps`, ...) are virtuals on `GFXDevice`. D3D11 inherits do-nothing defaults, so on D3D11 the RT effects report "not supported" and the raster path runs. Nothing in this list changes D3D11.
 * **The RT scene code is backend-neutral.** `scene/rt*.cpp` (about 8,000 lines: scene manager, shadows, AO, reflections, GI, motion, path tracer) talks only to `GFXDevice` and `GFXAccelStructure`. A D3D12 device that implements the same virtuals runs it as is.
-* **There is no D3D12 code.** DXR needs a D3D12 device for the whole frame, so this means a new backend next to `gfx/D3D11` and `gfx/Vulkan`. For scale: the Vulkan backend is about 11,500 lines, D3D11 about 8,500.
+* **There is a D3D12 skeleton, nothing more** (2026-12-13, `STATUS.md`): every GFX class is stubbed and adapters are enumerated, but nothing is drawn. DXR needs a D3D12 device for the whole frame, so this means a full backend next to `gfx/D3D11` and `gfx/Vulkan`. For scale: the Vulkan backend is about 11,500 lines, D3D11 about 8,500.
 * **Shaders are already compiled with DXC** (for SPIR-V), so DXIL is a change of target, not a new compiler. But the RT and compute shaders use Vulkan-only HLSL:
   * `vk::RawBufferLoad` on 64-bit buffer addresses: 48 uses in 6 files (`rtScene.hlsl`, `skinC.hlsl`, the path tracer and others). DXIL has no pointer loads.
   * Ray queries (`RayQuery<>`) in 4 files. These are standard DXR 1.1 and port as they are.

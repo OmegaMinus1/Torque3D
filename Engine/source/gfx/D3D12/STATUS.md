@@ -1,0 +1,93 @@
+# Direct3D 12 GFX device: status
+
+Date: 2026-12-13. Branch: `vulkan/m0-shader-prep`.
+
+This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
+
+The plan for DXR, with D3D11 kept as the fallback, is in `WORKLIST.md` next to this file. It covers the shader work, the capability gate, the Agility SDK and the decisions still open. This file tracks the device itself, milestone by milestone, like `gfx/Vulkan/STATUS.md`.
+
+## Building
+
+* CMake option `TORQUE_D3D12`, **off** by default. It exists on Windows only. `Engine/source/CMakeLists.txt` forces it off everywhere else, so Linux and macOS builds never compile this folder.
+* It links `d3d12` and `dxgi`.
+* The adapter type is `Direct3D12`, named `"D3D12"` (`$pref::Video::displayDevice = "D3D12"`). Automatic selection (`GFXInit::getBestAdapterChoice`) never picks it, not even as a last resort. It runs only when asked for by name.
+* Nothing here has been compiled on Windows yet. Every file except `gfxD3D12Adapters.cpp` passes a syntax check with the Linux build's flags (2026-12-13).
+
+## Files
+
+| File | Contents |
+|---|---|
+| `gfxD3D12Device.h/.cpp` | `GFXD3D12Device`: every `GFXDevice` pure virtual, resource creation, GFXInit registration |
+| `gfxD3D12Adapters.cpp` | `enumerateAdapters`: DXGI adapters that can create a feature level 12_0 device, with their display modes. The only file that includes D3D12 or DXGI headers. |
+| `gfxD3D12Buffer.h/.cpp` | Vertex and primitive (index) buffers. The data stays in system memory, so lock and unlock work. |
+| `gfxD3D12Texture.h/.cpp` | Texture object (lock returns a scratch buffer), texture manager, cubemap, cubemap array, texture array |
+| `gfxD3D12Shader.h/.cpp` | Shader (`_init` succeeds without compiling), constant buffer (values dropped), constant handles (always invalid) |
+| `gfxD3D12Target.h/.cpp` | Window target (swap chain placeholder) and texture target (tracks attachments) |
+| `gfxD3D12Resources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (reports "not occluded"), fence (reports "processed") |
+| `gfxD3D12Utils.h` | `GFXD3D12_NOT_IMPLEMENTED()` |
+
+The ray tracing and compute virtuals on `GFXDevice` (`supportsCompute`, `dispatch`, `createBottomAccel`, `getRayTracingCaps`, ...) are not overridden yet. Their base defaults report "not supported", so the RT scene code stays off on this device.
+
+## Milestones
+
+Legend: **Done** / **Skeleton** (the override exists and returns a safe default) / **Missing**.
+
+### 1. Device and the first presented frame
+
+| Item | Status | Notes |
+|---|---|---|
+| Adapter enumeration (DXGI) | Done, not compiled | `gfxD3D12Adapters.cpp`. Software adapters (WARP) are flagged `mSoftware`. |
+| Register with GFXInit | Done | `GFXD3D12RegisterDevice`, as on Vulkan |
+| `D3D12CreateDevice`, debug layer, DRED, object names | Missing | `GFXD3D12Device::init` |
+| Capability gate (feature level, DXR tier, SM 6.6, binding tier) | Missing | Decision 1 in `WORKLIST.md` |
+| Direct queue, per-frame command allocators and lists, fences | Missing | Frames in flight as on Vulkan (2) |
+| Flip-model swap chain, present, resize, vsync | Skeleton | `GFXD3D12WindowTarget`: `present()` returns true; `resetMode()` re-reads the window size |
+| Clear the back buffer and present | Missing | *Done when:* the main menu window shows the clear colour and resizes cleanly, with the debug layer silent. |
+| Card profiler strings and VRAM from `DXGI_ADAPTER_DESC1` | Skeleton | Adapter name only |
+| Fences on an `ID3D12Fence` | Skeleton | `GFXD3D12Fence` |
+| Device removed: report once and quit | Missing | As the Vulkan device does |
+
+### 2. Buffers, textures, shaders and draws
+
+| Item | Status | Notes |
+|---|---|---|
+| Memory allocator (D3D12MA) | Missing | |
+| Static vertex and index buffers in default heaps | Skeleton | System-memory shadow; `prepare()` warns |
+| Volatile and dynamic data through a per-frame upload ring | Missing | |
+| Textures: 2D, 3D, cube, arrays, mips, BC formats, uploads | Skeleton | The texture manager records size, format and mips. `_loadTexture` and `unlock` warn. |
+| Format support (`CheckFeatureSupport`) | Skeleton | Every format reported supported; `selectSupportedFormat` takes the first |
+| Descriptor heaps: CBV/SRV/UAV, sampler, per-draw tables | Missing | |
+| Root signature for the engine's register layout | Missing | Including the unbounded bindless range in `space2` (`WORKLIST.md` Phase 2) |
+| HLSL to DXIL with DXC, reflection, constant handles | Skeleton | `GFXD3D12Shader::_init` returns true; handles stay invalid |
+| Constant buffers (per-frame ring, D3D11 layout) | Skeleton | Values dropped |
+| Pipeline state objects from state block, vertex format and shader; cache | Skeleton | `GFXD3D12StateBlock` keeps the description |
+| Vertex declarations to input layouts | Skeleton | `GFXD3D12VertexDecl` keeps the format |
+| `drawPrimitive`, `drawIndexedPrimitive`, instancing | Skeleton | Count draw calls and polygons only |
+| Occlusion queries, timestamp queries | Skeleton | Always "not occluded" |
+| Debug events (PIX markers) | Skeleton | No-ops |
+| *Done when:* the menus and a demo level draw, matching D3D11 within the tolerance the Vulkan renderer meets against GL. | | |
+
+### 3. Render targets
+
+| Item | Status | Notes |
+|---|---|---|
+| Texture targets: MRT, depth, cube faces, mips, array slices | Skeleton | `GFXD3D12TextureTarget` tracks attachments and reports size and format |
+| `clear`, `clearColorAttachment` | Skeleton | |
+| Resolve, MSAA, `resolveTo`, mip generation after rendering | Skeleton | |
+| `copyResource` (cube face to 2D) | Skeleton | |
+| Window target `resolveTo`, screenshots | Skeleton | `gScreenShot` is the base class: captures nothing |
+| Resource state tracking and barriers | Missing | |
+| Multiple windows (the editors) | Missing | |
+| *Done when:* every demo level, the editors and screenshots match D3D11. | | |
+
+### 4. Compute and bindless
+
+`WORKLIST.md` Phase 3: `supportsCompute`, `dispatch`, storage textures and buffers, UAV barriers, the bindless texture table, GPU skinning. All **Missing**.
+
+### 5. Ray tracing (DXR)
+
+`WORKLIST.md` Phases 4 and 5: `getRayTracingCaps` from `D3D12_FEATURE_D3D12_OPTIONS5`, bottom- and top-level structures, `setAccelStructure`, then the ray traced effects and the path tracer, each matched against Vulkan's picture. All **Missing**.
+
+## Testing
+
+Real testing waits for a Windows machine: the RTX 5060 and 2080 Ti, then AMD and Intel (`WORKLIST.md` Phase 7). Until then nothing past "it compiles" can be verified on real D3D12.
