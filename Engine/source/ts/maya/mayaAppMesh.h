@@ -39,6 +39,7 @@ class MayaAppMesh : public AppMesh
    S32 mMeshIndex;
    MayaAppNode* mAppNode;              ///< the node holding the mesh (the shape's transform)
    Vector<S32> mMorphCurve;            ///< per morph: the scene curve keying its weight, or -1
+   Vector<S32> mMorphDriver;           ///< per morph: else the scene driver working it out from the controls, or -1
 
    static bool smFixedSizeEnabled;
    static S32 smFixedSize;

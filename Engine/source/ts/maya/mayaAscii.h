@@ -35,6 +35,8 @@
 //   - skinClusters: per vertex weights (the strongest four), the joints on the cluster's matrix inputs and their
 //     bind matrices (pm[i] and the cluster's geomMatrix)
 //   - blendShapes: each full-weight target's offsets, named from the alias list or the node driving the weight
+//   - set driven keys on blend shape weights: driven key curves (animCurveU*, L*, A*) read from the face controls'
+//     channels and their own attributes, through blendWeighted sums and unitConversions
 //   - materials: a shading group's surface shader, its colour, and the file textures on its base colour, normal
 //     (through bump2d or aiNormalMap), roughness, metalness, occlusion, emission and opacity
 //   - animation curves driven by time (animCurveTL / TA / TU) on translate, rotate, scale, and blend shape weights,
@@ -81,7 +83,7 @@ namespace MayaAscii
    struct Curve
    {
       std::string name;
-      std::vector<double> time;      ///< seconds, ascending
+      std::vector<double> time;      ///< seconds, ascending (a driven key curve: the driving value, as written)
       std::vector<double> value;
       std::vector<int> inType, outType;
       std::vector<double> inSlope, outSlope;    ///< value per second, worked out from the tangent types
@@ -136,6 +138,7 @@ namespace MayaAscii
       std::string name;
       float weight = 0.0f;           ///< the blend shape weight before any animation
       int curve = -1;                ///< the curve keying the weight (Scene::curves), or -1
+      int driver = -1;               ///< else what works the weight out from the face controls (Scene::drivers), or -1
       std::vector<std::array<float, 3>> offset;   ///< per vertex of the part, in the vertices' space
    };
 
@@ -161,6 +164,27 @@ namespace MayaAscii
       std::vector<MeshPart> parts;
    };
 
+   /// An attribute a driven value is worked out from: a control's channel (tx, ry ...) or one of its own
+   /// attributes (addAttr), with its value in the file and, if it is keyed, the curve keying it
+   struct DriverInput
+   {
+      std::string node, attr;
+      double value = 0.0;            ///< as written, in the file's units
+      int curve = -1;                ///< Scene::curves keyed over time (values as written), or -1
+   };
+
+   /// Maya's set driven keys: a value as an expression of other attributes, a tree of these
+   struct Driver
+   {
+      enum Kind { Input, Keyed, Sum, Scale, Constant };
+      Kind kind = Constant;
+      int input = -1;                ///< Input: Scene::driverInputs
+      int curve = -1;                ///< Keyed: a driven key curve (Scene::curves) read at args[0]'s value
+      std::vector<int> args;         ///< Keyed: the driving value; Sum: the terms (Scene::drivers)
+      std::vector<double> weights;   ///< Sum: each term's weight (blendWeighted)
+      double value = 0.0;            ///< Scale: the factor (unitConversion); Constant: the value
+   };
+
    struct Scene
    {
       double metersPerUnit = 0.01;   ///< the file's linear unit (currentUnit -l), centimetres unless it says
@@ -176,7 +200,14 @@ namespace MayaAscii
 
       /// A transform's local matrix (pivots left out); animated, the curves at time t (seconds) replace the
       /// channels they drive, otherwise the values the file sets
+      std::vector<DriverInput> driverInputs;
+      std::vector<Driver> drivers;
+
       Mat4 localMatrix(int transform, bool animated, double t) const;
+      /// a driver's value: its inputs as the file sets them, or as their curves key them at t when animated
+      double evaluateDriver(int driver, bool animated, double t) const;
+      /// whether one of a driver's inputs is keyed over time
+      bool driverAnimated(int driver) const;
       Mat4 worldMatrix(int transform, bool animated, double t) const;
       bool transformAnimated(int transform) const;
       int find(const std::string& name) const;   ///< a transform by name, -1 if none

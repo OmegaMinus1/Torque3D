@@ -146,6 +146,7 @@ void MayaAppMesh::lockMesh(F32 t, const MatrixF& objOffset)
                }
                morphs.push_back(m);
                mMorphCurve.push_back(mo.curve);
+               mMorphDriver.push_back(mo.driver);
                idx = (S32)morphs.size() - 1;
             }
             for (size_t v = 0; v < mo.offset.size() && v < part.vertices.size(); v++)
@@ -187,8 +188,14 @@ bool MayaAppMesh::getMorphWeights(const AppSequence* appSeq, F32 t, Vector<F32>&
    for (S32 i = 0; i < (S32)morphs.size(); i++)
    {
       const S32 c = i < mMorphCurve.size() ? mMorphCurve[i] : -1;
-      weights[i] = c >= 0 ? F32(mScene->curves[c].evaluate(t)) : morphs[i].weight;
-      keyed |= c >= 0;
+      const S32 d = i < mMorphDriver.size() ? mMorphDriver[i] : -1;
+      if (c >= 0)
+         weights[i] = F32(mScene->curves[c].evaluate(t));
+      else if (d >= 0 && mScene->driverAnimated(d))
+         weights[i] = F32(mScene->evaluateDriver(d, true, t));   // the face controls as keyed at t
+      else
+         weights[i] = morphs[i].weight;
+      keyed |= c >= 0 || (d >= 0 && mScene->driverAnimated(d));
    }
    return keyed;
 }

@@ -192,6 +192,47 @@ Mat4 Scene::localMatrix(int index, bool useCurves, double t) const
    return m;
 }
 
+double Scene::evaluateDriver(int index, bool useCurves, double t) const
+{
+   if (index < 0 || size_t(index) >= drivers.size())
+      return 0.0;
+   const Driver& d = drivers[size_t(index)];
+   switch (d.kind)
+   {
+   case Driver::Input:
+   {
+      const DriverInput& in = driverInputs[size_t(d.input)];
+      return (useCurves && in.curve >= 0) ? curves[size_t(in.curve)].evaluate(t) : in.value;
+   }
+   case Driver::Keyed:
+      return d.args.empty() ? 0.0 : curves[size_t(d.curve)].evaluate(evaluateDriver(d.args[0], useCurves, t));
+   case Driver::Sum:
+   {
+      double sum = 0.0;
+      for (size_t i = 0; i < d.args.size(); ++i)
+         sum += (i < d.weights.size() ? d.weights[i] : 1.0) * evaluateDriver(d.args[i], useCurves, t);
+      return sum;
+   }
+   case Driver::Scale:
+      return d.args.empty() ? 0.0 : d.value * evaluateDriver(d.args[0], useCurves, t);
+   default:
+      return d.value;
+   }
+}
+
+bool Scene::driverAnimated(int index) const
+{
+   if (index < 0 || size_t(index) >= drivers.size())
+      return false;
+   const Driver& d = drivers[size_t(index)];
+   if (d.kind == Driver::Input)
+      return driverInputs[size_t(d.input)].curve >= 0;
+   for (int a : d.args)
+      if (driverAnimated(a))
+         return true;
+   return false;
+}
+
 Mat4 Scene::worldMatrix(int index, bool useCurves, double t) const
 {
    Mat4 m = localMatrix(index, useCurves, t);
@@ -326,6 +367,11 @@ namespace
       bool hasColor = false;
       string fileName;
       int bumpInterp = 0;                   ///< bump2d: 0 bump, 1 tangent space normals, 2 object space normals
+      // attributes a node adds (addAttr) and others not read by name: name as written -> value; short <-> long
+      std::map<string, double> custom;
+      std::map<string, string> otherName;
+      // unitConversion
+      double cf = 1.0;
       // animCurve
       std::map<long, std::pair<double, double>> keys;   ///< key -> (time in frames, value as written)
       std::map<long, int> kit, kot;
@@ -374,6 +420,12 @@ namespace
    };
 
    bool isCurve(const string& t) { return t == "animCurveTL" || t == "animCurveTA" || t == "animCurveTU"; }
+   /// a set driven key curve: animCurve<input><output>, driven by a linear, angular or unitless value
+   bool isDrivenCurve(const string& t)
+   {
+      return t.size() == 11 && t.compare(0, 9, "animCurve") == 0 && (t[9] == 'U' || t[9] == 'L' || t[9] == 'A') &&
+         (t[10] == 'U' || t[10] == 'L' || t[10] == 'A' || t[10] == 'T');
+   }
    bool isShader(const string& t)
    {
       return t == "lambert" || t == "phong" || t == "blinn" || t == "phongE" || t == "anisotropic" ||
@@ -385,8 +437,8 @@ namespace
    bool kept(const string& t)
    {
       static const std::set<string> k = { "transform", "joint", "mesh", "skinCluster", "blendShape", "groupParts",
-         "shadingEngine", "file", "script", "bump2d", "aiNormalMap" };
-      return k.count(t) > 0 || isCurve(t) || isShader(t);
+         "shadingEngine", "file", "script", "bump2d", "aiNormalMap", "blendWeighted", "unitConversion" };
+      return k.count(t) > 0 || isCurve(t) || isDrivenCurve(t) || isShader(t);
    }
 
    /// the colour attribute of a surface shader
@@ -520,6 +572,8 @@ namespace
                n.bindPose.m[k] = num(vals[k]);
             n.hasBindPose = true;
          }
+         else if (vals.size() == 1 && type.empty() && attr.find_first_of(".[") == string_view::npos)
+            n.custom[string(attr)] = num(vals[0]);       // a control's own attribute (a face slider ...)
          return;
       }
 
@@ -732,7 +786,17 @@ namespace
       if (t == "bump2d" && attr == "bi" && !vals.empty()) { n.bumpInterp = int(num(vals[0])); return; }
       if (t == "script" && attr == "b" && !vals.empty()) { n.script = string(vals[0]); return; }
 
-      if (isCurve(t))
+      if (t == "unitConversion" && attr == "cf" && !vals.empty()) { n.cf = num(vals[0]); return; }
+      if (t == "blendWeighted")
+      {
+         const Ref r = splitIndex(attr);
+         if (r.base == "w" && r.lo >= 0)
+            for (long k = r.lo; k <= r.hi && size_t(k - r.lo) < vals.size(); ++k)
+               n.w[k] = float(num(vals[size_t(k - r.lo)]));
+         return;
+      }
+
+      if (isCurve(t) || isDrivenCurve(t))
       {
          const Ref r = splitIndex(attr);
          if (attr == "tan") { if (!vals.empty()) n.tan = int(num(vals[0])); return; }
@@ -823,6 +887,29 @@ namespace
             if (cur)
                setAttr(*cur, w);
          }
+         else if (cmd == "addAttr" && cur)
+         {
+            // addAttr -ci true -k true -sn "blink" -ln "blink" -min 0 -max 1 -dv 0 -at "double"
+            string ln, sn;
+            double dv = 0.0;
+            bool numeric = true;
+            for (size_t i = 1; i + 1 < w.size(); ++i)
+            {
+               if (w[i] == "-ln" || w[i] == "-longName") ln = string(w[++i]);
+               else if (w[i] == "-sn" || w[i] == "-shortName") sn = string(w[++i]);
+               else if (w[i] == "-dv" || w[i] == "-defaultValue") dv = num(w[++i]);
+               else if (w[i] == "-dt" || w[i] == "-dataType") { numeric = false; ++i; }
+            }
+            if (ln.empty()) ln = sn;
+            if (sn.empty()) sn = ln;
+            if (numeric && !ln.empty())
+            {
+               if (!cur->custom.count(ln) && !cur->custom.count(sn))
+                  cur->custom[ln] = dv;
+               cur->otherName[ln] = sn;
+               cur->otherName[sn] = ln;
+            }
+         }
          else if (cmd == "select")
          {
             cur = nullptr;
@@ -896,11 +983,16 @@ namespace
    //--------------------------------------------------------------------------
    // Curves: keys in seconds, the tangents as slopes
 
-   void buildCurve(const RawScene& sc, const string& name, const RawNode& n, Curve& c)
+   /// a curve's keys: a time curve's in seconds and its values in the reader's units, or (asWritten) in the file's
+   /// units, as a set driven key's input reads them; a driven key curve's keyed on the driving value as written
+   void buildCurve(const RawScene& sc, const string& name, const RawNode& n, Curve& c, bool asWritten = false)
    {
       c.name = name;
+      const bool driven = isDrivenCurve(n.type);
       const bool angle = n.type == "animCurveTA", linear = n.type == "animCurveTL";
-      const double toValue = angle ? sc.angleToRadians : (linear ? sc.linearToCm : 1.0);
+      const double toValue = (asWritten || driven) ? 1.0 : (angle ? sc.angleToRadians : (linear ? sc.linearToCm : 1.0));
+      const double unitBack = asWritten ? 1.0 / (angle ? sc.angleToRadians : (linear ? sc.linearToCm : 1.0)) : 1.0;
+      const double keyScale = driven ? 1.0 : 1.0 / sc.fps;
       std::vector<long> ids;
       for (const auto& [k, tv] : n.keys)
          ids.push_back(k);
@@ -908,7 +1000,7 @@ namespace
       const int fallback = n.tan > 0 ? n.tan : TangentAuto;
       for (long k : ids)
       {
-         c.time.push_back(n.keys.at(k).first / sc.fps);
+         c.time.push_back(n.keys.at(k).first * keyScale);
          c.value.push_back(n.keys.at(k).second * toValue);
          auto it = n.kit.find(k), ot = n.kot.find(k);
          c.inType.push_back(it != n.kit.end() ? it->second : fallback);
@@ -973,7 +1065,7 @@ namespace
                const long id = ids[i];
                auto xi = xs.find(id), yi = ys.find(id);
                if (xi != xs.end() && yi != ys.end() && std::fabs(xi->second) > 1e-12)
-                  slope = yi->second / xi->second;
+                  slope = yi->second / xi->second * unitBack;
             }
             (side == 0 ? c.inSlope[i] : c.outSlope[i]) = slope;
          }
@@ -1021,8 +1113,150 @@ namespace
       std::unordered_map<string, int> transformOf;       ///< raw name -> out.transforms
       std::unordered_map<string, int> curveOf;           ///< raw name -> out.curves
       std::unordered_map<string, int> materialOf;        ///< shading group -> out.materials
+      std::unordered_map<string, int> driverOf;          ///< source plug -> out.drivers
+      std::unordered_map<string, int> drivenCurveOf;     ///< driven key curve -> out.curves
+      std::unordered_map<string, std::vector<std::pair<long, string>>> blendInputs;   ///< blendWeighted -> (k, i[k]'s source)
 
       Builder(RawScene& s, Scene& o) : sc(s), out(o) {}
+
+      int addDriver(Driver d)
+      {
+         out.drivers.push_back(std::move(d));
+         return int(out.drivers.size()) - 1;
+      }
+
+      /// a channel's names, short and long, or a node's own attribute and its other name
+      static std::vector<string> namesOf(const RawNode& n, const string& attr)
+      {
+         static const char* const pairs[][2] = { { "tx", "translateX" }, { "ty", "translateY" }, { "tz", "translateZ" },
+            { "rx", "rotateX" }, { "ry", "rotateY" }, { "rz", "rotateZ" }, { "sx", "scaleX" }, { "sy", "scaleY" },
+            { "sz", "scaleZ" } };
+         for (const auto& p : pairs)
+            if (attr == p[0] || attr == p[1])
+               return { p[0], p[1] };
+         auto it = n.otherName.find(attr);
+         if (it != n.otherName.end() && it->second != attr)
+            return { attr, it->second };
+         return { attr };
+      }
+
+      /// the value a plug carries, as an expression: what drives a blend shape weight in a face rig. Nodes
+      /// the reader doesn't evaluate end it (-1), and so does a loop.
+      int driverFor(const string& plugText, int depth = 0)
+      {
+         if (plugText.empty() || depth > 24)
+            return -1;
+         auto known = driverOf.find(plugText);
+         if (known != driverOf.end())
+            return known->second;
+         driverOf[plugText] = -1;                         // while it is worked out: a loop ends here
+         const auto [node, attr] = RawScene::plug(plugText);
+         const RawNode* n = sc.find(node);
+         int made = -1;
+         if (n && isDrivenCurve(n->type))
+         {
+            string in = sc.source(node, "i");
+            if (in.empty()) in = sc.source(node, "input");
+            const int arg = driverFor(in, depth + 1);
+            if (arg >= 0 && !n->keys.empty())
+            {
+               auto c = drivenCurveOf.find(node);
+               if (c == drivenCurveOf.end())
+               {
+                  Curve curve;
+                  buildCurve(sc, node, *n, curve);
+                  out.curves.push_back(std::move(curve));
+                  c = drivenCurveOf.emplace(node, int(out.curves.size()) - 1).first;
+               }
+               Driver d;
+               d.kind = Driver::Keyed;
+               d.curve = c->second;
+               d.args = { arg };
+               made = addDriver(d);
+            }
+         }
+         else if (n && n->type == "blendWeighted")
+         {
+            if (blendInputs.empty())                       // every blendWeighted's inputs, in one pass
+               for (const auto& [dst, src] : sc.src)
+               {
+                  const auto pd = RawScene::plug(dst);
+                  const RawNode* b = sc.find(pd.first);
+                  if (b && b->type == "blendWeighted" && pd.second.rfind("i[", 0) == 0)
+                     blendInputs[pd.first].push_back({ std::strtol(pd.second.c_str() + 2, nullptr, 10), src });
+               }
+            Driver d;
+            d.kind = Driver::Sum;
+            auto ins = blendInputs[node];
+            std::sort(ins.begin(), ins.end());
+            bool whole = true;
+            for (const auto& [k, src] : ins)
+            {
+               const int arg = driverFor(src, depth + 1);
+               if (arg < 0) { whole = false; break; }
+               d.args.push_back(arg);
+               auto wi = n->w.find(k);
+               d.weights.push_back(wi != n->w.end() ? wi->second : 1.0);
+            }
+            if (whole)
+               made = addDriver(d);
+         }
+         else if (n && n->type == "unitConversion")
+         {
+            string in = sc.source(node, "i");
+            if (in.empty()) in = sc.source(node, "input");
+            const int arg = driverFor(in, depth + 1);
+            if (arg >= 0)
+            {
+               Driver d;
+               d.kind = Driver::Scale;
+               d.value = n->cf;
+               d.args = { arg };
+               made = addDriver(d);
+            }
+         }
+         else if (n && (n->type == "transform" || n->type == "joint"))
+         {
+            // a control: its channel or its own attribute, as the file sets it, keyed over time if a curve drives it
+            DriverInput in;
+            in.node = node;
+            in.attr = attr;
+            const std::vector<string> names = namesOf(*n, attr);
+            static const char* const channels[] = { "tx", "ty", "tz", "rx", "ry", "rz", "sx", "sy", "sz" };
+            bool found = false;
+            for (int ch = 0; ch < 9 && !found; ++ch)
+               if (names[0] == channels[ch])
+               {
+                  in.value = ch < 3 ? n->t[ch] : (ch < 6 ? n->r[ch - 3] : n->s[ch - 6]);
+                  found = true;
+               }
+            for (const string& a : names)
+               if (!found && n->custom.count(a)) { in.value = n->custom.at(a); found = true; }
+            if (found)
+            {
+               for (const string& a : names)
+               {
+                  const string k = sc.source(node, a);
+                  const RawNode* kc = k.empty() ? nullptr : sc.find(RawScene::plug(k).first);
+                  if (kc && isCurve(kc->type) && !kc->keys.empty())
+                  {
+                     Curve curve;
+                     buildCurve(sc, RawScene::plug(k).first, *kc, curve, true);
+                     out.curves.push_back(std::move(curve));
+                     in.curve = int(out.curves.size()) - 1;
+                     break;
+                  }
+               }
+               out.driverInputs.push_back(in);
+               Driver d;
+               d.kind = Driver::Input;
+               d.input = int(out.driverInputs.size()) - 1;
+               made = addDriver(d);
+            }
+         }
+         driverOf[plugText] = made;
+         return made;
+      }
 
       bool hidden(string name)
       {
@@ -1245,7 +1479,7 @@ namespace
       }
 
       // the blend shapes' targets on this base: (vertex, offset), named
-      struct Target { string name; float w0 = 0.0f; int curve = -1; std::vector<std::pair<int, std::array<double, 3>>> d; };
+      struct Target { string name; float w0 = 0.0f; int curve = -1, driver = -1; std::vector<std::pair<int, std::array<double, 3>>> d; };
       std::vector<Target> targets;
       for (const string& bn : ch.blends)
       {
@@ -1268,6 +1502,13 @@ namespace
             }
             t.w0 = bs->w.count(k) ? bs->w[k] : 0.0f;
             t.curve = curveDriving(bn, { wattr.c_str() });
+            if (t.curve < 0)
+            {
+               // a face rig's set driven keys: the weight worked out from the controls
+               t.driver = driverFor(sc.source(bn, wattr));
+               if (t.driver >= 0)
+                  t.w0 = float(out.evaluateDriver(t.driver, false, 0.0));
+            }
             for (size_t p = 0; p < tg.verts.size(); ++p)
                t.d.push_back({ tg.verts[p], { tg.offsets[p * 3], tg.offsets[p * 3 + 1], tg.offsets[p * 3 + 2] } });
             targets.push_back(std::move(t));
@@ -1471,6 +1712,7 @@ namespace
                m.name = t.name;
                m.weight = t.w0;
                m.curve = t.curve;
+               m.driver = t.driver;
                m.offset.assign(part.vertices.size(), { 0, 0, 0 });
                for (const auto& [v, d] : t.d)
                {
@@ -1691,6 +1933,8 @@ bool parse(const std::string& text, Scene& out, std::string* error)
       for (const MeshPart& p : m.parts)
          for (const Morph& mo : p.morphs)
             widen(mo.curve);
+   for (const DriverInput& in : out.driverInputs)       // face controls keyed over time
+      widen(in.curve);
    double pmin = 0.0, pmax = 0.0;
    if (any && playbackRange(sc, pmin, pmax))
    {

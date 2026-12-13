@@ -304,6 +304,55 @@ static void testRig(const std::string& dir)
    CHECK_NEAR(worst, 0.0, 1e-6);
 }
 
+static void testFace(const std::string& dir)
+{
+   std::printf("face.ma\n");
+   Scene sc;
+   std::string err;
+   CHECK(loadFile(dir + "/face.ma", sc, &err));
+   CHECK(sc.meshes.size() == 1);
+   if (sc.meshes.size() != 1 || sc.meshes[0].parts.size() != 1)
+      return;
+   const MeshPart& p = sc.meshes[0].parts[0];
+   CHECK(p.morphs.size() == 4);
+   auto morph = [&](const char* name) -> const Morph*
+   {
+      for (const Morph& m : p.morphs)
+         if (m.name == name)
+            return &m;
+      return nullptr;
+   };
+   const Morph* smile = morph("smile");
+   const Morph* raise = morph("raise");
+   const Morph* mix = morph("mix");
+   const Morph* turn = morph("turn");
+   CHECK(smile && raise && mix && turn);
+   if (!smile || !raise || !mix || !turn)
+      return;
+   for (const Morph* m : { smile, raise, mix, turn })
+   {
+      CHECK(m->curve < 0);                                        // nothing keys the weights over time
+      CHECK(m->driver >= 0);                                      // the controls do
+   }
+
+   // at rest, from the values the file gives the controls
+   CHECK_NEAR(smile->weight, 0.5, 1e-6);                           // the slider set to 0.5
+   CHECK_NEAR(raise->weight, 0.0, 1e-6);
+   CHECK_NEAR(mix->weight, 0.5, 1e-6);                             // 1 x 0.5 + 0.5 x 0
+   CHECK_NEAR(turn->weight, 0.5, 1e-6);                            // 45 degrees, in radians, over pi/2
+
+   // browCtrl.ty is keyed over time, so the scene is animated over the playback range and raise and mix follow it
+   CHECK(sc.animated);
+   CHECK_NEAR(sc.animStart, 1.0 / 24.0, 1e-9);
+   CHECK_NEAR(sc.animEnd, 25.0 / 24.0, 1e-9);
+   CHECK(sc.driverAnimated(raise->driver) && sc.driverAnimated(mix->driver));
+   CHECK(!sc.driverAnimated(smile->driver) && !sc.driverAnimated(turn->driver));
+   CHECK_NEAR(sc.evaluateDriver(raise->driver, true, 13.0 / 24.0), 0.5, 1e-6);   // ty 1 halfway
+   CHECK_NEAR(sc.evaluateDriver(raise->driver, true, 25.0 / 24.0), 1.0, 1e-6);
+   CHECK_NEAR(sc.evaluateDriver(mix->driver, true, 25.0 / 24.0), 1.0, 1e-6);     // 0.5 + 0.5 x 1
+   CHECK_NEAR(sc.evaluateDriver(smile->driver, true, 25.0 / 24.0), 0.5, 1e-6);
+}
+
 static const Material* materialNamed(const Scene& sc, const std::string& name, size_t* index)
 {
    for (size_t i = 0; i < sc.materials.size(); ++i)
@@ -403,6 +452,7 @@ int main(int argc, char** argv)
    testSkinned(dir);
    testPbr(dir);
    testRig(dir);
+   testFace(dir);
    testRejects();
    std::printf(sFailures ? "%d check(s) failed\n" : "all checks passed\n", sFailures);
    return sFailures ? 1 : 0;

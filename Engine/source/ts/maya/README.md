@@ -43,6 +43,11 @@ No library and no CMake option: the reader is plain C++.
   `$MaxSkinBones` (70) bones.
 - **blendShapes**: each target's full-weight offsets (`inputTargetItem[6000]`), named from the alias list or the node
   driving the weight. They become the mesh's morph targets.
+- **Set driven keys** on blend shape weights, as face rigs wire them: a control's channel or its own attribute (added
+  with `addAttr`) through driven key curves (`animCurveUU`, `UL`, `UA`, `LU` ... with the driver value as the key's
+  time), `blendWeighted` sums and `unitConversion`. The weight at rest is worked out from the values the file gives
+  the controls; a control keyed over time animates the weights it drives in the `ambient` sequence, so a face
+  animated on its controls plays in Torque. A network that goes through any other node is not read.
 - **Animation**: curves driven by time (`animCurveTL`, `animCurveTA`, `animCurveTU`) on translate, rotate and scale
   channels and on blend shape weights, sampled into one sequence, `ambient`, over the playback range
   (`playbackOptions -min/-max` in the scene's configuration script, else the keys' span). Step, step-next, linear and
@@ -60,7 +65,7 @@ No library and no CMake option: the reader is plain C++.
   shape a deformer starts from. A mesh whose geometry only exists as the output of a `polyCube`, `polySmooth` ... node
   is skipped.
 - NURBS and subdivision surfaces, curves, particles, lights and cameras.
-- Constraints, IK, expressions, driven keys (`animCurveU*`), character sets, animation layers, Trax clips, and pre and
+- Constraints, IK, expressions, driven keys other than on blend shape weights, character sets, animation layers, Trax clips, and pre and
   post infinity on curves (the first and last key hold).
 - Deformers other than skinCluster and blendShape (cluster, lattice, wrap, nonLinear ...), in-between blend shape
   targets, and a skinned mesh's own transform (a skin is placed by its joints, as skinned meshes usually are).
@@ -102,6 +107,10 @@ g++ -std=c++17 -IEngine/source Engine/source/ts/maya/mayaAscii.cpp Engine/source
 `test/rig.ma` is a quad skinned to a joint chain a control rig drives: one joint's channels come from constraints and
 only its bind pose is in the file, and another joint is on the skinCluster without weight. The test checks the rest
 pose, that the mesh keeps two joints, and that it skins back onto itself.
+
+`test/face.ma` is a quad with four blend shape targets that face controls drive through set driven keys: a slider
+attribute, a translate channel keyed over time, a `blendWeighted` sum of two driven curves, and a rotation through a
+`unitConversion`. The test checks each weight at rest and the animated ones partway through the keys.
 
 `test/pbr.ma` has three quads with PBR materials wired three ways: an aiStandardSurface with a normal map through
 `bump2d`, a packed map on roughness and metalness, and emission; a lambert with only a base colour on another
