@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "T3D/trigger.h"
+#include "T3D/timeline/timeline.h"
 
 #include "scene/sceneRenderState.h"
 #include "console/consoleTypes.h"
@@ -175,6 +176,10 @@ Trigger::Trigger()
    mTripOnce = false;
    mTripped = false;
    mTrippedBy = 0xFFFFFFFF;
+   mTimeline = StringTable->EmptyString();
+   mTimelineOnce = false;
+   mTimelineReverse = false;
+   mTimelinePlayed = false;
    mTripIf.clear();
 
    //Default up a basic square
@@ -383,6 +388,10 @@ void Trigger::initPersistFields()
    addField("TripOnce", TypeBool, Offset(mTripOnce, Trigger),"Do we trigger callacks just the once?");
    addField("tripIf", TypeRealString, Offset(mTripIf, Trigger),"evaluation condition to trip callbacks (true/false)");
    addField("TrippedBy", TypeGameTypeMasksType, Offset(mTrippedBy, Trigger), "typemask filter");
+   addField("timeline", TypeString, Offset(mTimeline, Trigger), "A Timeline to play when an object enters.");
+   addField("timelineOnce", TypeBool, Offset(mTimelineOnce, Trigger), "Play the timeline only the first time.");
+   addField("timelineReverse", TypeBool, Offset(mTimelineReverse, Trigger),
+      "Play the timeline backwards when the last object leaves, as a door closes behind you.");
    addProtectedField("enterCommand", TypeCommand, Offset(mEnterCommand, Trigger), &setEnterCmd, &defaultProtectedGetFn,
       "The command to execute when an object enters this trigger. Object id stored in %%obj. Maximum 1023 characters." );
    addProtectedField("leaveCommand", TypeCommand, Offset(mLeaveCommand, Trigger), &setLeaveCmd, &defaultProtectedGetFn,
@@ -484,6 +493,8 @@ void Trigger::onDeleteNotify( SimObject *obj )
             mObjects.erase(i);
             if (mDataBlock)
                mDataBlock->onLeaveTrigger_callback( this, NULL );
+            if (isServerObject() && mTimeline && *mTimeline && mObjects.size() == 0)
+               Timeline::triggerEmptied(mTimeline, mTimelineReverse);
             break;
          }
       }
@@ -760,6 +771,9 @@ void Trigger::potentialEnterObject(GameBase* enter)
       if( mDataBlock && testTrippable() && testCondition())
          mDataBlock->onEnterTrigger_callback( this, enter );
       mTripped = true;
+
+      if (isServerObject() && mTimeline && *mTimeline && mObjects.size() == 1)
+         Timeline::triggerEntered(mTimeline, &mTimelinePlayed, mTimelineOnce);
    }
 }
 
@@ -808,6 +822,9 @@ void Trigger::processTick(const Move* move)
             if (testTrippable() && testCondition())
                mDataBlock->onLeaveTrigger_callback( this, remove );
             mTripped = true;
+
+            if (isServerObject() && mTimeline && *mTimeline && mObjects.size() == 0)
+               Timeline::triggerEmptied(mTimeline, mTimelineReverse);
          }
       }
 

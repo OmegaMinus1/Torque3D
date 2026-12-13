@@ -92,6 +92,11 @@ class Trigger : public GameBase
    String            mLeaveCommand;
    String            mTickCommand;
 
+   StringTableEntry  mTimeline;          ///< A timeline entering plays
+   bool              mTimelineOnce;      ///< Only the first time
+   bool              mTimelineReverse;   ///< Played backwards when the last object leaves
+   bool              mTimelinePlayed;
+
    static const U32 CMD_SIZE = 1024;
 
    void onUnmount(SceneObject* obj,S32 node) override;

@@ -152,7 +152,7 @@ new Timeline(Intro) {
    loop = "0";  autoPlay = "1";
    cutscene = "1";  letterbox = "1";  lockInput = "1";  skippable = "1";  audience = "all";
    new TimelineTrack() {
-      kind = "Object";  target = "{persistentId}";  label = "Gate";
+      kind = "Object";  target = "<the object's persistentId>";  label = "Gate";
       key[0] = "0 1.0 2.0 0.5 0 0 1 0 smooth";      // time, value…, ease
       key[1] = "4000 1.0 2.0 4.5 0 0 1 0 smooth";
    };
