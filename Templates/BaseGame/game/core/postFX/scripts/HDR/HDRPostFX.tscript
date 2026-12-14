@@ -80,6 +80,19 @@ $PostFX::HDRPostFX::enableAutoExposure = true;
 /// and highlights come down, without haloes across edges.
 $PostFX::HDRPostFX::localToneMapping = 0.0;
 
+/// Lens starburst: the diffraction pattern of an aperture of straight blades
+/// (a spike at right angles to each edge: n for an even number of blades, 2n
+/// for an odd one, rings for a round aperture), coloured by wavelength and
+/// convolved with the scene's bright lights by FFT (LensStarburstPostEffect;
+/// needs compute shaders). Intensity 0 turns it off.
+$PostFX::HDRPostFX::starburstIntensity = 0.0;
+$PostFX::HDRPostFX::starburstBlades = 6;
+$PostFX::HDRPostFX::starburstRotation = 17.0;
+$PostFX::HDRPostFX::starburstSize = 0.12;      // how far it reaches, of the screen's height
+$PostFX::HDRPostFX::starburstThreshold = 1.0;
+$PostFX::HDRPostFX::starburstChromatic = true;
+$PostFX::HDRPostFX::starburstShowPattern = false;  // one light mid-screen instead of the scene, for tuning
+
 singleton ShaderData( HDR_BloomInitShader )
 {
    DXVertexShaderFile = $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
@@ -139,6 +152,35 @@ singleton ShaderData( HDR_BloomDirtShader )
    samplerNames[0] = "$inputTex";
    samplerNames[1] = "$dirtTex";
    
+   pixVersion = 3.0;
+};
+
+singleton ShaderData( LensStarburstPackShader )
+{
+   DXComputeShaderFile = "./HDR_Starburst/lensStarburstC.hlsl";
+   defines = "SB_PACK";
+};
+
+singleton ShaderData( LensStarburstLinesShader )
+{
+   DXComputeShaderFile = "./HDR_Starburst/lensStarburstC.hlsl";
+   defines = "SB_LINES";
+};
+
+singleton ShaderData( LensStarburstMultiplyShader )
+{
+   DXComputeShaderFile = "./HDR_Starburst/lensStarburstC.hlsl";
+   defines = "SB_MULTIPLY";
+};
+
+singleton ShaderData( HDR_StarburstAddShader )
+{
+   DXVertexShaderFile = $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile  = "./HDR_Starburst/lensStarburstP.hlsl";
+
+   samplerNames[0] = "$bloomTex";
+   samplerNames[1] = "$starburstTex";
+
    pixVersion = 3.0;
 };
 
@@ -252,6 +294,13 @@ singleton GFXStateBlockData( HDR_LensDirtStateBlock : PFX_DefaultStateBlock )
    samplersDefined = true;
    samplerStates[0] = SamplerClampLinear;
    samplerStates[1] = SamplerWrapLinear;
+};
+
+singleton GFXStateBlockData( HDR_StarburstAddStateBlock : PFX_DefaultStateBlock )
+{
+   samplersDefined = true;
+   samplerStates[0] = SamplerClampLinear;
+   samplerStates[1] = SamplerClampLinear;
 };
 
 singleton GFXStateBlockData( HDR_CombineStateBlock : PFX_DefaultStateBlock )
@@ -373,6 +422,24 @@ function HDRPostFX::setShaderConsts( %this )
    %edgeMax = $PostFX::HDRPostFX::dirtEdgeMaxDist;
    %edgeVal = $PostFX::HDRPostFX::dirtEdgeMinVal;
    %bloomFinal.setShaderConst("$edgeParams", %edgeMin SPC %edgeMax SPC %edgeVal);
+
+   %starburst = %this->hdrStarburst;
+   if ( isObject( %starburst ) )
+   {
+      %starburst.intensity = $PostFX::HDRPostFX::starburstIntensity;
+      %starburst.blades = $PostFX::HDRPostFX::starburstBlades;
+      %starburst.rotation = $PostFX::HDRPostFX::starburstRotation;
+      %starburst.size = $PostFX::HDRPostFX::starburstSize;
+      %starburst.threshold = $PostFX::HDRPostFX::starburstThreshold;
+      %starburst.chromatic = $PostFX::HDRPostFX::starburstChromatic;
+      %starburst.showPattern = $PostFX::HDRPostFX::starburstShowPattern;
+      %on = $PostFX::HDRPostFX::starburstIntensity > 0;
+      %starburst.skip = !%on;
+      // The combine adds the bloom with the starburst in it while it's on.
+      %bloomName = %on ? "#hdrStarburst" : "#hdrbloom_end";
+      if ( %combinePass.texture[2] !$= %bloomName )
+         %combinePass.texture[2] = %bloomName;
+   }
    // \----- BLOOM CONSTS -----\
 }
 
@@ -510,6 +577,16 @@ function HDRPostFX::populatePostFXSettings(%this)
    PostEffectEditorInspector.addField("$PostFX::HDRPostFX::radius", "Radius", "range", "", $PostFX::HDRPostFX::radius, "0 25 50");
    PostEffectEditorInspector.endGroup();
    
+   PostEffectEditorInspector.startGroup("HDR - Lens Starburst");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstIntensity", "Intensity", "range", "", $PostFX::HDRPostFX::starburstIntensity, "0 4 40");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstBlades", "Blades", "range", "", $PostFX::HDRPostFX::starburstBlades, "0 12 12");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstRotation", "Rotation", "range", "", $PostFX::HDRPostFX::starburstRotation, "0 180 36");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstSize", "Size", "range", "", $PostFX::HDRPostFX::starburstSize, "0.02 0.3 28");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstThreshold", "Threshold", "range", "", $PostFX::HDRPostFX::starburstThreshold, "0 4 40");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstChromatic", "Colour Fringes", "bool", "", $PostFX::HDRPostFX::starburstChromatic, "");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::starburstShowPattern", "Show Pattern", "bool", "", $PostFX::HDRPostFX::starburstShowPattern, "");
+   PostEffectEditorInspector.endGroup();
+
    PostEffectEditorInspector.startGroup("HDR - Lens Dirt");
    PostEffectEditorInspector.addField("$PostFX::HDRPostFX::enableDirt", "Enable Dirt", "bool", "", $PostFX::HDRPostFX::enableDirt, "");
    PostEffectEditorInspector.addField("$PostFX::HDRPostFX::dirtScale", "Scale", "float", "", $PostFX::HDRPostFX::dirtScale, "");
@@ -575,6 +652,12 @@ function HDRPostFX::savePresetSettings(%this)
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::dirtEdgeMinDist");
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::dirtEdgeMaxDist");
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::dirtEdgeMinVal");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::starburstIntensity");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::starburstBlades");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::starburstRotation");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::starburstSize");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::starburstThreshold");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::starburstChromatic");
    // \----- BLOOM SETTINGS -----\
 }
 
@@ -631,8 +714,24 @@ function HDRPostFX::SetupBloomFX( %this )
      targetFormat = %this.mipTexFormat;
    };
 
+   // The lens starburst, added to the bloom (see LensStarburstPostEffect).
+   %starburstFX = new LensStarburstPostEffect()
+   {
+     internalName = "hdrStarburst";
+     allowReflectPass = false;
+     skip = true;
+     sourceTarget = "hdrInitBloom";
+     shader = HDR_StarburstAddShader;
+     stateBlock = HDR_StarburstAddStateBlock;
+     texture[0] = "#hdrbloom_end";
+     texture[1] = "#lensStarburst";
+     target = "#hdrStarburst";
+     targetFormat = %this.mipTexFormat;
+   };
+
    %this.add(%bloomFX);
    %this.add(%finalFX);
+   %this.add(%starburstFX);
 }
 
 singleton PostEffect( HDRPostFX )
