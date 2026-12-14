@@ -2859,6 +2859,33 @@ const char* GFXVulkanDevice::interpretDebugResult(long result)
    return vkResultToString(VkResult(result));
 }
 
+bool GFXVulkanDevice::canFilterLinear(VkFormat format)
+{
+   Map<U32, bool>::Iterator it = mLinearFilterable.find((U32)format);
+   if (it != mLinearFilterable.end())
+      return it->value;
+   VkFormatProperties props;
+   vkGetPhysicalDeviceFormatProperties(mPhysicalDevice, format, &props);
+   const bool linear = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+   mLinearFilterable.insert((U32)format, linear);
+   if (!linear)
+      Con::printf("Vulkan: format %d can't be filtered linearly; its images are point sampled", (S32)format);
+   return linear;
+}
+
+VkSampler GFXVulkanDevice::getPointSampler(const GFXSamplerStateDesc& desc)
+{
+   GFXSamplerStateDesc point = desc;
+   auto toPoint = [](GFXTextureFilterType f) {
+      return (f == GFXTextureFilterLinear || f == GFXTextureFilterAnisotropic) ? GFXTextureFilterPoint : f;
+   };
+   point.magFilter = toPoint(desc.magFilter);
+   point.minFilter = toPoint(desc.minFilter);
+   point.mipFilter = toPoint(desc.mipFilter);
+   point.maxAnisotropy = 1;
+   return getSampler(point);
+}
+
 VkSampler GFXVulkanDevice::getSampler(const GFXSamplerStateDesc& desc)
 {
    const U32 key = CRC::calculateCRC(&desc, sizeof(desc));

@@ -59,6 +59,7 @@ bool GFXVulkanImage::create(GFXFormat fmt, VkImageViewType type, U32 w, U32 h, U
    GFXVulkanDevice* device = VKDEVICE;
    gfxFormat = fmt;
    format = info.format;
+   linearFilterable = VKDEVICE->canFilterLinear(format);
    viewType = type;
    width = getMax(w, 1U);
    height = getMax(h, 1U);

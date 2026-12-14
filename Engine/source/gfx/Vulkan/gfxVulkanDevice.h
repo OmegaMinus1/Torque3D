@@ -323,6 +323,11 @@ public:
    GFXVulkanImage* getDefaultDepthImage();
 
    VkSampler getSampler(const GFXSamplerStateDesc& desc);
+   /// getSampler for desc with point filtering in place of linear and anisotropic, for images whose format
+   /// can't be filtered (see canFilterLinear).
+   VkSampler getPointSampler(const GFXSamplerStateDesc& desc);
+   /// Whether images of this format can be sampled with linear filtering (optimal tiling).
+   bool canFilterLinear(VkFormat format);
    VkPipelineCache getPipelineCache() const { return mPipelineCache; }
    /// Where built pipelines are kept between runs. Read at start-up and
    /// written at shutdown; a file from another GPU or driver is ignored.
@@ -623,6 +628,7 @@ private:
    Map<U64, PipelineEntry> mPipelines;
    Map<U32, VkPipeline> mComputePipelines; ///< By shader pipeline id
    Map<U32, VkSampler> mSamplers;
+   Map<U32, bool> mLinearFilterable;   ///< canFilterLinear's answers, by VkFormat
    Map<String, class GFXVulkanVertexDecl*> mVertexDeclMap;
    /// @}
 

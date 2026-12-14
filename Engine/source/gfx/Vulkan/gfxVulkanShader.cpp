@@ -1196,6 +1196,16 @@ void GFXVulkanShader::bindResources(VkCommandBuffer cmd, GFXVulkanShaderConstBuf
          const U32 unit = mSamplerUnits[i];
          samplers[i] = state && unit < GFX_TEXTURE_STAGE_COUNT ? state->getSampler(unit)
                                                                : device->getSampler(GFXSamplerStateDesc());
+         // A format that can't be filtered (32-bit floats on V3D) is read with point sampling: linear filtering of
+         // it is undefined. Comparison samplers are left as they are.
+         GFXVulkanImage* image = unit < GFXVulkanDevice::MaxTextureUnits ? units[unit] : NULL;
+         if (image && !image->linearFilterable && image->isValid() && !image->attached)
+         {
+            const GFXSamplerStateDesc desc = state && unit < GFX_TEXTURE_STAGE_COUNT ? state->getDesc().samplers[unit]
+                                                                                    : GFXSamplerStateDesc();
+            if (desc.samplerFunc == GFXCmpNever)
+               samplers[i] = device->getPointSampler(desc);
+         }
          hash = (hash ^ (U64)samplers[i]) * 1099511628211ULL;
       }
       for (U32 i = 0; i < mStorageUnits.size(); i++)

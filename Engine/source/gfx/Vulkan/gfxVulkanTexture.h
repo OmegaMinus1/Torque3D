@@ -58,6 +58,11 @@ struct GFXVulkanImage
    /// More than 1 for a multisampled render image (never sampled or pooled).
    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 
+   /// The format can be sampled with linear filtering. V3D (the Raspberry Pi 5)
+   /// can't filter 32-bit float formats: a linear sampler meeting such an image
+   /// is swapped for a point one when the descriptors are written.
+   bool linearFilterable = true;
+
    /// Part of the image is an attachment of the open rendering scope. Shaders
    /// then read the dummy texture instead (D3D11 unbinds such resources).
    bool attached = false;
