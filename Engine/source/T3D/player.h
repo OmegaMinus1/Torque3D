@@ -633,6 +633,7 @@ protected:
    StringTableEntry mGripNodesName[ShapeBase::MaxMountedImages]; ///< The hand's name they were found with.
    S32 mGripHand[ShapeBase::MaxMountedImages];               ///< The hand node, or -1.
    S32 mGripRoot[ShapeBase::MaxMountedImages];               ///< The mountPoint node it holds, or -1.
+   MatrixF mGripApplied[ShapeBase::MaxMountedImages];        ///< The mountPoint as the grip last left it: that pose is held already.
    TSThread *mShapeFPAmbientThread[ShapeBase::MaxMountedImages];
    TSThread *mShapeFPVisThread[ShapeBase::MaxMountedImages];
    TSThread *mShapeFPAnimThread[ShapeBase::MaxMountedImages];

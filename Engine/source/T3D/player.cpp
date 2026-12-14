@@ -6214,11 +6214,29 @@ void Player::_holdImageGrip( U32 imageSlot )
    if ( hand < 0 || root < 0 )
       return;
 
-   // This frame's pose (animate does nothing more if it's already posed).
-   si->animate();
+   // This frame's pose (animate does nothing more if it's already posed). While the path tracer
+   // draws the view the raster may never have picked a detail for the shape, and animate() at
+   // detail -1 does nothing: pose the top detail then, as the ray tracing scene does.
+   S32 dl = si->getCurrentDetail();
+   if ( dl < 0 )
+      dl = 0;
+   si->animate( dl );
    Vector<MatrixF>& nodes = si->mNodeTransforms;
    if ( hand >= nodes.size() || root >= nodes.size() )
       return;
+   // The view draws the weapon several times a frame (raster, ray tracing, wide view), and while
+   // a movie holds the clock the pose isn't animated again in between: correct a pose once only,
+   // or each pass moves the weapon again from where the last one left it.
+   if ( mGripShape[imageSlot] == si && dMemcmp( &nodes[root], &mGripApplied[imageSlot], sizeof( MatrixF ) ) == 0 )
+      return;
+   // A hand or weapon scaled away has no inverse to hold it by: leave that pose as it is.
+   const F32 handDet = nodes[hand].determinant();
+   const F32 rootDet = nodes[root].determinant();
+   if ( !( mFabs( handDet ) > 1e-6f ) || !( mFabs( rootDet ) > 1e-6f ) )
+   {
+      mGripShape[imageSlot] = NULL;
+      return;
+   }
 
    // No blend: the weapon is in the hand as the sequence keys it; remember where.
    TSThread* thread = image.animThread[fp];
@@ -6226,8 +6244,13 @@ void Player::_holdImageGrip( U32 imageSlot )
    {
       MatrixF handInv = nodes[hand];
       handInv.affineInverse();
-      mGripOffset[imageSlot].mul( handInv, nodes[root] );
-      mGripShape[imageSlot] = si;
+      MatrixF offset;
+      offset.mul( handInv, nodes[root] );
+      if ( !offset.isNaN() && offset.getPosition().lenSquared() < 1.0f )
+      {
+         mGripOffset[imageSlot] = offset;
+         mGripShape[imageSlot] = si;
+      }
       return;
    }
    if ( mGripShape[imageSlot] != si )
@@ -6241,7 +6264,7 @@ void Player::_holdImageGrip( U32 imageSlot )
    rootInv.affineInverse();
    MatrixF delta;
    delta.mul( want, rootInv );
-   if ( delta.isIdentity() )
+   if ( delta.isIdentity() || delta.isNaN() )
       return;
    for ( S32 n = 0; n < nodes.size(); n++ )
    {
@@ -6255,6 +6278,7 @@ void Player::_holdImageGrip( U32 imageSlot )
          nodes[n] = moved;
       }
    }
+   mGripApplied[imageSlot] = nodes[root];
 }
 
 void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state )
@@ -7477,6 +7501,15 @@ void Player::calcClassRenderData()
    Point3F start, end;
    smat.getColumn(3, &start);
    nmat.getColumn(3, &end);
+
+   const F32 rayMax = getMax(getMax(getMax(mFabs(start.x), mFabs(start.y)), getMax(mFabs(start.z), mFabs(end.x))), getMax(mFabs(end.y), mFabs(end.z)));
+   // A weapon posed out of reach (a bad blend) has no place to test: keep it out, not the container's bins.
+   if (!(rayMax < 1.0e7f))
+   {
+      mWeaponBackFraction = 0.0f;
+      enableCollision();
+      return;
+   }
 
    RayInfo rinfo;
    if (getContainer()->castRay(start, end, sCollisionMoveMask & ~(WaterObjectType|PhysicalZoneObjectType|MarkerObjectType), &rinfo)) {
