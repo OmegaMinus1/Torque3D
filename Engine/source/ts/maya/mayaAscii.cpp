@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -310,8 +311,17 @@ namespace
       const char* b = w.data();
       if (!w.empty() && *b == '+')
          ++b;
-      const auto r = std::from_chars(b, w.data() + w.size(), v);
-      if (r.ec != std::errc())
+      // strtod on a terminated copy: std::from_chars for doubles needs macOS 26,
+      // and the build targets 11. Words are short (a number), so a fixed buffer.
+      char buf[64];
+      const size_t n = (size_t)(w.data() + w.size() - b);
+      if (n == 0 || n >= sizeof(buf))
+         return (w == "yes" || w == "true" || w == "on") ? 1.0 : 0.0;
+      memcpy(buf, b, n);
+      buf[n] = 0;
+      char* end = NULL;
+      v = std::strtod(buf, &end);
+      if (end == buf)
          return (w == "yes" || w == "true" || w == "on") ? 1.0 : 0.0;   // MEL's booleans; anything else is 0
       return v;
    }

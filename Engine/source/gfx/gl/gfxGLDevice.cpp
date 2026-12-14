@@ -55,6 +55,8 @@
 #include "gfx/gl/tGL/tWGL.h"
 #elif defined(TORQUE_OS_LINUX)
 #include "gfx/gl/tGL/tXGL.h"
+#endif
+
 #include "gfx/video/videoCapture.h"
 #include "gfx/bitmap/gBitmap.h"
 #include "windowManager/platformWindowMgr.h"
@@ -120,8 +122,6 @@ public:
 };
 
 static GFXGLFrameGrabber* sFrameGrabber = NULL;
-
-#endif
 
 #pragma region GL WARNINGS
 
