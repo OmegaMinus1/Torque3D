@@ -2063,6 +2063,8 @@ void ParticleEmitter::setupBillboard( Particle *part,
 
    const F32 ambientLerp = mClampF( mDataBlock->ambientFactor, 0.0f, 1.0f );
    LinearColorF partCol = mLerp( part->color, ( part->color * ambientColor ), ambientLerp );
+   // once a particle, not once a corner: the sRGB conversion is three pow()s
+   const ColorI partColI = partCol.toColorI();
 
    // fill four verts, use macro and unroll loop
    #define fillVert(){ \
@@ -2072,7 +2074,7 @@ void ParticleEmitter::setupBillboard( Particle *part,
       camView.mulV( lVerts->point );                        \
       lVerts->point *= width;                               \
       lVerts->point += part->pos;                           \
-      lVerts->color = partCol.toColorI(); } \
+      lVerts->color = partColI; } \
 
    // Here we deal with UVs for animated particle (billboard)
    if (part->dataBlock->animateTexture && !part->dataBlock->animTexFrames.empty())
