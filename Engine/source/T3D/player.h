@@ -623,6 +623,16 @@ protected:
 
    /// The world transform renderMountedImage() draws an image's shapes with.
    void _getMountedImageRenderTransform( U32 imageSlot, U32 imageShapeIndex, bool shadowPass, MatrixF *outWorld );
+
+   /// Poses the first person image shape and, while its sequence blends, puts its mountPoint
+   /// branch back in the hand ($Player::firstPersonGripNode) where it was held before the blend.
+   void _holdImageGrip( U32 imageSlot );
+   MatrixF mGripOffset[ShapeBase::MaxMountedImages];         ///< The mountPoint in the grip hand's space, as held.
+   TSShapeInstance* mGripShape[ShapeBase::MaxMountedImages]; ///< The shape mGripOffset was taken from.
+   const TSShape* mGripNodesShape[ShapeBase::MaxMountedImages]; ///< The shape mGripHand and mGripRoot are for.
+   StringTableEntry mGripNodesName[ShapeBase::MaxMountedImages]; ///< The hand's name they were found with.
+   S32 mGripHand[ShapeBase::MaxMountedImages];               ///< The hand node, or -1.
+   S32 mGripRoot[ShapeBase::MaxMountedImages];               ///< The mountPoint node it holds, or -1.
    TSThread *mShapeFPAmbientThread[ShapeBase::MaxMountedImages];
    TSThread *mShapeFPVisThread[ShapeBase::MaxMountedImages];
    TSThread *mShapeFPAnimThread[ShapeBase::MaxMountedImages];

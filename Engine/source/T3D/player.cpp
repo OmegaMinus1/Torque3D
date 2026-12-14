@@ -1764,6 +1764,10 @@ Player::Player()
       mShapeFPAnimThread[i] = 0;
       mShapeFPFlashThread[i] = 0;
       mShapeFPSpinThread[i] = 0;
+      mGripShape[i] = NULL;
+      mGripNodesShape[i] = NULL;
+      mGripNodesName[i] = NULL;
+      mGripHand[i] = mGripRoot[i] = -1;
    }
 
    mLastAbsoluteYaw = 0.0f;
@@ -6172,11 +6176,85 @@ bool Player::getViewModelSegments( Vector<Point3F> &segments, Vector<F32> &radii
          continue;
       MatrixF world;
       _getMountedImageRenderTransform( i, imageShapeIndex, false, &world );
+      if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape )
+         _holdImageGrip( i );
       _addViewModelSegments( image.shapeInstance[imageShapeIndex], world, segments, radii );
       if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape && mShapeFPInstance[i] )
          _addViewModelSegments( mShapeFPInstance[i], world, segments, radii );
    }
    return !segments.empty();
+}
+
+void Player::_holdImageGrip( U32 imageSlot )
+{
+   const U32 fp = ShapeBaseImageData::FirstPersonImageShape;
+   MountedImage& image = mMountedImageList[imageSlot];
+   TSShapeInstance* si = image.dataBlock ? image.shapeInstance[fp] : NULL;
+   if ( !si || !si->getShape() )
+      return;
+
+   // The hand, by name: client side only, so takes recorded before keep playing.
+   static StringTableEntry sGripVar = StringTable->insert( "$Player::firstPersonGripNode" );
+   StringTableEntry name = StringTable->insert( Con::getVariable( sGripVar ) );
+   const TSShape* shape = si->getShape();
+   if ( mGripNodesShape[imageSlot] != shape || mGripNodesName[imageSlot] != name )
+   {
+      mGripNodesShape[imageSlot] = shape;
+      mGripNodesName[imageSlot] = name;
+      mGripShape[imageSlot] = NULL;
+      mGripHand[imageSlot] = name[0] ? shape->findNode( name ) : -1;
+      mGripRoot[imageSlot] = mGripHand[imageSlot] != -1 ? shape->findNode( "mountPoint" ) : -1;
+      // The hand can't hold a branch it's part of.
+      for ( S32 n = mGripHand[imageSlot]; n != -1 && mGripRoot[imageSlot] != -1; n = shape->nodes[n].parentIndex )
+         if ( n == mGripRoot[imageSlot] )
+            mGripRoot[imageSlot] = -1;
+   }
+   const S32 hand = mGripHand[imageSlot];
+   const S32 root = mGripRoot[imageSlot];
+   if ( hand < 0 || root < 0 )
+      return;
+
+   // This frame's pose (animate does nothing more if it's already posed).
+   si->animate();
+   Vector<MatrixF>& nodes = si->mNodeTransforms;
+   if ( hand >= nodes.size() || root >= nodes.size() )
+      return;
+
+   // No blend: the weapon is in the hand as the sequence keys it; remember where.
+   TSThread* thread = image.animThread[fp];
+   if ( !thread || !si->isInTransition( thread ) )
+   {
+      MatrixF handInv = nodes[hand];
+      handInv.affineInverse();
+      mGripOffset[imageSlot].mul( handInv, nodes[root] );
+      mGripShape[imageSlot] = si;
+      return;
+   }
+   if ( mGripShape[imageSlot] != si )
+      return;
+
+   // A blend: the hand swings through its joints, the weapon branch moves straight.
+   // Move the branch back to where the hand held it.
+   MatrixF want;
+   want.mul( nodes[hand], mGripOffset[imageSlot] );
+   MatrixF rootInv = nodes[root];
+   rootInv.affineInverse();
+   MatrixF delta;
+   delta.mul( want, rootInv );
+   if ( delta.isIdentity() )
+      return;
+   for ( S32 n = 0; n < nodes.size(); n++ )
+   {
+      S32 p = n;
+      while ( p != -1 && p != root )
+         p = shape->nodes[p].parentIndex;
+      if ( p == root )
+      {
+         MatrixF moved;
+         moved.mul( delta, nodes[n] );
+         nodes[n] = moved;
+      }
+   }
 }
 
 void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state )
@@ -6201,6 +6279,8 @@ void Player::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRend
 
    GFX->setWorldMatrix( world );
 
+   if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape )
+      _holdImageGrip( imageSlot );
    image.shapeInstance[imageShapeIndex]->animate();
    image.shapeInstance[imageShapeIndex]->render( rstate );
 
@@ -6226,7 +6306,10 @@ bool Player::getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *
       return false;
    _getMountedImageRenderTransform( imageSlot, imageShapeIndex, false, world );
    if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape )
+   {
+      _holdImageGrip( imageSlot );
       extra = mShapeFPInstance[imageSlot];
+   }
    return true;
 }
 
