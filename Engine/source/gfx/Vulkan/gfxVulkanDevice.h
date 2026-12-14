@@ -576,6 +576,8 @@ private:
    F64 mLastSubmitMs = 0.0;                 ///< _cpuNowMs() at the last submit; 0 before.
    static F64 _cpuNowMs();
    Vector<U32> mGpuTimerStack;              ///< Open sections, innermost last; U32_MAX for one not timed.
+   /// Sections are timed (the whole frame always is). See $pref::Video::vulkanGpuSectionTimers.
+   bool mGpuSectionTimers = true;
    F32 mTimestampPeriod = 0.0f;             ///< Nanoseconds per tick; 0 without timestamps.
    VkDeviceSize mScratchAlignment = 256;    ///< minAccelerationStructureScratchOffsetAlignment
    /// @}

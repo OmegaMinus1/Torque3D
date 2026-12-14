@@ -24,6 +24,7 @@
 #include "gfx/Vulkan/gfxVulkanDevice.h"
 #include "gfx/Vulkan/gfxVulkanUtils.h"
 #include "core/stringTable.h"
+#include "console/console.h"
 
 #include <chrono>
 
@@ -96,6 +97,28 @@ void GFXVulkanDevice::_destroyGpuTimers()
 void GFXVulkanDevice::_beginGpuTimerFrame(FrameSlot& frame)
 {
    mGpuTimerStack.clear();
+
+   // A timestamp inside a render pass makes a tiling GPU flush its tiles:
+   // on a Raspberry Pi 5 the ~60 a frame cut the frame rate from 4.9 to 1.8.
+   // -1 (the default) times sections except on the mobile GPU vendors' tilers.
+   const S32 sections = Con::getIntVariable("$pref::Video::vulkanGpuSectionTimers", -1);
+   if (sections < 0)
+   {
+      switch (mDeviceProperties.vendorID)
+      {
+      case 0x14E4: // Broadcom (V3D)
+      case 0x13B5: // ARM (Mali)
+      case 0x5143: // Qualcomm (Adreno)
+      case 0x1010: // Imagination (PowerVR)
+      case 0x106B: // Apple
+         mGpuSectionTimers = false;
+         break;
+      default:
+         mGpuSectionTimers = true;
+      }
+   }
+   else
+      mGpuSectionTimers = sections != 0;
    if (!frame.gpuTimers)
       return;
 
@@ -193,7 +216,7 @@ void GFXVulkanDevice::beginGpuTimer(const char* name)
    VkCommandBuffer cmd = getCommandBuffer();
    FrameSlot& frame = mFrames[mFrameSlot];
    // Room for its end, and for the ends of those already open.
-   if (!frame.gpuTimers || frame.gpuTimersUsed + 2 + mGpuTimerStack.size() > kGpuSectionQueries)
+   if (!mGpuSectionTimers || !frame.gpuTimers || frame.gpuTimersUsed + 2 + mGpuTimerStack.size() > kGpuSectionQueries)
    {
       mGpuTimerStack.push_back(U32_MAX); // Not timed; its end pops this.
       return;
