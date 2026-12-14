@@ -7,9 +7,10 @@ enable_language(CXX)
 set(CMAKE_SYSTEM_NAME Darwin)
 set(CMAKE_SHARED_LIBRARY_RUNTIME_C_FLAG "-Wl,-rpath,")
 
-# minimum for multi arch build is 11.
+# Apple silicon only: no Intel slice, so no Rosetta and no x86 math backends.
+# 11 is the first macOS on Apple silicon.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11" CACHE STRING "" FORCE)
-set(CMAKE_OSX_ARCHITECTURES "x86_64;arm64" CACHE STRING "Architectures to build" FORCE)
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Architectures to build" FORCE)
 set(CMAKE_XCODE_ATTRIBUTE_MACOSX_DEPLOYMENT_TARGET[arch=arm64] "11.0" CACHE STRING "arm 64 minimum deployment target" FORCE)
 
 # if(CMAKE_OSX_ARCHITECTURES MATCHES "((^|;|, )(arm64|arm64e|x86_64))+")
