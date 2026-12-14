@@ -94,13 +94,16 @@ void GFXVulkanInitFormats(VkPhysicalDevice physicalDevice)
    setFormat(GFXFormatR11G11B10, VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4);
    setFormat(GFXFormatR8G8B8A8_LINEAR_FORCE, VK_FORMAT_R8G8B8A8_UNORM, 4);
 
-   // Depth. D24S8 isn't available on AMD; fall back to D32 + S8.
+   // Depth. D24S8 isn't available on AMD; fall back to D32 + S8. D32 + S8 isn't available on V3D (the Raspberry
+   // Pi 5); fall back to D24S8.
    const VkFormat d24s8 = supportsDepth(physicalDevice, VK_FORMAT_D24_UNORM_S8_UINT)
                           ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
+   const VkFormat d32s8 = supportsDepth(physicalDevice, VK_FORMAT_D32_SFLOAT_S8_UINT)
+                          ? VK_FORMAT_D32_SFLOAT_S8_UINT : d24s8;
    const GFXFormat stencilFormats[] = { GFXFormatD24X8, GFXFormatD24S8, GFXFormatD24FS8, GFXFormatD32FS8X24 };
    for (U32 i = 0; i < 4; i++)
    {
-      setFormat(stencilFormats[i], stencilFormats[i] == GFXFormatD32FS8X24 ? VK_FORMAT_D32_SFLOAT_S8_UINT : d24s8, 4);
+      setFormat(stencilFormats[i], stencilFormats[i] == GFXFormatD32FS8X24 ? d32s8 : d24s8, 4);
       sFormats[stencilFormats[i]].isDepth = true;
       sFormats[stencilFormats[i]].hasStencil = true;
    }

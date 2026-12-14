@@ -49,8 +49,15 @@ namespace GL
          AssertFatal(false, "Unable to load WGL in GLAD. Make sure your OpenGL drivers are up to date!");
       }
 #elif defined(TORQUE_OS_LINUX)
-
-      if (!gladLoadGLX(NULL, 0))
+      // GLX needs an X display. Under Wayland with no X server (no DISPLAY) there is none, and glad would pass a
+      // null display to Xlib and crash: the GLX extensions then stay unloaded (the GL context is SDL's EGL one).
+      static Display* sDisplay = XOpenDisplay(NULL);
+      if (sDisplay == NULL)
+      {
+         Con::warnf("OpenGL: no X display, so the GLX extensions are not loaded");
+         return;
+      }
+      if (!gladLoadGLX(sDisplay, DefaultScreen(sDisplay)))
       {
          AssertFatal(false, "Unable to load GLX in GLAD. Make sure your OpenGL drivers are up to date!");
       }
