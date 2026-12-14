@@ -171,6 +171,9 @@ struct GFXMetalNative
    id<MTLTexture> windowDepth;
    id<MTLBuffer> dummyVertices;
    id<MTLSamplerState> defaultSampler;
+   /// Draws a window's back buffer into its drawable, by drawable format.
+   id<MTLRenderPipelineState> presentPipeline;
+   MTLPixelFormat presentFormat = MTLPixelFormatInvalid;
    /// Bound where a shader reads a texture unit that has none (D3D11 reads
    /// zeros), by GFXMetalShader::TextureDim.
    id<MTLTexture> dummyTextures[5];
@@ -204,6 +207,10 @@ struct GFXMetalWindowNative
    CAMetalLayer* layer = nil;
    /// This frame's drawable, taken when the frame first draws to the window.
    id<CAMetalDrawable> drawable = nil;
+   /// What the engine draws the window into, RGBA8 sRGB as the engine
+   /// takes the window's format, drawn into the drawable (BGRA) at present.
+   /// Copies of the back buffer are then plain blits.
+   id<MTLTexture> backBuffer = nil;
    /// The window's depth-stencil buffer, the drawable's size.
    id<MTLTexture> depth = nil;
 };

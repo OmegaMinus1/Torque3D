@@ -78,8 +78,10 @@ public:
 
    /// Makes tex's MTLTexture (a cube map if tex is one, an array if
    /// arraySize > 1, 3D if depth > 0).
+   /// forceArray makes an array texture (2D array, or cube array for a cube
+   /// profile) even of one element, as shaders that declare arrays need.
    static void createTexture(GFXMetalTextureObject* tex, U32 height, U32 width, U32 depth, GFXFormat format,
-                             U32 numMipLevels, U32 arraySize);
+                             U32 numMipLevels, U32 arraySize, bool forceArray = false);
 
 protected:
    GFXTextureObject* _createTextureObject(U32 height, U32 width, U32 depth, GFXFormat format,
@@ -124,7 +126,14 @@ private:
    GFXFormat mFormat;
 };
 
-/// Cube map arrays and texture arrays: milestone 3 (STATUS.md).
+/// Copies slices of one Metal texture into another before this frame's
+/// drawing (the upload encoder), every mip level both have; false if the
+/// formats or sizes differ.
+bool GFXMetalCopySlices(GFXMetalTextureObject* from, U32 fromSlice, GFXMetalTextureObject* to, U32 toSlice,
+                        U32 sliceCount);
+
+/// Cube map array: a cube array texture with each cube map's faces
+/// copied into its slices.
 class GFXMetalCubemapArray : public GFXCubemapArray
 {
 public:
@@ -141,8 +150,13 @@ public:
 
 protected:
    void setToTexUnit(U32 tuNum) override;
+
+private:
+   void _create(U32 cubemapCount, U32 size, GFXFormat format);
+   GFXTexHandle mTexture;
 };
 
+/// Texture array: a 2D array texture with each texture copied into a slice.
 class GFXMetalTextureArray : public GFXTextureArray
 {
 public:
@@ -150,12 +164,16 @@ public:
 
    void init() override;
    void setToTexUnit(U32 tuNum) override;
+   void Release() override;
 
    void zombify() override {}
    void resurrect() override {}
 
 protected:
    void _setTexture(const GFXTexHandle& texture, U32 slot) override;
+
+private:
+   GFXTexHandle mTexture;
 };
 
 #endif // _GFXMETALTEXTURE_H_

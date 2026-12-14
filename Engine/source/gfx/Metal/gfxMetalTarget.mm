@@ -88,9 +88,17 @@ void GFXMetalWindowTarget::_updateLayer()
    mNative->layer.drawableSize = CGSizeMake(w, h);
    mNative->layer.displaySyncEnabled = !Con::getBoolVariable("$pref::Video::disableVerticalSync", false);
 
-   // The window's depth-stencil buffer, as D3D11's swap chain has.
+   // The back buffer and depth-stencil buffer, as D3D11's swap chain has.
    if (!mNative->depth || mNative->depth.width != w || mNative->depth.height != h)
    {
+      MTLTextureDescriptor* color =
+         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB width:w height:h
+                                                        mipmapped:NO];
+      color.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      color.storageMode = MTLStorageModePrivate;
+      mNative->backBuffer = [mDevice->getNative()->device newTextureWithDescriptor:color];
+      mNative->backBuffer.label = @"Window back buffer";
+
       MTLTextureDescriptor* desc =
          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8 width:w height:h
                                                         mipmapped:NO];
@@ -103,9 +111,7 @@ void GFXMetalWindowTarget::_updateLayer()
 
 void GFXMetalWindowTarget::getPass(GFXMetalPassDesc& pass)
 {
-   if (!acquireDrawable())
-      return;
-   pass.color[0] = mNative->drawable.texture;
+   pass.color[0] = mNative->backBuffer;
    pass.colorCount = 1;
    pass.depth = mNative->depth;
    mDevice->getNative()->windowDepth = mNative->depth;
@@ -141,16 +147,15 @@ void GFXMetalWindowTarget::resolveTo(GFXTextureObject* tex)
    // buffer copy post effects read).
    GFXMetalTextureObject* dst = static_cast<GFXMetalTextureObject*>(tex);
    id<MTLTexture> to = dst ? dst->getNative()->texture : nil;
-   if (!to || !acquireDrawable())
+   id<MTLTexture> from = mNative->backBuffer;
+   if (!to || !from)
       return;
-   id<MTLTexture> from = mNative->drawable.texture;
    if (from.pixelFormat != to.pixelFormat)
    {
-      // The layer is BGRA and the engine's copies RGBA: a blit can't swap
-      // the channels, a draw can (milestone 3).
       static bool sWarned = false;
       if (!sWarned)
-         Con::warnf("Metal: resolveTo from the window into another format isn't implemented yet");
+         Con::warnf("Metal: resolveTo from the window into format %u (the window is %u) isn't implemented",
+                    (U32)to.pixelFormat, (U32)from.pixelFormat);
       sWarned = true;
       return;
    }
@@ -252,7 +257,7 @@ static id<MTLTexture> slotTexture(const GFXTexHandle& tex, const GFXCubemapHandl
 
 void GFXMetalTextureTarget::getPass(GFXMetalPassDesc& pass)
 {
-   for (U32 i = 0; i < GFXMetalPassDesc::MaxColor && Color0 + i < DepthStencil; i++)
+   for (U32 i = 0; i < GFXMetalPassDesc::MaxColor && Color0 + i < MaxRenderSlotId; i++)
    {
       const U32 slot = Color0 + i;
       id<MTLTexture> tex = slotTexture(mTextures[slot], mCubemaps[slot]);
@@ -288,7 +293,7 @@ void GFXMetalTextureTarget::deactivate()
    // As D3D11: mips of what was drawn, when the target stops being one.
    if (!mGenMips)
       return;
-   for (U32 slot = Color0; slot < DepthStencil; slot++)
+   for (U32 slot = Color0; slot < MaxRenderSlotId; slot++)
    {
       if (mTextures[slot].isValid())
          mTextures[slot]->generateMipMaps();

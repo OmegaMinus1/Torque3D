@@ -99,8 +99,9 @@ GFXMetalTextureObject::GFXMetalTextureObject(GFXDevice* device, GFXTextureProfil
 GFXMetalTextureObject::~GFXMetalTextureObject()
 {
    delete[] mLockBuffer;
-   delete mNative;
+   // kill() frees the texture through the manager, which reads mNative.
    kill();
+   delete mNative;
 }
 
 void GFXMetalTextureObject::upload(U32 mip, U32 slice, const U8* data, U32 srcRowPitch, U32 x, U32 y, U32 w, U32 h,
@@ -233,8 +234,55 @@ bool GFXMetalTextureObject::copyToBmp(GBitmap* bmp)
 
 void GFXMetalTextureObject::updateTextureSlot(const GFXTexHandle& texHandle, const U32 slot, const S32 face)
 {
-   // Texture and cube map arrays: milestone 3.
-   GFXMETAL_NOT_IMPLEMENTED();
+   // Slices as the D3D11 and Vulkan devices pick them: the face indexes
+   // cube maps, the slot indexes arrays; a plain 2D source is slice 0.
+   GFXMetalTextureObject* src = static_cast<GFXMetalTextureObject*>(texHandle.getPointer());
+   id<MTLTexture> from = src ? src->mNative->texture : nil;
+   id<MTLTexture> to = mNative->texture;
+   if (!from || !to)
+      return;
+   auto isCube = [](id<MTLTexture> t) {
+      return t.textureType == MTLTextureTypeCube || t.textureType == MTLTextureTypeCubeArray;
+   };
+   const bool srcCube = isCube(from), dstCube = isCube(to);
+   const U32 srcArray = (U32)from.arrayLength, dstArray = (U32)to.arrayLength;
+   const U32 startFace = face >= 0 ? U32(face) : 0;
+   const U32 endFace = face >= 0 ? U32(face) + 1 : (srcCube ? 6 : 1);
+   for (U32 f = startFace; f < endFace; f++)
+   {
+      const U32 srcSlice = srcCube ? (srcArray > 1 ? f + slot * 6 : f) : (srcArray > 1 ? f + slot : 0);
+      const U32 dstSlice = dstCube ? (dstArray > 1 ? f + slot * 6 : f) : (dstArray > 1 ? f + slot : 0);
+      GFXMetalCopySlices(src, srcSlice, this, dstSlice, 1);
+   }
+}
+
+bool GFXMetalCopySlices(GFXMetalTextureObject* src, U32 fromSlice, GFXMetalTextureObject* dst, U32 toSlice,
+                        U32 sliceCount)
+{
+   id<MTLTexture> from = src ? src->getNative()->texture : nil;
+   id<MTLTexture> to = dst ? dst->getNative()->texture : nil;
+   if (!from || !to)
+      return false;
+   auto slices = [](id<MTLTexture> t) {
+      const bool cube = t.textureType == MTLTextureTypeCube || t.textureType == MTLTextureTypeCubeArray;
+      return (U32)t.arrayLength * (cube ? 6 : 1);
+   };
+   if (from.pixelFormat != to.pixelFormat || from.width != to.width || from.height != to.height ||
+       fromSlice + sliceCount > slices(from) || toSlice + sliceCount > slices(to))
+   {
+      Con::errorf("Metal: can't copy between textures of different formats or sizes (%ux%u format %u into %ux%u "
+                  "format %u)", (U32)from.width, (U32)from.height, (U32)from.pixelFormat, (U32)to.width,
+                  (U32)to.height, (U32)to.pixelFormat);
+      return false;
+   }
+   const U32 mips = (U32)std::min(from.mipmapLevelCount, to.mipmapLevelCount);
+   // A texture the GPU draws into (a baked probe) is copied after what this
+   // frame has drawn; loaded textures before the frame's drawing.
+   id<MTLBlitCommandEncoder> blit =
+      from.storageMode == MTLStorageModeShared ? GFXMetalUploadEncoder() : GFXMetalFrameBlitEncoder();
+   [blit copyFromTexture:from sourceSlice:fromSlice sourceLevel:0 toTexture:to
+                           destinationSlice:toSlice destinationLevel:0 sliceCount:sliceCount levelCount:mips];
+   return true;
 }
 
 void GFXMetalTextureObject::copyTo(GFXTextureObject* dstTex)
@@ -280,7 +328,7 @@ GFXMetalTextureManager::~GFXMetalTextureManager()
 }
 
 void GFXMetalTextureManager::createTexture(GFXMetalTextureObject* tex, U32 height, U32 width, U32 depth,
-                                           GFXFormat format, U32 numMipLevels, U32 arraySize)
+                                           GFXFormat format, U32 numMipLevels, U32 arraySize, bool forceArray)
 {
    GFXTextureProfile* profile = tex->mProfile;
    tex->mNative->texture = nil;
@@ -317,10 +365,10 @@ void GFXMetalTextureManager::createTexture(GFXMetalTextureObject* tex, U32 heigh
    }
    else if (cube)
    {
-      desc.textureType = arraySize > 1 ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
+      desc.textureType = (arraySize > 1 || forceArray) ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
       desc.arrayLength = arraySize;
    }
-   else if (arraySize > 1)
+   else if (arraySize > 1 || forceArray)
    {
       desc.textureType = MTLTextureType2DArray;
       desc.arrayLength = arraySize;
@@ -581,8 +629,33 @@ void GFXMetalCubemap::setToTexUnit(U32 tuNum)
 }
 
 //-----------------------------------------------------------------------------
-// Arrays: milestone 3
+// Arrays
 //-----------------------------------------------------------------------------
+
+/// Zeros in every slice and level: slots nothing is copied into read zeros,
+/// as GL and D3D11 drivers give (a terrain layer without a normal map).
+static void zeroTexture(id<MTLTexture> texture, GFXFormat format)
+{
+   if (!texture || texture.storageMode != MTLStorageModeShared)
+      return;
+   const bool cube = texture.textureType == MTLTextureTypeCube || texture.textureType == MTLTextureTypeCubeArray;
+   const U32 slices = (U32)texture.arrayLength * (cube ? 6 : 1);
+   Vector<U8> zeros;
+   for (U32 mip = 0; mip < texture.mipmapLevelCount; mip++)
+   {
+      const U32 w = getMax(1U, (U32)texture.width >> mip), h = getMax(1U, (U32)texture.height >> mip);
+      const U32 pitch = GFXMetalGetRowPitch(format, w);
+      const U32 bytes = pitch * GFXMetalGetRowCount(format, h);
+      if ((U32)zeros.size() < bytes)
+      {
+         zeros.setSize(bytes);
+         dMemset(zeros.address(), 0, bytes);
+      }
+      for (U32 s = 0; s < slices; s++)
+         [texture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:mip slice:s withBytes:zeros.address()
+                    bytesPerRow:pitch bytesPerImage:0];
+   }
+}
 
 GFXMetalCubemapArray::GFXMetalCubemapArray()
 {
@@ -592,38 +665,71 @@ GFXMetalCubemapArray::~GFXMetalCubemapArray()
 {
 }
 
+void GFXMetalCubemapArray::_create(U32 cubemapCount, U32 size, GFXFormat format)
+{
+   mNumCubemaps = cubemapCount;
+   mSize = size;
+   mFormat = format;
+   if (mMipMapLevels == 0)
+      mMipMapLevels = fullMipChain(size);
+
+   GFXMetalTextureObject* tex = new GFXMetalTextureObject(GFX, &GFXCubemapStaticTextureProfile);
+   tex->registerResourceWithDevice(GFX);
+   GFXMetalTextureManager::createTexture(tex, size, size, 0, format, mMipMapLevels, getMax(cubemapCount, 1U), true);
+   zeroTexture(tex->getNative()->texture, format);
+   mTexture = tex;
+}
+
 void GFXMetalCubemapArray::init(GFXCubemapHandle* cubemaps, const U32 cubemapCount)
 {
-   AssertFatal(cubemaps && cubemapCount, "GFXMetalCubemapArray::init - no cubemaps");
-   mNumCubemaps = cubemapCount;
-   mSize = cubemaps[0]->getSize();
-   mFormat = cubemaps[0]->getFormat();
-   mMipMapLevels = cubemaps[0]->getMipMapLevels();
-   GFXMETAL_NOT_IMPLEMENTED();
+   AssertFatal(cubemaps && cubemaps[0], "GFXMetalCubemapArray::init - no cubemaps");
+   setCubeTexSize(cubemaps);
+   _create(cubemapCount, cubemaps[0]->getSize(), cubemaps[0]->getFormat());
+   for (U32 i = 0; i < cubemapCount; i++)
+   {
+      GFXMetalCubemap* cube = static_cast<GFXMetalCubemap*>(cubemaps[i].getPointer());
+      if (cube)
+         GFXMetalCopySlices(cube->getTexture(), 0, static_cast<GFXMetalTextureObject*>(mTexture.getPointer()), i * 6, 6);
+   }
 }
 
 void GFXMetalCubemapArray::init(const U32 cubemapCount, const U32 cubemapFaceSize, const GFXFormat format)
 {
-   mNumCubemaps = cubemapCount;
-   mSize = cubemapFaceSize;
-   mFormat = format;
-   mMipMapLevels = fullMipChain(cubemapFaceSize);
-   GFXMETAL_NOT_IMPLEMENTED();
+   setCubeTexSize(cubemapFaceSize);
+   _create(cubemapCount, cubemapFaceSize, format);
 }
 
 void GFXMetalCubemapArray::updateTexture(const GFXCubemapHandle& cubemap, const U32 slot)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   GFXMetalCubemap* cube = static_cast<GFXMetalCubemap*>(cubemap.getPointer());
+   if (!cube || slot >= mNumCubemaps)
+      return;
+   if (mSize != cube->getSize() || mFormat != cube->getFormat() || mMipMapLevels != cube->getMipMapLevels())
+   {
+      mMipMapLevels = cube->getMipMapLevels();
+      _create(mNumCubemaps, cube->getSize(), cube->getFormat());
+   }
+   GFXMetalCopySlices(cube->getTexture(), 0, static_cast<GFXMetalTextureObject*>(mTexture.getPointer()), slot * 6, 6);
 }
 
 void GFXMetalCubemapArray::copyTo(GFXCubemapArray* pDstCubemap)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   GFXMetalCubemapArray* dst = static_cast<GFXMetalCubemapArray*>(pDstCubemap);
+   if (!dst || !mTexture)
+      return;
+   if (dst->getSize() != mSize || dst->getFormat() != mFormat || dst->getMipMapLevels() != mMipMapLevels ||
+       dst->getNumCubemaps() < mNumCubemaps)
+   {
+      dst->mMipMapLevels = mMipMapLevels;
+      dst->init(mNumCubemaps, mSize, mFormat);
+   }
+   GFXMetalCopySlices(static_cast<GFXMetalTextureObject*>(mTexture.getPointer()), 0,
+                      static_cast<GFXMetalTextureObject*>(dst->mTexture.getPointer()), 0, mNumCubemaps * 6);
 }
 
 void GFXMetalCubemapArray::setToTexUnit(U32 tuNum)
 {
-   metalDevice()->setTextureUnit(tuNum, NULL);
+   metalDevice()->setTextureUnit(tuNum, static_cast<GFXMetalTextureObject*>(mTexture.getPointer()));
 }
 
 GFXMetalTextureArray::GFXMetalTextureArray()
@@ -632,15 +738,26 @@ GFXMetalTextureArray::GFXMetalTextureArray()
 
 void GFXMetalTextureArray::init()
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   GFXMetalTextureObject* tex = new GFXMetalTextureObject(GFX, &GFXStaticTextureProfile);
+   tex->registerResourceWithDevice(GFX);
+   GFXMetalTextureManager::createTexture(tex, mHeight, mWidth, 0, mFormat, mMipLevels, getMax(mArraySize, 1U), true);
+   zeroTexture(tex->getNative()->texture, mFormat);
+   mTexture = tex;
 }
 
-void GFXMetalTextureArray::setToTexUnit(U32 tuNum)
+void GFXMetalTextureArray::Release()
 {
-   metalDevice()->setTextureUnit(tuNum, NULL);
+   mTexture = NULL;
+   GFXTextureArray::Release();
 }
 
 void GFXMetalTextureArray::_setTexture(const GFXTexHandle& texture, U32 slot)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   GFXMetalCopySlices(static_cast<GFXMetalTextureObject*>(texture.getPointer()), 0,
+                      static_cast<GFXMetalTextureObject*>(mTexture.getPointer()), slot, 1);
+}
+
+void GFXMetalTextureArray::setToTexUnit(U32 tuNum)
+{
+   metalDevice()->setTextureUnit(tuNum, static_cast<GFXMetalTextureObject*>(mTexture.getPointer()));
 }

@@ -37,6 +37,10 @@
 #include "console/simBase.h"
 #include "core/util/safeDelete.h"
 #include "windowManager/platformWindow.h"
+#include "windowManager/platformWindowMgr.h"
+#include "gfx/bitmap/gBitmap.h"
+#include "materials/matTextureTarget.h"
+#include "console/engineAPI.h"
 
 GFXAdapter::CreateDeviceInstanceDelegate GFXMetalDevice::mCreateDeviceInstance(GFXMetalDevice::createInstance);
 
@@ -49,6 +53,38 @@ static GFXMetalDevice* metalDevice()
 {
    return static_cast<GFXMetalDevice*>(GFX);
 }
+
+/// Screenshots: the window's back buffer, read once the GPU has drawn it.
+class GFXMetalScreenShot : public ScreenShot
+{
+protected:
+   GBitmap* _captureBackBuffer() override
+   {
+      GFXMetalWindowTarget* target = dynamic_cast<GFXMetalWindowTarget*>(GFX->getActiveRenderTarget());
+      // Outside rendering the active target may be a texture target: use
+      // the first window's.
+      if (!target && WindowManager && WindowManager->getFirstWindow())
+         target = dynamic_cast<GFXMetalWindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+      id<MTLTexture> backBuffer = target ? target->getNative()->backBuffer : nil;
+      if (!backBuffer)
+         return NULL;
+
+      const U32 w = (U32)backBuffer.width, h = (U32)backBuffer.height;
+      Vector<U8> texels;
+      if (!GFXMetalReadTexture(backBuffer, 0, 0, w, h, 4, texels))
+         return NULL;
+      GBitmap* bitmap = new GBitmap(w, h, false, GFXFormatR8G8B8);
+      U8* dst = bitmap->getWritableBits();
+      const U8* src = texels.address();
+      for (U32 i = 0; i < w * h; i++, src += 4, dst += 3)
+      {
+         dst[0] = src[0];
+         dst[1] = src[1];
+         dst[2] = src[2];
+      }
+      return bitmap;
+   }
+};
 
 /// Each frame's memory starts as one chunk this size; larger requests get
 /// chunks of their own size.
@@ -121,7 +157,7 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
                                             (U32)(mNative->device.recommendedMaxWorkingSetSize >> 20));
    mCardProfiler->init();
 
-   gScreenShot = new ScreenShot();
+   gScreenShot = new GFXMetalScreenShot();
 
    mInitialized = true;
    deviceInited();
@@ -589,21 +625,78 @@ void GFXMetalDevice::endSceneInternal()
    mCanCurrentlyRender = false;
 }
 
+/// Draws a back buffer into a drawable of the same size: one triangle over
+/// the window, reading texels one to one. sRGB in and out, so the bytes
+/// come through unchanged.
+static const char* kPresentShader = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct PresentVertex { float4 pos [[position]]; };
+vertex PresentVertex presentVertex(uint id [[vertex_id]])
+{
+   float2 uv = float2((id << 1) & 2, id & 2);
+   PresentVertex out;
+   out.pos = float4(uv * 2.0 - 1.0, 0.0, 1.0);
+   return out;
+}
+fragment float4 presentPixel(PresentVertex in [[stage_in]], texture2d<float> src [[texture(0)]])
+{
+   uint2 size = uint2(src.get_width(), src.get_height());
+   return src.read(min(uint2(in.pos.xy), size - 1));
+}
+)";
+
+static id<MTLRenderPipelineState> presentPipeline(GFXMetalNative* native, MTLPixelFormat format)
+{
+   if (native->presentPipeline && native->presentFormat == format)
+      return native->presentPipeline;
+   NSError* error = nil;
+   id<MTLLibrary> library = [native->device newLibraryWithSource:@(kPresentShader) options:nil error:&error];
+   if (!library)
+   {
+      Con::errorf("Metal: the present shader didn't compile: %s", error.localizedDescription.UTF8String);
+      return nil;
+   }
+   MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+   desc.label = @"Present";
+   desc.vertexFunction = [library newFunctionWithName:@"presentVertex"];
+   desc.fragmentFunction = [library newFunctionWithName:@"presentPixel"];
+   desc.colorAttachments[0].pixelFormat = format;
+   native->presentPipeline = [native->device newRenderPipelineStateWithDescriptor:desc error:&error];
+   native->presentFormat = format;
+   if (!native->presentPipeline)
+      Con::errorf("Metal: no present pipeline: %s", error.localizedDescription.UTF8String);
+   return native->presentPipeline;
+}
+
 void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
 {
    ensureCommandBuffer();
+   endRenderPass();
 
-   // A frame that never drew to the window still shows: cleared to black.
+   // The back buffer into the drawable.
    GFXMetalWindowNative* window = target->getNative();
-   if (!window->drawable && target->acquireDrawable())
+   if (window->backBuffer && target->acquireDrawable())
    {
-      endRenderPass();
+      id<MTLTexture> drawable = window->drawable.texture;
+      id<MTLRenderPipelineState> pipeline = presentPipeline(mNative, drawable.pixelFormat);
+      if (mNative->frameBlit)
+      {
+         [mNative->frameBlit endEncoding];
+         mNative->frameBlit = nil;
+      }
       MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-      pass.colorAttachments[0].texture = window->drawable.texture;
-      pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+      pass.colorAttachments[0].texture = drawable;
+      pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-      pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
-      [[mNative->commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+      id<MTLRenderCommandEncoder> encoder = [mNative->commands renderCommandEncoderWithDescriptor:pass];
+      if (pipeline)
+      {
+         [encoder setRenderPipelineState:pipeline];
+         [encoder setFragmentTexture:window->backBuffer atIndex:0];
+         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      }
+      [encoder endEncoding];
    }
 
    endRenderPass();
@@ -1329,6 +1422,103 @@ void GFXMetalDevice::drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVe
 
    mDeviceStatistics.mDrawCalls++;
    mDeviceStatistics.mPolyCount += primitiveCount * instances;
+}
+
+//-----------------------------------------------------------------------------
+// Debugging: render targets as images
+//-----------------------------------------------------------------------------
+
+static bool dumpTarget(const char* name, const char* file);
+
+DefineEngineFunction(metalListTargets, void, (const char* dumpFolder), (""), "Metal device: lists the named render "
+                     "targets with their sizes and Metal pixel formats, and saves each as <dumpFolder>/<name>.png "
+                     "if a folder is given.\n@ingroup GFX")
+{
+   NamedTexTarget::TargetMap targets = NamedTexTarget::getTargetMap();
+   for (NamedTexTarget::TargetMap::Iterator i = targets.begin(); i != targets.end(); ++i)
+   {
+      GFXMetalTextureObject* tex = static_cast<GFXMetalTextureObject*>(i->value->getTexture());
+      id<MTLTexture> mtl = tex ? tex->getNative()->texture : nil;
+      if (mtl)
+         Con::printf("   %s: %ux%u format %u, %u mips", i->key.c_str(), (U32)mtl.width, (U32)mtl.height,
+                     (U32)mtl.pixelFormat, (U32)mtl.mipmapLevelCount);
+      else
+         Con::printf("   %s: (no texture)", i->key.c_str());
+      if (mtl && dumpFolder && dumpFolder[0])
+         dumpTarget(i->key.c_str(), (String(dumpFolder) + "/" + i->key + ".png").c_str());
+   }
+}
+
+static bool dumpTarget(const char* name, const char* file)
+{
+   NamedTexTarget* target = NamedTexTarget::find(name);
+   GFXMetalTextureObject* tex = target ? static_cast<GFXMetalTextureObject*>(target->getTexture()) : NULL;
+   id<MTLTexture> mtl = tex ? tex->getNative()->texture : nil;
+   if (!mtl)
+   {
+      Con::errorf("metalDumpTarget - no texture for '%s'", name);
+      return false;
+   }
+
+   U32 channels, bytes;
+   bool half = false, single = false;
+   switch (mtl.pixelFormat)
+   {
+   case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB:
+   case MTLPixelFormatBGRA8Unorm: case MTLPixelFormatBGRA8Unorm_sRGB:
+      channels = 4; bytes = 4; break;
+   case MTLPixelFormatR8Unorm: channels = 1; bytes = 1; break;
+   case MTLPixelFormatRG8Unorm: channels = 2; bytes = 2; break;
+   case MTLPixelFormatRGBA16Float: channels = 4; bytes = 8; half = true; break;
+   case MTLPixelFormatRG16Float: channels = 2; bytes = 4; half = true; break;
+   case MTLPixelFormatR16Float: channels = 1; bytes = 2; half = true; break;
+   case MTLPixelFormatR32Float: channels = 1; bytes = 4; single = true; break;
+   case MTLPixelFormatRG32Float: channels = 2; bytes = 8; single = true; break;
+   case MTLPixelFormatRGBA32Float: channels = 4; bytes = 16; single = true; break;
+   default:
+      Con::errorf("metalDumpTarget - '%s' has Metal format %u, which this can't read", name, (U32)mtl.pixelFormat);
+      return false;
+   }
+
+   const U32 w = (U32)mtl.width, h = (U32)mtl.height;
+   Vector<U8> texels;
+   if (!GFXMetalReadTexture(mtl, 0, 0, w, h, bytes, texels))
+      return false;
+   const bool bgra = mtl.pixelFormat == MTLPixelFormatBGRA8Unorm || mtl.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB;
+   GBitmap bitmap(w, h, false, GFXFormatR8G8B8);
+   U8* dst = bitmap.getWritableBits();
+   F32 lo = 1e30f, hi = -1e30f;
+   for (U32 i = 0; i < w * h; i++, dst += 3)
+   {
+      const U8* src = texels.address() + i * bytes;
+      F32 c[4] = {};
+      for (U32 k = 0; k < channels; k++)
+      {
+         if (half)
+            c[k] = (F32)((const __fp16*)src)[k];
+         else if (single)
+            c[k] = ((const F32*)src)[k];
+         else
+            c[k] = src[k] / 255.0f;
+         lo = getMin(lo, c[k]);
+         hi = getMax(hi, c[k]);
+      }
+      if (bgra)
+         std::swap(c[0], c[2]);
+      if (channels == 1)
+         c[1] = c[2] = c[0];
+      for (U32 k = 0; k < 3; k++)
+         dst[k] = (U8)mClampF(c[k] * 255.0f + 0.5f, 0.0f, 255.0f);
+   }
+   Con::printf("metalDumpTarget - '%s' %ux%u format %u: values %g to %g", name, w, h, (U32)mtl.pixelFormat, lo, hi);
+   return bitmap.writeBitmap("png", Torque::Path(file));
+}
+
+DefineEngineFunction(metalDumpTarget, bool, (const char* name, const char* file), ,
+                     "Metal device: saves a named render target's top level as a PNG (colours clamped to 0-1; "
+                     "a one-channel target shows as grey).\n@ingroup GFX")
+{
+   return dumpTarget(name, file);
 }
 
 //-----------------------------------------------------------------------------
