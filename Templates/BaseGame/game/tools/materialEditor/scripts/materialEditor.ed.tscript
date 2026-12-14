@@ -1071,7 +1071,10 @@ function MaterialEditorGui::changeLayer( %this, %layer )
    MaterialEditorGui.guiSync( materialEd_previewMaterial );
 }
 
-function MaterialEditorGui::updateActiveMaterial(%this, %propertyField, %value, %isSlider, %onMouseUp)
+// %oldValue is the field's value before the edit, for undo; without
+// %hasOldValue it is read from the preview material, which the edit hasn't
+// reached yet (the inspector edits it first, so it passes the old value).
+function MaterialEditorGui::updateActiveMaterial(%this, %propertyField, %value, %isSlider, %onMouseUp, %oldValue, %hasOldValue)
 {
    MaterialEditorGui.setMaterialDirty();
 
@@ -1095,7 +1098,10 @@ function MaterialEditorGui::updateActiveMaterial(%this, %propertyField, %value, 
       %action.isSlider = %isSlider;
       %action.onMouseUp = %onMouseUp;
       %action.newValue = %value;
-      %action.oldValue = "\"" @ MaterialEditorGui.currentMaterial.getFieldValue(%propertyField) @ "\"";
+      // The edited state is the preview material's; the real one only follows it
+      // with Preview in World on. Undo sets the field back with setFieldValue, so
+      // the value isn't quoted (it was, for the eval this replaced).
+      %action.oldValue = %hasOldValue ? %oldValue : materialEd_previewMaterial.getFieldValue(%propertyField);
       MaterialEditorGui.submitUndo( %action );
    }
    
@@ -1953,9 +1959,9 @@ function MaterialEditorPropInspector::onInspectorFieldModified(%this, %object, %
    MaterialEditorPropInspector.saveCollapseState();
    
    if(%arrayIndex !$= "" && %arrayIndex !$= "(null)")
-      MaterialEditorGui.updateActiveMaterial(%fieldName @ "[" @ %arrayIndex @ "]", %newValue);
+      MaterialEditorGui.updateActiveMaterial(%fieldName @ "[" @ %arrayIndex @ "]", %newValue, false, false, %oldValue, true);
    else
-      MaterialEditorGui.updateActiveMaterial(%fieldName, %newValue);
+      MaterialEditorGui.updateActiveMaterial(%fieldName, %newValue, false, false, %oldValue, true);
       
    cancel(MaterialEditorGui.refreshSchedule);
    MaterialEditorGui.refreshSchedule = MaterialEditorGui.schedule(256, "guiSync");
