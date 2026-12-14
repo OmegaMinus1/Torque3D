@@ -1127,7 +1127,10 @@ static bool forestWindTilt(const ForestItem& item, const TSForestItemData* itemD
    if (s < 1e-6f)
       return false;
    axis /= s;
-   AngAxisF(axis, mAtan2(s, top.z)).setMatrix(&tilt);
+   // AngAxisF turns the other way to the right-hand rule: by minus the angle
+   // here, z goes to the top. Turned the other way the trees leant upwind,
+   // away from the raster's, which then showed beside them.
+   AngAxisF(axis, -mAtan2(s, top.z)).setMatrix(&tilt);
    return true;
 }
 
