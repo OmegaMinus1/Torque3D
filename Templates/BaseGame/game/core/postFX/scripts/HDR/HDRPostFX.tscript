@@ -73,6 +73,13 @@ $PostFX::HDRPostFX::tonemapMode = "ACES";
 
 $PostFX::HDRPostFX::enableAutoExposure = true;
 
+/// Local tone mapping: 0 off, up to 1. Each pixel is moved toward the
+/// image's mean brightness by this much of the distance between its
+/// neighbourhood (same part of the view, similar brightness: a bilateral
+/// grid of 32 x 18 cells by 16 brightness bins) and that mean. Shadows lift
+/// and highlights come down, without haloes across edges.
+$PostFX::HDRPostFX::localToneMapping = 0.0;
+
 singleton ShaderData( HDR_BloomInitShader )
 {
    DXVertexShaderFile = $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
@@ -172,6 +179,43 @@ singleton ShaderData( HDR_CalcAdaptedLumShader )
    pixVersion = 3.0;
 };
 
+singleton ShaderData( HDR_LocalToneMeanShader )
+{
+   DXVertexShaderFile 	= $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile 	= "./HDR_localToneMeanP.hlsl";
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
+   OGLPixelShaderFile   = "./HDR_localToneMeanP.glsl";
+   
+   samplerNames[0] = "$inputTex";
+   
+   pixVersion = 3.0;
+};
+
+singleton ShaderData( HDR_LocalToneGridShader )
+{
+   DXVertexShaderFile 	= $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile 	= "./HDR_localToneGridP.hlsl";
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
+   OGLPixelShaderFile   = "./HDR_localToneGridP.glsl";
+   
+   samplerNames[0] = "$inputTex";
+   
+   pixVersion = 3.0;
+};
+
+singleton ShaderData( HDR_LocalToneBlurShader )
+{
+   DXVertexShaderFile 	= $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile 	= "./HDR_localToneBlurP.hlsl";
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
+   OGLPixelShaderFile   = "./HDR_localToneBlurP.glsl";
+   
+   samplerNames[0] = "$accTex";
+   samplerNames[1] = "$meanTex";
+   
+   pixVersion = 3.0;
+};
+
 singleton ShaderData( HDR_CombineShader )
 {
    DXVertexShaderFile 	= $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
@@ -183,6 +227,7 @@ singleton ShaderData( HDR_CombineShader )
    samplerNames[1] = "$luminanceTex";
    samplerNames[2] = "$bloomTex";
    samplerNames[3] = "$colorCorrectionTex";
+   samplerNames[4] = "$localGridTex";
    
    pixVersion = 3.0;
 };
@@ -216,6 +261,7 @@ singleton GFXStateBlockData( HDR_CombineStateBlock : PFX_DefaultStateBlock )
    samplerStates[1] = SamplerClampLinear;
    samplerStates[2] = SamplerClampLinear;
    samplerStates[3] = SamplerClampLinear;
+   samplerStates[4] = SamplerClampLinear;
 };
 
 singleton GFXStateBlockData( HDRStateBlock )
@@ -274,6 +320,13 @@ function HDRPostFX::setShaderConsts( %this )
    %combinePass.setShaderConst( "$logContrast", $PostFX::HDRPostFX::logContrast );
        
    %combinePass.setShaderConst( "$g_fEnableAutoExposure", $PostFX::HDRPostFX::enableAutoExposure );
+
+   // Local tone mapping: its three passes run only while it is on.
+   %localTone = mClamp( $PostFX::HDRPostFX::localToneMapping, 0, 1 );
+   %combinePass.setShaderConst( "$localToneAmount", %localTone );
+   %this-->localToneMean.skip = ( %localTone <= 0 );
+   %this-->localToneGrid.skip = ( %localTone <= 0 );
+   %this-->localToneBlur.skip = ( %localTone <= 0 );
    
    %tonemapMode = 1;
    if($PostFX::HDRPostFX::tonemapMode $= "ACES")
@@ -440,6 +493,7 @@ function HDRPostFX::populatePostFXSettings(%this)
    PostEffectEditorInspector.startGroup("HDR - Tonemapping");
    PostEffectEditorInspector.addField("$PostFX::HDRPostFX::tonemapMode", "Tonemapping Mode", "list", "", $PostFX::HDRPostFX::tonemapMode, "ACES,Filmic Helji,Hable U2,Reinhard,Linear,AgX,PBR Neutral");
    PostEffectEditorInspector.addField("$PostFX::HDRPostFX::whitePoint", "White Point", "float", "", $PostFX::HDRPostFX::whitePoint, " 2");
+   PostEffectEditorInspector.addField("$PostFX::HDRPostFX::localToneMapping", "Local Tonemapping", "range", "", $PostFX::HDRPostFX::localToneMapping, "0 1 20");
    PostEffectEditorInspector.endGroup();
     
    PostEffectEditorInspector.startGroup("HDR - Image Adjustments");
@@ -505,6 +559,7 @@ function HDRPostFX::savePresetSettings(%this)
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::whiteCutoff");
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::adaptRate");
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::tonemapMode");
+   PostFXManager::savePresetSetting("$PostFX::HDRPostFX::localToneMapping");
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::enableAutoExposure");
    PostFXManager::savePresetSetting("$PostFX::HDRPostFX::keyValue");
 
@@ -681,6 +736,49 @@ singleton PostEffect( HDRPostFX )
       };
    };
    
+   // Local tone mapping: the image's mean log luminance, then the bilateral
+   // grid (32 x 18 cells by 16 brightness bins, laid side by side bin by
+   // bin), then the grid blurred into each cell's exposure offset.
+   new PostEffect()
+   {
+      allowReflectPass = false;
+      internalName = "localToneMean";
+      skip = true;
+      shader = HDR_LocalToneMeanShader;
+      stateBlock = HDR_SampleStateBlock;
+      texture[0] = "$backBuffer";
+      target = "#hdrLocalToneMean";
+      targetSize = "1 1";
+      targetFormat = "GFXFormatR32F";
+   };
+
+   new PostEffect()
+   {
+      allowReflectPass = false;
+      internalName = "localToneGrid";
+      skip = true;
+      shader = HDR_LocalToneGridShader;
+      stateBlock = HDR_SampleStateBlock;
+      texture[0] = "$backBuffer";
+      target = "#hdrLocalToneAcc";
+      targetSize = "512 18";
+      targetFormat = "GFXFormatR16G16B16A16F";
+   };
+
+   new PostEffect()
+   {
+      allowReflectPass = false;
+      internalName = "localToneBlur";
+      skip = true;
+      shader = HDR_LocalToneBlurShader;
+      stateBlock = HDR_SampleStateBlock;
+      texture[0] = "#hdrLocalToneAcc";
+      texture[1] = "#hdrLocalToneMean";
+      target = "#hdrLocalToneGrid";
+      targetSize = "512 18";
+      targetFormat = "GFXFormatR16F";
+   };
+
    // Output the combined bloom and toned mapped
    // version of the scene.
    new PostEffect()
@@ -694,6 +792,7 @@ singleton PostEffect( HDRPostFX )
       texture[1] = "#adaptedLum";            
       texture[2] = "#hdrbloom_end";
       texture[3] = $PostFX::HDRPostFX::colorCorrectionRamp;
+      texture[4] = "#hdrLocalToneGrid";
       target = "$backBuffer";
    };
 };

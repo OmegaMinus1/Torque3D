@@ -25,10 +25,17 @@
 #include "core/rendering/shaders/shaderModelAutoGen.hlsl"
 #include "./HDR_toneMap.hlsl"   
 #include "./HDR_colorUtils.hlsl"
+#include "./HDR_localTone.hlsl"
                  
 TORQUE_UNIFORM_SAMPLER2D(sceneTex, 0);
 TORQUE_UNIFORM_SAMPLER2D(luminanceTex, 1);
 TORQUE_UNIFORM_SAMPLER2D(bloomTex, 2);
+TORQUE_UNIFORM_SAMPLER2D(localGridTex, 4);
+
+uniform float4 rtParams0;
+
+// Local tone mapping (0 off .. 1 every neighbourhood brought to the mean).
+uniform float localToneAmount;
 
 uniform float2 texSize0;
 uniform float2 texSize2;
@@ -100,11 +107,34 @@ float3 Tonemap(float3 x)
    return x;
 }  
    
+// The local exposure, in log2 units, for a pixel at v (0 .. 1 over the
+// view) with log2 luminance l: the bilateral grid sliced there, bilinear
+// across cells and linear between the two nearest brightness bins.
+float localToneOffset( float2 v, float l )
+{
+   float fx = clamp( v.x * LT_GW - 0.5, 0.0, LT_GW - 1.0 );
+   float fz = clamp( ltBin( l ) - 0.5, 0.0, LT_GD - 1.0 );
+   float z0 = floor( fz );
+   float z1 = min( z0 + 1.0, LT_GD - 1.0 );
+   float vy = clamp( v.y, 0.5 / LT_GH, 1.0 - 0.5 / LT_GH );
+   float a = TORQUE_TEX2DLOD( localGridTex, float4( ( z0 * LT_GW + fx + 0.5 ) / ( LT_GW * LT_GD ), vy, 0.0, 0.0 ) ).r;
+   float b = TORQUE_TEX2DLOD( localGridTex, float4( ( z1 * LT_GW + fx + 0.5 ) / ( LT_GW * LT_GD ), vy, 0.0, 0.0 ) ).r;
+   return lerp( a, b, fz - z0 );
+}
+
 float4 main( PFXVertToPix IN ) : TORQUE_TARGET0
 {
    float4 sample = hdrDecode( TORQUE_TEX2D( sceneTex, IN.uv0 ) );
    float adaptedLum = TORQUE_TEX2D( luminanceTex, float2( 0.5f, 0.5f ) ).r;
    float4 bloom = TORQUE_TEX2D( bloomTex, IN.uv2 ); 
+
+   // Local tone mapping: each pixel moved toward the image's mean by how far
+   // its neighbourhood (same place, similar brightness) is from it.
+   if ( localToneAmount > 0.0f )
+   {
+      float2 v = ( IN.uv0 - rtParams0.xy ) / rtParams0.zw;
+      sample.rgb *= exp2( localToneOffset( v, ltLogLum( sample.rgb ) ) * localToneAmount );
+   }
         	    
    // Add the bloom effect.     
    sample.rgb += bloom.rgb;        

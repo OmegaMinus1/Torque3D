@@ -26,10 +26,17 @@
 #include "shadergen:/autogenConditioners.h"
 #include "HDR_toneMap.glsl"   
 #include "HDR_colorUtils.glsl"
+#include "HDR_localTone.glsl"
 #line 29
 uniform sampler2D sceneTex;
 uniform sampler2D luminanceTex;
 uniform sampler2D bloomTex;
+uniform sampler2D localGridTex;
+
+uniform vec4 rtParams0;
+
+// Local tone mapping (0 off .. 1 every neighbourhood brought to the mean).
+uniform float localToneAmount;
 
 uniform vec2 texSize0;
 uniform vec2 texSize2;
@@ -105,11 +112,34 @@ vec3 Tonemap(vec3 x)
    return x;
 }  
 
+// The local exposure, in log2 units, for a pixel at v (0 .. 1 over the
+// view) with log2 luminance l: the bilateral grid sliced there, bilinear
+// across cells and linear between the two nearest brightness bins.
+float localToneOffset( vec2 v, float l )
+{
+   float fx = clamp( v.x * LT_GW - 0.5, 0.0, LT_GW - 1.0 );
+   float fz = clamp( ltBin( l ) - 0.5, 0.0, LT_GD - 1.0 );
+   float z0 = floor( fz );
+   float z1 = min( z0 + 1.0, LT_GD - 1.0 );
+   float vy = clamp( v.y, 0.5 / LT_GH, 1.0 - 0.5 / LT_GH );
+   float a = textureLod( localGridTex, vec2( ( z0 * LT_GW + fx + 0.5 ) / ( LT_GW * LT_GD ), vy ), 0.0 ).r;
+   float b = textureLod( localGridTex, vec2( ( z1 * LT_GW + fx + 0.5 ) / ( LT_GW * LT_GD ), vy ), 0.0 ).r;
+   return mix( a, b, fz - z0 );
+}
+
 void main()
 {
    vec4 _sample = hdrDecode( texture( sceneTex, IN_uv0 ) );
    float adaptedLum = texture( luminanceTex, vec2( 0.5, 0.5 ) ).r;
    vec4 bloom = texture( bloomTex, IN_uv2 );
+
+   // Local tone mapping: each pixel moved toward the image's mean by how far
+   // its neighbourhood (same place, similar brightness) is from it.
+   if ( localToneAmount > 0.0 )
+   {
+      vec2 v = ( IN_uv0 - rtParams0.xy ) / rtParams0.zw;
+      _sample.rgb *= exp2( localToneOffset( v, ltLogLum( _sample.rgb ) ) * localToneAmount );
+   }
 
    // Add the bloom effect.     
    _sample.rgb +=bloom.rgb;  
