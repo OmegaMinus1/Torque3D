@@ -132,6 +132,15 @@ DeclareFeatureType( MFT_VertLitTone );
 DeclareFeatureType( MFT_StaticCubemap );
 DeclareFeatureType( MFT_CubeMap );
 DeclareFeatureType( MFT_InvertRoughness );
+
+/// The normal map's tangent-space xy is scaled by Material::normalStrength.
+DeclareFeatureType( MFT_NormalScale );
+
+/// The ORM map's occlusion is blended toward none by Material::aoStrength.
+DeclareFeatureType( MFT_AOStrength );
+
+/// Adds Material::emissiveColor * emissiveStrength to the lit colour.
+DeclareFeatureType( MFT_EmissiveColor );
 DeclareFeatureType( MFT_OrmMap );
 DeclareFeatureType( MFT_ORMConfigVars );
 

@@ -87,6 +87,13 @@ void DeferredOrmMapGLSL::processPix( Vector<ShaderComponent*> &componentList, co
 
 
    meta->addStatement(new GenOp("   @.gba = @.rgb;\r\n", ormConfig, texOp));
+   if (fd.features[MFT_AOStrength])
+   {
+      Var* aoStrength = new Var("aoStrength", "float");
+      aoStrength->uniform = true;
+      aoStrength->constSortPos = cspPotentialPrimitive;
+      meta->addStatement(new GenOp("   @.g = 1.0 - (1.0 - @.g) * @;\r\n", ormConfig, ormConfig, aoStrength));
+   }
 
    meta->addStatement(new GenOp("   @ = @.g;\r\n", new DecOp(ao), ormConfig));
    meta->addStatement(new GenOp("   @ = @.b;\r\n", new DecOp(roughness), ormConfig));
@@ -297,4 +304,43 @@ void GlowMapGLSL::setTexData(Material::StageData& stageDat,
       passData.mSamplerNames[texIndex] = "glowMap";
       passData.mTexSlot[texIndex++].texObject = tex;
    }
+}
+
+U32 EmissiveColorGLSL::getOutputTargets(const MaterialFeatureData& fd) const
+{
+   return fd.features[MFT_isDeferred] ? ShaderFeature::RenderTarget3 : ShaderFeature::DefaultTarget;
+}
+
+void EmissiveColorGLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
+{
+   // Already times emissiveStrength, linear.
+   Var* emissiveColor = new Var("emissiveColor", "vec4");
+   emissiveColor->uniform = true;
+   emissiveColor->constSortPos = cspPotentialPrimitive;
+
+   Var* targ;
+   if (fd.features[MFT_isDeferred])
+   {
+      targ = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::RenderTarget3));
+      if (!targ)
+      {
+         // create scene color target var
+         targ = new Var;
+         targ->setType("vec4");
+         targ->setName(getOutputTargetVarName(ShaderFeature::RenderTarget3));
+         targ->setStructName("OUT");
+         output = new GenOp("   @ = vec4(@.rgb, 0);\r\n", targ, emissiveColor);
+         return;
+      }
+   }
+   else
+   {
+      targ = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::DefaultTarget));
+      if (!targ)
+      {
+         output = NULL;
+         return;
+      }
+   }
+   output = new GenOp("   @.rgb += @.rgb;\r\n", targ, emissiveColor);
 }

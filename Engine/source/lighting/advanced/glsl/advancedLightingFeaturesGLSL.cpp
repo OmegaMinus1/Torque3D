@@ -257,6 +257,14 @@ void DeferredBumpFeatGLSL::processPix( Vector<ShaderComponent*> &componentList,
 
       LangElement *bumpNormDecl = new DecOp( bumpNorm );
       meta->addStatement( expandNormalMap( texOp, bumpNormDecl, bumpNorm, fd ) );
+      if ( fd.features[MFT_NormalScale] )
+      {
+         // Scaling the tangent-space slope; the G-buffer normalizes it later.
+         Var *normalStrength = new Var( "normalStrength", "float" );
+         normalStrength->uniform = true;
+         normalStrength->constSortPos = cspPotentialPrimitive;
+         meta->addStatement( new GenOp( "   @.xy *= @;\r\n", bumpNorm, normalStrength ) );
+      }
 
       // If we have a detail normal map we add the xy coords of
       // it to the base normal map.  This gives us the effect we

@@ -189,6 +189,11 @@ Material::Material()
       mMatInfoFlags[i] = 0.0f;
 
       mGlowMul[i] = 0.0f;
+
+      mNormalStrength[i] = 1.0f;
+      mAOStrength[i] = 1.0f;
+      mEmissiveColor[i].set(0.0f, 0.0f, 0.0f, 1.0f);
+      mEmissiveStrength[i] = 1.0f;
    }
 
    dMemset(mCellIndex, 0, sizeof(mCellIndex));
@@ -239,6 +244,9 @@ Material::Material()
 
 IRangeValidator bmpChanRange(0, 3);
 FRangeValidator glowMulRange(0.0f, 20.0f);
+FRangeValidator normalStrengthRange(0.0f, 10.0f);
+FRangeValidator aoStrengthRange(0.0f, 1.0f);
+FRangeValidator emissiveStrengthRange(0.0f, 1000.0f);
 FRangeValidator parallaxScaleRange(0.0f, 4.0f);
 FRangeValidator scrollSpeedRange(0.0f, 10.0f);
 FRangeValidator waveFreqRange(0.0f, 10.0f);
@@ -268,6 +276,9 @@ void Material::initPersistFields()
       ADD_FIELD("normalMapAsset", TypeImageAssetRef, Offset(mNormalMapAssetRef, Material))
          .elements(MAX_STAGES)
          .doc("@brief NormalMap.");
+      addFieldV("normalStrength", TypeRangedF32, Offset(mNormalStrength, Material), &normalStrengthRange, MAX_STAGES,
+         "Scales the bumps of the normal map: 0 is flat, 1 (default) is the map as authored, above 1 exaggerates "
+         "them. glTF's normalTexture.scale.");
    endGroup("Basic Texture Maps");
 
    addGroup("Material Sampling");
@@ -299,6 +310,9 @@ void Material::initPersistFields()
          .doc("@brief AOMap.");
       addField("AOChan", TYPEID< SourceChannelType >(), Offset(mAOChan, Material), MAX_STAGES,
          "The input channel AO maps use.");
+      addFieldV("aoStrength", TypeRangedF32, Offset(mAOStrength, Material), &aoStrengthRange, MAX_STAGES,
+         "How much of the ORM map's ambient occlusion applies: 0 none, 1 (default) all of it. "
+         "glTF's occlusionTexture.strength.");
 
       ADD_FIELD("roughMapAsset", TypeImageAssetRef, Offset(mRoughMapAssetRef, Material))
          .elements(MAX_STAGES)
@@ -323,6 +337,12 @@ void Material::initPersistFields()
 
       addFieldV("glowMul", TypeRangedF32, Offset(mGlowMul, Material),&glowMulRange, MAX_STAGES,
          "glow mask multiplier");
+
+      addField("emissiveColor", TypeColorF, Offset(mEmissiveColor, Material), MAX_STAGES,
+         "Light the surface gives off by itself, as a linear colour added after lighting, so it shows in the "
+         "dark. Black (default) is none. Separate from #glowMapAsset, which is added as well. glTF's emissiveFactor.");
+      addFieldV("emissiveStrength", TypeRangedF32, Offset(mEmissiveStrength, Material), &emissiveStrengthRange, MAX_STAGES,
+         "Multiplies #emissiveColor, for light brighter than 1. glTF's KHR_materials_emissive_strength.");
    endGroup("Light Influence Maps");
 
    addGroup("Advanced Texture Maps");

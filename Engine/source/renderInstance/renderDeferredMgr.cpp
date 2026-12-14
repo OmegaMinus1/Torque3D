@@ -667,6 +667,14 @@ void ProcessedDeferredMaterial::_determineFeatures( U32 stageNum,
       newFeatures.addFeature(MFT_GlowMap);
    }
 
+   // As ProcessedShaderMaterial adds them: only away from their defaults.
+   if (mMaterial->mNormalStrength[stageNum] != 1.0f && mStages[stageNum].getTex(MFT_NormalMap))
+      newFeatures.addFeature(MFT_NormalScale);
+   if (mMaterial->mAOStrength[stageNum] != 1.0f && mStages[stageNum].getTex(MFT_OrmMap))
+      newFeatures.addFeature(MFT_AOStrength);
+   if (mMaterial->hasEmissiveColor(stageNum))
+      newFeatures.addFeature(MFT_EmissiveColor);
+
    // Deferred Shading : Material Info Flags
    newFeatures.addFeature( MFT_MatInfoFlags );
 

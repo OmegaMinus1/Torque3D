@@ -104,6 +104,9 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
    mRTSizeSC = shader->getShaderConstHandle( "$targetSize" );
    mOneOverRTSizeSC = shader->getShaderConstHandle( "$oneOverTargetSize" );
    mDetailBumpStrength = shader->getShaderConstHandle( "$detailBumpStrength" );
+   mNormalStrengthSC = shader->getShaderConstHandle( "$normalStrength" );
+   mAOStrengthSC = shader->getShaderConstHandle( "$aoStrength" );
+   mEmissiveColorSC = shader->getShaderConstHandle( "$emissiveColor" );
    mViewProjSC = shader->getShaderConstHandle( "$viewProj" );
 
    // MFT_ImposterVert
@@ -310,6 +313,14 @@ void ProcessedShaderMaterial::_determineFeatures(  U32 stageNum,
    // material has defined.
    if (mMaterial->mInvertRoughness[stageNum])
       fd.features.addFeature(MFT_InvertRoughness);
+
+   // Only away from their defaults, so other materials keep their shaders.
+   if (mMaterial->mNormalStrength[stageNum] != 1.0f && mStages[stageNum].getTex(MFT_NormalMap))
+      fd.features.addFeature(MFT_NormalScale);
+   if (mMaterial->mAOStrength[stageNum] != 1.0f && mStages[stageNum].getTex(MFT_OrmMap))
+      fd.features.addFeature(MFT_AOStrength);
+   if (mMaterial->hasEmissiveColor(stageNum))
+      fd.features.addFeature(MFT_EmissiveColor);
 
    if ( mMaterial->isTranslucent() )
    {
@@ -1176,6 +1187,14 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
    // set detail scale
    shaderConsts->setSafe(handles->mDetailScaleSC, mMaterial->mDetailScale[stageNum]);
    shaderConsts->setSafe(handles->mDetailBumpStrength, mMaterial->mDetailNormalMapStrength[stageNum]);
+   shaderConsts->setSafe(handles->mNormalStrengthSC, mMaterial->mNormalStrength[stageNum]);
+   shaderConsts->setSafe(handles->mAOStrengthSC, mMaterial->mAOStrength[stageNum]);
+   if (handles->mEmissiveColorSC->isValid())
+   {
+      const LinearColorF& e = mMaterial->mEmissiveColor[stageNum];
+      const F32 s = mMaterial->mEmissiveStrength[stageNum];
+      shaderConsts->set(handles->mEmissiveColorSC, Point4F(e.red * s, e.green * s, e.blue * s, 0.0f));
+   }
 
    // MFT_ImposterVert
    if ( handles->mImposterUVs->isValid() )

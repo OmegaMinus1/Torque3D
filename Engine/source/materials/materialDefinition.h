@@ -293,6 +293,22 @@ public:
    U32      mMetalChan[MAX_STAGES];
    F32      mGlowMul[MAX_STAGES];
 
+   /// Scales the normal map's tangent-space xy (glTF normalTexture.scale).
+   F32      mNormalStrength[MAX_STAGES];
+   /// 0 ignores the ORM map's occlusion, 1 applies it fully (glTF occlusionTexture.strength).
+   F32      mAOStrength[MAX_STAGES];
+   /// Light the surface gives off, linear, added after lighting (glTF emissiveFactor).
+   LinearColorF mEmissiveColor[MAX_STAGES];
+   /// Multiplies mEmissiveColor (glTF KHR_materials_emissive_strength).
+   F32      mEmissiveStrength[MAX_STAGES];
+
+   /// True when the stage gives off light of its own colour.
+   bool hasEmissiveColor(U32 stage) const
+   {
+      return mEmissiveStrength[stage] > 0.0f &&
+             (mEmissiveColor[stage].red > 0.0f || mEmissiveColor[stage].green > 0.0f || mEmissiveColor[stage].blue > 0.0f);
+   }
+
    /// The strength scalar for the detail normal map.
    F32      mDetailNormalMapStrength[MAX_STAGES];
    bool     mAccuEnabled[MAX_STAGES];

@@ -92,6 +92,9 @@ public:
    GFXShaderConstHandle *mRTSizeSC;
    GFXShaderConstHandle *mOneOverRTSizeSC;
    GFXShaderConstHandle* mDetailBumpStrength;
+   GFXShaderConstHandle* mNormalStrengthSC;
+   GFXShaderConstHandle* mAOStrengthSC;
+   GFXShaderConstHandle* mEmissiveColorSC;
    GFXShaderConstHandle* mViewProjSC;
 
    GFXShaderConstHandle *mImposterUVs;

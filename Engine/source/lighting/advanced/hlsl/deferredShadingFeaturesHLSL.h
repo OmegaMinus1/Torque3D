@@ -89,4 +89,18 @@ public:
       U32& texIndex) override;
 };
 
+
+/// Material::emissiveColor: added to the scene colour target in the deferred
+/// pass (lights add on top of it), or to the colour in forward shading.
+class EmissiveColorHLSL : public ShaderFeatureHLSL
+{
+public:
+   String getName() override { return "Emissive Color"; }
+
+   void processPix(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+};
+
 #endif
