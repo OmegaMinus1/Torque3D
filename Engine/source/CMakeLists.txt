@@ -152,6 +152,26 @@ if (TORQUE_METAL)
   # (gfxMetalNative.h), which ARC retains and releases.
   file(GLOB TORQUE_METAL_OBJC "${CMAKE_CURRENT_SOURCE_DIR}/gfx/Metal/*.mm")
   set_source_files_properties(${TORQUE_METAL_OBJC} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  # SPIRV-Cross reports errors with exceptions; the engine builds without.
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/gfx/Metal/gfxMetalShader.mm"
+                              PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-fexceptions")
+  # Shaders go the Vulkan backend's way to SPIR-V (DXC, reflected with
+  # SPIRV-Reflect), then to Metal Shading Language with SPIRV-Cross.
+  if (NOT TORQUE_VULKAN)
+    set(TORQUE_SOURCE_FILES ${TORQUE_SOURCE_FILES}
+        "${CMAKE_CURRENT_SOURCE_DIR}/gfx/Vulkan/gfxVulkanShaderCompiler.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/gfx/Vulkan/gfxVulkanShaderCompiler.h")
+    find_package(unofficial-spirv-reflect CONFIG REQUIRED)
+    find_package(directx-dxc CONFIG REQUIRED)
+    set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} unofficial::spirv-reflect Microsoft::DirectXShaderCompiler)
+    # DXC compiles shaders at run time; ship it with the app.
+    set(TORQUE_ADDITIONAL_LIBRARY_BINARIES ${TORQUE_ADDITIONAL_LIBRARY_BINARIES}
+        "$<TARGET_FILE:Microsoft::DirectXShaderCompiler>" "$<TARGET_FILE:Microsoft::DXIL>")
+  endif()
+  find_package(spirv_cross_core CONFIG REQUIRED)
+  find_package(spirv_cross_glsl CONFIG REQUIRED)
+  find_package(spirv_cross_msl CONFIG REQUIRED)
+  set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} spirv-cross-msl spirv-cross-glsl spirv-cross-core)
 endif (TORQUE_METAL)
 
 if (TORQUE_VULKAN)
@@ -857,7 +877,7 @@ foreach (LIBRARY_BINARY ${TORQUE_ADDITIONAL_LIBRARY_BINARIES})
     # For OSX, we want these binaries to be copied to the Frameworks directory
     add_custom_command(TARGET ${TORQUE_APP_NAME} POST_BUILD 
     COMMAND ${CMAKE_COMMAND} -E make_directory  "${TORQUE_APP_GAME_DIRECTORY}/${TORQUE_APP_NAME}.app/Contents/Frameworks"
-    COMMAND ${CMAKE_COMMAND} -E copy ${LIBRARY_BINARY} "${TORQUE_APP_GAME_DIRECTORY}/${TORQUE_APP_NAME}.app/Contents/Frameworks/$(CONFIGURATION)")
+    COMMAND ${CMAKE_COMMAND} -E copy ${LIBRARY_BINARY} "${TORQUE_APP_GAME_DIRECTORY}/${TORQUE_APP_NAME}.app/Contents/Frameworks/")
   else()
     # All other platforms expect the file next to the executable
     add_custom_command(TARGET ${TORQUE_APP_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy ${LIBRARY_BINARY} "${TORQUE_APP_GAME_DIRECTORY}")

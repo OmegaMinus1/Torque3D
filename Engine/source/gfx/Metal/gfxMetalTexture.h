@@ -27,12 +27,12 @@
 #include "gfx/gfxTextureManager.h"
 #include "gfx/gfxCubemap.h"
 #include "gfx/gfxTextureArray.h"
-#include "core/util/tVector.h"
 
-/// Texture. Records size, format and mips; lock() hands out a system-memory
-/// scratch buffer so callers that fill textures keep working. Milestone 2
-/// (STATUS.md) gives it a private-storage MTLTexture, uploads through a
-/// blit encoder, and an entry in the argument buffer.
+struct GFXMetalTextureNative;
+
+/// Texture: an MTLTexture. Textures that are sampled only are shared storage
+/// and written straight from the CPU; render and depth targets are private
+/// to the GPU and written through copies.
 class GFXMetalTextureObject : public GFXTextureObject
 {
 public:
@@ -53,12 +53,21 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
+   /// The texture (gfxMetalNative.h); its texture is nil if creation failed.
+   GFXMetalTextureNative* getNative() const { return mNative; }
+
+   /// Writes texels into a mip level and slice: a level's rows of mFormat
+   /// data (3 bytes a texel for 24-bit RGB) from srcRowPitch apart.
+   void upload(U32 mip, U32 slice, const U8* data, U32 srcRowPitch, U32 x, U32 y, U32 w, U32 h, U32 depth = 1);
+
 private:
    friend class GFXMetalTextureManager;
+   friend class GFXMetalCubemap;
 
-   Vector<U8> mLockBuffer;
+   GFXMetalTextureNative* mNative;
+   U8* mLockBuffer;
+   RectI mLockArea;
    GFXLockedRect mLockRect;
-   bool mLocked;
 };
 
 class GFXMetalTextureManager : public GFXTextureManager
@@ -66,6 +75,11 @@ class GFXMetalTextureManager : public GFXTextureManager
 public:
    GFXMetalTextureManager();
    virtual ~GFXMetalTextureManager();
+
+   /// Makes tex's MTLTexture (a cube map if tex is one, an array if
+   /// arraySize > 1, 3D if depth > 0).
+   static void createTexture(GFXMetalTextureObject* tex, U32 height, U32 width, U32 depth, GFXFormat format,
+                             U32 numMipLevels, U32 arraySize);
 
 protected:
    GFXTextureObject* _createTextureObject(U32 height, U32 width, U32 depth, GFXFormat format,
@@ -79,6 +93,7 @@ protected:
    bool _freeTexture(GFXTextureObject* texture, bool zombify = false) override;
 };
 
+/// Cube map: a cube GFXMetalTextureObject.
 class GFXMetalCubemap : public GFXCubemap
 {
 public:
@@ -96,14 +111,20 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
+   GFXMetalTextureObject* getTexture() const { return static_cast<GFXMetalTextureObject*>(mTexture.getPointer()); }
+
 protected:
    void setToTexUnit(U32 tuNum) override;
 
 private:
+   void _create(U32 size, GFXFormat format, U32 mipLevels, bool renderTarget);
+
+   GFXTexHandle mTexture;
    U32 mSize;
    GFXFormat mFormat;
 };
 
+/// Cube map arrays and texture arrays: milestone 3 (STATUS.md).
 class GFXMetalCubemapArray : public GFXCubemapArray
 {
 public:

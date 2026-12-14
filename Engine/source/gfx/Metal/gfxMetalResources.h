@@ -53,13 +53,16 @@ private:
    U32 mVideoMemoryMB;
 };
 
-/// State block: keeps the description. Milestone 2 builds render pipeline
-/// states (with the vertex format and the shader), depth-stencil states and
-/// sampler states from it.
+struct GFXMetalStateBlockNative;
+
+/// State block: its sampler states and depth-stencil states. Blending is
+/// part of the render pipeline state (GFXMetalDevice::_getPipeline), and
+/// culling, fill mode and depth bias are set on the encoder.
 class GFXMetalStateBlock : public GFXStateBlock
 {
 public:
    explicit GFXMetalStateBlock(const GFXStateBlockDesc& desc);
+   ~GFXMetalStateBlock();
 
    U32 getHashValue() const override { return mHash; }
    const GFXStateBlockDesc& getDesc() const override { return mDesc; }
@@ -67,21 +70,35 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
+   /// The Metal states (gfxMetalNative.h).
+   GFXMetalStateBlockNative* getNative() const { return mNative; }
+
 private:
    GFXStateBlockDesc mDesc;
    U32 mHash;
+   GFXMetalStateBlockNative* mNative;
 };
 
-/// Vertex declaration: the format it was made from. Milestone 2 turns it
-/// into an MTLVertexDescriptor for the pipeline state.
+/// Vertex declaration: the format's elements by semantic, matched to the
+/// shader's inputs when a pipeline state is made (as on Vulkan).
 class GFXMetalVertexDecl : public GFXVertexDecl
 {
 public:
-   explicit GFXMetalVertexDecl(const GFXVertexFormat* format) : mFormat(format) {}
-   const GFXVertexFormat* getFormat() const { return mFormat; }
+   struct Element
+   {
+      String semantic;
+      U32 index;
+      U32 stream;
+      U32 offset;
+      GFXDeclType type;
+   };
 
-private:
-   const GFXVertexFormat* mFormat;
+   explicit GFXMetalVertexDecl(const GFXVertexFormat* format);
+
+   Vector<Element> elements;
+   U32 streamMask;
+   bool instancing;
+   U32 id;
 };
 
 /// Occlusion query. Reports "not occluded" so nothing is culled by it;

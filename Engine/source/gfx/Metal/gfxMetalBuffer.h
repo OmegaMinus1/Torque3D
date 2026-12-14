@@ -25,12 +25,43 @@
 
 #include "gfx/gfxVertexBuffer.h"
 #include "gfx/gfxPrimitiveBuffer.h"
-#include "core/util/tVector.h"
 
-/// Vertex buffer. For now the data lives in system memory, so lock() and
-/// unlock() behave and callers can fill it; nothing reaches the GPU yet.
-/// Milestone 2 (STATUS.md) moves static buffers into private-storage
-/// MTLBuffers and volatile/dynamic ones into a per-frame shared-storage ring.
+struct GFXMetalBufferNative;
+
+/// The memory behind a vertex or index buffer, by buffer type (as the Vulkan
+/// device's GFXVulkanBufferStorage):
+/// - volatile: fresh frame memory every lock;
+/// - dynamic: a CPU copy, copied into frame memory the first time a frame
+///   draws from it after a change;
+/// - static and immutable: a GPU buffer written in place, or replaced by a
+///   copy when a frame still to finish on the GPU reads it.
+/// Every buffer is shared storage: the Apple silicon GPU reads memory the
+/// CPU writes.
+class GFXMetalBufferStorage
+{
+public:
+   GFXMetalBufferStorage();
+   ~GFXMetalBufferStorage();
+
+   void init(GFXBufferType type, U32 size, const void* data);
+   void* lock(U32 start, U32 end);
+   void unlock();
+
+   /// The MTLBuffer (id<MTLBuffer>, bridged) and offset to draw from this
+   /// frame; false if there is nothing to draw from.
+   bool getBinding(void*& outBuffer, U32& outOffset);
+
+private:
+   GFXMetalBufferNative* mNative;
+   GFXBufferType mType;
+   U32 mSize;
+   U8* mShadow;          ///< Dynamic buffers' CPU copy.
+   bool mShadowDirty;
+   bool mLocked;
+   U64 mFrame;           ///< The frame mNative's frame memory belongs to.
+   U64 mLastUsedFrame;   ///< Static: the last frame that drew from it.
+};
+
 class GFXMetalVertexBuffer : public GFXVertexBuffer
 {
 public:
@@ -39,17 +70,17 @@ public:
 
    void lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr) override;
    void unlock() override;
-   void prepare() override;
-
+   void prepare() override {}
    void zombify() override {}
    void resurrect() override {}
 
+   GFXMetalBufferStorage& getStorage() { return mStorage; }
+
 private:
-   Vector<U8> mShadow;
+   GFXMetalBufferStorage mStorage;
 };
 
-/// Index buffer, 16-bit indices. Same system-memory stand-in as the
-/// vertex buffer.
+/// Index buffer, 16-bit indices.
 class GFXMetalPrimitiveBuffer : public GFXPrimitiveBuffer
 {
 public:
@@ -59,13 +90,13 @@ public:
    void lock(U32 indexStart, U32 indexEnd, void** indexPtr) override;
    void unlock() override;
    void prepare() override;
-
    void zombify() override {}
    void resurrect() override {}
 
+   GFXMetalBufferStorage& getStorage() { return mStorage; }
+
 private:
-   Vector<U16> mShadow;
-   bool mLocked;
+   GFXMetalBufferStorage mStorage;
 };
 
 #endif // _GFXMETALBUFFER_H_

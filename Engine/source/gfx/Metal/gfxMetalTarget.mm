@@ -27,6 +27,7 @@
 #include "gfx/Metal/gfxMetalTarget.h"
 #include "gfx/Metal/gfxMetalDevice.h"
 #include "gfx/Metal/gfxMetalUtils.h"
+#include "gfx/Metal/gfxMetalTexture.h"
 #include "gfx/gfxCubemap.h"
 #include "gfx/gfxTextureObject.h"
 #include "windowManager/platformWindow.h"
@@ -83,8 +84,31 @@ void GFXMetalWindowTarget::_updateLayer()
 
    // The window's size in the engine's units, as the GL target renders it.
    // Retina's backing scale comes later: the GUI lays out in these units.
-   mNative->layer.drawableSize = CGSizeMake(getMax(mSize.x, 1), getMax(mSize.y, 1));
+   const U32 w = getMax(mSize.x, 1), h = getMax(mSize.y, 1);
+   mNative->layer.drawableSize = CGSizeMake(w, h);
    mNative->layer.displaySyncEnabled = !Con::getBoolVariable("$pref::Video::disableVerticalSync", false);
+
+   // The window's depth-stencil buffer, as D3D11's swap chain has.
+   if (!mNative->depth || mNative->depth.width != w || mNative->depth.height != h)
+   {
+      MTLTextureDescriptor* desc =
+         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8 width:w height:h
+                                                        mipmapped:NO];
+      desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      desc.storageMode = MTLStorageModePrivate;
+      mNative->depth = [mDevice->getNative()->device newTextureWithDescriptor:desc];
+      mNative->depth.label = @"Window depth";
+   }
+}
+
+void GFXMetalWindowTarget::getPass(GFXMetalPassDesc& pass)
+{
+   if (!acquireDrawable())
+      return;
+   pass.color[0] = mNative->drawable.texture;
+   pass.colorCount = 1;
+   pass.depth = mNative->depth;
+   mDevice->getNative()->windowDepth = mNative->depth;
 }
 
 bool GFXMetalWindowTarget::acquireDrawable()
@@ -113,7 +137,27 @@ void GFXMetalWindowTarget::resetMode()
 
 void GFXMetalWindowTarget::resolveTo(GFXTextureObject* tex)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   // What this frame has drawn to the window, into a texture (the back
+   // buffer copy post effects read).
+   GFXMetalTextureObject* dst = static_cast<GFXMetalTextureObject*>(tex);
+   id<MTLTexture> to = dst ? dst->getNative()->texture : nil;
+   if (!to || !acquireDrawable())
+      return;
+   id<MTLTexture> from = mNative->drawable.texture;
+   if (from.pixelFormat != to.pixelFormat)
+   {
+      // The layer is BGRA and the engine's copies RGBA: a blit can't swap
+      // the channels, a draw can (milestone 3).
+      static bool sWarned = false;
+      if (!sWarned)
+         Con::warnf("Metal: resolveTo from the window into another format isn't implemented yet");
+      sWarned = true;
+      return;
+   }
+   const U32 w = (U32)std::min(from.width, to.width), h = (U32)std::min(from.height, to.height);
+   [GFXMetalFrameBlitEncoder() copyFromTexture:from sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                                    sourceSize:MTLSizeMake(w, h, 1) toTexture:to destinationSlice:0
+                              destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
 }
 
 //-----------------------------------------------------------------------------
@@ -121,10 +165,11 @@ void GFXMetalWindowTarget::resolveTo(GFXTextureObject* tex)
 //-----------------------------------------------------------------------------
 
 GFXMetalTextureTarget::GFXMetalTextureTarget(bool genMips)
+   : mDefaultDepth(false)
 {
    mGenMips = genMips;
    for (U32 i = 0; i < MaxRenderSlotId; i++)
-      mMipLevels[i] = 0;
+      mMipLevels[i] = mSlices[i] = 0;
 }
 
 GFXMetalTextureTarget::~GFXMetalTextureTarget()
@@ -166,13 +211,17 @@ void GFXMetalTextureTarget::attachTexture(RenderSlot slot, GFXTextureObject* tex
 {
    AssertFatal(slot < MaxRenderSlotId, "GFXMetalTextureTarget::attachTexture - bad slot");
 
-   // The default depth buffer is the window's: nothing to keep yet.
+   // The default depth buffer is the window's (as on D3D11).
+   if (slot == DepthStencil)
+      mDefaultDepth = tex == GFXTextureTarget::sDefaultDepthStencil;
    if (tex == GFXTextureTarget::sDefaultDepthStencil)
       tex = NULL;
 
    mTextures[slot] = tex;
    mCubemaps[slot] = NULL;
    mMipLevels[slot] = mipLevel;
+   // A slice of a 3D texture, or a face or layer of an array.
+   mSlices[slot] = tex && tex->getDepth() > 0 ? zOffset : faceIndex;
    invalidateState();
 }
 
@@ -180,24 +229,91 @@ void GFXMetalTextureTarget::attachTexture(RenderSlot slot, GFXCubemap* tex, U32 
 {
    AssertFatal(slot < MaxRenderSlotId, "GFXMetalTextureTarget::attachTexture - bad slot");
 
+   if (slot == DepthStencil)
+      mDefaultDepth = false;
    mTextures[slot] = NULL;
    mCubemaps[slot] = tex;
    mMipLevels[slot] = mipLevel;
+   mSlices[slot] = face;
    invalidateState();
+}
+
+static id<MTLTexture> slotTexture(const GFXTexHandle& tex, const GFXCubemapHandle& cube)
+{
+   if (tex.isValid())
+      return static_cast<GFXMetalTextureObject*>(tex.getPointer())->getNative()->texture;
+   if (cube.isValid())
+   {
+      GFXMetalTextureObject* obj = static_cast<GFXMetalCubemap*>(cube.getPointer())->getTexture();
+      return obj ? obj->getNative()->texture : nil;
+   }
+   return nil;
+}
+
+void GFXMetalTextureTarget::getPass(GFXMetalPassDesc& pass)
+{
+   for (U32 i = 0; i < GFXMetalPassDesc::MaxColor && Color0 + i < DepthStencil; i++)
+   {
+      const U32 slot = Color0 + i;
+      id<MTLTexture> tex = slotTexture(mTextures[slot], mCubemaps[slot]);
+      if (!tex)
+         continue;
+      pass.color[i] = tex;
+      pass.colorLevel[i] = mMipLevels[slot];
+      pass.colorSlice[i] = mSlices[slot];
+      pass.colorCount = i + 1;
+   }
+   pass.depth = slotTexture(mTextures[DepthStencil], mCubemaps[DepthStencil]);
+   pass.depthLevel = mMipLevels[DepthStencil];
+   pass.depthSlice = mSlices[DepthStencil];
+
+   // The window's depth buffer serves a target its size only.
+   if (!pass.depth && mDefaultDepth)
+   {
+      id<MTLTexture> windowDepth = static_cast<GFXMetalDevice*>(GFX)->getNative()->windowDepth;
+      const Point2I size = getSize();
+      if (windowDepth && windowDepth.width == (NSUInteger)size.x && windowDepth.height == (NSUInteger)size.y)
+         pass.depth = windowDepth;
+   }
 }
 
 void GFXMetalTextureTarget::activate()
 {
-   // Milestone 3: begin a render pass on this target's attachments.
+   // The device begins a render pass on the attachments when drawing.
    stateApplied();
+}
+
+void GFXMetalTextureTarget::deactivate()
+{
+   // As D3D11: mips of what was drawn, when the target stops being one.
+   if (!mGenMips)
+      return;
+   for (U32 slot = Color0; slot < DepthStencil; slot++)
+   {
+      if (mTextures[slot].isValid())
+         mTextures[slot]->generateMipMaps();
+      else if (mCubemaps[slot].isValid())
+         mCubemaps[slot]->generateMipMaps();
+   }
 }
 
 void GFXMetalTextureTarget::resolve()
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   // Multisampled targets come with milestone 3: nothing to resolve.
 }
 
 void GFXMetalTextureTarget::resolveTo(GFXTextureObject* tex)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   // Colour 0 into a texture of the same format.
+   id<MTLTexture> from = slotTexture(mTextures[Color0], mCubemaps[Color0]);
+   GFXMetalTextureObject* dst = static_cast<GFXMetalTextureObject*>(tex);
+   id<MTLTexture> to = dst ? dst->getNative()->texture : nil;
+   if (!from || !to || from.pixelFormat != to.pixelFormat)
+      return;
+   const U32 mip = mMipLevels[Color0];
+   const U32 w = (U32)getMin(getMax(1U, (U32)from.width >> mip), (U32)to.width);
+   const U32 h = (U32)getMin(getMax(1U, (U32)from.height >> mip), (U32)to.height);
+   [GFXMetalFrameBlitEncoder() copyFromTexture:from sourceSlice:mSlices[Color0] sourceLevel:mip
+                                  sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toTexture:to
+                              destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
 }

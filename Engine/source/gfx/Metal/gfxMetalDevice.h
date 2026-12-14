@@ -30,14 +30,19 @@
 
 struct GFXMetalNative;
 class GFXMetalWindowTarget;
+class GFXMetalTextureObject;
+class GFXMetalStateBlock;
+class GFXMetalVertexDecl;
 
 /// Metal GFX device, in progress (STATUS.md lists the milestones, ending
 /// with Metal ray tracing).
 ///
-/// The device, its command queue, frames in flight and the window targets'
-/// CAMetalLayers are real: the window is cleared and presented each frame.
-/// Drawing, shaders and resources still keep only the bookkeeping GFXDevice
-/// needs and return safe defaults (see GFXMETAL_NOT_IMPLEMENTED).
+/// A frame records into one command buffer: render passes on the window and
+/// on texture targets, with draws from HLSL shaders that DXC and SPIRV-Cross
+/// turn into Metal (gfxMetalShader.mm). Copies into textures being loaded go
+/// into a command buffer committed before the frame's. Two frames may be in
+/// flight; memory for a frame (constants, volatile vertices) comes from
+/// per-frame chunks reused when that frame's slot comes round again.
 ///
 /// The Metal objects live in GFXMetalNative (gfxMetalNative.h), which only
 /// the backend's Objective-C++ files (.mm, built with ARC) include; this
@@ -62,7 +67,7 @@ public:
    GFXAdapterType getAdapterType() override { return Metal; }
    void enumerateVideoModes() override;
 
-   // Debug events (encoder debug groups later)
+   // Debug groups, for Xcode's frame capture
    void enterDebugEvent(ColorI color, const char* name) override;
    void leaveDebugEvent() override;
    void setDebugMarker(ColorI color, const char* name) override;
@@ -79,6 +84,10 @@ public:
    GFXShader* createShader() override;
    GFXFence* createFence() override;
    GFXOcclusionQuery* createOcclusionQuery() override;
+
+   // Shaders
+   void setShader(GFXShader* shader, bool force = false) override;
+   void setupGenericShaders(GenericShaderType type = GSColor) override;
 
    // Capabilities
    F32 getPixelShaderVersion() const override { return mPixVersion; }
@@ -102,13 +111,33 @@ public:
    /// The device's Metal objects (gfxMetalNative.h).
    GFXMetalNative* getNative() const { return mNative; }
 
-   /// Makes this frame's command buffer (GFXMetalNative::commands) if it
-   /// has none yet, first waiting for a frame in flight to finish if both
-   /// are busy.
+   /// @name Frames
+   /// @{
+
+   /// Makes a command buffer for this frame's commands if there is none,
+   /// first starting the frame (waiting for a frame in flight to finish if
+   /// both are busy) if none is open.
    void ensureCommandBuffer();
+   /// Ends the render pass being recorded, if any; clears asked for but not
+   /// yet drawn under are done.
+   void endRenderPass();
+   /// Commits the copies for textures being loaded (GFXMetalUploadEncoder).
+   void flushUploads();
+   /// Commits everything recorded so far and waits for the GPU to finish
+   /// it; the frame goes on in a new command buffer (for readbacks).
+   void submitAndWait();
    /// Presents the window target's drawable with this frame's commands and
    /// commits them: the frame ends here.
    void presentWindow(GFXMetalWindowTarget* target);
+   /// Counts frames started; the frame being recorded is the latest.
+   U64 getFrameNumber() const { return mFrameNumber; }
+   /// The latest frame the GPU has finished.
+   U64 getCompletedFrame() const;
+   /// @}
+
+   /// Binds a texture (or nothing) to a texture unit, as setTextureInternal
+   /// and cube maps do.
+   void setTextureUnit(U32 unit, GFXMetalTextureObject* texture);
 
 protected:
    static GFXAdapter::CreateDeviceInstanceDelegate mCreateDeviceInstance;
@@ -119,7 +148,7 @@ protected:
    void setTextureInternal(U32 textureUnit, const GFXTextureObject* texture) override;
    bool beginSceneInternal() override;
    void endSceneInternal() override;
-   void initStates() override;
+   void initStates() override {}
    void _updateRenderTargets() override;
 
    GFXVertexBuffer* allocVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
@@ -128,13 +157,19 @@ protected:
                                             GFXBufferType bufferType, void* data = NULL) override;
    GFXVertexDecl* allocVertexDecl(const GFXVertexFormat* vertexFormat) override;
    void setVertexDecl(const GFXVertexDecl* decl) override;
-   void setVertexStream(U32 stream, GFXVertexBuffer* buffer) override;
+   void setVertexStream(U32 stream, GFXVertexBuffer* buffer) override {}
    void setVertexStreamFrequency(U32 stream, U32 frequency) override;
 
 private:
-   /// Clears the window target's drawable (a render pass that only loads
-   /// the clear colour and stores it).
-   void _clearWindow(GFXMetalWindowTarget* target, const LinearColorF& color);
+   /// The render pass on the current target, begun if none is open; nil
+   /// (void*) if the target has nothing to draw to.
+   void* _beginRenderPass();
+   /// Sets everything a draw needs on the render pass; false to skip it.
+   bool _prepareDraw(GFXPrimitiveType primType);
+   /// The pipeline state for the current shader, vertex layout, blending
+   /// and target (an id<MTLRenderPipelineState>, bridged), made once.
+   void* _getPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
+   void _initDefaults();
 
    GFXMetalNative* mNative;
    /// A GPU error has been reported; later ones aren't.
@@ -142,6 +177,23 @@ private:
    U32 mAdapterIndex;
    F32 mPixVersion;
    RectI mClipRect;
+
+   U64 mFrameNumber;
+   /// A frame has started and not yet been presented.
+   bool mFrameOpen;
+
+   /// @name What the next draw uses
+   /// @{
+   GFXShaderRef mCurrentShader;
+   GFXMetalStateBlock* mCurrentState;
+   const GFXMetalVertexDecl* mCurrentDecl;
+   GFXMetalTextureObject* mUnitTextures[GFX_TEXTURE_STAGE_COUNT];
+   U32 mDrawInstances;
+   /// @}
+
+   GFXShaderRef mGenericShader[GS_COUNT];
+   GFXShaderConstBufferRef mGenericShaderBuffer[GS_COUNT];
+   GFXShaderConstHandle* mModelViewProjSC[GS_COUNT];
 
    /// One declaration per vertex format, keyed by its description; owned.
    typedef Map<String, GFXVertexDecl*> VertexDeclMap;

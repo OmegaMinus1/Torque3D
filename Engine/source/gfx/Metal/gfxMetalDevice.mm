@@ -32,6 +32,9 @@
 #include "gfx/Metal/gfxMetalTarget.h"
 #include "gfx/Metal/gfxMetalResources.h"
 #include "gfx/screenshot.h"
+#include "materials/shaderData.h"
+#include "shaderGen/shaderGen.h"
+#include "console/simBase.h"
 #include "core/util/safeDelete.h"
 #include "windowManager/platformWindow.h"
 
@@ -42,6 +45,15 @@ GFXDevice* GFXMetalDevice::createInstance(U32 adapterIndex)
    return new GFXMetalDevice(adapterIndex);
 }
 
+static GFXMetalDevice* metalDevice()
+{
+   return static_cast<GFXMetalDevice*>(GFX);
+}
+
+/// Each frame's memory starts as one chunk this size; larger requests get
+/// chunks of their own size.
+static const U32 kTransientChunkSize = 4 << 20;
+
 //-----------------------------------------------------------------------------
 // Lifecycle
 //-----------------------------------------------------------------------------
@@ -50,9 +62,18 @@ GFXMetalDevice::GFXMetalDevice(U32 adapterIndex)
    : mNative(new GFXMetalNative()),
      mReportedGpuError(false),
      mAdapterIndex(adapterIndex),
-     mPixVersion(5.0f)
+     mPixVersion(5.0f),
+     mFrameNumber(0),
+     mFrameOpen(false),
+     mCurrentState(NULL),
+     mCurrentDecl(NULL),
+     mDrawInstances(0)
 {
    mClipRect.set(0, 0, 0, 0);
+   for (U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
+      mUnitTextures[i] = NULL;
+   for (U32 i = 0; i < GS_COUNT; i++)
+      mModelViewProjSC[i] = NULL;
    mTextureManager = new GFXMetalTextureManager();
 }
 
@@ -86,6 +107,8 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
    mNative->queue = [mNative->device newCommandQueue];
    mNative->queue.label = @"Torque3D";
    mNative->frames = dispatch_semaphore_create(GFXMetalFramesInFlight);
+   GFXMetalInitFormats(mNative->device);
+   _initDefaults();
 
    // Metal's API validation is turned on from outside the process
    // (MTL_DEBUG_LAYER=1, or Xcode's scheme), not by the device.
@@ -93,7 +116,6 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
                mNative->device.hasUnifiedMemory ? "unified memory" : "dedicated memory",
                (unsigned long long)(mNative->device.recommendedMaxWorkingSetSize >> 20),
                mNative->device.supportsRaytracing ? ", ray tracing" : "");
-   Con::warnf("Metal: the device clears and presents the window; drawing is not implemented yet");
 
    mCardProfiler = new GFXMetalCardProfiler(getAdapter().getName(),
                                             (U32)(mNative->device.recommendedMaxWorkingSetSize >> 20));
@@ -105,21 +127,58 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
    deviceInited();
 }
 
+void GFXMetalDevice::_initDefaults()
+{
+   id<MTLDevice> device = mNative->device;
+
+   // Zeros for vertex inputs the format lacks, read with a constant step.
+   mNative->dummyVertices = [device newBufferWithLength:256 options:MTLResourceStorageModeShared];
+   dMemset(mNative->dummyVertices.contents, 0, 256);
+
+   MTLSamplerDescriptor* sampler = [MTLSamplerDescriptor new];
+   sampler.minFilter = MTLSamplerMinMagFilterLinear;
+   sampler.magFilter = MTLSamplerMinMagFilterLinear;
+   mNative->defaultSampler = [device newSamplerStateWithDescriptor:sampler];
+
+   // 1x1 zero textures of each kind a shader can declare.
+   const MTLTextureType types[5] = { MTLTextureType2D, MTLTextureType2DArray, MTLTextureType3D, MTLTextureTypeCube,
+                                     MTLTextureTypeCubeArray };
+   const U32 zeros[6] = {};
+   for (U32 i = 0; i < 5; i++)
+   {
+      MTLTextureDescriptor* desc = [MTLTextureDescriptor new];
+      desc.textureType = types[i];
+      desc.pixelFormat = MTLPixelFormatRGBA8Unorm;
+      desc.width = desc.height = 1;
+      desc.usage = MTLTextureUsageShaderRead;
+      desc.storageMode = MTLStorageModeShared;
+      id<MTLTexture> tex = [device newTextureWithDescriptor:desc];
+      const U32 slices = (types[i] == MTLTextureTypeCube || types[i] == MTLTextureTypeCubeArray) ? 6 : 1;
+      for (U32 s = 0; s < slices; s++)
+         [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 slice:s withBytes:zeros bytesPerRow:4
+              bytesPerImage:0];
+      tex.label = @"Unbound texture unit";
+      mNative->dummyTextures[i] = tex;
+   }
+}
+
 void GFXMetalDevice::preDestroy()
 {
-   // Everything submitted finishes before resources are freed: a command
-   // buffer committed last completes after the ones before it on the queue.
+   // Everything recorded runs, and finishes before resources are freed.
    if (mNative->queue)
    {
-      if (mNative->commands)
-      {
-         [mNative->commands commit];
-         mNative->commands = nil;
-      }
+      submitAndWait();
       id<MTLCommandBuffer> last = [mNative->queue commandBuffer];
       [last commit];
       [last waitUntilCompleted];
    }
+
+   for (U32 i = 0; i < GS_COUNT; i++)
+   {
+      mGenericShaderBuffer[i] = NULL;
+      mGenericShader[i] = NULL;
+   }
+   mCurrentShader = NULL;
    Parent::preDestroy();
 }
 
@@ -131,30 +190,35 @@ void GFXMetalDevice::enumerateVideoModes()
 }
 
 //-----------------------------------------------------------------------------
-// Debug events
+// Debug groups
 //-----------------------------------------------------------------------------
 
 void GFXMetalDevice::enterDebugEvent(ColorI color, const char* name)
 {
-   // pushDebugGroup / popDebugGroup on the command encoder later, for
-   // Xcode's frame capture.
+   if (mNative->encoder)
+      [mNative->encoder pushDebugGroup:@(name ? name : "")];
 }
 
 void GFXMetalDevice::leaveDebugEvent()
 {
+   if (mNative->encoder)
+      [mNative->encoder popDebugGroup];
 }
 
 void GFXMetalDevice::setDebugMarker(ColorI color, const char* name)
 {
+   if (mNative->encoder)
+      [mNative->encoder insertDebugSignpost:@(name ? name : "")];
 }
 
 GFXFormat GFXMetalDevice::selectSupportedFormat(GFXTextureProfile* profile, const Vector<GFXFormat>& formats,
                                                 bool texture, bool mustblend, bool mustfilter)
 {
-   // Milestone 2: answer from the device's GPU family (the Metal feature
-   // set tables), as D3D11 does with CheckFormatSupport. Until then the
-   // first choice wins.
-   return formats.size() ? formats[0] : GFXFormatR8G8B8A8;
+   // The first that Metal holds (gfxMetalFormats.mm).
+   for (U32 i = 0; i < formats.size(); i++)
+      if (GFXMetalGetFormat(formats[i]).format != MTLPixelFormatInvalid)
+         return formats[i];
+   return GFXFormatR8G8B8A8;
 }
 
 //-----------------------------------------------------------------------------
@@ -258,62 +322,131 @@ GFXVertexDecl* GFXMetalDevice::allocVertexDecl(const GFXVertexFormat* vertexForm
 }
 
 //-----------------------------------------------------------------------------
+// Shaders
+//-----------------------------------------------------------------------------
+
+void GFXMetalDevice::setShader(GFXShader* shader, bool force)
+{
+   if (shader)
+      mCurrentShader = shader;
+   else
+      setupGenericShaders();
+}
+
+void GFXMetalDevice::setupGenericShaders(GenericShaderType type)
+{
+   AssertFatal(type != GSTargetRestore, "");
+
+   // The same fixed-function shaders as the D3D11 and Vulkan devices.
+   if (mGenericShader[GSColor] == NULL)
+   {
+      static const char* files[][2] = {
+         { "/fixedFunction/colorV.hlsl", "/fixedFunction/colorP.hlsl" },                     // GSColor
+         { "/fixedFunction/modColorTextureV.hlsl", "/fixedFunction/modColorTextureP.hlsl" }, // GSModColorTexture
+         { "/fixedFunction/addColorTextureV.hlsl", "/fixedFunction/addColorTextureP.hlsl" }, // GSAddColorTexture
+         { "/fixedFunction/textureV.hlsl", "/fixedFunction/textureP.hlsl" },                 // GSTexture
+      };
+      const GenericShaderType types[] = { GSColor, GSModColorTexture, GSAddColorTexture, GSTexture };
+
+      for (U32 i = 0; i < 4; i++)
+      {
+         ShaderData* shaderData = new ShaderData();
+         shaderData->setField("DXVertexShaderFile", ShaderGen::smCommonShaderPath + String(files[i][0]));
+         shaderData->setField("DXPixelShaderFile", ShaderGen::smCommonShaderPath + String(files[i][1]));
+         shaderData->setField("pixVersion", "5.0");
+         shaderData->registerObject();
+         mGenericShader[types[i]] = shaderData->getShader();
+         if (mGenericShader[types[i]])
+         {
+            mGenericShaderBuffer[types[i]] = mGenericShader[types[i]]->allocConstBuffer();
+            mModelViewProjSC[types[i]] = mGenericShader[types[i]]->getShaderConstHandle("$modelView");
+         }
+         Sim::getRootGroup()->addObject(shaderData);
+      }
+   }
+
+   if (!mGenericShader[type])
+      return;
+
+   MatrixF tempMatrix = mProjectionMatrix * mViewMatrix * mWorldMatrix[mWorldStackSize];
+   mGenericShaderBuffer[type]->setSafe(mModelViewProjSC[type], tempMatrix);
+
+   setShader(mGenericShader[type]);
+   setShaderConstBuffer(mGenericShaderBuffer[type]);
+}
+
+//-----------------------------------------------------------------------------
 // State
 //-----------------------------------------------------------------------------
 
 void GFXMetalDevice::setStateBlockInternal(GFXStateBlock* block, bool force)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   mCurrentState = static_cast<GFXMetalStateBlock*>(block);
 }
 
 void GFXMetalDevice::setShaderConstBufferInternal(GFXShaderConstBuffer* buffer)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   // Read from mCurrentShaderConstBuffer when drawing.
 }
 
 void GFXMetalDevice::setTextureInternal(U32 textureUnit, const GFXTextureObject* texture)
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   setTextureUnit(textureUnit, static_cast<GFXMetalTextureObject*>(const_cast<GFXTextureObject*>(texture)));
+}
+
+void GFXMetalDevice::setTextureUnit(U32 unit, GFXMetalTextureObject* texture)
+{
+   if (unit < GFX_TEXTURE_STAGE_COUNT)
+      mUnitTextures[unit] = texture;
 }
 
 void GFXMetalDevice::setVertexDecl(const GFXVertexDecl* decl)
 {
-}
-
-void GFXMetalDevice::setVertexStream(U32 stream, GFXVertexBuffer* buffer)
-{
+   mCurrentDecl = static_cast<const GFXMetalVertexDecl*>(decl);
 }
 
 void GFXMetalDevice::setVertexStreamFrequency(U32 stream, U32 frequency)
 {
+   if (stream == 0)
+      mDrawInstances = frequency;
 }
 
-void GFXMetalDevice::initStates()
+//-----------------------------------------------------------------------------
+// Frames
+//-----------------------------------------------------------------------------
+
+U64 GFXMetalDevice::getCompletedFrame() const
 {
+   return mNative->completedFrame.load(std::memory_order_acquire);
 }
-
-//-----------------------------------------------------------------------------
-// Frames and targets
-//-----------------------------------------------------------------------------
 
 void GFXMetalDevice::ensureCommandBuffer()
 {
    if (mNative->commands)
       return;
 
-   // A frame's count comes back when the GPU has finished its commands.
-   dispatch_semaphore_wait(mNative->frames, DISPATCH_TIME_FOREVER);
-
-   // As the Vulkan device on device loss: say so once.
-   if (mNative->gpuFailed.load(std::memory_order_acquire) && !mReportedGpuError)
+   if (!mFrameOpen)
    {
-      mReportedGpuError = true;
-      Con::errorf("Metal: the GPU failed a frame: %s", mNative->gpuErrorText.UTF8String);
+      // A frame's count comes back when the GPU has finished its commands;
+      // that frame's memory slot is then free.
+      dispatch_semaphore_wait(mNative->frames, DISPATCH_TIME_FOREVER);
+      mFrameNumber++;
+      mFrameOpen = true;
+      mNative->frameSlot = (U32)(mFrameNumber % GFXMetalFramesInFlight);
+      mNative->transientChunk = 0;
+      for (auto& chunk : mNative->transient[mNative->frameSlot])
+         chunk.used = 0;
+
+      // As the Vulkan device on device loss: say so once.
+      if (mNative->gpuFailed.load(std::memory_order_acquire) && !mReportedGpuError)
+      {
+         mReportedGpuError = true;
+         Con::errorf("Metal: the GPU failed a frame: %s", mNative->gpuErrorText.UTF8String);
+      }
    }
 
    mNative->commands = [mNative->queue commandBuffer];
    GFXMetalNative* native = mNative;
-   dispatch_semaphore_t frames = mNative->frames;
    [mNative->commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
       // Metal's thread: the console is the main thread's.
       if (done.status == MTLCommandBufferStatusError && !native->gpuFailed.load(std::memory_order_relaxed))
@@ -321,8 +454,127 @@ void GFXMetalDevice::ensureCommandBuffer()
          native->gpuErrorText = done.error.localizedDescription;
          native->gpuFailed.store(true, std::memory_order_release);
       }
-      dispatch_semaphore_signal(frames);
    }];
+}
+
+GFXMetalTransient GFXMetalAllocTransient(U32 size, U32 align)
+{
+   GFXMetalDevice* device = metalDevice();
+   GFXMetalNative* native = device->getNative();
+   device->ensureCommandBuffer();
+
+   std::vector<GFXMetalNative::Chunk>& chunks = native->transient[native->frameSlot];
+   align = getMax(align, 16U);
+   for (;; native->transientChunk++)
+   {
+      if (native->transientChunk >= chunks.size())
+      {
+         GFXMetalNative::Chunk chunk;
+         chunk.buffer = [native->device newBufferWithLength:getMax(kTransientChunkSize, size)
+                                                    options:MTLResourceStorageModeShared |
+                                                            MTLResourceCPUCacheModeWriteCombined];
+         chunk.buffer.label = @"Frame memory";
+         chunk.used = 0;
+         chunks.push_back(chunk);
+      }
+      GFXMetalNative::Chunk& chunk = chunks[native->transientChunk];
+      const U32 offset = (chunk.used + align - 1) & ~(align - 1);
+      if (offset + size <= chunk.buffer.length)
+      {
+         chunk.used = offset + size;
+         GFXMetalTransient out;
+         out.buffer = chunk.buffer;
+         out.offset = offset;
+         out.ptr = (U8*)chunk.buffer.contents + offset;
+         return out;
+      }
+   }
+}
+
+id<MTLBlitCommandEncoder> GFXMetalUploadEncoder()
+{
+   GFXMetalNative* native = metalDevice()->getNative();
+   if (!native->uploads)
+   {
+      native->uploads = [native->queue commandBuffer];
+      native->uploads.label = @"Uploads";
+   }
+   if (!native->uploadBlit)
+      native->uploadBlit = [native->uploads blitCommandEncoder];
+   return native->uploadBlit;
+}
+
+id<MTLBlitCommandEncoder> GFXMetalFrameBlitEncoder()
+{
+   GFXMetalDevice* device = metalDevice();
+   GFXMetalNative* native = device->getNative();
+   device->endRenderPass();
+   device->ensureCommandBuffer();
+   if (!native->frameBlit)
+      native->frameBlit = [native->commands blitCommandEncoder];
+   return native->frameBlit;
+}
+
+bool GFXMetalReadTexture(id<MTLTexture> texture, U32 mip, U32 slice, U32 width, U32 height, U32 texelBytes,
+                         Vector<U8>& out)
+{
+   GFXMetalDevice* device = metalDevice();
+   GFXMetalNative* native = device->getNative();
+   device->submitAndWait();
+
+   const U32 rowBytes = width * texelBytes;
+   out.setSize(rowBytes * height);
+   const MTLRegion region = MTLRegionMake2D(0, 0, width, height);
+   if (texture.storageMode == MTLStorageModeShared)
+   {
+      [texture getBytes:out.address() bytesPerRow:rowBytes bytesPerImage:0 fromRegion:region mipmapLevel:mip
+                  slice:slice];
+      return true;
+   }
+
+   id<MTLBuffer> readback = [native->device newBufferWithLength:getMax((U32)out.size(), 4U)
+                                                         options:MTLResourceStorageModeShared];
+   id<MTLCommandBuffer> commands = [native->queue commandBuffer];
+   id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+   [blit copyFromTexture:texture sourceSlice:slice sourceLevel:mip sourceOrigin:MTLOriginMake(0, 0, 0)
+              sourceSize:MTLSizeMake(width, height, 1) toBuffer:readback destinationOffset:0
+     destinationBytesPerRow:rowBytes destinationBytesPerImage:rowBytes * height];
+   [blit endEncoding];
+   [commands commit];
+   [commands waitUntilCompleted];
+   dMemcpy(out.address(), readback.contents, out.size());
+   return commands.status == MTLCommandBufferStatusCompleted;
+}
+
+void GFXMetalDevice::flushUploads()
+{
+   if (mNative->uploadBlit)
+   {
+      [mNative->uploadBlit endEncoding];
+      mNative->uploadBlit = nil;
+   }
+   if (mNative->uploads)
+   {
+      [mNative->uploads commit];
+      mNative->uploads = nil;
+   }
+}
+
+void GFXMetalDevice::submitAndWait()
+{
+   endRenderPass();
+   if (mNative->frameBlit)
+   {
+      [mNative->frameBlit endEncoding];
+      mNative->frameBlit = nil;
+   }
+   flushUploads();
+   if (mNative->commands)
+   {
+      [mNative->commands commit];
+      [mNative->commands waitUntilCompleted];
+      mNative->commands = nil;
+   }
 }
 
 bool GFXMetalDevice::beginSceneInternal()
@@ -337,10 +589,61 @@ void GFXMetalDevice::endSceneInternal()
    mCanCurrentlyRender = false;
 }
 
+void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
+{
+   ensureCommandBuffer();
+
+   // A frame that never drew to the window still shows: cleared to black.
+   GFXMetalWindowNative* window = target->getNative();
+   if (!window->drawable && target->acquireDrawable())
+   {
+      endRenderPass();
+      MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+      pass.colorAttachments[0].texture = window->drawable.texture;
+      pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+      pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+      [[mNative->commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+   }
+
+   endRenderPass();
+   if (mNative->frameBlit)
+   {
+      [mNative->frameBlit endEncoding];
+      mNative->frameBlit = nil;
+   }
+   // Copies for textures loaded this frame run first.
+   flushUploads();
+
+   if (window->drawable)
+      [mNative->commands presentDrawable:window->drawable];
+   window->drawable = nil;
+
+   // The frame's memory and its count of frames in flight come back when
+   // the GPU has finished it.
+   GFXMetalNative* native = mNative;
+   dispatch_semaphore_t frames = mNative->frames;
+   const U64 frame = mFrameNumber;
+   [mNative->commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+      native->completedFrame.store(frame, std::memory_order_release);
+      dispatch_semaphore_signal(frames);
+   }];
+   [mNative->commands commit];
+   mNative->commands = nil;
+   mFrameOpen = false;
+}
+
+//-----------------------------------------------------------------------------
+// Targets and render passes
+//-----------------------------------------------------------------------------
+
 void GFXMetalDevice::_updateRenderTargets()
 {
    if (mRTDirty || (mCurrentRT && mCurrentRT->isPendingState()))
    {
+      // A new target is a new render pass.
+      endRenderPass();
+
       if (mRTDeactivate)
       {
          mRTDeactivate->deactivate();
@@ -353,8 +656,92 @@ void GFXMetalDevice::_updateRenderTargets()
       mRTDirty = false;
    }
 
-   // Milestone 3: setViewport on the render encoder from mViewport.
+   // The viewport is set on the render pass when drawing.
    mViewportDirty = false;
+}
+
+void* GFXMetalDevice::_beginRenderPass()
+{
+   if (mNative->encoder)
+      return (__bridge void*)mNative->encoder;
+
+   ensureCommandBuffer();
+   if (mNative->frameBlit)
+   {
+      [mNative->frameBlit endEncoding];
+      mNative->frameBlit = nil;
+   }
+
+   GFXMetalPassDesc& pass = mNative->pass;
+   pass = GFXMetalPassDesc();
+   if (GFXMetalWindowTarget* window = dynamic_cast<GFXMetalWindowTarget*>(mCurrentRT.getPointer()))
+      window->getPass(pass);
+   else if (GFXMetalTextureTarget* texture = dynamic_cast<GFXMetalTextureTarget*>(mCurrentRT.getPointer()))
+      texture->getPass(pass);
+   if (pass.colorCount == 0 && !pass.depth)
+      return NULL;
+
+   MTLRenderPassDescriptor* desc = [MTLRenderPassDescriptor renderPassDescriptor];
+   for (U32 i = 0; i < pass.colorCount; i++)
+   {
+      if (!pass.color[i])
+         continue;
+      MTLRenderPassColorAttachmentDescriptor* color = desc.colorAttachments[i];
+      color.texture = pass.color[i];
+      color.level = pass.colorLevel[i];
+      if (pass.color[i].textureType == MTLTextureType3D)
+         color.depthPlane = pass.colorSlice[i];
+      else
+         color.slice = pass.colorSlice[i];
+      const bool clear = mNative->clearColorMask & (1 << i);
+      color.loadAction = clear ? MTLLoadActionClear : MTLLoadActionLoad;
+      if (clear)
+         color.clearColor = mNative->clearColors[i];
+      color.storeAction = MTLStoreActionStore;
+   }
+   if (pass.depth)
+   {
+      desc.depthAttachment.texture = pass.depth;
+      desc.depthAttachment.level = pass.depthLevel;
+      desc.depthAttachment.slice = pass.depthSlice;
+      desc.depthAttachment.loadAction = mNative->clearDepth ? MTLLoadActionClear : MTLLoadActionLoad;
+      desc.depthAttachment.clearDepth = mNative->clearZ;
+      desc.depthAttachment.storeAction = MTLStoreActionStore;
+      if (GFXMetalNativeFormatHasStencil(pass.depth.pixelFormat))
+      {
+         desc.stencilAttachment.texture = pass.depth;
+         desc.stencilAttachment.level = pass.depthLevel;
+         desc.stencilAttachment.slice = pass.depthSlice;
+         desc.stencilAttachment.loadAction = mNative->clearStencil ? MTLLoadActionClear : MTLLoadActionLoad;
+         desc.stencilAttachment.clearStencil = mNative->clearStencilValue;
+         desc.stencilAttachment.storeAction = MTLStoreActionStore;
+      }
+   }
+   mNative->clearColorMask = 0;
+   mNative->clearDepth = mNative->clearStencil = false;
+
+   mNative->encoder = [mNative->commands renderCommandEncoderWithDescriptor:desc];
+   mNative->boundPipeline = nil;
+   mNative->boundDepthStencil = nil;
+   for (U32 i = 0; i < 4; i++)
+      mNative->boundViewport[i] = -1;
+   mNative->boundCull = mNative->boundFill = mNative->boundClamp = mNative->boundStencilRef = -1;
+   mNative->boundBias[0] = mNative->boundBias[1] = -1.0f;
+   return (__bridge void*)mNative->encoder;
+}
+
+void GFXMetalDevice::endRenderPass()
+{
+   // Clears asked for but not drawn under still happen.
+   if (!mNative->encoder && (mNative->clearColorMask || mNative->clearDepth || mNative->clearStencil))
+      _beginRenderPass();
+   if (mNative->encoder)
+   {
+      [mNative->encoder endEncoding];
+      mNative->encoder = nil;
+   }
+   mNative->clearColorMask = 0;
+   mNative->clearDepth = mNative->clearStencil = false;
 }
 
 void GFXMetalDevice::setClipRect(const RectI& inRect)
@@ -392,86 +779,556 @@ void GFXMetalDevice::setClipRect(const RectI& inRect)
    setViewport(mClipRect);
 }
 
-//-----------------------------------------------------------------------------
-// Drawing
-//-----------------------------------------------------------------------------
-
-void GFXMetalDevice::copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face)
-{
-   GFXMETAL_NOT_IMPLEMENTED();
-}
-
 void GFXMetalDevice::clear(U32 flags, const LinearColorF& color, F32 z, U32 stencil)
 {
    // Render target changes are applied here, as on the other devices.
    _updateRenderTargets();
 
-   // The window's colour; texture targets and depth come with milestone 3.
-   GFXMetalWindowTarget* window = dynamic_cast<GFXMetalWindowTarget*>(mCurrentRT.getPointer());
-   if (window && (flags & GFXClearTarget))
-      _clearWindow(window, color);
-   else
-      GFXMETAL_NOT_IMPLEMENTED();
-}
-
-void GFXMetalDevice::_clearWindow(GFXMetalWindowTarget* target, const LinearColorF& color)
-{
-   ensureCommandBuffer();
-   if (!target->acquireDrawable())
-      return;
-   id<CAMetalDrawable> drawable = target->getNative()->drawable;
-
-   MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-   pass.colorAttachments[0].texture = drawable.texture;
-   pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-   pass.colorAttachments[0].clearColor = MTLClearColorMake(color.red, color.green, color.blue, color.alpha);
-   id<MTLRenderCommandEncoder> encoder = [mNative->commands renderCommandEncoderWithDescriptor:pass];
-   encoder.label = @"Clear window";
-   [encoder endEncoding];
-}
-
-void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
-{
-   ensureCommandBuffer();
-
-   // A frame that never drew to the window still shows: cleared to black.
-   GFXMetalWindowNative* window = target->getNative();
-   if (!window->drawable)
-      _clearWindow(target, LinearColorF::BLACK);
-
-   if (window->drawable)
-      [mNative->commands presentDrawable:window->drawable];
-   window->drawable = nil;
-   [mNative->commands commit];
-   mNative->commands = nil;
+   // Clears are load actions of the next render pass: end the one open.
+   endRenderPass();
+   if (flags & GFXClearTarget)
+   {
+      mNative->clearColorMask = (1 << GFXMetalPassDesc::MaxColor) - 1;
+      for (U32 i = 0; i < GFXMetalPassDesc::MaxColor; i++)
+         mNative->clearColors[i] = MTLClearColorMake(color.red, color.green, color.blue, color.alpha);
+   }
+   if (flags & GFXClearZBuffer)
+   {
+      mNative->clearDepth = true;
+      mNative->clearZ = z;
+   }
+   if (flags & GFXClearStencil)
+   {
+      mNative->clearStencil = true;
+      mNative->clearStencilValue = stencil;
+   }
 }
 
 void GFXMetalDevice::clearColorAttachment(const U32 attachment, const LinearColorF& color)
 {
    _updateRenderTargets();
-   GFXMETAL_NOT_IMPLEMENTED();
+   if (attachment >= GFXMetalPassDesc::MaxColor)
+      return;
+   endRenderPass();
+   mNative->clearColorMask |= 1 << attachment;
+   mNative->clearColors[attachment] = MTLClearColorMake(color.red, color.green, color.blue, color.alpha);
+}
+
+void GFXMetalDevice::copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face)
+{
+   // One face of a cube map, every mip, into a 2D texture (probe baking).
+   GFXMetalTextureObject* dst = static_cast<GFXMetalTextureObject*>(pDst);
+   GFXMetalCubemap* src = static_cast<GFXMetalCubemap*>(pSrc);
+   if (!dst || !src || !src->getTexture())
+      return;
+   id<MTLTexture> from = src->getTexture()->getNative()->texture;
+   id<MTLTexture> to = dst->getNative()->texture;
+   if (!from || !to || from.pixelFormat != to.pixelFormat || from.width != to.width)
+      return;
+   [GFXMetalFrameBlitEncoder() copyFromTexture:from sourceSlice:face sourceLevel:0 toTexture:to
+                              destinationSlice:0 destinationLevel:0 sliceCount:1
+                                    levelCount:std::min(from.mipmapLevelCount, to.mipmapLevelCount)];
+}
+
+//-----------------------------------------------------------------------------
+// Pipeline states
+//-----------------------------------------------------------------------------
+
+static U64 fnv1a(U64 hash, const void* data, U32 size)
+{
+   const U8* bytes = (const U8*)data;
+   for (U32 i = 0; i < size; i++)
+   {
+      hash ^= bytes[i];
+      hash *= 1099511628211ULL;
+   }
+   return hash;
+}
+
+static MTLPrimitiveTopologyClass topologyClass(GFXPrimitiveType type)
+{
+   switch (type)
+   {
+   case GFXPointList:   return MTLPrimitiveTopologyClassPoint;
+   case GFXLineList:
+   case GFXLineStrip:   return MTLPrimitiveTopologyClassLine;
+   default:             return MTLPrimitiveTopologyClassTriangle;
+   }
+}
+
+static const MTLBlendFactor kBlendFactors[GFXBlend_COUNT] = {
+   MTLBlendFactorZero,                      // GFXBlendZero
+   MTLBlendFactorOne,                       // GFXBlendOne
+   MTLBlendFactorSourceColor,               // GFXBlendSrcColor
+   MTLBlendFactorOneMinusSourceColor,       // GFXBlendInvSrcColor
+   MTLBlendFactorSourceAlpha,               // GFXBlendSrcAlpha
+   MTLBlendFactorOneMinusSourceAlpha,       // GFXBlendInvSrcAlpha
+   MTLBlendFactorDestinationAlpha,          // GFXBlendDestAlpha
+   MTLBlendFactorOneMinusDestinationAlpha,  // GFXBlendInvDestAlpha
+   MTLBlendFactorDestinationColor,          // GFXBlendDestColor
+   MTLBlendFactorOneMinusDestinationColor,  // GFXBlendInvDestColor
+   MTLBlendFactorSourceAlphaSaturated,      // GFXBlendSrcAlphaSat
+};
+
+/// Alpha blend factors: colour factors read their alpha (as D3D11 maps them).
+static MTLBlendFactor alphaFactor(GFXBlend blend)
+{
+   switch (blend)
+   {
+   case GFXBlendSrcColor:     return MTLBlendFactorSourceAlpha;
+   case GFXBlendInvSrcColor:  return MTLBlendFactorOneMinusSourceAlpha;
+   case GFXBlendDestColor:    return MTLBlendFactorDestinationAlpha;
+   case GFXBlendInvDestColor: return MTLBlendFactorOneMinusDestinationAlpha;
+   case GFXBlendSrcAlphaSat:  return MTLBlendFactorOne;
+   default:                   return kBlendFactors[blend];
+   }
+}
+
+static const MTLBlendOperation kBlendOps[GFXBlendOp_COUNT] = {
+   MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract, MTLBlendOperationMin,
+   MTLBlendOperationMax,
+};
+
+/// Formats Apple GPUs can't blend into: draws to them go unblended.
+static bool canBlend(MTLPixelFormat format)
+{
+   switch (format)
+   {
+   case MTLPixelFormatR32Float:
+   case MTLPixelFormatRG32Float:
+   case MTLPixelFormatRGBA32Float:
+      return false;
+   default:
+      return true;
+   }
+}
+
+bool GFXMetalNativeFormatHasStencil(MTLPixelFormat format)
+{
+   return format == MTLPixelFormatDepth32Float_Stencil8 || format == MTLPixelFormatStencil8;
+}
+
+void* GFXMetalDevice::_getPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream)
+{
+   GFXMetalShader* shader = static_cast<GFXMetalShader*>(mCurrentShader.getPointer());
+   const GFXStateBlockDesc& desc = mCurrentState->getDesc();
+   const GFXMetalVertexDecl* decl = mCurrentDecl;
+   const GFXMetalPassDesc& pass = mNative->pass;
+
+   // What the pipeline depends on.
+   struct Key
+   {
+      U32 shaderId, declId;
+      U32 strides[GFXDevice::VERTEX_STREAM_COUNT];
+      U32 colorFormats[GFXMetalPassDesc::MaxColor];
+      U32 depthFormat, samples, topology;
+      U8 blendEnable, blendSrc, blendDest, blendOp, separate, alphaSrc, alphaDest, alphaOp, writeMask;
+   } key;
+   dMemset(&key, 0, sizeof(key));
+   key.shaderId = shader->getPipelineId();
+   key.declId = decl->id;
+   for (U32 s = 0; s < GFXDevice::VERTEX_STREAM_COUNT; s++)
+      if (decl->streamMask & (1 << s))
+         key.strides[s] = mCurrentVertexBuffer[s] ? mCurrentVertexBuffer[s]->mVertexSize : 0;
+   for (U32 i = 0; i < pass.colorCount; i++)
+      key.colorFormats[i] = pass.color[i] ? (U32)pass.color[i].pixelFormat : 0;
+   key.depthFormat = pass.depth ? (U32)pass.depth.pixelFormat : 0;
+   key.samples = pass.colorCount && pass.color[0] ? (U32)pass.color[0].sampleCount
+                                                  : (pass.depth ? (U32)pass.depth.sampleCount : 1);
+   key.topology = (U32)topologyClass(primType);
+   key.blendEnable = desc.blendEnable;
+   if (desc.blendEnable)
+   {
+      key.blendSrc = desc.blendSrc;
+      key.blendDest = desc.blendDest;
+      key.blendOp = desc.blendOp;
+      key.separate = desc.separateAlphaBlendEnable;
+      key.alphaSrc = desc.separateAlphaBlendSrc;
+      key.alphaDest = desc.separateAlphaBlendDest;
+      key.alphaOp = desc.separateAlphaBlendOp;
+   }
+   key.writeMask = (desc.colorWriteRed ? 1 : 0) | (desc.colorWriteGreen ? 2 : 0) | (desc.colorWriteBlue ? 4 : 0) |
+                   (desc.colorWriteAlpha ? 8 : 0);
+   const U64 hash = fnv1a(14695981039346656037ULL, &key, sizeof(key));
+
+   // The dummy stream is part of what the shader and declaration decide,
+   // so it can be found again without building anything.
+   outUsesDummyStream = false;
+   const Vector<GFXMetalShader::VertexInput>& inputs = shader->getVertexInputs();
+   for (U32 i = 0; i < inputs.size() && !outUsesDummyStream; i++)
+   {
+      bool found = false;
+      for (U32 e = 0; e < decl->elements.size() && !found; e++)
+         found = decl->elements[e].index == inputs[i].index &&
+                 decl->elements[e].semantic.equal(inputs[i].semantic, String::NoCase);
+      outUsesDummyStream = !found;
+   }
+   for (U32 s = 0; s < GFXDevice::VERTEX_STREAM_COUNT; s++)
+      if ((decl->streamMask & (1 << s)) && !key.strides[s])
+         outUsesDummyStream = true;
+
+   auto it = mNative->pipelines.find(hash);
+   if (it != mNative->pipelines.end())
+      return (__bridge void*)it->second;
+
+   // Vertex layout: shader inputs matched to the format's elements by
+   // semantic, as D3D11's input layouts are. Streams the declaration names
+   // without a buffer bound read zeros, as D3D11's empty slots do.
+   MTLVertexDescriptor* vertex = [MTLVertexDescriptor vertexDescriptor];
+   for (U32 s = 0; s < GFXDevice::VERTEX_STREAM_COUNT; s++)
+   {
+      if (!(decl->streamMask & (1 << s)))
+         continue;
+      MTLVertexBufferLayoutDescriptor* layout = vertex.layouts[GFXMetalVertexBufferBase + s];
+      if (key.strides[s])
+      {
+         layout.stride = key.strides[s];
+         if (decl->instancing && s == 1)
+            layout.stepFunction = MTLVertexStepFunctionPerInstance;
+      }
+      else
+      {
+         layout.stride = 16;
+         layout.stepFunction = MTLVertexStepFunctionConstant;
+         layout.stepRate = 0;
+      }
+   }
+   bool dummyLayout = false;
+   for (U32 i = 0; i < inputs.size(); i++)
+   {
+      const GFXMetalShader::VertexInput& input = inputs[i];
+      MTLVertexAttributeDescriptor* attr = vertex.attributes[input.location];
+      const GFXMetalVertexDecl::Element* match = NULL;
+      for (U32 e = 0; e < decl->elements.size() && !match; e++)
+      {
+         const GFXMetalVertexDecl::Element& el = decl->elements[e];
+         if (el.index == input.index && el.semantic.equal(input.semantic, String::NoCase))
+            match = &el;
+      }
+      if (match)
+      {
+         attr.format = GFXMetalGetVertexFormat(match->type);
+         attr.offset = match->offset;
+         attr.bufferIndex = key.strides[match->stream] ? GFXMetalVertexBufferBase + match->stream
+                                                       : GFXMetalDummyVertexBuffer;
+         if (!key.strides[match->stream])
+            attr.offset = 0;
+      }
+      else
+      {
+         attr.format = input.isInteger ? MTLVertexFormatUInt4 : MTLVertexFormatFloat4;
+         attr.offset = 0;
+         attr.bufferIndex = GFXMetalDummyVertexBuffer;
+      }
+      dummyLayout |= attr.bufferIndex == GFXMetalDummyVertexBuffer;
+   }
+   if (dummyLayout)
+   {
+      MTLVertexBufferLayoutDescriptor* layout = vertex.layouts[GFXMetalDummyVertexBuffer];
+      layout.stride = 16;
+      layout.stepFunction = MTLVertexStepFunctionConstant;
+      layout.stepRate = 0;
+   }
+
+   MTLRenderPipelineDescriptor* pipe = [MTLRenderPipelineDescriptor new];
+   pipe.label = @(Torque::Path(shader->getVertexShaderFile()).getFileName().c_str());
+   pipe.vertexFunction = shader->getNative()->functions[GFXMetalShader::StageVertex];
+   pipe.fragmentFunction = shader->getNative()->functions[GFXMetalShader::StagePixel];
+   pipe.vertexDescriptor = vertex;
+   pipe.rasterSampleCount = getMax(key.samples, 1U);
+   pipe.inputPrimitiveTopology = topologyClass(primType);
+
+   // The same blend for every target, as D3D11 has without independent
+   // blending.
+   for (U32 i = 0; i < pass.colorCount; i++)
+   {
+      if (!pass.color[i])
+         continue;
+      MTLRenderPipelineColorAttachmentDescriptor* color = pipe.colorAttachments[i];
+      color.pixelFormat = pass.color[i].pixelFormat;
+      color.writeMask = (desc.colorWriteRed ? MTLColorWriteMaskRed : 0) |
+                        (desc.colorWriteGreen ? MTLColorWriteMaskGreen : 0) |
+                        (desc.colorWriteBlue ? MTLColorWriteMaskBlue : 0) |
+                        (desc.colorWriteAlpha ? MTLColorWriteMaskAlpha : 0);
+      if (desc.blendEnable && canBlend(color.pixelFormat))
+      {
+         color.blendingEnabled = YES;
+         color.sourceRGBBlendFactor = kBlendFactors[desc.blendSrc];
+         color.destinationRGBBlendFactor = kBlendFactors[desc.blendDest];
+         color.rgbBlendOperation = kBlendOps[desc.blendOp];
+         if (desc.separateAlphaBlendEnable)
+         {
+            color.sourceAlphaBlendFactor = alphaFactor(desc.separateAlphaBlendSrc);
+            color.destinationAlphaBlendFactor = alphaFactor(desc.separateAlphaBlendDest);
+            color.alphaBlendOperation = kBlendOps[desc.separateAlphaBlendOp];
+         }
+         else
+         {
+            color.sourceAlphaBlendFactor = alphaFactor(desc.blendSrc);
+            color.destinationAlphaBlendFactor = alphaFactor(desc.blendDest);
+            color.alphaBlendOperation = color.rgbBlendOperation;
+         }
+      }
+   }
+   if (pass.depth)
+   {
+      pipe.depthAttachmentPixelFormat = pass.depth.pixelFormat;
+      if (GFXMetalNativeFormatHasStencil(pass.depth.pixelFormat))
+         pipe.stencilAttachmentPixelFormat = pass.depth.pixelFormat;
+   }
+
+   NSError* error = nil;
+   id<MTLRenderPipelineState> state = [mNative->device newRenderPipelineStateWithDescriptor:pipe error:&error];
+   if (!state)
+      Con::errorf("Metal: no pipeline state for '%s' / '%s': %s", shader->getVertexShaderFile().c_str(),
+                  shader->getPixelShaderFile().c_str(), error.localizedDescription.UTF8String);
+   // Failures too, so a broken combination isn't rebuilt every draw.
+   mNative->pipelines[hash] = state;
+   return (__bridge void*)state;
+}
+
+//-----------------------------------------------------------------------------
+// Drawing
+//-----------------------------------------------------------------------------
+
+static MTLPrimitiveType toMetalPrimitive(GFXPrimitiveType type)
+{
+   switch (type)
+   {
+   case GFXPointList:     return MTLPrimitiveTypePoint;
+   case GFXLineList:      return MTLPrimitiveTypeLine;
+   case GFXLineStrip:     return MTLPrimitiveTypeLineStrip;
+   case GFXTriangleStrip: return MTLPrimitiveTypeTriangleStrip;
+   default:               return MTLPrimitiveTypeTriangle;
+   }
+}
+
+static U32 primCountToIndexCount(GFXPrimitiveType primType, U32 primitiveCount)
+{
+   switch (primType)
+   {
+   case GFXPointList:     return primitiveCount;
+   case GFXLineList:      return primitiveCount * 2;
+   case GFXLineStrip:     return primitiveCount + 1;
+   case GFXTriangleList:  return primitiveCount * 3;
+   case GFXTriangleStrip: return primitiveCount + 2;
+   default:               return 0;
+   }
+}
+
+bool GFXMetalDevice::_prepareDraw(GFXPrimitiveType primType)
+{
+   _updateRenderTargets();
+   if (mStateDirty)
+      updateStates();
+
+   GFXMetalShader* shader = static_cast<GFXMetalShader*>(mCurrentShader.getPointer());
+   if (!shader || !shader->isValid() || !mCurrentDecl || !mCurrentState)
+      return false;
+   if (mViewport.extent.x <= 0 || mViewport.extent.y <= 0)
+      return false;
+
+   id<MTLRenderCommandEncoder> encoder = (__bridge id<MTLRenderCommandEncoder>)_beginRenderPass();
+   if (!encoder)
+      return false;
+   const GFXMetalPassDesc& pass = mNative->pass;
+
+   bool usesDummy = false;
+   id<MTLRenderPipelineState> pipeline = (__bridge id<MTLRenderPipelineState>)_getPipeline(primType, usesDummy);
+   if (!pipeline)
+      return false;
+   if (pipeline != mNative->boundPipeline)
+   {
+      [encoder setRenderPipelineState:pipeline];
+      mNative->boundPipeline = pipeline;
+   }
+
+   // Depth and stencil, as far as the target has them.
+   const GFXStateBlockDesc& desc = mCurrentState->getDesc();
+   const U32 depthKind = !pass.depth ? 0 : GFXMetalNativeFormatHasStencil(pass.depth.pixelFormat) ? 2 : 1;
+   id<MTLDepthStencilState> depthStencil = mCurrentState->getNative()->depthStencil[depthKind];
+   if (depthStencil != mNative->boundDepthStencil)
+   {
+      [encoder setDepthStencilState:depthStencil];
+      mNative->boundDepthStencil = depthStencil;
+   }
+   const S32 stencilRef = desc.stencilEnable ? (S32)desc.stencilRef : 0;
+   if (stencilRef != mNative->boundStencilRef)
+   {
+      [encoder setStencilReferenceValue:(uint32_t)stencilRef];
+      mNative->boundStencilRef = stencilRef;
+   }
+
+   // Rasterizer: D3D's winding, clockwise front faces, so GFXCullCW culls
+   // front faces.
+   const S32 cull = desc.cullMode == GFXCullCW ? MTLCullModeFront : desc.cullMode == GFXCullCCW ? MTLCullModeBack
+                                                                                                : MTLCullModeNone;
+   if (cull != mNative->boundCull)
+   {
+      [encoder setFrontFacingWinding:MTLWindingClockwise];
+      [encoder setCullMode:(MTLCullMode)cull];
+      mNative->boundCull = cull;
+   }
+   const S32 fill = desc.fillMode == GFXFillWireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill;
+   if (fill != mNative->boundFill)
+   {
+      [encoder setTriangleFillMode:(MTLTriangleFillMode)fill];
+      mNative->boundFill = fill;
+   }
+   // D3D11 turns depth clipping off when the depth test is off.
+   const S32 clamp = desc.zEnable ? MTLDepthClipModeClip : MTLDepthClipModeClamp;
+   if (clamp != mNative->boundClamp)
+   {
+      [encoder setDepthClipMode:(MTLDepthClipMode)clamp];
+      mNative->boundClamp = clamp;
+   }
+   // zBias is a fraction of the depth range, counted in D24 steps (as GL
+   // and D3D11 take it); a step of a float depth buffer near 1 is the same.
+   const F32 bias = F32(S32(desc.zBias * F32((1 << 24) - 1)));
+   if (bias != mNative->boundBias[0] || desc.zSlopeBias != mNative->boundBias[1])
+   {
+      [encoder setDepthBias:bias slopeScale:desc.zSlopeBias clamp:0.0f];
+      mNative->boundBias[0] = bias;
+      mNative->boundBias[1] = desc.zSlopeBias;
+   }
+
+   // Viewport, as D3D's (top-left origin), and no scissor test (the whole
+   // target), as D3D11 runs.
+   const S32 vp[4] = { mViewport.point.x, mViewport.point.y, mViewport.extent.x, mViewport.extent.y };
+   if (dMemcmp(vp, mNative->boundViewport, sizeof(vp)) != 0)
+   {
+      MTLViewport viewport = { (double)vp[0], (double)vp[1], (double)vp[2], (double)vp[3], 0.0, 1.0 };
+      [encoder setViewport:viewport];
+      id<MTLTexture> target = pass.colorCount && pass.color[0] ? pass.color[0] : pass.depth;
+      const U32 level = pass.colorCount && pass.color[0] ? pass.colorLevel[0] : pass.depthLevel;
+      MTLScissorRect scissor = { 0, 0, getMax(1U, (U32)target.width >> level), getMax(1U, (U32)target.height >> level) };
+      [encoder setScissorRect:scissor];
+      dMemcpy(mNative->boundViewport, vp, sizeof(vp));
+   }
+
+   // Vertex streams.
+   for (U32 s = 0; s < GFXDevice::VERTEX_STREAM_COUNT; s++)
+   {
+      if (!(mCurrentDecl->streamMask & (1 << s)))
+         continue;
+      GFXMetalVertexBuffer* vb = static_cast<GFXMetalVertexBuffer*>(mCurrentVertexBuffer[s].getPointer());
+      void* buffer = NULL;
+      U32 offset = 0;
+      if (vb && vb->getStorage().getBinding(buffer, offset))
+         [encoder setVertexBuffer:(__bridge id<MTLBuffer>)buffer offset:offset atIndex:GFXMetalVertexBufferBase + s];
+      else
+         [encoder setVertexBuffer:mNative->dummyVertices offset:0 atIndex:GFXMetalVertexBufferBase + s];
+   }
+   if (usesDummy)
+      [encoder setVertexBuffer:mNative->dummyVertices offset:0 atIndex:GFXMetalDummyVertexBuffer];
+
+   // Constant buffers, at their registers.
+   GFXMetalShaderConstBuffer* constants = static_cast<GFXMetalShaderConstBuffer*>(mCurrentShaderConstBuffer);
+   if (constants && constants->getShader() != shader)
+      constants = NULL;
+   const Vector<GFXMetalShader::UniformBlock>& blocks = shader->getUniformBlocks();
+   for (U32 i = 0; i < blocks.size(); i++)
+   {
+      const GFXMetalShader::UniformBlock& ub = blocks[i];
+      const GFXMetalShaderConstBuffer::Block* block =
+         constants ? constants->getBlockMemory(shader->getBlockLayoutId(), ub.blockIndex, ub.bindPoint, ub.stageIndex)
+                   : NULL;
+      id<MTLBuffer> buffer;
+      U32 offset;
+      if (block)
+      {
+         buffer = (__bridge id<MTLBuffer>)block->gpuBuffer;
+         offset = block->gpuOffset;
+      }
+      else
+      {
+         // No constants set: zeros, as an unset D3D11 constant buffer reads.
+         GFXMetalTransient zeros = GFXMetalAllocTransient(ub.size, 256);
+         dMemset(zeros.ptr, 0, ub.size);
+         buffer = zeros.buffer;
+         offset = zeros.offset;
+      }
+      if (ub.stageIndex == 0) // VERTEX_SHADER is bit 0
+         [encoder setVertexBuffer:buffer offset:offset atIndex:ub.bindPoint];
+      else
+         [encoder setFragmentBuffer:buffer offset:offset atIndex:ub.bindPoint];
+   }
+
+   // Textures by unit, of the kind each slot declares.
+   static const MTLTextureType kSlotTypes[5] = { MTLTextureType2D, MTLTextureType2DArray, MTLTextureType3D,
+                                                 MTLTextureTypeCube, MTLTextureTypeCubeArray };
+   const Vector<GFXMetalShader::TextureSlot>& textures = shader->getTextureSlots();
+   for (U32 i = 0; i < textures.size(); i++)
+   {
+      const GFXMetalShader::TextureSlot& slot = textures[i];
+      GFXMetalTextureObject* tex = mUnitTextures[slot.unit];
+      id<MTLTexture> texture = tex ? tex->getNative()->texture : nil;
+      if (!texture || texture.textureType != kSlotTypes[slot.dim])
+         texture = mNative->dummyTextures[slot.dim];
+      if (slot.stageMask & (1 << GFXMetalShader::StageVertex))
+         [encoder setVertexTexture:texture atIndex:slot.unit];
+      if (slot.stageMask & (1 << GFXMetalShader::StagePixel))
+         [encoder setFragmentTexture:texture atIndex:slot.unit];
+   }
+   const Vector<GFXMetalShader::TextureSlot>& samplers = shader->getSamplerSlots();
+   for (U32 i = 0; i < samplers.size(); i++)
+   {
+      const GFXMetalShader::TextureSlot& slot = samplers[i];
+      id<MTLSamplerState> sampler = mCurrentState->getNative()->samplers[slot.unit];
+      if (!sampler)
+         sampler = mNative->defaultSampler;
+      if (slot.stageMask & (1 << GFXMetalShader::StageVertex))
+         [encoder setVertexSamplerState:sampler atIndex:slot.unit];
+      if (slot.stageMask & (1 << GFXMetalShader::StagePixel))
+         [encoder setFragmentSamplerState:sampler atIndex:slot.unit];
+   }
+   return true;
 }
 
 void GFXMetalDevice::drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount)
 {
-   if (mStateDirty)
-      updateStates();
-   GFXMETAL_NOT_IMPLEMENTED();
+   if (!_prepareDraw(primType))
+      return;
+
+   const U32 instances = mDrawInstances ? mDrawInstances : 1;
+   [mNative->encoder drawPrimitives:toMetalPrimitive(primType) vertexStart:vertexStart
+                        vertexCount:primCountToIndexCount(primType, primitiveCount) instanceCount:instances];
 
    mDeviceStatistics.mDrawCalls++;
-   mDeviceStatistics.mPolyCount += primitiveCount;
+   mDeviceStatistics.mPolyCount += primitiveCount * instances;
 }
 
 void GFXMetalDevice::drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVertex, U32 minIndex, U32 numVerts,
                                           U32 startIndex, U32 primitiveCount)
 {
-   if (mStateDirty)
-      updateStates();
-   GFXMETAL_NOT_IMPLEMENTED();
+   GFXMetalPrimitiveBuffer* pb = static_cast<GFXMetalPrimitiveBuffer*>(mCurrentPrimitiveBuffer.getPointer());
+   AssertFatal(pb, "GFXMetalDevice::drawIndexedPrimitive - no index buffer set");
+   void* indexBuffer = NULL;
+   U32 indexOffset = 0;
+   if (!pb || !pb->getStorage().getBinding(indexBuffer, indexOffset))
+      return;
+   if (!_prepareDraw(primType))
+      return;
+
+   const U32 count = primCountToIndexCount(primType, primitiveCount);
+   id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)indexBuffer;
+   U32 offset = indexOffset + startIndex * sizeof(U16);
+   if (offset & 3)
+   {
+      // Index offsets must be 4-byte aligned: draw from an aligned copy.
+      GFXMetalTransient copy = GFXMetalAllocTransient(count * sizeof(U16), 16);
+      dMemcpy(copy.ptr, (const U8*)buffer.contents + offset, count * sizeof(U16));
+      buffer = copy.buffer;
+      offset = copy.offset;
+   }
+
+   const U32 instances = mDrawInstances ? mDrawInstances : 1;
+   [mNative->encoder drawIndexedPrimitives:toMetalPrimitive(primType) indexCount:count indexType:MTLIndexTypeUInt16
+                               indexBuffer:buffer indexBufferOffset:offset instanceCount:instances
+                                baseVertex:startVertex baseInstance:0];
 
    mDeviceStatistics.mDrawCalls++;
-   mDeviceStatistics.mPolyCount += primitiveCount;
+   mDeviceStatistics.mPolyCount += primitiveCount * instances;
 }
 
 //-----------------------------------------------------------------------------

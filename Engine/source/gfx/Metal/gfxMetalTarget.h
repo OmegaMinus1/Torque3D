@@ -29,6 +29,7 @@
 
 class GFXMetalDevice;
 struct GFXMetalWindowNative;
+struct GFXMetalPassDesc;
 
 /// Window target: the window's CAMetalLayer (from SDL_Metal_CreateView).
 /// A frame takes one drawable from it, the first time it draws to the
@@ -44,6 +45,8 @@ public:
    /// Takes this frame's drawable from the layer if it has none yet.
    /// False if the layer has none to give (a minimised window).
    bool acquireDrawable();
+   /// What a render pass on the window draws into (takes the drawable).
+   void getPass(GFXMetalPassDesc& pass);
 
    const Point2I getSize() override;
    GFXFormat getFormat() override { return GFXFormatR8G8B8A8_SRGB; }
@@ -63,9 +66,9 @@ private:
    Point2I mSize;
 };
 
-/// Render-to-texture target. Keeps what is attached to each slot; milestone
-/// 3 builds the MTLRenderPassDescriptor (load and store actions carry the
-/// clears and MSAA resolves) and generates mips after rendering.
+/// Render-to-texture target: what is attached to each slot, drawn into by
+/// the device's render passes. Mips are generated when it stops being the
+/// target, if asked for.
 class GFXMetalTextureTarget : public GFXTextureTarget
 {
 public:
@@ -79,6 +82,10 @@ public:
    void resolve() override;
    void resolveTo(GFXTextureObject* tex) override;
    void activate() override;
+   void deactivate() override;
+
+   /// What a render pass on this target draws into.
+   void getPass(GFXMetalPassDesc& pass);
 
    void zombify() override {}
    void resurrect() override {}
@@ -87,6 +94,8 @@ private:
    GFXTexHandle mTextures[MaxRenderSlotId];
    GFXCubemapHandle mCubemaps[MaxRenderSlotId];
    U32 mMipLevels[MaxRenderSlotId];
+   U32 mSlices[MaxRenderSlotId];
+   bool mDefaultDepth;
 };
 
 #endif // _GFXMETALTARGET_H_

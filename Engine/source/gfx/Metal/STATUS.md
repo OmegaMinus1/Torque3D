@@ -2,7 +2,7 @@
 
 Date: 2026-12-14. Branch: `vulkan/m0-shader-prep`.
 
-This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
+This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. **Milestone 2 is done** (2026-12-14): HLSL shaders, buffers, textures, pipeline states and draws are real, and the main menu draws on the M5 with validation silent. Render targets are mostly in place too (milestone 3 lists what is left). Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
 The layout matches `gfx/D3D12` (same classes, same milestones), so the two backends can be filled in side by side. Like D3D12, Metal is an explicit API close to Vulkan, so `gfx/Vulkan` is the model for frames in flight, upload rings, pipeline caching, bindless resources and the ray tracing entry points.
 
@@ -14,21 +14,24 @@ The layout matches `gfx/D3D12` (same classes, same milestones), so the two backe
 * The adapter type is `Metal`, named `"Metal"`: run with `-metal`, or `$pref::Video::displayDevice = "Metal"`. Automatic selection (`GFXInit::getBestAdapterChoice`) never picks it, not even as a last resort. It runs only when asked for by name.
 * API validation: launch with `MTL_DEBUG_LAYER=1` in the environment (`open --env MTL_DEBUG_LAYER=1 -a Torque3D.app --args -metal`).
 * The macOS app runs from its own copy of the game folder inside `Torque3D.app/Contents/Resources`, copied at build time. Ninja copies a folder again only when the folder itself changes, so after editing scripts or shaders, copy them into the bundle (or delete the bundle's copy and rebuild).
-* The shader language is HLSL (`GFXDevice::getShaderLanguage`), so shaderGen and the ShaderData sources stay shared with D3D11, D3D12 and Vulkan. The device translates the HLSL (milestone 2).
+* The shader language is HLSL (`GFXDevice::getShaderLanguage`), so shaderGen and the ShaderData sources stay shared with D3D11, D3D12 and Vulkan. The device compiles the HLSL with DXC to SPIR-V (the Vulkan flags and register shifts, cached as `.spv`), reflects it with SPIRV-Reflect, translates it to MSL with SPIRV-Cross, and compiles the MSL at run time (`newLibraryWithSource`). The offline `metal` tool is not needed.
+* The `metal` vcpkg feature (turned on by `TORQUE_METAL`) brings SPIRV-Cross, SPIRV-Reflect and DXC. Microsoft ships no DXC for macOS: build it from source and configure with `-DTORQUE_DXC_ROOT=...` (`Tools/CMake/vcpkg/ports/directx-dxc/README.md`). `gfxMetalShader.mm` builds with `-fexceptions`, as SPIRV-Cross reports errors with exceptions.
+* Shaders get `TORQUE_METAL=1` and `TORQUE_SM=50`. shaderGen writes Metal's procedural shaders under `/metal`, as Vulkan's go under `/vulkan`, and puts uniforms in globals as for Vulkan.
 * Built and run on macOS 26.6 with Xcode 26.6 (2026-12-14), arm64 only.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `gfxMetalDevice.h/.mm` | `GFXMetalDevice`: every `GFXDevice` pure virtual, resource creation, GFXInit registration; the device, queue, frames in flight, window clears and present |
-| `gfxMetalNative.h` | The Metal objects of the device and the window targets, for the `.mm` files |
+| `gfxMetalDevice.h/.mm` | `GFXMetalDevice`: resource creation, GFXInit registration; frames in flight and per-frame memory, upload and frame blit encoders, render passes (clears as load actions), pipeline states, draws, the generic shaders |
+| `gfxMetalNative.h` | The Metal objects of the device, window targets, textures, shaders and state blocks, for the `.mm` files |
+| `gfxMetalFormats.mm` | `GFXFormat` to Metal pixel and vertex formats (RGB8 expands to RGBA8, D24 formats are `Depth32Float_Stencil8`, BC only where the GPU samples it) |
 | `gfxMetalAdapters.mm` | `enumerateAdapters`: `MTLCopyAllDevices` on macOS (`GFXMetalCopyDevices`, shared with the device), keeping GPUs of the Metal 3 family, with SDL's display modes. Logs whether each GPU supports ray tracing. |
-| `gfxMetalBuffer.h/.cpp` | Vertex and primitive (index) buffers. The data stays in system memory, so lock and unlock work. |
-| `gfxMetalTexture.h/.cpp` | Texture object (lock returns a scratch buffer), texture manager, cubemap, cubemap array, texture array |
-| `gfxMetalShader.h/.cpp` | Shader (`_init` succeeds without compiling), constant buffer (values dropped), constant handles (always invalid) |
-| `gfxMetalTarget.h/.mm` | Window target (the window's `CAMetalLayer`, a drawable a frame) and texture target (tracks attachments) |
-| `gfxMetalResources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (reports "not occluded"), fence (reports "processed") |
+| `gfxMetalBuffer.h/.mm` | Vertex and index buffers: volatile data in frame memory, dynamic data from a CPU copy each frame, static data in a shared buffer (replaced if a frame in flight uses it) |
+| `gfxMetalTexture.h/.mm` | Texture objects (shared storage written with `replaceRegion`; render targets private, written by blit), the texture manager (bitmaps, DDS, volumes, GPU mips), cube maps; cube map and texture arrays are stubs |
+| `gfxMetalShader.h/.mm` | HLSL to MSL, reflection, constant handles and constant buffers (the Vulkan backend's layout) |
+| `gfxMetalTarget.h/.mm` | Window target (the window's `CAMetalLayer`, a drawable a frame, a depth buffer) and texture target (attachments, mips after rendering) |
+| `gfxMetalResources.h/.mm` | Card profiler, state block (sampler and depth-stencil states), vertex declaration (elements by semantic), occlusion query (reports "not occluded"), fence (reports "processed") |
 | `gfxMetalUtils.h` | `GFXMETAL_NOT_IMPLEMENTED()` |
 
 The ray tracing and compute virtuals on `GFXDevice` (`supportsCompute`, `dispatch`, `createBottomAccel`, `getRayTracingCaps`, ...) are not overridden yet. Their base defaults report "not supported", so the RT scene code stays off on this device.
@@ -55,28 +58,31 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 | Item | Status | Notes |
 |---|---|---|
-| Static vertex and index buffers in private storage | Skeleton | System-memory shadow; `prepare()` warns |
-| Volatile and dynamic data through a per-frame shared-storage ring | Missing | |
-| Textures: 2D, 3D, cube, arrays, mips, BC formats (Apple silicon samples BC), blit uploads | Skeleton | The texture manager records size, format and mips. `_loadTexture` and `unlock` warn. |
-| Format support from the GPU family tables | Skeleton | Every format reported supported; `selectSupportedFormat` takes the first |
-| HLSL to Metal: DXC to DXIL then Apple's Metal shader converter, or DXC to SPIR-V then SPIRV-Cross to MSL; reflection; constant handles | Skeleton | `GFXMetalShader::_init` returns true; handles stay invalid. Choose the route first (the converter maps the bindless and RT HLSL more directly). |
-| Constant buffers (per-frame ring, the engine's HLSL layout) | Skeleton | Values dropped |
-| Render pipeline states from state block, vertex format and shader; depth-stencil and sampler states; a pipeline cache | Skeleton | `GFXMetalStateBlock` keeps the description |
-| Vertex declarations to `MTLVertexDescriptor` | Skeleton | `GFXMetalVertexDecl` keeps the format |
-| `drawPrimitive`, `drawIndexedPrimitive`, instancing | Skeleton | Count draw calls and polygons only. Metal has no line loops or triangle fans; the engine's primitive types (lists and strips) all map. |
+| Vertex and index buffers | Done | Static buffers in shared storage; volatile and dynamic data in per-frame chunks (4 MB, more as needed) reused two frames later |
+| Textures: 2D, 3D, cube, mips, BC formats, uploads | Done | Shared storage with `replaceRegion`; private (render target) textures through a blit before the frame. Uncompressed bitmaps upload their top level and the GPU builds the mips. 32-bit DDS data swaps red and blue as on GL and Vulkan. |
+| Texture arrays and cube map arrays | Skeleton | Milestone 3 |
+| Format support | Done | From the format table (`gfxMetalFormats.mm`) |
+| HLSL to MSL, reflection, constant handles | Done | DXC to SPIR-V, SPIRV-Cross to MSL (see Building). Geometry shaders are dropped with a warning (the vertex shader feeds the pixel shader: the GUI's thick lines draw one pixel wide); compute shaders fail. |
+| Constant buffers | Done | Per-frame memory, at buffer index = register; unset buffers read zeros |
+| Render pipeline states, depth-stencil and sampler states | Done | Pipelines keyed on shader, vertex layout, strides, blending, target formats, sample count and topology class, made once. Metal samplers have no LOD bias, and only three border colours. |
+| Vertex declarations to `MTLVertexDescriptor` | Done | Shader inputs matched by semantic; missing inputs read zeros from a dummy buffer |
+| `drawPrimitive`, `drawIndexedPrimitive`, instancing | Done | 16-bit indices; offsets that aren't 4-byte aligned draw from an aligned copy |
+| Unbound texture units | Done | 1x1 zero textures of the declared kind, as D3D11 reads zeros |
 | Occlusion queries (visibility result buffer), GPU timers (counter sample buffers) | Skeleton | Always "not occluded" |
-| Debug events (encoder debug groups) | Skeleton | No-ops |
-| *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | | |
+| Debug events | Done | Encoder debug groups and signposts, for Xcode's frame capture |
+| *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | Partly met | The main menu draws (2026-12-14). A demo level is not yet checked. |
 
 ### 3. Render targets
 
 | Item | Status | Notes |
 |---|---|---|
-| Texture targets: MRT, depth, cube faces, mips, array slices, through render pass descriptors | Skeleton | `GFXMetalTextureTarget` tracks attachments and reports size and format |
-| `clear`, `clearColorAttachment` (load actions, or a clear draw inside a pass) | Skeleton | |
-| MSAA resolve (store actions), `resolveTo`, mip generation after rendering (blit `generateMipmapsForTexture`) | Skeleton | |
-| `copyResource` (cube face to 2D) | Skeleton | |
-| Window target `resolveTo`, screenshots | Skeleton | `gScreenShot` is the base class: captures nothing |
+| Texture targets: MRT, depth, cube faces, mips, 3D slices | Done | Render pass descriptors from the attachments; `sDefaultDepthStencil` uses the window's depth buffer when the sizes match. Not yet checked against GL. |
+| `clear`, `clearColorAttachment` | Done | Load actions of the next render pass; a clear with no draw after it still runs |
+| Mip generation after rendering, `copyResource` (cube face to 2D), texture target `resolveTo` | Done | Blits in the frame's commands |
+| MSAA targets and resolves | Missing | |
+| Window target `resolveTo` | Partly | Only into a BGRA texture: the engine's RGBA copies need a draw to swap channels |
+| Screenshots | Skeleton | `gScreenShot` is the base class: captures nothing |
+| Retina (drawables in pixels) | Missing | |
 | Multiple windows (the editors) | Missing | One layer per window |
 | *Done when:* every demo level, the editors and screenshots match GL on the same Mac. | | |
 

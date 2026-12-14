@@ -37,10 +37,69 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <SDL.h>
+#include <algorithm>
 #include <atomic>
+#include <unordered_map>
+#include <vector>
+
+// Torque's headers may follow Apple's.
+#include "platform/platform.h"
+#include "gfx/gfxEnums.h"
+#include "core/util/tVector.h"
 
 /// Frames the CPU may record ahead of the GPU, as on Vulkan.
 static const long GFXMetalFramesInFlight = 2;
+
+/// Buffer argument table, per stage. HLSL constant buffers keep their
+/// register (b0-b15); vertex streams follow them.
+enum GFXMetalBufferIndex
+{
+   GFXMetalConstantBufferCount = 16,
+   GFXMetalVertexBufferBase = 24,   ///< Vertex stream s at 24 + s (four streams).
+   GFXMetalDummyVertexBuffer = 30,  ///< Zeros, for inputs the vertex format lacks.
+};
+
+/// How a GFXFormat is held in Metal.
+struct GFXMetalFormatInfo
+{
+   MTLPixelFormat format = MTLPixelFormatInvalid;  ///< Invalid: unsupported.
+   MTLTextureSwizzleChannels swizzle = MTLTextureSwizzleChannelsDefault;
+   U32 texelBytes = 0;   ///< As uploaded; 0 for block formats.
+   U32 blockBytes = 0;   ///< Bytes per 4x4 block for BC formats, else 0.
+   bool expandRGB = false;  ///< 24-bit RGB is expanded to RGBA8 on upload.
+   bool isDepth = false;
+   bool hasStencil = false;
+};
+
+void GFXMetalInitFormats(id<MTLDevice> device);
+const GFXMetalFormatInfo& GFXMetalGetFormat(GFXFormat format);
+MTLVertexFormat GFXMetalGetVertexFormat(GFXDeclType type);
+/// Bytes in a row of texels (or of 4x4 blocks), and the rows, as uploaded.
+U32 GFXMetalGetRowPitch(GFXFormat format, U32 width);
+U32 GFXMetalGetRowCount(GFXFormat format, U32 height);
+
+/// Memory for one frame: GPU-visible, written by the CPU, reused once the
+/// frame's commands have run.
+struct GFXMetalTransient
+{
+   id<MTLBuffer> buffer = nil;
+   U32 offset = 0;
+   U8* ptr = NULL;
+};
+
+/// What a render pass draws into: from the window target (its drawable and
+/// depth buffer) or a texture target (its attachments).
+struct GFXMetalPassDesc
+{
+   static const U32 MaxColor = 8;
+   id<MTLTexture> color[MaxColor];
+   U32 colorLevel[MaxColor] = {};
+   U32 colorSlice[MaxColor] = {};
+   U32 colorCount = 0;
+   id<MTLTexture> depth;
+   U32 depthLevel = 0;
+   U32 depthSlice = 0;
+};
 
 /// The device's Metal objects.
 struct GFXMetalNative
@@ -53,10 +112,89 @@ struct GFXMetalNative
    /// This frame's command buffer, from the first thing the frame records
    /// until the window target presents (or the next frame starts).
    id<MTLCommandBuffer> commands;
+   /// The render pass being recorded into commands, if any, and what it
+   /// draws into.
+   id<MTLRenderCommandEncoder> encoder;
+   GFXMetalPassDesc pass;
+   /// Copies in this frame's commands (GFXMetalFrameBlitEncoder), between
+   /// render passes.
+   id<MTLBlitCommandEncoder> frameBlit;
+   /// The latest frame the GPU has finished, set on Metal's thread.
+   std::atomic<U64> completedFrame{ 0 };
+
+   /// @name Clears waiting for the next render pass's load actions
+   /// @{
+   U32 clearColorMask = 0;
+   MTLClearColor clearColors[GFXMetalPassDesc::MaxColor];
+   bool clearDepth = false;
+   double clearZ = 1.0;
+   bool clearStencil = false;
+   U32 clearStencilValue = 0;
+   /// @}
+
+   /// @name What the open render pass has bound, to skip repeats
+   /// @{
+   id<MTLRenderPipelineState> boundPipeline;
+   id<MTLDepthStencilState> boundDepthStencil;
+   S32 boundViewport[4] = { -1, -1, -1, -1 };
+   S32 boundCull = -1, boundFill = -1, boundClamp = -1;
+   F32 boundBias[2] = { -1.0f, -1.0f };
+   S32 boundStencilRef = -1;
+   /// @}
+   /// Work for before this frame's commands (mip generation, copies into
+   /// textures): its own command buffer, committed first.
+   id<MTLCommandBuffer> uploads;
+   id<MTLBlitCommandEncoder> uploadBlit;
    /// A command buffer failed: its error, set on Metal's completion thread
    /// (text first, then the flag), reported on the main thread.
    NSString* gpuErrorText;
    std::atomic<bool> gpuFailed{ false };
+
+   /// @name Per-frame memory: chunks for each frame in flight
+   /// @{
+   struct Chunk
+   {
+      id<MTLBuffer> buffer;
+      U32 used;
+   };
+   std::vector<Chunk> transient[GFXMetalFramesInFlight];
+   U32 transientChunk = 0;   ///< The chunk being filled in this frame's list.
+   U32 frameSlot = 0;        ///< Which list this frame fills.
+   /// @}
+
+   /// Pipeline states by what built them (GFXMetalDevice::_getPipeline).
+   std::unordered_map<U64, id<MTLRenderPipelineState>> pipelines;
+   /// Depth-stencil states by state block description.
+   std::unordered_map<U32, id<MTLDepthStencilState>> depthStencilStates;
+   /// The depth buffer of the window drawn to last: texture targets given
+   /// GFXTextureTarget::sDefaultDepthStencil draw with it, as on D3D11.
+   id<MTLTexture> windowDepth;
+   id<MTLBuffer> dummyVertices;
+   id<MTLSamplerState> defaultSampler;
+   /// Bound where a shader reads a texture unit that has none (D3D11 reads
+   /// zeros), by GFXMetalShader::TextureDim.
+   id<MTLTexture> dummyTextures[5];
+};
+
+/// A shader's Metal functions, by GFXMetalShader::Stage (vertex, pixel).
+struct GFXMetalShaderNative
+{
+   id<MTLFunction> functions[2];
+};
+
+/// A texture object's Metal texture.
+struct GFXMetalTextureNative
+{
+   id<MTLTexture> texture;
+   bool shared = false;   ///< CPU-visible: written with replaceRegion.
+};
+
+/// A state block's Metal objects (blending is in the pipeline state).
+struct GFXMetalStateBlockNative
+{
+   id<MTLSamplerState> samplers[GFX_TEXTURE_STAGE_COUNT];
+   /// For a target with no depth buffer, depth only, and depth and stencil.
+   id<MTLDepthStencilState> depthStencil[3];
 };
 
 /// A window target's Metal objects.
@@ -66,7 +204,29 @@ struct GFXMetalWindowNative
    CAMetalLayer* layer = nil;
    /// This frame's drawable, taken when the frame first draws to the window.
    id<CAMetalDrawable> drawable = nil;
+   /// The window's depth-stencil buffer, the drawable's size.
+   id<MTLTexture> depth = nil;
 };
+
+/// @name The device's frame, for the backend's other files
+/// @{
+
+/// Memory for this frame (starting the frame if none is recording).
+GFXMetalTransient GFXMetalAllocTransient(U32 size, U32 align);
+/// A blit encoder on the command buffer that runs before this frame's:
+/// copies into textures and mip generation for textures being loaded.
+id<MTLBlitCommandEncoder> GFXMetalUploadEncoder();
+/// A blit encoder in this frame's commands, after what the frame has drawn
+/// so far (ends the render pass being recorded).
+id<MTLBlitCommandEncoder> GFXMetalFrameBlitEncoder();
+/// Reads a mip level and slice of a texture into out, rows of
+/// width * texelBytes, once the GPU has done everything recorded so far.
+bool GFXMetalReadTexture(id<MTLTexture> texture, U32 mip, U32 slice, U32 width, U32 height, U32 texelBytes,
+                         Vector<U8>& out);
+/// @}
+
+/// Depth formats with a stencil plane.
+bool GFXMetalNativeFormatHasStencil(MTLPixelFormat format);
 
 /// The GPUs Metal offers, in the order the adapters are numbered
 /// (gfxMetalAdapters.mm): every GPU on a Mac, the system default elsewhere.
