@@ -2491,7 +2491,12 @@ void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
       {
          materialBase = mSlots.size();
          if (hitData)
-            mSlots.push_back(_addMaterial(cover->getMaterialInst()));
+         {
+            const U32 index = _addMaterial(cover->getMaterialInst());
+            if (index != U32_MAX)
+               mGpuMaterials[index].flags |= MatGroundCover;
+            mSlots.push_back(index);
+         }
       }
       GFXAccelInstance inst;
       inst.transform.identity();

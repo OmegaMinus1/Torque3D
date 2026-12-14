@@ -1214,8 +1214,11 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    }
    else
    {
-      // Both sides (open meshes, planes from below).
-      if (dot(s.Ng, d) > 0.0)
+      // Both sides (open meshes, planes from below). Not grass: its normals
+      // point up whichever way a card faces, so it lights as the ground; the
+      // rays that rise to meet it on a slope above the eye would turn them
+      // down, and the grass went dark along the camera's horizon.
+      if (dot(s.Ng, d) > 0.0 && (s.flags & RT_MAT_GROUND_COVER) == 0)
       {
          s.Ng = -s.Ng;
          s.N = -s.N;

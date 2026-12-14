@@ -245,6 +245,7 @@ public:
       MatNormalBC3 = BIT(4),       ///< The normal map holds x, y in a, g (MFT_IsBC3nm).
       MatNormalBC5 = BIT(5),       ///< The normal map holds x, y in r, g (MFT_IsBC5nm).
       MatTerrain = BIT(6),         ///< A terrain's base texture; maskAddress is its TerrainDetail.
+      MatGroundCover = BIT(7),     ///< GroundCover's grass: its up-facing normals are kept from either side.
    };
 
    struct HitTables
