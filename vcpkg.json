@@ -17,6 +17,10 @@
     "vulkan": {
       "description": "Dependencies of the experimental Vulkan render backend",
       "dependencies": [ "volk", "vulkan-headers", "vulkan-memory-allocator", "spirv-reflect", "directx-dxc" ]
+    },
+    "metal": {
+      "description": "Dependencies of the Metal render backend: HLSL to SPIR-V (DXC), reflection, SPIR-V to MSL",
+      "dependencies": [ "spirv-reflect", "spirv-cross", "directx-dxc" ]
     }
   },
   "overrides":[

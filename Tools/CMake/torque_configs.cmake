@@ -80,8 +80,8 @@ set(VCPKG_OVERLAY_TRIPLETS "${CMAKE_SOURCE_DIR}/Tools/CMake/vcpkg/triplets" CACH
 set(VCPKG_OVERLAY_PORTS "${CMAKE_SOURCE_DIR}/Tools/CMake/vcpkg/ports" CACHE STRING "")
 set(VCPKG_INSTALL_OPTIONS "--clean-after-build" CACHE STRING "")
 set(ENV{VCPKG_LIB_SOURCE_ROOT} "${CMAKE_SOURCE_DIR}/Engine/lib")
-# ARM64 Linux has no DXC download: the directx-dxc overlay port takes one built from source from here.
-set(TORQUE_DXC_ROOT "" CACHE PATH "ARM64 Linux only: a DXC built from source (include/dxc, lib, bin)")
+# ARM64 Linux and macOS have no DXC download: the directx-dxc overlay port takes one built from source from here.
+set(TORQUE_DXC_ROOT "" CACHE PATH "ARM64 Linux and macOS only: a DXC built from source (include/dxc, lib, bin)")
 mark_as_advanced(TORQUE_DXC_ROOT)
 set(ENV{TORQUE_DXC_ROOT} "${TORQUE_DXC_ROOT}")
 set(ENV{VCPKG_KEEP_ENV_VARS} "VCPKG_LIB_SOURCE_ROOT;TORQUE_DXC_ROOT")
@@ -93,6 +93,9 @@ if (NOT GIT_IN_USE)
     set(TORQUE_VCPKG_CLASSIC_EXTRA "")
     if(TORQUE_VULKAN)
         list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA volk vulkan-headers vulkan-memory-allocator spirv-reflect directx-dxc)
+    endif()
+    if(TORQUE_METAL)
+        list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA spirv-reflect spirv-cross directx-dxc)
     endif()
     execute_process(
         COMMAND vcpkg install 
@@ -164,9 +167,14 @@ if(WIN32)
 	advanced_option(TORQUE_D3D12 "Build the Direct3D 12 device (skeleton, draws nothing yet)" OFF)
 endif()
 if(APPLE)
-	# A skeleton device (gfx/Metal/STATUS.md), like D3D12 above. Apple only;
-	# off until it renders.
-	advanced_option(TORQUE_METAL "Build the Metal device (skeleton, draws nothing yet)" OFF)
+	# In progress (gfx/Metal/STATUS.md). Apple only; off until it renders
+	# the game. It compiles HLSL at run time with DXC, which has no macOS
+	# download: build it from source and set TORQUE_DXC_ROOT (see
+	# Tools/CMake/vcpkg/ports/directx-dxc/README.md).
+	advanced_option(TORQUE_METAL "Build the Metal device (in progress)" OFF)
+	if(TORQUE_METAL)
+		list(APPEND VCPKG_MANIFEST_FEATURES "metal")
+	endif()
 endif()
 if(NOT APPLE)
 	# On by default on Linux, where it is tested; Windows builds of it are

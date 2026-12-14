@@ -8,17 +8,23 @@ if (NOT VCPKG_LIBRARY_LINKAGE STREQUAL "dynamic")
    message(STATUS "Note: ${PORT} always requires dynamic library linkage at runtime.")
 endif()
 
-# Torque3D overlay: Microsoft publishes Linux builds for x64 only. On ARM64 Linux the port takes a DXC built from
-# source (the same tag) from TORQUE_DXC_ROOT, set as a CMake cache variable: a folder holding include/dxc/*.h,
-# lib/libdxcompiler.so, lib/libdxil.so and bin/dxc. See Tools/CMake/vcpkg/ports/directx-dxc/README.md.
+# Torque3D overlay: Microsoft publishes Linux builds for x64 only, and none for macOS. On ARM64 Linux and on macOS
+# the port takes a DXC built from source (the same tag) from TORQUE_DXC_ROOT, set as a CMake cache variable: a
+# folder holding include/dxc/*.h, lib/libdxcompiler and lib/libdxil (.so or .dylib) and bin/dxc. See
+# Tools/CMake/vcpkg/ports/directx-dxc/README.md.
 set(TORQUE_DXC_FROM_ROOT OFF)
-if (VCPKG_TARGET_IS_LINUX AND VCPKG_TARGET_ARCHITECTURE STREQUAL "arm64")
+if (VCPKG_TARGET_IS_OSX)
+    set(DXC_LIB_SUFFIX ".dylib")
+else()
+    set(DXC_LIB_SUFFIX ".so")
+endif()
+if ((VCPKG_TARGET_IS_LINUX AND VCPKG_TARGET_ARCHITECTURE STREQUAL "arm64") OR VCPKG_TARGET_IS_OSX)
     set(TORQUE_DXC_FROM_ROOT ON)
     set(PACKAGE_PATH "$ENV{TORQUE_DXC_ROOT}")
-    if (NOT EXISTS "${PACKAGE_PATH}/lib/libdxcompiler.so" OR NOT EXISTS "${PACKAGE_PATH}/include/dxc/dxcapi.h")
-        message(FATAL_ERROR "directx-dxc has no ARM64 Linux download: build DXC ${DIRECTX_DXC_TAG} from source and "
-            "point TORQUE_DXC_ROOT at it (include/dxc, lib, bin). See Tools/CMake/vcpkg/ports/directx-dxc/README.md. "
-            "TORQUE_DXC_ROOT is now '${PACKAGE_PATH}'.")
+    if (NOT EXISTS "${PACKAGE_PATH}/lib/libdxcompiler${DXC_LIB_SUFFIX}" OR NOT EXISTS "${PACKAGE_PATH}/include/dxc/dxcapi.h")
+        message(FATAL_ERROR "directx-dxc has no download for ${VCPKG_TARGET_ARCHITECTURE} ${VCPKG_CMAKE_SYSTEM_NAME}: "
+            "build DXC ${DIRECTX_DXC_TAG} from source and point TORQUE_DXC_ROOT at it (include/dxc, lib, bin). See "
+            "Tools/CMake/vcpkg/ports/directx-dxc/README.md. TORQUE_DXC_ROOT is now '${PACKAGE_PATH}'.")
     endif()
 elseif (VCPKG_TARGET_IS_LINUX)
     vcpkg_download_distfile(ARCHIVE
@@ -49,7 +55,7 @@ vcpkg_extract_source_archive(
 )
 endif()
 
-if (VCPKG_TARGET_IS_LINUX)
+if (VCPKG_TARGET_IS_LINUX OR VCPKG_TARGET_IS_OSX)
   file(INSTALL
     "${PACKAGE_PATH}/include/dxc/dxcapi.h"
     "${PACKAGE_PATH}/include/dxc/dxcerrors.h"
@@ -58,14 +64,14 @@ if (VCPKG_TARGET_IS_LINUX)
     DESTINATION "${CURRENT_PACKAGES_DIR}/include/${PORT}")
 
   file(INSTALL
-    "${PACKAGE_PATH}/lib/libdxcompiler.so"
-    "${PACKAGE_PATH}/lib/libdxil.so"
+    "${PACKAGE_PATH}/lib/libdxcompiler${DXC_LIB_SUFFIX}"
+    "${PACKAGE_PATH}/lib/libdxil${DXC_LIB_SUFFIX}"
     DESTINATION "${CURRENT_PACKAGES_DIR}/lib")
 
   if(NOT DEFINED VCPKG_BUILD_TYPE)
     file(INSTALL
-      "${PACKAGE_PATH}/lib/libdxcompiler.so"
-      "${PACKAGE_PATH}/lib/libdxil.so"
+      "${PACKAGE_PATH}/lib/libdxcompiler${DXC_LIB_SUFFIX}"
+      "${PACKAGE_PATH}/lib/libdxil${DXC_LIB_SUFFIX}"
       DESTINATION "${CURRENT_PACKAGES_DIR}/debug/lib")
   endif()
 
@@ -77,15 +83,15 @@ if (VCPKG_TARGET_IS_LINUX)
         GROUP_READ GROUP_EXECUTE
         WORLD_READ WORLD_EXECUTE)
 
-  set(dll_name_dxc "libdxcompiler.so")
-  set(dll_name_dxil "libdxil.so")
+  set(dll_name_dxc "libdxcompiler${DXC_LIB_SUFFIX}")
+  set(dll_name_dxil "libdxil${DXC_LIB_SUFFIX}")
   set(dll_dir  "lib")
   if(NOT DEFINED VCPKG_BUILD_TYPE)
     set(dll_debug_dir "debug/lib")
   else()
     set(dll_debug_dir "lib")
   endif()
-  set(lib_name "libdxcompiler.so")
+  set(lib_name "libdxcompiler${DXC_LIB_SUFFIX}")
   set(tool_path "tools/${PORT}/dxc")
 else()
   # VCPKG_TARGET_IS_WINDOWS

@@ -1,9 +1,9 @@
 # directx-dxc overlay
 
-This is vcpkg's `directx-dxc` port (the same tag, v1.10.2611) with ARM64 Linux added. The Vulkan backend compiles
-HLSL at run time with DXC, and Microsoft publishes Linux builds of DXC for x64 only. On ARM64 Linux (a Raspberry Pi 5,
-for example) the port takes a DXC that you build from source and point `TORQUE_DXC_ROOT` at. On other platforms the
-port works exactly as upstream does.
+This is vcpkg's `directx-dxc` port (the same tag, v1.10.2611) with ARM64 Linux and macOS added. The Vulkan and
+Metal backends compile HLSL at run time with DXC, and Microsoft publishes builds of DXC for Windows and x64 Linux
+only. On ARM64 Linux (a Raspberry Pi 5, for example) and on macOS (Apple silicon) the port takes a DXC that you build
+from source and point `TORQUE_DXC_ROOT` at. On other platforms the port works exactly as upstream does.
 
 ## Building DXC on ARM64 Linux
 
@@ -28,3 +28,19 @@ cp dxc-build/bin/dxc dxc/bin/
 ```
 
 Then configure Torque3D with `-DTORQUE_DXC_ROOT=/full/path/to/dxc`.
+
+## Building DXC on macOS
+
+The same steps, with the libraries ending in `.dylib`. About 25 minutes on an M5. Needs Xcode's command line tools,
+CMake and Ninja.
+
+```bash
+ninja -C dxc-build dxc dxcompiler dxildll
+mkdir -p dxc/include/dxc dxc/lib dxc/bin
+cp dxc-src/include/dxc/{dxcapi.h,dxcerrors.h,dxcisense.h,WinAdapter.h} dxc/include/dxc/
+cp -L dxc-build/lib/libdxcompiler.dylib dxc-build/lib/libdxil.dylib dxc/lib/
+cp dxc-build/bin/dxc dxc/bin/
+```
+
+`libdxcompiler.dylib` keeps its `@rpath/` install name. The build copies it into the app's `Contents/Frameworks`,
+which the executable's rpath points at. Configure with `-DTORQUE_METAL=ON -DTORQUE_DXC_ROOT=/full/path/to/dxc`.

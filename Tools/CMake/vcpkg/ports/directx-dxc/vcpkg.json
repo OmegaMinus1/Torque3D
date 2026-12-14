@@ -5,7 +5,7 @@
   "homepage": "https://github.com/microsoft/DirectXShaderCompiler",
   "documentation": "https://github.com/microsoft/DirectXShaderCompiler/wiki",
   "license": null,
-  "supports": "(windows & !arm32 & !uwp & !xbox) | (linux & (x64 | arm64))",
+  "supports": "(windows & !arm32 & !uwp & !xbox) | (linux & (x64 | arm64)) | (osx & arm64)",
   "dependencies": [
     {
       "name": "vcpkg-cmake",
