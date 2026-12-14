@@ -171,6 +171,17 @@ $guiContent = new GuiControl(MaterialEditorGui) {
                tooltipProfile = "ToolsGuiToolTipProfile";
                ToolTip = "Change Background Color (preview)";
             };
+            new GuiBitmapButtonCtrl(matEd_presetBtn) {
+               bitmapAsset = "ToolsModule:materialSelectorIcon_n_image";
+               position = "138 0";
+               extent = "20 20";
+               profile = "ToolsGuiButtonProfile";
+               command = "MaterialEditorGui.showPresetMenu();";
+               tooltipProfile = "ToolsGuiToolTipProfile";
+               ToolTip = "Presets: set the layer's colour, roughness, metalness and emission (textures are kept)";
+               buttonType = "PushButton";
+               isContainer = "0";
+            };
             new GuiCheckBoxCtrl() {
                Text = "Preview in World";
                position = "266 1";

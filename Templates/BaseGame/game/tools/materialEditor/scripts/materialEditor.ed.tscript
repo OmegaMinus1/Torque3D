@@ -2040,3 +2040,68 @@ function MaterialEditorPropInspector::onFieldRightClick(%this, %fieldCtrl)
    //echo("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
    //echo(%fieldCtrl.getFieldName());
 }
+//------------------------------------------------------------------------------
+// Presets: starting points for the layer's colour, roughness, metalness and
+// emission; textures are kept. Metals use their measured reflectance at normal
+// incidence (F0, linear) as the base colour; the others were chosen by eye.
+// Fields: name | base colour (linear) | alpha | metalness | roughness |
+//         emissive colour | emissive strength | glass (translucent, two-sided)
+$MatEdPreset[0]  = "Gold|1.0 0.766 0.336|1|1|0.25|0 0 0|1|0";
+$MatEdPreset[1]  = "Copper|0.955 0.638 0.538|1|1|0.3|0 0 0|1|0";
+$MatEdPreset[2]  = "Iron|0.56 0.57 0.58|1|1|0.45|0 0 0|1|0";
+$MatEdPreset[3]  = "Aluminium|0.913 0.922 0.924|1|1|0.35|0 0 0|1|0";
+$MatEdPreset[4]  = "Chrome|0.55 0.556 0.554|1|1|0.08|0 0 0|1|0";
+$MatEdPreset[5]  = "Painted metal (red)|0.55 0.04 0.03|1|0|0.35|0 0 0|1|0";
+$MatEdPreset[6]  = "Plastic (white, glossy)|0.8 0.8 0.8|1|0|0.2|0 0 0|1|0";
+$MatEdPreset[7]  = "Rubber (black)|0.03 0.03 0.03|1|0|0.9|0 0 0|1|0";
+$MatEdPreset[8]  = "Skin|0.6 0.38 0.29|1|0|0.5|0 0 0|1|0";
+$MatEdPreset[9]  = "Marble|0.83 0.79 0.75|1|0|0.2|0 0 0|1|0";
+$MatEdPreset[10] = "Jade|0.25 0.55 0.33|1|0|0.15|0 0 0|1|0";
+$MatEdPreset[11] = "Wax|0.9 0.75 0.45|1|0|0.35|0 0 0|1|0";
+$MatEdPreset[12] = "Glass|0.9 0.95 1.0|0.25|0|0.05|0 0 0|1|1";
+$MatEdPreset[13] = "Glowing|0.05 0.05 0.05|1|0|0.6|1.0 0.35 0.05|1.2|0";
+$MatEdPresetCount = 14;
+
+function MaterialEditorGui::showPresetMenu(%this)
+{
+   if (!isObject(MaterialEditorPresetMenu))
+   {
+      new PopupMenu(MaterialEditorPresetMenu)
+      {
+         superClass = "MenuBuilder";
+         isPopup = true;
+      };
+      for (%i = 0; %i < $MatEdPresetCount; %i++)
+         MaterialEditorPresetMenu.item[%i] = getField(strreplace($MatEdPreset[%i], "|", "\t"), 0) TAB "" TAB
+                                             "MaterialEditorGui.applyPreset(" @ %i @ ");";
+      MaterialEditorPresetMenu.reloadItems();
+   }
+   MaterialEditorPresetMenu.showPopup(Canvas);
+}
+
+// Sets the current layer's fields from preset %index, as one undo step.
+function MaterialEditorGui::applyPreset(%this, %index)
+{
+   if (%index < 0 || %index >= $MatEdPresetCount || !isObject(%this.currentMaterial))
+      return;
+
+   %p = strreplace($MatEdPreset[%index], "|", "\t");
+   %layer = %this.currentLayer;
+   %glass = getField(%p, 7);
+
+   %undo = Editor.getUndoManager();
+   %undo.pushCompound("Material Preset: " @ getField(%p, 0));
+   %this.updateActiveMaterial("diffuseColor[" @ %layer @ "]", getField(%p, 1) SPC getField(%p, 2));
+   %this.updateActiveMaterial("metalness[" @ %layer @ "]", getField(%p, 3));
+   %this.updateActiveMaterial("roughness[" @ %layer @ "]", getField(%p, 4));
+   %this.updateActiveMaterial("emissiveColor[" @ %layer @ "]", getField(%p, 5) SPC "1");
+   %this.updateActiveMaterial("emissiveStrength[" @ %layer @ "]", getField(%p, 6));
+   // Only glass changes how the material blends; the rest leave it opaque.
+   if (%glass || %this.currentMaterial.translucent)
+      %this.updateActiveMaterial("translucent", %glass);
+   if (%glass)
+      %this.updateActiveMaterial("doubleSided", 1);
+   %undo.popCompound();
+
+   %this.guiSync();
+}
