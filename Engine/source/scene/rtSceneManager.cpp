@@ -80,7 +80,7 @@ bool RTSceneManager::smGroundCoverUnseen = false;
 F32 RTSceneManager::smFarMinSize = 0.01f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
-S32 RTSceneManager::smAlphaMaskSize = 512;
+S32 RTSceneManager::smAlphaMaskSize = 4096;
 RTSceneManager* RTSceneManager::smInstance = NULL;
 
 U32 RTSceneManager::terrainCellSize()
@@ -162,7 +162,8 @@ MODULE_BEGIN( RTSceneManager )
       Con::addVariable( "$pref::Video::RT::alphaMaskSize", TypeS32, &RTSceneManager::smAlphaMaskSize,
          "Ray queries test alpha-tested materials against a bit mask of the diffuse texture's cut-out, this "
          "many texels across at most (a power of two; smaller textures keep their size), instead of sampling "
-         "the texture. 0 samples the texture.\n"
+         "the texture. 0 samples the texture. A mask coarser than its texture steps the cut-out's edges and "
+         "ends thin leaves short; a cell passes where any texel in it does.\n"
          "@ingroup Rendering" );
 
       // Listens from the start; it does nothing until RT is switched on.
@@ -2800,8 +2801,7 @@ void RTSceneManager::_bakeAlphaMasks()
       mMaskConsts->setSafe(addressConst, Point2I((S32)(U32)address, (S32)(U32)(address >> 32)));
       mMaskConsts->setSafe(sizeConst, Point2I(w, h));
       mMaskConsts->setSafe(thresholdConst, mask.threshold);
-      // The top mip at each cell's middle: lower mips blur the alpha and
-      // shrink the cut-out.
+      // The top mip: lower ones blur the alpha and shrink the cut-out.
       mMaskConsts->setSafe(mipConst, 0.0f);
       GFX->setShaderConstBuffer(mMaskConsts);
       GFX->setTexture(0, mask.texture);
