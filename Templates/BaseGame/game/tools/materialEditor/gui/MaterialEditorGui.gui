@@ -217,6 +217,15 @@ $guiContent = new GuiControl(MaterialEditorGui) {
                   ToolTip = "Go back to previous editor";
                   hidden = "1";
                };
+               new GuiButtonCtrl(MatEd_gltfBtn) {
+                  text = "glTF";
+                  position = "22 1";
+                  extent = "36 17";
+                  profile = "ToolsGuiButtonProfile";
+                  command = "MaterialEditorGui.showGltfMenu();";
+                  tooltipProfile = "ToolsGuiToolTipProfile";
+                  ToolTip = "Save this material's values to the glTF it came from, or load them from it";
+               };
                new GuiBitmapButtonCtrl() {
                   BitmapAsset = "ToolsModule:delete_n_image";
                   position = "368 1";

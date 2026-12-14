@@ -1,4 +1,5 @@
 #include "assetImporter.h"
+#include "materials/gltfMaterialIO.h"
 #include "assetImporter_ScriptBinding.h"
 #include "core/strings/findMatch.h"
 #include "ImageAsset.h"
@@ -3098,6 +3099,20 @@ Torque::Path AssetImporter::importMaterialAsset(AssetImportObject* assetItem)
       if (hasRoughness)
       {
          newMat->mInvertRoughness[0] = false;
+      }
+
+      // A material of a glTF shape takes the file's factors (metallic, roughness,
+      // emission, normal scale, occlusion strength, alpha mode); the maps above stay.
+      AssetImportObject* shapeItem = assetItem->parentAssetItem;
+      const String shapePath = shapeItem ? shapeItem->filePath.getFullPath() : String();
+      if (shapeItem && GltfMaterialIO::isGltfPath(shapePath.c_str()))
+      {
+         String error;
+         if (GltfMaterialIO::read(shapePath.c_str(), assetItem->cleanAssetName.c_str(), newMat, 0, &error))
+            dSprintf(importLogBuffer, sizeof(importLogBuffer), "   Read the glTF material factors for %s", assetName);
+         else
+            dSprintf(importLogBuffer, sizeof(importLogBuffer), "   glTF material factors not read for %s: %s", assetName, error.c_str());
+         activityLog.push_back(importLogBuffer);
       }
 
       newAsset->addObject(newMat);

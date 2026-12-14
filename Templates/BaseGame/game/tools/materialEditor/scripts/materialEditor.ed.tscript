@@ -2105,3 +2105,142 @@ function MaterialEditorGui::applyPreset(%this, %index)
 
    %this.guiSync();
 }
+
+//------------------------------------------------------------------------------
+// glTF round trip: the material's values (base colour, metallic, roughness,
+// emission, normal scale, occlusion strength, alpha mode, double-sided) go to
+// and from the material of the same name in a .gltf or .glb. Textures aren't
+// written. The file is the one picked for this material, else a glTF beside
+// the material's file that has a material of its name.
+
+function MaterialEditorGui::findGltfFile(%this)
+{
+   %mat = %this.currentMaterial;
+   if (!isObject(%mat))
+      return "";
+   %picked = $MatEdGltfFile[%mat.getName()];
+   if (%picked !$= "" && isFile(%picked))
+      return %picked;
+
+   %folder = filePath(%mat.getFilename());
+   if (%folder $= "")
+      return "";
+   %only = "";
+   %count = 0;
+   foreach$ (%ext in "gltf glb")
+   {
+      for (%file = findFirstFile(%folder @ "/*." @ %ext, false); %file !$= ""; %file = findNextFile(%folder @ "/*." @ %ext))
+      {
+         %count++;
+         %only = %file;
+         %names = getGltfMaterialNames(%file);
+         for (%i = 0; %i < getFieldCount(%names); %i++)
+            if (getField(%names, %i) $= %mat.mapTo)
+               return %file;
+      }
+   }
+   // One glTF in the folder is taken as the source; its names may be cleaned.
+   return %count == 1 ? %only : "";
+}
+
+function MaterialEditorGui::showGltfMenu(%this)
+{
+   if (!isObject(%this.currentMaterial))
+      return;
+   if (!isObject(MaterialEditorGltfMenu))
+   {
+      new PopupMenu(MaterialEditorGltfMenu)
+      {
+         superClass = "MenuBuilder";
+         isPopup = true;
+      };
+   }
+   %file = %this.findGltfFile();
+   %menu = MaterialEditorGltfMenu;
+   %menu.clearItems();
+   for (%i = 0; %menu.item[%i] !$= ""; %i++)
+      %menu.item[%i] = "";
+   %i = 0;
+   if (%file !$= "")
+   {
+      %menu.item[0] = "Save to " @ fileName(%file) TAB "" TAB "MaterialEditorGui.saveToGltf();";
+      %menu.item[1] = "Load from " @ fileName(%file) TAB "" TAB "MaterialEditorGui.loadFromGltf();";
+      %menu.item[2] = "-";
+      %i = 3;
+   }
+   %menu.item[%i] = "Choose glTF File..." TAB "" TAB "MaterialEditorGui.chooseGltfFile();";
+   %menu.reloadItems();
+   %menu.showPopup(Canvas);
+}
+
+function MaterialEditorGui::chooseGltfFile(%this)
+{
+   %mat = %this.currentMaterial;
+   if (!isObject(%mat))
+      return;
+   %dlg = new OpenFileDialog()
+   {
+      Filters = "glTF (*.gltf;*.glb)|*.gltf;*.glb";
+      DefaultFile = %this.findGltfFile();
+      ChangePath = false;
+      MustExist = true;
+      MultipleFiles = false;
+      forceRelativePath = false;
+   };
+   if (%dlg.Execute())
+      $MatEdGltfFile[%mat.getName()] = %dlg.FileName;
+   %dlg.delete();
+}
+
+// Writes the edited (preview) values, so what is seen is what goes to the file.
+function MaterialEditorGui::saveToGltf(%this, %file)
+{
+   if (%file $= "")
+      %file = %this.findGltfFile();
+   if (%file $= "" || !isObject(%this.currentMaterial))
+      return false;
+   if (!materialEd_previewMaterial.saveToGltf(%file, %this.currentMaterial.mapTo, %this.currentLayer))
+   {
+      toolsMessageBoxOK("glTF", "Couldn't write material \"" @ %this.currentMaterial.mapTo @ "\" to " @ %file @
+                        ". The console says why.");
+      return false;
+   }
+   return true;
+}
+
+// The file's values replace the layer's, as one undo step.
+function MaterialEditorGui::loadFromGltf(%this, %file)
+{
+   if (%file $= "")
+      %file = %this.findGltfFile();
+   if (%file $= "" || !isObject(%this.currentMaterial))
+      return false;
+   %read = new Material();
+   if (!%read.loadFromGltf(%file, %this.currentMaterial.mapTo, 0))
+   {
+      %read.delete();
+      toolsMessageBoxOK("glTF", "Couldn't read material \"" @ %this.currentMaterial.mapTo @ "\" from " @ %file @
+                        ". The console says why.");
+      return false;
+   }
+
+   %layer = %this.currentLayer;
+   %undo = Editor.getUndoManager();
+   %undo.pushCompound("Load Material from glTF");
+   foreach$ (%field in "diffuseColor metalness roughness emissiveColor emissiveStrength normalStrength aoStrength")
+   {
+      %value = %read.getFieldValue(%field @ "[0]");
+      if (%value !$= materialEd_previewMaterial.getFieldValue(%field @ "[" @ %layer @ "]"))
+         %this.updateActiveMaterial(%field @ "[" @ %layer @ "]", %value);
+   }
+   foreach$ (%field in "translucent translucentBlendOp alphaTest alphaRef doubleSided")
+   {
+      %value = %read.getFieldValue(%field);
+      if (%value !$= materialEd_previewMaterial.getFieldValue(%field))
+         %this.updateActiveMaterial(%field, %value);
+   }
+   %undo.popCompound();
+   %read.delete();
+   %this.guiSync();
+   return true;
+}
