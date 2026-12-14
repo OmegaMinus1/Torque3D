@@ -650,9 +650,13 @@ function MaterialEditorGui::setActiveMaterial( %this, %material )
    
    if(!isObject(notDirtyMaterial))
    {
+      // The undo copy of the material being edited. It must not map to
+      // matEd_mappedMat: the preview shapes use that name, and a second
+      // material mapped to it takes the mapping over, so the preview showed
+      // this unedited copy instead of materialEd_previewMaterial.
       singleton Material(notDirtyMaterial)
       {
-         mapTo = "matEd_mappedMat";
+         mapTo = "matEd_notDirtyMat";
          diffuseMapAsset[0] = "ToolsModule:matEd_mappedMat_image";
       };
    }
