@@ -68,8 +68,8 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
    const uint material = vk::RawBufferLoad<uint>(rtShadowAddress(rtMaterialSlots) + uint64_t(materialBase + tri.w) * 4, 4);
    if (material >= (uint)rtMaterialCount)
       return true;
-   // RTSceneManager::GPUMaterial, 64 bytes.
-   const uint64_t mat = rtShadowAddress(rtMaterials) + uint64_t(material) * 64;
+   // RTSceneManager::GPUMaterial, 96 bytes (as rtScene.hlsl's rtLoadMaterial).
+   const uint64_t mat = rtShadowAddress(rtMaterials) + uint64_t(material) * 96;
    const float4 baseColor = vk::RawBufferLoad<float4>(mat, 16);
    const uint4 m1 = vk::RawBufferLoad<uint4>(mat + 16, 16);
    const uint4 m2 = vk::RawBufferLoad<uint4>(mat + 32, 16);

@@ -2625,7 +2625,11 @@ static void initGpuMaterial(RTSceneManager::GPUMaterial& m)
    m.roughness = 1.0f;
    m.metalness = 0.0f;
    m.diffuseTex = m.ormTex = m.normalTex = m.glowTex = U32_MAX;
+   m.normalStrength = 1.0f;
+   m.aoStrength = 1.0f;
 }
+// rtScene.hlsl's rtLoadMaterial and rtLocalShadow.hlsl read them this size apart.
+static_assert(sizeof(RTSceneManager::GPUMaterial) == 96, "GPUMaterial must match rtLoadMaterial's stride");
 
 U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
 {
@@ -2648,6 +2652,16 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
       m.metalness = mat->mMetalness[0];
       m.alphaRef = mat->mAlphaRef / 255.0f;
       m.glowMul = mat->mGlowMul[0];
+      m.normalStrength = mat->mNormalStrength[0];
+      m.aoStrength = mat->mAOStrength[0];
+      if (mat->hasEmissiveColor(0))
+      {
+         const LinearColorF& e = mat->mEmissiveColor[0];
+         const F32 s = mat->mEmissiveStrength[0];
+         m.emissive[0] = e.red * s;
+         m.emissive[1] = e.green * s;
+         m.emissive[2] = e.blue * s;
+      }
       m.flags = (mat->mInvertRoughness[0] ? MatInvertRoughness : 0) | (mat->mAlphaTest ? MatAlphaTest : 0) |
                 (mat->mGlow[0] ? MatGlow : 0) |
                 // As the raster bins it: translucent with blend op None draws as an opaque cut-out (foliage).

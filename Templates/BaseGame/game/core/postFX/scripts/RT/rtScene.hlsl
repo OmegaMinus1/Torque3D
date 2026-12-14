@@ -112,6 +112,9 @@ struct RTMaterial
    float glowMul;
    uint64_t maskAddress; // the alpha test's bit mask, 0 for none (RTSceneManager::AlphaMask)
    uint maskSize;        // log2 of its width, and of its height << 8
+   float3 emissive;      // light it gives off, linear (emissiveColor * emissiveStrength)
+   float normalStrength; // scales the normal map's tangent-space slope
+   float aoStrength;     // 0 ignores the ORM map's occlusion, 1 applies it fully
 };
 
 RTMaterial rtDefaultMaterial()
@@ -127,6 +130,11 @@ RTMaterial rtDefaultMaterial()
    m.alphaRef = 0.0;
    m.glowTex = RT_NO_TEXTURE;
    m.glowMul = 1.0;
+   m.maskAddress = 0;
+   m.maskSize = 0;
+   m.emissive = 0;
+   m.normalStrength = 1.0;
+   m.aoStrength = 1.0;
    return m;
 }
 
@@ -134,11 +142,13 @@ RTMaterial rtLoadMaterial(uint index)
 {
    if (index >= (uint)rtMaterialCount)
       return rtDefaultMaterial();
-   const uint64_t a = rtAddress(rtMaterials) + uint64_t(index) * 64;
+   const uint64_t a = rtAddress(rtMaterials) + uint64_t(index) * 96;   // RTSceneManager::GPUMaterial
    const float4 r0 = vk::RawBufferLoad<float4>(a, 16);
    const uint4 r1 = vk::RawBufferLoad<uint4>(a + 16, 16);
    const uint4 r2 = vk::RawBufferLoad<uint4>(a + 32, 16);
    const uint4 r3 = vk::RawBufferLoad<uint4>(a + 48, 16);
+   const float4 r4 = vk::RawBufferLoad<float4>(a + 64, 16);
+   const float r5 = vk::RawBufferLoad<float>(a + 80, 16);
    RTMaterial m;
    m.baseColor = r0;
    m.roughness = asfloat(r1.x);
@@ -152,6 +162,9 @@ RTMaterial rtLoadMaterial(uint index)
    m.glowMul = asfloat(r3.x);
    m.maskAddress = rtAddress(r3.yz);
    m.maskSize = r3.w;
+   m.emissive = r4.xyz;
+   m.normalStrength = r4.w;
+   m.aoStrength = r5;
    return m;
 }
 
@@ -556,7 +569,8 @@ RTSurface rtGetSurface(RTHitInput hit)
    if (mat.ormTex != RT_NO_TEXTURE)
    {
       const float3 orm = rtSample(mat.ormTex, uv, hit.coneWidth, uvPerMetre).rgb;
-      s.ao = orm.r;
+      // As the deferred AOStrength feature: toward none by aoStrength.
+      s.ao = 1.0 - (1.0 - orm.r) * mat.aoStrength;
       s.roughness = (mat.flags & RT_MAT_INVERT_ROUGHNESS) ? 1.0 - orm.g : orm.g;
       s.metalness = orm.b;
    }
@@ -566,6 +580,8 @@ RTSurface rtGetSurface(RTHitInput hit)
       s.emission += base.rgb * 10.0;
    if (mat.glowTex != RT_NO_TEXTURE)
       s.emission += pow(max(rtSample(mat.glowTex, uv, hit.coneWidth, uvPerMetre).rgb * mat.glowMul, 0.0), 3.54406804435);
+   // The EmissiveColor feature's own colour, added after lighting.
+   s.emission += mat.emissive;
    // The normal map, as the deferred NormalMap feature reads it: x along
    // the tangent, y along the bitangent, cross(T, N) * w.
    if (mat.normalTex != RT_NO_TEXTURE && dot(t.xyz, t.xyz) > 1e-4)
@@ -579,6 +595,8 @@ RTSurface rtGetSurface(RTHitInput hit)
       }
       else
          tn = m.xyz * 2.0 - 1.0;
+      // As the NormalScale feature: the slope scaled, the length restored below.
+      tn.xy *= mat.normalStrength;
       const float3 T = normalize(t.xyz - s.N * dot(t.xyz, s.N));
       const float3 B = cross(T, s.N) * (t.w < 0.0 ? -1.0 : 1.0);
       const float3 mapped = tn.x * T + tn.y * B + tn.z * s.N;

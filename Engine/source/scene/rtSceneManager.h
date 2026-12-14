@@ -235,6 +235,10 @@ public:
       F32 glowMul;         ///< Scales the emission map before its curve.
       U32 maskAddress[2];  ///< The alpha test's bit mask (AlphaMask), 0 to sample the texture.
       U32 maskSize;        ///< log2 of its width, and of its height << 8.
+      F32 emissive[3];     ///< Light it gives off, linear: emissiveColor * emissiveStrength.
+      F32 normalStrength;  ///< Scales the normal map's tangent-space slope.
+      F32 aoStrength;      ///< 0 ignores the ORM map's occlusion, 1 applies it fully.
+      U32 pad[3];
    };
    enum MaterialFlags
    {
