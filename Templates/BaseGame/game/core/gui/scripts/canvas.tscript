@@ -29,6 +29,11 @@ function createCanvas(%windowTitle)
       return true;
    }
    
+   // A renderer named on the command line (-vulkan, -metal, ...) wins over
+   // the defaults and saved prefs, which are read after the arguments.
+   if ($cliDisplayDevice !$= "")
+      $pref::Video::displayDevice = $cliDisplayDevice $= "auto" ? "" : $cliDisplayDevice;
+
    // Create the Canvas
    $GameCanvas = new GuiCanvas(Canvas)
    {

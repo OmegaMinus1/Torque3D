@@ -336,19 +336,23 @@ function parseArgs()
             $argUsed[%i]++;
 
          case "-openGL":
-            $pref::Video::displayDevice = "OpenGL";
+            $cliDisplayDevice = "OpenGL";
             $argUsed[%i]++;
 
          case "-vulkan":
-            $pref::Video::displayDevice = "Vulkan";
+            $cliDisplayDevice = "Vulkan";
+            $argUsed[%i]++;
+
+         case "-metal":
+            $cliDisplayDevice = "Metal";
             $argUsed[%i]++;
 
          case "-directX":
-            $pref::Video::displayDevice = "D3D";
+            $cliDisplayDevice = "D3D";
             $argUsed[%i]++;
 
          case "-autoVideo":
-            $pref::Video::displayDevice = "";
+            $cliDisplayDevice = "auto";
             $argUsed[%i]++;
 
          case "-prefs":
