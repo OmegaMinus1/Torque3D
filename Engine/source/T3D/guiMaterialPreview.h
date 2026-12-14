@@ -86,6 +86,11 @@ protected:
 
    LightInfo*  mFakeSun;
    void renderSunDirection() const;
+
+   /// Preview exposure in stops: the preview's light (sun and ambient) is
+   /// scaled by 2^mExposure while the model renders. The material is not
+   /// touched.
+   F32         mExposure;
 public:
    bool onWake() override;
 
@@ -114,6 +119,11 @@ public:
    
    // For changing the ambient light color.
    void setAmbientLightColor( F32 r, F32 g, F32 b );
+
+   void setExposure( F32 stops ) { mExposure = mClampF( stops, -8.0f, 8.0f ); }
+   F32 getExposure() const { return mExposure; }
+
+   static void initPersistFields();
 
    void setObjectShape(const char * assetId);
 

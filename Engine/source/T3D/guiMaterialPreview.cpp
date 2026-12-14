@@ -49,6 +49,7 @@ GuiMaterialPreview::GuiMaterialPreview()
    lastRenderTime(0),
    mLastMousePoint(0, 0),
    mFakeSun(NULL),
+   mExposure(0.0f),
    mMaxOrbitDist(5.0f),
    mMinOrbitDist(0.0f),
    mOrbitDist(5.0f)
@@ -454,6 +455,18 @@ void GuiMaterialPreview::renderWorld(const RectI &updateRect)
    renderPass->assignSharedXform(RenderPassManager::Projection, GFX->getProjectionMatrix());
 
    LIGHTMGR->unregisterAllLights();
+
+   // Exposure: the preview's light, scaled for this render only, so the
+   // swatches and the light colour pickers keep their own values.
+   const LinearColorF sunColor = mFakeSun->getColor();
+   const LinearColorF sunAmbient = mFakeSun->getAmbient();
+   const F32 exposureScale = mPow( 2.0f, mExposure );
+   mFakeSun->setColor( sunColor * exposureScale );
+   mFakeSun->setAmbient( sunAmbient * exposureScale );
+   // The probe pass multiplies the image-based light by the render state's
+   // ambient colour, so scaling it scales the skylight's light too.
+   state.setAmbientLightColor( state.getAmbientLightColor() * exposureScale );
+
    LIGHTMGR->setSpecialLight( LightManager::slSunLightType, mFakeSun );
 
    if ( mModelInstance )
@@ -473,6 +486,9 @@ void GuiMaterialPreview::renderWorld(const RectI &updateRect)
    }
 
    renderPass->renderPass( &state );
+
+   mFakeSun->setColor( sunColor );
+   mFakeSun->setAmbient( sunAmbient );
 
    if (mMouseState == MovingLight)
    {
@@ -534,6 +550,17 @@ void GuiMaterialPreview::resetViewport()
 
 // Expose the class and functions to the console.
 IMPLEMENT_CONOBJECT(GuiMaterialPreview);
+
+void GuiMaterialPreview::initPersistFields()
+{
+   docsURL;
+   addGroup( "Preview" );
+   addField( "exposure", TypeF32, Offset( mExposure, GuiMaterialPreview ),
+      "Preview exposure in stops (-8 to 8, 0 is none): scales the preview's sun and ambient light "
+      "by 2^exposure. The material being previewed is not changed." );
+   endGroup( "Preview" );
+   Parent::initPersistFields();
+}
 
 ConsoleDocClass( GuiMaterialPreview,
    "@brief Visual preview of a specified Material\n\n"
@@ -607,4 +634,17 @@ DefineEngineMethod(GuiMaterialPreview, setAmbientLightColor, void, ( LinearColor
    "Sets the color of the ambient light in the scene.\n")
 {
    object->setAmbientLightColor( color.red, color.green, color.blue );
+}
+
+DefineEngineMethod(GuiMaterialPreview, setExposure, void, ( F32 stops ),,
+   "Sets the preview's exposure in stops (clamped to -8..8; 0 is none). The preview's sun and ambient "
+   "light are scaled by 2^stops; the material is not changed.\n")
+{
+   object->setExposure( stops );
+}
+
+DefineEngineMethod(GuiMaterialPreview, getExposure, F32, (),,
+   "Returns the preview's exposure in stops.\n")
+{
+   return object->getExposure();
 }

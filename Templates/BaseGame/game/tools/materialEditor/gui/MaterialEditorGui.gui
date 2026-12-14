@@ -138,6 +138,29 @@ $guiContent = new GuiControl(MaterialEditorGui) {
                   tooltipProfile = "GuiToolTipProfile";
                   isContainer = "0";
                };
+               new GuiTextCtrl() {
+                  text = "EV";
+                  position = "6 307";
+                  extent = "16 16";
+                  vertSizing = "top";
+                  profile = "ToolsGuiTextProfile";
+                  tooltipProfile = "ToolsGuiToolTipProfile";
+               };
+               new GuiSliderCtrl(matEd_previewExposureSlider) {
+                  range = "-4 4";
+                  ticks = "7";
+                  snap = "0";
+                  value = "0";
+                  position = "24 307";
+                  extent = "100 16";
+                  vertSizing = "top";
+                  profile = "ToolsGuiSliderProfile";
+                  command = "MaterialEditorGui.updatePreviewExposure($ThisControl.getValue());";
+                  altCommand = "MaterialEditorGui.updatePreviewExposure($ThisControl.getValue());";
+                  tooltipProfile = "ToolsGuiToolTipProfile";
+                  ToolTip = "Preview exposure: 0.0 stops (-4 to +4). Scales the preview's light only, not the material.";
+                  isContainer = "0";
+               };
             };
             new GuiPopUpMenuCtrl(matEd_quickPreview_Popup) {
                Text = "Cube";

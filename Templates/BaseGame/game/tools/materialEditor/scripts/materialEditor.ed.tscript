@@ -1407,6 +1407,14 @@ function MaterialEditorGui::updateAmbientColor(%this,%color)
    matEd_ambientLightColorPicker.color = %color;
 }
 
+// Preview exposure, in stops: scales the preview's light, never the material.
+function MaterialEditorGui::updatePreviewExposure(%this, %stops)
+{
+   matEd_previewObjectView.setExposure(%stops);
+   matEd_previewExposureSlider.tooltip = "Preview exposure:" SPC mFloatLength(%stops, 1) SPC
+      "stops (-4 to +4). Scales the preview's light only, not the material.";
+}
+
 //==============================================================================
 // Commands for the Cubemap Editor
 
