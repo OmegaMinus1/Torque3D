@@ -1438,11 +1438,22 @@ S32 String::StrFormat::format( const char *format, va_list args )
 
 S32 String::StrFormat::formatAppend( const char *format, va_list args )
 {
+   // Each attempt formats from its own copy of args: a va_list read once is used up (on ARM64 it's a structure the
+   // read advances, and vsnprintf can't be given it twice).
+   auto formatInto = [&](char* dest, S32 size) -> S32
+   {
+      va_list copy;
+      va_copy(copy, args);
+      const S32 n = vsnprintf(dest, size, format, copy);
+      va_end(copy);
+      return n;
+   };
+
    // Format into the fixed buffer first.
    S32 startLen = _len;
    if (_dynamicBuffer == NULL)
    {
-      _len += vsnprintf(_fixedBuffer + _len, sizeof(_fixedBuffer) - _len, format, args);
+      _len += formatInto(_fixedBuffer + _len, sizeof(_fixedBuffer) - _len);
       if (_len >= 0 && _len < sizeof(_fixedBuffer))
          return _len;
 
@@ -1456,12 +1467,12 @@ S32 String::StrFormat::formatAppend( const char *format, va_list args )
    // Format into the dynamic buffer, if the buffer is not large enough, then
    // keep doubling it's size until it is.  The buffer is not reallocated
    // using reallocate() to avoid unnecessary buffer copying.
-   _len += vsnprintf(_dynamicBuffer + _len, _dynamicSize - _len, format, *(va_list*)args);
+   _len += formatInto(_dynamicBuffer + _len, _dynamicSize - _len);
    while (_len < 0 || _len >= _dynamicSize)
    {
       _len = startLen;
       _dynamicBuffer = (char*)dRealloc(_dynamicBuffer, _dynamicSize *= 2);
-      _len += vsnprintf(_dynamicBuffer + _len, _dynamicSize - _len, format, *(va_list*)args);
+      _len += formatInto(_dynamicBuffer + _len, _dynamicSize - _len);
    }
 
    return _len;

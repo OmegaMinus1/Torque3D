@@ -16,7 +16,9 @@ namespace
 
    inline f32x4 v_set(float x, float y, float z, float w)
    {
-       return { x, y, z, w }; // lane0=x, lane1=y, lane2=z, lane3=w
+       // lane0=x, lane1=y, lane2=z, lane3=w (through memory: GCC won't brace-initialise a float32x4_t, Clang will)
+       const float v[4] = { x, y, z, w };
+       return vld1q_f32(v);
    }
 
    inline f32x4 v_insert_w(f32x4 v, f32x4 w)
@@ -261,10 +263,10 @@ namespace
    inline f32x4x4 m_identity()
    {
        f32x4x4 m;
-       m.r0 = {1,0,0,0};
-       m.r1 = {0,1,0,0};
-       m.r2 = {0,0,1,0};
-       m.r3 = {0,0,0,1};
+       m.r0 = v_set(1,0,0,0);
+       m.r1 = v_set(0,1,0,0);
+       m.r2 = v_set(0,0,1,0);
+       m.r3 = v_set(0,0,0,1);
        return m;
    }
 
@@ -281,12 +283,12 @@ namespace
        f32x4 z = v_dot4(m.r2, v);
        f32x4 w = v_dot4(m.r3, v);
 
-       return {
+       return v_set(
            v_extract0(x),
            v_extract0(y),
            v_extract0(z),
            v_extract0(w)
-       };
+       );
    }
 
    inline f32x4 m_mul_vec3(const f32x4x4& m, f32x4 v)
@@ -295,12 +297,12 @@ namespace
        f32x4 y = v_dot3(m.r1, v);
        f32x4 z = v_dot3(m.r2, v);
 
-       return {
+       return v_set(
            v_extract0(x),
            v_extract0(y),
            v_extract0(z),
            0.0f
-       };
+       );
    }
 
    inline f32x4x4 m_transpose(const f32x4x4& m)

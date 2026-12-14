@@ -22,7 +22,6 @@
 
 #include "platformPOSIX/platformPOSIX.h"
 #include <stdlib.h>
-#include <mm_malloc.h>
 
 void* dMemcpy(void *dst, const void *src, dsize_t size)
 {
@@ -59,10 +58,15 @@ void dRealFree(void* p)
 
 void *dMalloc_aligned(dsize_t in_size, int alignment)
 {
-   return _mm_malloc(in_size, alignment);
+   // posix_memalign rather than _mm_malloc (an x86 header): it takes a power of two no smaller than a pointer.
+   void* p = NULL;
+   const size_t align = alignment < (int)sizeof(void*) ? sizeof(void*) : (size_t)alignment;
+   if (posix_memalign(&p, align, in_size) != 0)
+      return NULL;
+   return p;
 }
 
 void dFree_aligned(void* p)
 {
-   return _mm_free(p);
+   free(p);
 }

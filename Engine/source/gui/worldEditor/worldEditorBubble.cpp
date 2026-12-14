@@ -707,7 +707,7 @@ void WorldEditor::bubbleRender(const RectI &ctrlRect, const RectI &updateRect)
    // Its frame and label.
    GFX->setClipRect(updateRect);
    draw->drawRect(mBubbleRect, ColorI(217, 217, 217, 255));
-   GFont *font = mProfile ? mProfile->mFont : NULL;
+   GFont *font = mProfile ? (GFont*)mProfile->mFont : NULL;
    if (font && mBubbleShow >= 0.9f)
    {
       GFX->setClipRect(mBubbleRect);

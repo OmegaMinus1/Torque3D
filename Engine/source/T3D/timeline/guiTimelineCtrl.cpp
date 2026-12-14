@@ -979,7 +979,7 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
    GFXDrawUtil* draw = GFX->getDrawUtil();
    const RectI bounds(offset, getExtent());
    const RectI oldClip = GFX->getClipRect();
-   GFont* font = mProfile ? mProfile->mFont : NULL;
+   GFont* font = mProfile ? (GFont*)mProfile->mFont : NULL;
    const S32 fontH = font ? font->getHeight() : 12;
 
    draw->drawRectFill(bounds, cBack);
@@ -1184,7 +1184,7 @@ void GuiTimelineCtrl::onRender(Point2I offset, const RectI& updateRect)
 void GuiTimelineCtrl::drawRuler(const RectI& r)
 {
    GFXDrawUtil* draw = GFX->getDrawUtil();
-   GFont* font = mProfile ? mProfile->mFont : NULL;
+   GFont* font = mProfile ? (GFont*)mProfile->mFont : NULL;
    draw->drawRectFill(r, cRuler);
 
    // The loop region on the ruler.
