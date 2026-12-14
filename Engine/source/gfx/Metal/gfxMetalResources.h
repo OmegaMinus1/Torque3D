@@ -37,7 +37,7 @@ class GFXMetalCardProfiler : public GFXCardProfiler
    typedef GFXCardProfiler Parent;
 
 public:
-   GFXMetalCardProfiler(const String& adapterName);
+   GFXMetalCardProfiler(const String& adapterName, U32 videoMemoryMB);
 
    const String& getRendererString() const override { return mRendererString; }
    void init() override;
@@ -50,6 +50,7 @@ protected:
 private:
    String mRendererString;
    String mAdapterName;
+   U32 mVideoMemoryMB;
 };
 
 /// State block: keeps the description. Milestone 2 builds render pipeline

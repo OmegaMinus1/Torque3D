@@ -148,6 +148,10 @@ if (TORQUE_METAL)
   torqueAddSourceDirectories("gfx/Metal")
   addFramework("Metal")
   addFramework("QuartzCore")
+  # The backend's Objective-C++ keeps Metal objects in C++ structs
+  # (gfxMetalNative.h), which ARC retains and releases.
+  file(GLOB TORQUE_METAL_OBJC "${CMAKE_CURRENT_SOURCE_DIR}/gfx/Metal/*.mm")
+  set_source_files_properties(${TORQUE_METAL_OBJC} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif (TORQUE_METAL)
 
 if (TORQUE_VULKAN)

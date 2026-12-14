@@ -28,18 +28,20 @@
 #include "gfx/gfxFence.h"
 #include "core/util/tDictionary.h"
 
-/// Metal GFX device: a skeleton.
+struct GFXMetalNative;
+class GFXMetalWindowTarget;
+
+/// Metal GFX device, in progress (STATUS.md lists the milestones, ending
+/// with Metal ray tracing).
 ///
-/// Every pure virtual of GFXDevice is overridden here. None of them talks to
-/// Metal yet: they keep the bookkeeping GFXDevice needs and return safe
-/// defaults (see GFXMETAL_NOT_IMPLEMENTED). Only adapter enumeration
-/// (gfxMetalAdapters.mm, Objective-C++) calls Metal, so the GPUs a machine
-/// offers show up in the log. STATUS.md lists the milestones that turn the
-/// skeleton into a renderer, ending with Metal ray tracing.
+/// The device, its command queue, frames in flight and the window targets'
+/// CAMetalLayers are real: the window is cleared and presented each frame.
+/// Drawing, shaders and resources still keep only the bookkeeping GFXDevice
+/// needs and return safe defaults (see GFXMETAL_NOT_IMPLEMENTED).
 ///
-/// The rest stays plain C++ with no Apple headers until it needs them; the
-/// real device can then use metal-cpp in .cpp files or Objective-C++ in .mm
-/// files (both are built on Apple platforms).
+/// The Metal objects live in GFXMetalNative (gfxMetalNative.h), which only
+/// the backend's Objective-C++ files (.mm, built with ARC) include; this
+/// header stays plain C++.
 ///
 /// Automatic adapter selection (GFXInit::getBestAdapterChoice) never picks
 /// this device; it runs only when asked for by name ("Metal").
@@ -97,6 +99,17 @@ public:
    void setClipRect(const RectI& rect) override;
    const RectI& getClipRect() const override { return mClipRect; }
 
+   /// The device's Metal objects (gfxMetalNative.h).
+   GFXMetalNative* getNative() const { return mNative; }
+
+   /// Makes this frame's command buffer (GFXMetalNative::commands) if it
+   /// has none yet, first waiting for a frame in flight to finish if both
+   /// are busy.
+   void ensureCommandBuffer();
+   /// Presents the window target's drawable with this frame's commands and
+   /// commits them: the frame ends here.
+   void presentWindow(GFXMetalWindowTarget* target);
+
 protected:
    static GFXAdapter::CreateDeviceInstanceDelegate mCreateDeviceInstance;
 
@@ -119,6 +132,13 @@ protected:
    void setVertexStreamFrequency(U32 stream, U32 frequency) override;
 
 private:
+   /// Clears the window target's drawable (a render pass that only loads
+   /// the clear colour and stores it).
+   void _clearWindow(GFXMetalWindowTarget* target, const LinearColorF& color);
+
+   GFXMetalNative* mNative;
+   /// A GPU error has been reported; later ones aren't.
+   bool mReportedGpuError;
    U32 mAdapterIndex;
    F32 mPixVersion;
    RectI mClipRect;

@@ -1,8 +1,8 @@
 # Metal GFX device: status
 
-Date: 2026-12-13. Branch: `vulkan/m0-shader-prep`.
+Date: 2026-12-14. Branch: `vulkan/m0-shader-prep`.
 
-This folder holds a **skeleton** native Metal device. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls Metal yet. Each one returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
+This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
 The layout matches `gfx/D3D12` (same classes, same milestones), so the two backends can be filled in side by side. Like D3D12, Metal is an explicit API close to Vulkan, so `gfx/Vulkan` is the model for frames in flight, upload rings, pipeline caching, bindless resources and the ray tracing entry points.
 
@@ -10,21 +10,24 @@ The layout matches `gfx/D3D12` (same classes, same milestones), so the two backe
 
 * CMake option `TORQUE_METAL`, **off** by default. It exists on Apple platforms only. `Engine/source/CMakeLists.txt` forces it off everywhere else, so Linux and Windows builds never compile this folder.
 * It links the `Metal` and `QuartzCore` frameworks.
-* Only `gfxMetalAdapters.mm` is Objective-C++. The other files are plain C++ with no Apple headers. The real device can use metal-cpp in `.cpp` files or Objective-C++ in `.mm` files; on Apple, `torqueAddSourceDirectories` picks up both.
-* The adapter type is `Metal`, named `"Metal"` (`$pref::Video::displayDevice = "Metal"`). Automatic selection (`GFXInit::getBestAdapterChoice`) never picks it, not even as a last resort. It runs only when asked for by name.
+* The files that call Metal are Objective-C++ (`.mm`), built with ARC (`-fobjc-arc`, set for `gfx/Metal/*.mm` in `Engine/source/CMakeLists.txt`). Their Metal objects live in structs in `gfxMetalNative.h`, which only `.mm` files include; the C++ headers hold pointers to those structs. Apple's headers must come before Torque's: `core/util/delegate.h` defines a macro `Delegate` that breaks them otherwise.
+* The adapter type is `Metal`, named `"Metal"`: run with `-metal`, or `$pref::Video::displayDevice = "Metal"`. Automatic selection (`GFXInit::getBestAdapterChoice`) never picks it, not even as a last resort. It runs only when asked for by name.
+* API validation: launch with `MTL_DEBUG_LAYER=1` in the environment (`open --env MTL_DEBUG_LAYER=1 -a Torque3D.app --args -metal`).
+* The macOS app runs from its own copy of the game folder inside `Torque3D.app/Contents/Resources`, copied at build time. Ninja copies a folder again only when the folder itself changes, so after editing scripts or shaders, copy them into the bundle (or delete the bundle's copy and rebuild).
 * The shader language is HLSL (`GFXDevice::getShaderLanguage`), so shaderGen and the ShaderData sources stay shared with D3D11, D3D12 and Vulkan. The device translates the HLSL (milestone 2).
-* Nothing here has been compiled on macOS yet. Every `.cpp` file passes a syntax check with the Linux build's flags (2026-12-13). `gfxMetalAdapters.mm` has not been compiled.
+* Built and run on macOS 26.6 with Xcode 26.6 (2026-12-14), arm64 only.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `gfxMetalDevice.h/.cpp` | `GFXMetalDevice`: every `GFXDevice` pure virtual, resource creation, GFXInit registration |
-| `gfxMetalAdapters.mm` | `enumerateAdapters`: `MTLCopyAllDevices` on macOS, keeping GPUs of the Metal 3 family, with SDL's display modes. Logs whether each GPU supports ray tracing. The only file that includes Metal headers. |
+| `gfxMetalDevice.h/.mm` | `GFXMetalDevice`: every `GFXDevice` pure virtual, resource creation, GFXInit registration; the device, queue, frames in flight, window clears and present |
+| `gfxMetalNative.h` | The Metal objects of the device and the window targets, for the `.mm` files |
+| `gfxMetalAdapters.mm` | `enumerateAdapters`: `MTLCopyAllDevices` on macOS (`GFXMetalCopyDevices`, shared with the device), keeping GPUs of the Metal 3 family, with SDL's display modes. Logs whether each GPU supports ray tracing. |
 | `gfxMetalBuffer.h/.cpp` | Vertex and primitive (index) buffers. The data stays in system memory, so lock and unlock work. |
 | `gfxMetalTexture.h/.cpp` | Texture object (lock returns a scratch buffer), texture manager, cubemap, cubemap array, texture array |
 | `gfxMetalShader.h/.cpp` | Shader (`_init` succeeds without compiling), constant buffer (values dropped), constant handles (always invalid) |
-| `gfxMetalTarget.h/.cpp` | Window target (CAMetalLayer placeholder) and texture target (tracks attachments) |
+| `gfxMetalTarget.h/.mm` | Window target (the window's `CAMetalLayer`, a drawable a frame) and texture target (tracks attachments) |
 | `gfxMetalResources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (reports "not occluded"), fence (reports "processed") |
 | `gfxMetalUtils.h` | `GFXMETAL_NOT_IMPLEMENTED()` |
 
@@ -38,15 +41,15 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 | Item | Status | Notes |
 |---|---|---|
-| Adapter enumeration | Done, not compiled | `gfxMetalAdapters.mm` |
+| Adapter enumeration | Done | `gfxMetalAdapters.mm` |
 | Register with GFXInit | Done | `GFXMetalRegisterDevice`, as on Vulkan |
-| `MTLDevice` for the chosen adapter, command queue, API validation in debug builds | Missing | `GFXMetalDevice::init` |
-| Window layer: `SDL_Metal_CreateView`, `CAMetalLayer` pixel format, sRGB, `drawableSize` with Retina scaling | Skeleton | `GFXMetalWindowTarget`: `present()` returns true; `resetMode()` re-reads the window size |
-| Frames in flight (2, as on Vulkan) with a semaphore and command buffer completion handlers | Missing | |
-| Clear the drawable and present (`presentDrawable`), resize, vsync (`displaySyncEnabled`) | Missing | *Done when:* the main menu window shows the clear colour and resizes cleanly, with Metal validation silent. |
-| Card profiler: name, `recommendedMaxWorkingSetSize` | Skeleton | Adapter name only |
+| `MTLDevice` for the chosen adapter, command queue | Done | `GFXMetalDevice::init`, run from the first `allocWindowTarget` as on Vulkan. Validation comes from `MTL_DEBUG_LAYER=1`. |
+| Window layer: `SDL_Metal_CreateView` (the SDL window gets `SDL_WINDOW_METAL`), `CAMetalLayer` in `BGRA8Unorm_sRGB`, `drawableSize` | Done | Sized to the window's client extent, as GL renders. **Retina scaling is missing**: the drawable is in points, not pixels. |
+| Frames in flight (2, as on Vulkan) with a semaphore and command buffer completion handlers | Done | `ensureCommandBuffer` |
+| Clear the drawable and present (`presentDrawable`), resize, vsync (`displaySyncEnabled`) | Done | A window clear is a render pass with a clear load action. *Done when* met 2026-12-14: the canvas's magenta, validation silent. Resizing is not yet checked by hand. |
+| Card profiler: name, `recommendedMaxWorkingSetSize` | Done | |
 | Fences on an `MTLSharedEvent` | Skeleton | `GFXMetalFence` |
-| GPU errors (command buffer status): report once and quit | Missing | As the Vulkan device does on device loss |
+| GPU errors (command buffer status) | Done (reported once, no quit yet) | Recorded on Metal's completion thread, logged on the main thread |
 
 ### 2. Buffers, textures, shaders and draws
 
@@ -94,4 +97,4 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 ## Testing
 
-Real testing needs the Mac (M5). Until then nothing past "it compiles" can be verified, and even that only for the `.cpp` files on Linux.
+On the M5 over SSH: build with CMake and Ninja on the Mac (`-DTORQUE_METAL=ON`), copy the game scripts into the bundle, and launch with `open --env MTL_DEBUG_LAYER=1 -a Torque3D.app --stdout <log> --args -metal`. Screenshots over SSH are refused by macOS (no Screen Recording permission), so what the window shows comes from whoever is at the Mac.

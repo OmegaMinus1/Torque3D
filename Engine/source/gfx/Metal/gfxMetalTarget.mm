@@ -20,47 +20,95 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
+// Apple's headers first (gfxMetalNative.h explains).
+#include "gfx/Metal/gfxMetalNative.h"
+
 #include "platform/platform.h"
 #include "gfx/Metal/gfxMetalTarget.h"
+#include "gfx/Metal/gfxMetalDevice.h"
 #include "gfx/Metal/gfxMetalUtils.h"
 #include "gfx/gfxCubemap.h"
 #include "gfx/gfxTextureObject.h"
 #include "windowManager/platformWindow.h"
+#include "console/console.h"
 
 //-----------------------------------------------------------------------------
 // GFXMetalWindowTarget
 //-----------------------------------------------------------------------------
 
-GFXMetalWindowTarget::GFXMetalWindowTarget(PlatformWindow* window)
+GFXMetalWindowTarget::GFXMetalWindowTarget(GFXMetalDevice* device, PlatformWindow* window)
    : GFXWindowTarget(window),
+     mDevice(device),
+     mNative(new GFXMetalWindowNative()),
      mSize(0, 0)
 {
-   if (mWindow)
-      mSize = mWindow->getClientExtent();
+   // The SDL window was made with SDL_WINDOW_METAL (sdlWindowMgr.cpp); its
+   // view's backing layer is a CAMetalLayer.
+   SDL_Window* sdlWindow = mWindow ? (SDL_Window*)mWindow->getPlatformDrawable() : NULL;
+   if (sdlWindow)
+      mNative->view = SDL_Metal_CreateView(sdlWindow);
+   if (mNative->view)
+      mNative->layer = (__bridge CAMetalLayer*)SDL_Metal_GetLayer(mNative->view);
+   if (!mNative->layer)
+   {
+      Con::errorf("Metal: no Metal layer for the window: %s", SDL_GetError());
+      return;
+   }
+
+   CAMetalLayer* layer = mNative->layer;
+   layer.device = mDevice->getNative()->device;
+   // GFXFormatR8G8B8A8_SRGB to the engine (getFormat); layers take BGRA.
+   layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+   // Screenshots and resolveTo read the drawable back (milestone 3).
+   layer.framebufferOnly = NO;
+   layer.maximumDrawableCount = 3;
+   _updateLayer();
 }
 
 GFXMetalWindowTarget::~GFXMetalWindowTarget()
 {
+   mNative->drawable = nil;
+   mNative->layer = nil;
+   if (mNative->view)
+      SDL_Metal_DestroyView(mNative->view);
+   delete mNative;
+}
+
+void GFXMetalWindowTarget::_updateLayer()
+{
+   if (mWindow)
+      mSize = mWindow->getClientExtent();
+   if (!mNative->layer)
+      return;
+
+   // The window's size in the engine's units, as the GL target renders it.
+   // Retina's backing scale comes later: the GUI lays out in these units.
+   mNative->layer.drawableSize = CGSizeMake(getMax(mSize.x, 1), getMax(mSize.y, 1));
+   mNative->layer.displaySyncEnabled = !Con::getBoolVariable("$pref::Video::disableVerticalSync", false);
+}
+
+bool GFXMetalWindowTarget::acquireDrawable()
+{
+   if (!mNative->drawable && mNative->layer)
+      mNative->drawable = [mNative->layer nextDrawable];
+   return mNative->drawable != nil;
 }
 
 const Point2I GFXMetalWindowTarget::getSize()
 {
-   // The layer's drawable size once there is one; the window's until then.
    return mSize;
 }
 
 bool GFXMetalWindowTarget::present()
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   mDevice->presentWindow(this);
    return true;
 }
 
 void GFXMetalWindowTarget::resetMode()
 {
-   // Milestone 1: set the layer's drawableSize (in pixels, so Retina
-   // scaling counts).
-   if (mWindow)
-      mSize = mWindow->getClientExtent();
+   // Drawables taken from now on have the new size.
+   _updateLayer();
 }
 
 void GFXMetalWindowTarget::resolveTo(GFXTextureObject* tex)

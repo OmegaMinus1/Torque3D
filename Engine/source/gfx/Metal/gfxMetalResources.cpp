@@ -29,9 +29,10 @@
 // GFXMetalCardProfiler
 //-----------------------------------------------------------------------------
 
-GFXMetalCardProfiler::GFXMetalCardProfiler(const String& adapterName)
+GFXMetalCardProfiler::GFXMetalCardProfiler(const String& adapterName, U32 videoMemoryMB)
    : mRendererString("Metal"),
-     mAdapterName(adapterName)
+     mAdapterName(adapterName),
+     mVideoMemoryMB(videoMemoryMB)
 {
 }
 
@@ -39,8 +40,10 @@ void GFXMetalCardProfiler::init()
 {
    mCardDescription = mAdapterName;
    mChipSet = mAdapterName;
-   mVersionString = "Metal (skeleton)";
-   mVideoMemory = 0;
+   mVersionString = "Metal";
+   // The GPU's recommended working set: on Apple silicon, the share of
+   // unified memory it should keep resident.
+   mVideoMemory = mVideoMemoryMB;
 
    Parent::init();
 }

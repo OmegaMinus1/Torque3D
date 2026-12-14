@@ -246,6 +246,8 @@ PlatformWindow *PlatformWindowManagerSDL::createWindow(GFXDevice *device, const 
        windowFlags |= SDL_WINDOW_OPENGL;
    else if(GFX->getAdapterType() == Vulkan)
        windowFlags |= SDL_WINDOW_VULKAN;
+   else if(GFX->getAdapterType() == Metal)
+       windowFlags |= SDL_WINDOW_METAL;
 
    window->mWindowHandle = SDL_CreateWindow("", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, mode.resolution.x, mode.resolution.y, windowFlags );
    window->mWindowId = SDL_GetWindowID( window->mWindowHandle );

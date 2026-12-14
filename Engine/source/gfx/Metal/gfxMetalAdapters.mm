@@ -24,14 +24,22 @@
 // in Objective-C++ (built on Apple platforms only), so the rest of the
 // backend has no Apple headers until it needs them.
 
+// Apple's headers first (gfxMetalNative.h explains).
+#include "gfx/Metal/gfxMetalNative.h"
+
 #include "platform/platform.h"
 #include "gfx/Metal/gfxMetalDevice.h"
 #include "console/console.h"
 
-#include "platform/tmm_off.h"
-#import <Metal/Metal.h>
-#include <SDL.h>
-#include "platform/tmm_on.h"
+NSArray<id<MTLDevice>>* GFXMetalCopyDevices()
+{
+#if TARGET_OS_OSX
+   return MTLCopyAllDevices();
+#else
+   id<MTLDevice> systemDevice = MTLCreateSystemDefaultDevice();
+   return systemDevice ? @[ systemDevice ] : @[];
+#endif
+}
 
 void GFXMetalDevice::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
 {
@@ -42,16 +50,8 @@ void GFXMetalDevice::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
    @autoreleasepool
    {
       // Every GPU on a Mac (one on Apple silicon); the system default
-      // elsewhere. Both calls return a retained object.
-#if TARGET_OS_OSX
-      NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
-#else
-      id<MTLDevice> systemDevice = MTLCreateSystemDefaultDevice();
-      NSArray<id<MTLDevice>>* devices = systemDevice ? [[NSArray alloc] initWithObjects:systemDevice, nil] : nil;
-#if !__has_feature(objc_arc)
-      [systemDevice release];
-#endif
-#endif
+      // elsewhere. The index is the device's (GFXMetalDevice::init).
+      NSArray<id<MTLDevice>>* devices = GFXMetalCopyDevices();
 
       for (NSUInteger i = 0; i < devices.count; i++)
       {
@@ -92,9 +92,5 @@ void GFXMetalDevice::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
                      device.supportsRaytracing ? ", ray tracing supported" : "");
          adapterList.push_back(toAdd);
       }
-
-#if !__has_feature(objc_arc)
-      [devices release];
-#endif
    }
 }

@@ -27,14 +27,23 @@
 #include "gfx/gfxTextureHandle.h"
 #include "gfx/gfxCubemap.h"
 
-/// Window target. Milestone 1 (STATUS.md) gives it the window's CAMetalLayer
-/// (from SDL_Metal_CreateView), takes a drawable each frame and presents
-/// it with the command buffer.
+class GFXMetalDevice;
+struct GFXMetalWindowNative;
+
+/// Window target: the window's CAMetalLayer (from SDL_Metal_CreateView).
+/// A frame takes one drawable from it, the first time it draws to the
+/// window, and the device presents it with the frame's commands.
 class GFXMetalWindowTarget : public GFXWindowTarget
 {
 public:
-   GFXMetalWindowTarget(PlatformWindow* window);
+   GFXMetalWindowTarget(GFXMetalDevice* device, PlatformWindow* window);
    virtual ~GFXMetalWindowTarget();
+
+   /// The layer and this frame's drawable (gfxMetalNative.h).
+   GFXMetalWindowNative* getNative() const { return mNative; }
+   /// Takes this frame's drawable from the layer if it has none yet.
+   /// False if the layer has none to give (a minimised window).
+   bool acquireDrawable();
 
    const Point2I getSize() override;
    GFXFormat getFormat() override { return GFXFormatR8G8B8A8_SRGB; }
@@ -46,6 +55,11 @@ public:
    void resurrect() override {}
 
 private:
+   /// Sizes the layer's drawables to the window, and sets vsync.
+   void _updateLayer();
+
+   GFXMetalDevice* mDevice;
+   GFXMetalWindowNative* mNative;
    Point2I mSize;
 };
 

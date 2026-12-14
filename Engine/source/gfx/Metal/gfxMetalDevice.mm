@@ -20,6 +20,9 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
+// Apple's headers first (gfxMetalNative.h explains).
+#include "gfx/Metal/gfxMetalNative.h"
+
 #include "platform/platform.h"
 #include "gfx/Metal/gfxMetalDevice.h"
 #include "gfx/Metal/gfxMetalUtils.h"
@@ -30,6 +33,7 @@
 #include "gfx/Metal/gfxMetalResources.h"
 #include "gfx/screenshot.h"
 #include "core/util/safeDelete.h"
+#include "windowManager/platformWindow.h"
 
 GFXAdapter::CreateDeviceInstanceDelegate GFXMetalDevice::mCreateDeviceInstance(GFXMetalDevice::createInstance);
 
@@ -43,7 +47,9 @@ GFXDevice* GFXMetalDevice::createInstance(U32 adapterIndex)
 //-----------------------------------------------------------------------------
 
 GFXMetalDevice::GFXMetalDevice(U32 adapterIndex)
-   : mAdapterIndex(adapterIndex),
+   : mNative(new GFXMetalNative()),
+     mReportedGpuError(false),
+     mAdapterIndex(adapterIndex),
      mPixVersion(5.0f)
 {
    mClipRect.set(0, 0, 0, 0);
@@ -58,17 +64,39 @@ GFXMetalDevice::~GFXMetalDevice()
 
    SAFE_DELETE(mCardProfiler);
    SAFE_DELETE(gScreenShot);
+   delete mNative;
 }
 
 void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 {
-   // Milestone 1 (STATUS.md): the MTLDevice for adapter mAdapterIndex,
-   // a command queue, frames in flight with a semaphore, the CAMetalLayer
-   // for the window (SDL_Metal_CreateView), and the API validation layer
-   // in debug builds.
-   Con::warnf("Metal: '%s' is a skeleton device; nothing is drawn yet", getAdapter().getName());
+   if (mInitialized)
+      return;
 
-   mCardProfiler = new GFXMetalCardProfiler(getAdapter().getName());
+   // The GPU the adapter was listed for (the same order as enumeration).
+   @autoreleasepool
+   {
+      NSArray<id<MTLDevice>>* devices = GFXMetalCopyDevices();
+      if (mAdapterIndex < devices.count)
+         mNative->device = devices[mAdapterIndex];
+   }
+   if (!mNative->device)
+      mNative->device = MTLCreateSystemDefaultDevice();
+   AssertISV(mNative->device, "Metal: no GPU for the chosen adapter");
+
+   mNative->queue = [mNative->device newCommandQueue];
+   mNative->queue.label = @"Torque3D";
+   mNative->frames = dispatch_semaphore_create(GFXMetalFramesInFlight);
+
+   // Metal's API validation is turned on from outside the process
+   // (MTL_DEBUG_LAYER=1, or Xcode's scheme), not by the device.
+   Con::printf("Metal: %s, %s, %llu MB working set%s", mNative->device.name.UTF8String,
+               mNative->device.hasUnifiedMemory ? "unified memory" : "dedicated memory",
+               (unsigned long long)(mNative->device.recommendedMaxWorkingSetSize >> 20),
+               mNative->device.supportsRaytracing ? ", ray tracing" : "");
+   Con::warnf("Metal: the device clears and presents the window; drawing is not implemented yet");
+
+   mCardProfiler = new GFXMetalCardProfiler(getAdapter().getName(),
+                                            (U32)(mNative->device.recommendedMaxWorkingSetSize >> 20));
    mCardProfiler->init();
 
    gScreenShot = new ScreenShot();
@@ -79,7 +107,19 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 
 void GFXMetalDevice::preDestroy()
 {
-   // Milestone 1: wait for the GPU before resources are freed.
+   // Everything submitted finishes before resources are freed: a command
+   // buffer committed last completes after the ones before it on the queue.
+   if (mNative->queue)
+   {
+      if (mNative->commands)
+      {
+         [mNative->commands commit];
+         mNative->commands = nil;
+      }
+      id<MTLCommandBuffer> last = [mNative->queue commandBuffer];
+      [last commit];
+      [last waitUntilCompleted];
+   }
    Parent::preDestroy();
 }
 
@@ -152,7 +192,13 @@ GFXTextureTarget* GFXMetalDevice::allocRenderToTextureTarget(bool genMips)
 GFXWindowTarget* GFXMetalDevice::allocWindowTarget(PlatformWindow* window)
 {
    AssertFatal(window, "GFXMetalDevice::allocWindowTarget - no window");
-   GFXMetalWindowTarget* target = new GFXMetalWindowTarget(window);
+
+   // The window manager makes the first window before anything else asks
+   // the device for work, as on Vulkan: the device starts here.
+   if (!mInitialized)
+      init(window->getVideoMode(), window);
+
+   GFXMetalWindowTarget* target = new GFXMetalWindowTarget(this, window);
    target->registerResourceWithDevice(this);
    return target;
 }
@@ -250,8 +296,38 @@ void GFXMetalDevice::initStates()
 // Frames and targets
 //-----------------------------------------------------------------------------
 
+void GFXMetalDevice::ensureCommandBuffer()
+{
+   if (mNative->commands)
+      return;
+
+   // A frame's count comes back when the GPU has finished its commands.
+   dispatch_semaphore_wait(mNative->frames, DISPATCH_TIME_FOREVER);
+
+   // As the Vulkan device on device loss: say so once.
+   if (mNative->gpuFailed.load(std::memory_order_acquire) && !mReportedGpuError)
+   {
+      mReportedGpuError = true;
+      Con::errorf("Metal: the GPU failed a frame: %s", mNative->gpuErrorText.UTF8String);
+   }
+
+   mNative->commands = [mNative->queue commandBuffer];
+   GFXMetalNative* native = mNative;
+   dispatch_semaphore_t frames = mNative->frames;
+   [mNative->commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+      // Metal's thread: the console is the main thread's.
+      if (done.status == MTLCommandBufferStatusError && !native->gpuFailed.load(std::memory_order_relaxed))
+      {
+         native->gpuErrorText = done.error.localizedDescription;
+         native->gpuFailed.store(true, std::memory_order_release);
+      }
+      dispatch_semaphore_signal(frames);
+   }];
+}
+
 bool GFXMetalDevice::beginSceneInternal()
 {
+   ensureCommandBuffer();
    mCanCurrentlyRender = true;
    return mCanCurrentlyRender;
 }
@@ -329,7 +405,46 @@ void GFXMetalDevice::clear(U32 flags, const LinearColorF& color, F32 z, U32 sten
 {
    // Render target changes are applied here, as on the other devices.
    _updateRenderTargets();
-   GFXMETAL_NOT_IMPLEMENTED();
+
+   // The window's colour; texture targets and depth come with milestone 3.
+   GFXMetalWindowTarget* window = dynamic_cast<GFXMetalWindowTarget*>(mCurrentRT.getPointer());
+   if (window && (flags & GFXClearTarget))
+      _clearWindow(window, color);
+   else
+      GFXMETAL_NOT_IMPLEMENTED();
+}
+
+void GFXMetalDevice::_clearWindow(GFXMetalWindowTarget* target, const LinearColorF& color)
+{
+   ensureCommandBuffer();
+   if (!target->acquireDrawable())
+      return;
+   id<CAMetalDrawable> drawable = target->getNative()->drawable;
+
+   MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+   pass.colorAttachments[0].texture = drawable.texture;
+   pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+   pass.colorAttachments[0].clearColor = MTLClearColorMake(color.red, color.green, color.blue, color.alpha);
+   id<MTLRenderCommandEncoder> encoder = [mNative->commands renderCommandEncoderWithDescriptor:pass];
+   encoder.label = @"Clear window";
+   [encoder endEncoding];
+}
+
+void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
+{
+   ensureCommandBuffer();
+
+   // A frame that never drew to the window still shows: cleared to black.
+   GFXMetalWindowNative* window = target->getNative();
+   if (!window->drawable)
+      _clearWindow(target, LinearColorF::BLACK);
+
+   if (window->drawable)
+      [mNative->commands presentDrawable:window->drawable];
+   window->drawable = nil;
+   [mNative->commands commit];
+   mNative->commands = nil;
 }
 
 void GFXMetalDevice::clearColorAttachment(const U32 attachment, const LinearColorF& color)
