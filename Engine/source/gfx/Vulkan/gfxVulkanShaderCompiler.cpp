@@ -129,7 +129,7 @@ namespace
    class IncludeHandler : public IDxcIncludeHandler
    {
    public:
-      explicit IncludeHandler(IDxcUtils* utils) : mUtils(utils), mRefs(1) {}
+      IncludeHandler(IDxcUtils* utils, Vector<String>* opened) : mUtils(utils), mOpened(opened), mRefs(1) {}
 
       HRESULT STDMETHODCALLTYPE LoadSource(LPCWSTR pFilename, IDxcBlob** ppIncludeSource) override
       {
@@ -138,6 +138,7 @@ namespace
 
          void* data = NULL;
          U32 size = 0;
+         String foundPath = path;
          if (!Torque::FS::ReadFile(path, data, size, true))
          {
             // DXC joins the include onto the including file's directory.
@@ -158,7 +159,10 @@ namespace
                rest = rest.substr(slash + 1);
                found = Torque::FS::ReadFile(rest, data, size, true);
             }
+            foundPath = rest;
          }
+         if (mOpened && !mOpened->contains(foundPath))
+            mOpened->push_back(foundPath);
 
          IDxcBlobEncoding* blob = NULL;
          const HRESULT hr = mUtils->CreateBlob(data, size, DXC_CP_UTF8, &blob);
@@ -192,6 +196,7 @@ namespace
    private:
       virtual ~IncludeHandler() {}
       IDxcUtils* mUtils;
+      Vector<String>* mOpened;   ///< Every include opened, as Torque's file system found it.
       ULONG mRefs;
    };
 
@@ -271,7 +276,8 @@ static void useUnknownStorageFormats(Vector<U32>& spirv)
 }
 
 bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, const Vector<Macro>& macros,
-                                      U32 cbufferBase, Vector<U32>& outSpirv, String& outLog)
+                                      U32 cbufferBase, Vector<U32>& outSpirv, String& outLog,
+                                      Vector<String>* outIncludes)
 {
    outSpirv.clear();
    outLog = String::EmptyString;
@@ -332,7 +338,7 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    buffer.Size = sourceSize;
    buffer.Encoding = DXC_CP_UTF8;
 
-   IncludeHandler* includes = new IncludeHandler(sUtils);
+   IncludeHandler* includes = new IncludeHandler(sUtils, outIncludes);
    IDxcResult* result = NULL;
    HRESULT hr = sCompiler->Compile(&buffer, argPtrs.address(), argPtrs.size(), includes, __uuidof(IDxcResult), (void**)&result);
    includes->Release();

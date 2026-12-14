@@ -230,6 +230,8 @@ private:
 
    void _destroyVulkanObjects();
    bool _loadStage(const Torque::Path& path, Stage stage, const Vector<GFXShaderMacro>& macros, StageCode& out);
+   /// True if the cached SPIR-V is newer than its source and every file it included (its .spvdeps list).
+   static bool _cacheIsCurrent(const Torque::Path& source, const Torque::Path& cachePath, const Torque::Path& depsPath);
    void _reflectResources(Stage stage, StageCode& stageCode);
    void _linkStages(StageCode& producer, StageCode& consumer);
    bool _createVulkanObjects(StageCode* stages);

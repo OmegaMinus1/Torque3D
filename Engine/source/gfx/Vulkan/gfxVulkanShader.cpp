@@ -590,25 +590,26 @@ bool GFXVulkanShader::_loadStage(const Torque::Path& path, Stage stage, const Ve
    cachePath.setExtension("spv");
    cachePath.setFileName(cachePath.getFileName() + "_" + Torque::getStringHash64(key));
 
-   if (Torque::FS::IsFile(cachePath))
+   // The files it included, one a line, beside it: the cache is stale once
+   // any of them is newer, as much as the source itself. One cached without
+   // the list (before it was kept) compiles again.
+   Torque::Path depsPath = cachePath;
+   depsPath.setExtension("spvdeps");
+
+   if (Torque::FS::IsFile(cachePath) && _cacheIsCurrent(path, cachePath, depsPath))
    {
-      Torque::FS::FileNodeRef source = Torque::FS::GetFileNode(path);
-      Torque::FS::FileNodeRef cached = Torque::FS::GetFileNode(cachePath);
-      if (source != NULL && cached != NULL && cached->getModifiedTime() >= source->getModifiedTime())
+      FileStream fs;
+      if (fs.open(cachePath, Torque::FS::File::Read))
       {
-         FileStream fs;
-         if (fs.open(cachePath, Torque::FS::File::Read))
+         const U32 size = fs.getStreamSize();
+         if (size >= 20 && (size % 4) == 0)
          {
-            const U32 size = fs.getStreamSize();
-            if (size >= 20 && (size % 4) == 0)
-            {
-               out.code.setSize(size / 4);
-               fs.read(size, out.code.address());
-               if (out.code[0] == 0x07230203)
-                  return true;
-            }
-            out.code.clear();
+            out.code.setSize(size / 4);
+            fs.read(size, out.code.address());
+            if (out.code[0] == 0x07230203)
+               return true;
          }
+         out.code.clear();
       }
    }
 
@@ -621,8 +622,9 @@ bool GFXVulkanShader::_loadStage(const Torque::Path& path, Stage stage, const Ve
    }
 
    String log;
+   Vector<String> includes;
    const bool compiled = GFXVulkanShaderCompiler::compile(path.getFullPath(), profile, compileMacros,
-                                                          kUniformBase[stage], out.code, log);
+                                                          kUniformBase[stage], out.code, log, &includes);
    if (log.isNotEmpty())
    {
       if (!compiled && smLogErrors)
@@ -639,7 +641,37 @@ bool GFXVulkanShader::_loadStage(const Torque::Path& path, Stage stage, const Ve
 
    FileStream fs;
    if (fs.open(cachePath, Torque::FS::File::Write))
+   {
       fs.write(out.code.size() * sizeof(U32), out.code.address());
+      fs.close();
+      FileStream deps;
+      if (deps.open(depsPath, Torque::FS::File::Write))
+         for (U32 i = 0; i < includes.size(); i++)
+            deps.writeLine((const U8*)includes[i].c_str());
+   }
+   return true;
+}
+
+bool GFXVulkanShader::_cacheIsCurrent(const Torque::Path& source, const Torque::Path& cachePath,
+                                      const Torque::Path& depsPath)
+{
+   Torque::FS::FileNodeRef cached = Torque::FS::GetFileNode(cachePath);
+   Torque::FS::FileNodeRef src = Torque::FS::GetFileNode(source);
+   if (cached == NULL || src == NULL || cached->getModifiedTime() < src->getModifiedTime())
+      return false;
+   FileStream deps;
+   if (!deps.open(depsPath, Torque::FS::File::Read))
+      return false;
+   char line[1024];
+   while (deps.getStatus() == Stream::Ok)
+   {
+      deps.readLine((U8*)line, sizeof(line));
+      if (!line[0])
+         continue;
+      Torque::FS::FileNodeRef include = Torque::FS::GetFileNode(line);
+      if (include == NULL || cached->getModifiedTime() < include->getModifiedTime())
+         return false;
+   }
    return true;
 }
 

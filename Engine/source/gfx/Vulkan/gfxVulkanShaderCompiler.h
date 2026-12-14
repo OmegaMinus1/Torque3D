@@ -58,8 +58,9 @@ namespace GFXVulkanShaderCompiler
    ///                     against it through Torque's file system.
    /// @param profile      vs_6_0, ps_6_0 or gs_6_0.
    /// @param cbufferBase  Binding of b0 for this stage.
+   /// @param outIncludes  If given, every file the source included (nested ones too), as opened.
    bool compile(const String& path, const char* profile, const Vector<Macro>& macros, U32 cbufferBase,
-                Vector<U32>& outSpirv, String& outLog);
+                Vector<U32>& outSpirv, String& outLog, Vector<String>* outIncludes = NULL);
 
    /// True once DXC has loaded; false if the library is missing.
    bool isAvailable();
