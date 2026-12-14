@@ -40,8 +40,10 @@
 ///   8, built with AVX2      one 256-bit vector
 ///   8, ARM64                two 128-bit vectors side by side (a Pair): every operation does both halves, so two
 ///                           independent chains keep both NEON pipes busy. On a Cortex-A76 this was 25% faster on one
-///                           core than 4 lanes; GCC's own 8-wide vector type on NEON was 2.5x slower. Not yet
-///                           measured on an engine loop: profile an ARM64 build before relying on it.
+///                           core than 4 lanes; GCC's own 8-wide vector type on NEON was 2.5x slower. A Pi 5
+///                           (GCC 14, -O2) running a vertex-style kernel (sin, cos, a normalise) over 64K items:
+///                           scalar 1.42 ms, 4 lanes 0.63 ms, 4 + 4 lanes 0.50 ms. An engine loop is not yet
+///                           measured: profile an ARM64 build of the engine before relying on it.
 ///
 /// The raw vectors are GCC / Clang vector extensions, so this header is for GCC and Clang only:
 /// TORQUE_HAVE_SIMD_LANES is 1 there and 0 elsewhere (MSVC), where callers keep their scalar loop.
