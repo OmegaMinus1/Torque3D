@@ -244,6 +244,14 @@ function HDRPostFX::setShaderConsts( %this )
    %this.setShaderConst( "$g_fMiddleGray", $PostFX::HDRPostFX::keyValue );
 
    %minLuminace = $PostFX::HDRPostFX::minLuminace;
+   // The floor is also the darkest scene auto exposure brightens for: at the
+   // preset's 0.5 against a key of 0.5 it never brightens at all. The raster
+   // hides that, its unshadowed sky ambient keeping caves and interiors lit;
+   // ray traced and path traced light leaves them as dark as they are, so
+   // there the eye adapts further. 0.15 lights a cave lit only by its lamps
+   // about as the raster does; 0.05 blows out lava, lamps and waterfalls.
+   if ( $pref::Video::RT::enable || ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) )
+      %minLuminace = getMin( %minLuminace, $pref::Video::RT::minLuminance $= "" ? 0.15 : $pref::Video::RT::minLuminance );
    if ( %minLuminace <= 0.0 )
    {
       // The min should never be pure zero else the
