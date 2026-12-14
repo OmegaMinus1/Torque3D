@@ -423,7 +423,7 @@ inline void MatrixF::normalize()
 // row of A is read before its own row is written, so r may be a or b.
 #if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
-TORQUE_FORCEINLINE inline void mMatrixMul44(const F32* a, const F32* b, F32* r)
+TORQUE_FORCEINLINE void mMatrixMul44(const F32* a, const F32* b, F32* r)
 {
    const __m128 b0 = _mm_loadu_ps(b), b1 = _mm_loadu_ps(b + 4), b2 = _mm_loadu_ps(b + 8), b3 = _mm_loadu_ps(b + 12);
    for (U32 i = 0; i < 16; i += 4)

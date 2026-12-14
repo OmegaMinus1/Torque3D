@@ -214,10 +214,10 @@ protected:
 
 public:
 
-   inline TORQUE_FORCEINLINE static void init(const dsize_t byteSize) { return smFrameAllocator.init(byteSize); }
-   inline TORQUE_FORCEINLINE static void destroy() { smFrameAllocator.destroy(); }
+   TORQUE_FORCEINLINE static void init(const dsize_t byteSize) { return smFrameAllocator.init(byteSize); }
+   TORQUE_FORCEINLINE static void destroy() { smFrameAllocator.destroy(); }
 
-   inline TORQUE_FORCEINLINE static void* alloc(const dsize_t numBytes)
+   TORQUE_FORCEINLINE static void* alloc(const dsize_t numBytes)
    {
 #ifdef TORQUE_MEM_DEBUG
       const dsize_t allocBytes = smFrameAllocator.getPositionBytes();
@@ -226,11 +226,11 @@ public:
       return smFrameAllocator.allocBytes(numBytes);
    }
 
-   inline TORQUE_FORCEINLINE static U32 getWaterMark() { return smFrameAllocator.getPosition(); }
-   inline TORQUE_FORCEINLINE static dsize_t getWaterMarkBytes() { return smFrameAllocator.getPositionBytes(); }
-   inline TORQUE_FORCEINLINE static void setWaterMark(U32 pos) { return smFrameAllocator.setPosition(pos); }
+   TORQUE_FORCEINLINE static U32 getWaterMark() { return smFrameAllocator.getPosition(); }
+   TORQUE_FORCEINLINE static dsize_t getWaterMarkBytes() { return smFrameAllocator.getPositionBytes(); }
+   TORQUE_FORCEINLINE static void setWaterMark(U32 pos) { return smFrameAllocator.setPosition(pos); }
 
-   inline TORQUE_FORCEINLINE static U32 getHighWaterMark() { return smFrameAllocator.getSizeBytes(); }
+   TORQUE_FORCEINLINE static U32 getHighWaterMark() { return smFrameAllocator.getSizeBytes(); }
 };
 
 /// Helper class which saves and restores the previous water mark level from FrameAllocator based on scope.
@@ -259,7 +259,7 @@ public:
    }
 
    /// Allocs numBytes of memory from FrameAllocator
-   inline TORQUE_FORCEINLINE static void* alloc(const dsize_t numBytes)
+   TORQUE_FORCEINLINE static void* alloc(const dsize_t numBytes)
    {
       return FrameAllocator::alloc(numBytes);
    }
@@ -304,29 +304,29 @@ public:
 
    // Operators
 
-   inline TORQUE_FORCEINLINE T&       operator*() { return *mData; }
-   inline TORQUE_FORCEINLINE const T& operator*() const { return *mData; }
+   TORQUE_FORCEINLINE T&       operator*() { return *mData; }
+   TORQUE_FORCEINLINE const T& operator*() const { return *mData; }
 
-   inline TORQUE_FORCEINLINE T**        operator&() { return &mData; }
-   inline TORQUE_FORCEINLINE T* const * operator&() const { return &mData; }
+   TORQUE_FORCEINLINE T**        operator&() { return &mData; }
+   TORQUE_FORCEINLINE T* const * operator&() const { return &mData; }
 
-   inline TORQUE_FORCEINLINE operator T&() { return *mData; }
-   inline TORQUE_FORCEINLINE operator const T&() const { return *mData; }
+   TORQUE_FORCEINLINE operator T&() { return *mData; }
+   TORQUE_FORCEINLINE operator const T&() const { return *mData; }
 
-   inline TORQUE_FORCEINLINE operator T* () { return mData; }
-   inline TORQUE_FORCEINLINE operator const T* () const { return mData; }
+   TORQUE_FORCEINLINE operator T* () { return mData; }
+   TORQUE_FORCEINLINE operator const T* () const { return mData; }
 
-   inline TORQUE_FORCEINLINE operator T () { return *mData; }
-   inline TORQUE_FORCEINLINE operator const T () const { return *mData; }
+   TORQUE_FORCEINLINE operator T () { return *mData; }
+   TORQUE_FORCEINLINE operator const T () const { return *mData; }
 
-   inline TORQUE_FORCEINLINE T& operator[](const dsize_t idx) { return mData[idx]; }
-   inline TORQUE_FORCEINLINE const T& operator[](const dsize_t idx) const { return mData[idx]; }
+   TORQUE_FORCEINLINE T& operator[](const dsize_t idx) { return mData[idx]; }
+   TORQUE_FORCEINLINE const T& operator[](const dsize_t idx) const { return mData[idx]; }
 
    // Utils
 
-   inline TORQUE_FORCEINLINE T* address() const { return mData; }
-   inline TORQUE_FORCEINLINE const U32 size() const { return mSize; }
-   inline TORQUE_FORCEINLINE const U32 getObjectCount() const { return mSize; }
+   TORQUE_FORCEINLINE T* address() const { return mData; }
+   TORQUE_FORCEINLINE const U32 size() const { return mSize; }
+   TORQUE_FORCEINLINE const U32 getObjectCount() const { return mSize; }
 };
 
 
