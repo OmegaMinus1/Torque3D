@@ -60,10 +60,17 @@ else()
 	
 
 	if(UNIX AND NOT APPLE)
-		if(GIT_CI_BUILD)
-			set(VCPKG_TARGET_TRIPLET "x64-linux-mixed-release" CACHE STRING "")
+		# project() hasn't run yet (CMAKE_HOST_SYSTEM_PROCESSOR is still empty): ask for the machine's processor.
+		cmake_host_system_information(RESULT _torqueHostArch QUERY OS_PLATFORM)
+		if(_torqueHostArch MATCHES "^(aarch64|arm64|ARM64)$")
+			set(TORQUE_VCPKG_LINUX_ARCH "arm64")
 		else()
-			set(VCPKG_TARGET_TRIPLET "x64-linux-mixed" CACHE STRING "")
+			set(TORQUE_VCPKG_LINUX_ARCH "x64")
+		endif()
+		if(GIT_CI_BUILD)
+			set(VCPKG_TARGET_TRIPLET "${TORQUE_VCPKG_LINUX_ARCH}-linux-mixed-release" CACHE STRING "")
+		else()
+			set(VCPKG_TARGET_TRIPLET "${TORQUE_VCPKG_LINUX_ARCH}-linux-mixed" CACHE STRING "")
 		endif()
 	endif()
 
@@ -73,7 +80,11 @@ set(VCPKG_OVERLAY_TRIPLETS "${CMAKE_SOURCE_DIR}/Tools/CMake/vcpkg/triplets" CACH
 set(VCPKG_OVERLAY_PORTS "${CMAKE_SOURCE_DIR}/Tools/CMake/vcpkg/ports" CACHE STRING "")
 set(VCPKG_INSTALL_OPTIONS "--clean-after-build" CACHE STRING "")
 set(ENV{VCPKG_LIB_SOURCE_ROOT} "${CMAKE_SOURCE_DIR}/Engine/lib")
-set(ENV{VCPKG_KEEP_ENV_VARS} "VCPKG_LIB_SOURCE_ROOT")
+# ARM64 Linux has no DXC download: the directx-dxc overlay port takes one built from source from here.
+set(TORQUE_DXC_ROOT "" CACHE PATH "ARM64 Linux only: a DXC built from source (include/dxc, lib, bin)")
+mark_as_advanced(TORQUE_DXC_ROOT)
+set(ENV{TORQUE_DXC_ROOT} "${TORQUE_DXC_ROOT}")
+set(ENV{VCPKG_KEEP_ENV_VARS} "VCPKG_LIB_SOURCE_ROOT;TORQUE_DXC_ROOT")
 # All include directories to search. Modules should append to this when they want includes to point
 # into themselves.
 set(TORQUE_INCLUDE_DIRECTORIES "")
