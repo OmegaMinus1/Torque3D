@@ -42,6 +42,7 @@
 
 #ifndef TORQUE_TGB_ONLY
 #include "materials/materialDefinition.h"
+#include "platform/platformBusy.h"
 #endif
 
 using namespace Compiler;
@@ -597,6 +598,9 @@ TORQUE_FORCEINLINE void doIntOperation()
 U32 gExecCount = 0;
 Con::EvalResult CodeBlock::exec(U32 ip, const char* functionName, Namespace* thisNamespace, U32 argc, ConsoleValue* argv, bool noCalls, StringTableEntry packageName, S32 setFrame)
 {
+   // Loads run as script and block the event loop: keep a busy pointer moving.
+   PlatformBusy::tick();
+
 #ifdef TORQUE_DEBUG
    U32 stackStart = _STK;
    gExecCount++;

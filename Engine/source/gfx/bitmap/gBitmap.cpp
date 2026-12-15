@@ -33,6 +33,7 @@
 #include "platform/profiler.h"
 #include "console/engineAPI.h"
 #include "gfx/bitmap/ddsFile.h"
+#include "platform/platformBusy.h"
 
 using namespace Torque;
 
@@ -1737,6 +1738,7 @@ template<> ResourceBase::Signature  Resource<GBitmap>::signature()
 
 Resource<GBitmap> GBitmap::load(const Torque::Path& path)
 {
+   PlatformBusy::tick();
    Resource<GBitmap> ret = _load(path);
    if (ret != NULL)
       return ret;

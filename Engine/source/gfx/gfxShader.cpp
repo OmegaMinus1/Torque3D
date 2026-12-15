@@ -26,6 +26,7 @@
 #include "shaderGen/conditionerFeature.h"
 #include "core/volume.h"
 #include "console/engineAPI.h"
+#include "platform/platformBusy.h"
 
 
 Vector<GFXShaderMacro> GFXShader::smGlobalMacros;
@@ -91,8 +92,12 @@ bool GFXShader::init(   F32 pixVersion,
    // conditioner features have been updated.
    ConditionerFeature::updateConditioners();
 
-   // Now do the real initialization.
-   if ( !_init() )
+   // Now do the real initialization. Compiling can take a while and blocks
+   // the event loop: keep a busy pointer moving on either side of it.
+   PlatformBusy::tick();
+   const bool ok = _init();
+   PlatformBusy::tick();
+   if ( !ok )
       return false;
 
    _updateDesc();

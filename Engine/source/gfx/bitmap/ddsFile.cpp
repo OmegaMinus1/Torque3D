@@ -34,6 +34,7 @@
 #include "console/engineAPI.h"
 
 #include <squish.h>
+#include "platform/platformBusy.h"
 
 S32 DDSFile::smActiveCopies = 0;
 U32 DDSFile::smDropMipCount = 0;
@@ -638,6 +639,7 @@ template<> ResourceBase::Signature  Resource<DDSFile>::signature()
 Resource<DDSFile> DDSFile::load( const Torque::Path &path, U32 dropMipCount )
 {
    PROFILE_SCOPE( DDSFile_load );
+   PlatformBusy::tick();
    
    // HACK:  It sucks that we cannot pass parameters into 
    // the resource manager loading system.

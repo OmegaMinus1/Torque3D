@@ -25,6 +25,8 @@
 #include "windowManager/sdl/sdlWindow.h"
 #include "windowManager/sdl/sdlWindowMgr.h"
 #include "windowManager/sdl/sdlCursorController.h"
+#include "platform/platformBusy.h"
+#include "platform/threads/thread.h"
 #include "platform/platformInput.h"
 #include "console/engineAPI.h"
 #include "gfx/bitmap/gBitmap.h"
@@ -526,6 +528,9 @@ static void applyLogoCursor()
       sgLogoActive  = true;
       sgLogoFrame   = -1;
       sgLogoStartMs = Platform::getRealMilliseconds();
+      // Long loads block the event loop; they call PlatformBusy::tick().
+      PlatformBusy::smTick   = &PlatformCursorControllerSDL::tickLogoCursor;
+      PlatformBusy::smActive = true;
       PlatformCursorControllerSDL::tickLogoCursor();
    }
    else
@@ -533,6 +538,7 @@ static void applyLogoCursor()
       // Back to the normal pointer: the one the GUI last asked for.
       sgLogoActive = false;
       sgLogoFrame  = -1;
+      PlatformBusy::smActive = false;
       SDL_SetCursor( sgRequestedCursor ? sgRequestedCursor : SDL_GetDefaultCursor() );
       freeLogoFrames();
    }
@@ -587,26 +593,27 @@ void PlatformCursorControllerSDL::startLogoCursorOnce()
 
 void PlatformCursorControllerSDL::tickLogoCursor()
 {
-   if ( !sgLogoActive )
+   // Called from the event loop, every repaint and, through PlatformBusy,
+   // from long loads that block both (scripts, levels, resources): so it
+   // does nothing until the frame changes, and only on the main thread.
+   if ( !sgLogoActive || !ThreadManager::isMainThread() )
       return;
 
    const U32 elapsed = Platform::getRealMilliseconds() - sgLogoStartMs;
    const S32 frame = (S32)( ( elapsed / kLogoFrameMs ) % kLogoFrames );
-   if ( frame != sgLogoFrame )
-   {
-      sgLogoFrame = frame;
-      SDL_SetCursor( sgLogoFrames[frame] );
-   }
+   if ( frame == sgLogoFrame )
+      return;
 
-#if defined( __APPLE__ )
-   // On macOS SDL only queues a pointer change, to be made the next time the
-   // app takes its events, and a load keeps it from taking them: the arrow
-   // stays, and after about two seconds macOS shows its spinning wait cursor.
-   // Taking the events here, which the canvas also calls on every repaint,
-   // makes the change and tells macOS the app still answers. They only go into
-   // SDL's queue; the game handles them as usual, in the event loop.
+   sgLogoFrame = frame;
+   SDL_SetCursor( sgLogoFrames[frame] );
+
+   // SDL only hands a pointer change to the system the next time the app
+   // takes its events: macOS queues it (and after about two seconds of not
+   // taking events shows its spinning wait cursor), and on Wayland the
+   // request waits in the connection until it is flushed. A load keeps the
+   // app from taking them, so take them here. They only go into SDL's queue;
+   // the game handles them as usual, in the event loop.
    SDL_PumpEvents();
-#endif
 }
 
 DefineEngineFunction( setLogoCursorAnimating, void, ( bool animating ), ,

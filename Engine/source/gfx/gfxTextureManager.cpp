@@ -35,6 +35,7 @@
 #include "console/consoleTypes.h"
 #include "console/engineAPI.h"
 #include "renderInstance/renderProbeMgr.h"
+#include "platform/platformBusy.h"
 
 using namespace Torque;
 
@@ -305,6 +306,7 @@ GFXTextureObject *GFXTextureManager::_createTexture(  GBitmap *bmp,
                                                       GFXTextureObject *inObj )
 {
    PROFILE_SCOPE( GFXTextureManager_CreateTexture_Bitmap );
+   PlatformBusy::tick();
    
    #ifdef DEBUG_SPEW
    Platform::outputDebugString( "[GFXTextureManager] _createTexture (GBitmap) '%s'",

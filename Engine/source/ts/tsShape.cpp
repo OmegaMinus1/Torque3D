@@ -38,6 +38,7 @@
 #include "core/util/endian.h"
 #include "core/stream/fileStream.h"
 #include "core/fileObject.h"
+#include "platform/platformBusy.h"
 
 // Vector<TSShape::ShapeRegistration>   TSShape::sShapeRegistrations(__FILE__, __LINE__);
 
@@ -2367,6 +2368,7 @@ void TSShape::write(Stream * s, bool saveOldFormat)
 
 bool TSShape::read(Stream * s)
 {
+   PlatformBusy::tick();
    // read version - read handles endian-flip
    s->read(&smReadVersion);
    mExporterVersion = smReadVersion >> 16;
