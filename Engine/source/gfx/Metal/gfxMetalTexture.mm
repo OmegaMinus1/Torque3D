@@ -549,6 +549,17 @@ bool GFXMetalTextureManager::_freeTexture(GFXTextureObject* texture, bool zombif
 // GFXMetalCubemap
 //-----------------------------------------------------------------------------
 
+/// A texture object a cube map or array owns, outside the manager's lists.
+/// The caller counts it in its profile's stats once it is made
+/// (GFXTextureProfile::updateStatsForCreation), as the manager does for its
+/// own: freeing it takes it off them.
+static GFXMetalTextureObject* newOwnedTexture(GFXTextureProfile* profile)
+{
+   GFXMetalTextureObject* tex = new GFXMetalTextureObject(GFX, profile);
+   tex->registerResourceWithDevice(GFX);
+   return tex;
+}
+
 GFXMetalCubemap::GFXMetalCubemap()
    : mSize(0),
      mFormat(GFXFormatR8G8B8A8)
@@ -567,9 +578,9 @@ void GFXMetalCubemap::_create(U32 size, GFXFormat format, U32 mipLevels, bool re
    mMipMapLevels = mipLevels ? mipLevels : fullMipChain(size);
 
    GFXTextureProfile* profile = renderTarget ? &GFXCubemapRenderTargetProfile : &GFXCubemapStaticTextureProfile;
-   GFXMetalTextureObject* tex = new GFXMetalTextureObject(GFX, profile);
-   tex->registerResourceWithDevice(GFX);
+   GFXMetalTextureObject* tex = newOwnedTexture(profile);
    GFXMetalTextureManager::createTexture(tex, size, size, 0, format, mMipMapLevels, 1);
+   GFXTextureProfile::updateStatsForCreation(tex);
    mTexture = tex;
    mInitialized = tex->getNative()->texture != nil;
 }
@@ -673,9 +684,9 @@ void GFXMetalCubemapArray::_create(U32 cubemapCount, U32 size, GFXFormat format)
    if (mMipMapLevels == 0)
       mMipMapLevels = fullMipChain(size);
 
-   GFXMetalTextureObject* tex = new GFXMetalTextureObject(GFX, &GFXCubemapStaticTextureProfile);
-   tex->registerResourceWithDevice(GFX);
+   GFXMetalTextureObject* tex = newOwnedTexture(&GFXCubemapStaticTextureProfile);
    GFXMetalTextureManager::createTexture(tex, size, size, 0, format, mMipMapLevels, getMax(cubemapCount, 1U), true);
+   GFXTextureProfile::updateStatsForCreation(tex);
    zeroTexture(tex->getNative()->texture, format);
    mTexture = tex;
 }
@@ -738,9 +749,9 @@ GFXMetalTextureArray::GFXMetalTextureArray()
 
 void GFXMetalTextureArray::init()
 {
-   GFXMetalTextureObject* tex = new GFXMetalTextureObject(GFX, &GFXStaticTextureProfile);
-   tex->registerResourceWithDevice(GFX);
+   GFXMetalTextureObject* tex = newOwnedTexture(&GFXStaticTextureProfile);
    GFXMetalTextureManager::createTexture(tex, mHeight, mWidth, 0, mFormat, mMipLevels, getMax(mArraySize, 1U), true);
+   GFXTextureProfile::updateStatsForCreation(tex);
    zeroTexture(tex->getNative()->texture, mFormat);
    mTexture = tex;
 }

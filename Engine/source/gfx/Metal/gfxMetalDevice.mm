@@ -215,6 +215,15 @@ void GFXMetalDevice::preDestroy()
       mGenericShader[i] = NULL;
    }
    mCurrentShader = NULL;
+   for (U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
+      mUnitTextures[i] = NULL;
+
+   // Kill the textures while this device's texture manager can still free
+   // them, as the GL and Vulkan devices do: textures still referenced (the
+   // manager's pooled render targets, say) are otherwise freed by the base
+   // manager's destructor, through a pure virtual.
+   if (mTextureManager)
+      mTextureManager->kill();
    Parent::preDestroy();
 }
 

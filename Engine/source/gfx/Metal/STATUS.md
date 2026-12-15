@@ -70,7 +70,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Unbound texture units | Done | 1x1 zero textures of the declared kind, as D3D11 reads zeros |
 | Occlusion queries (visibility result buffer), GPU timers (counter sample buffers) | Skeleton | Always "not occluded" |
 | Debug events | Done | Encoder debug groups and signposts, for Xcode's frame capture |
-| *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | Met | 2026-12-14: the main menu, and ExampleLevel against GL's screenshot. The T3D-Demos levels are not yet tried on the Mac. |
+| *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | Met | 2026-12-14: the main menu, ExampleLevel against GL's screenshot, and T3D-Demos' Pacific (terrain, foliage, water, sky, first-person weapon), validation silent and quitting cleanly. GL can't serve as Pacific's reference on the Mac: it stops on `formatByteSize - Cannot size a compressed format` in its own texture code. |
 
 ### 3. Render targets
 
@@ -99,6 +99,10 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | `setAccelStructure`, and `useResource` for everything the structures reference | Missing | Metal requires residency to be declared |
 | Inline ray queries from the HLSL `RayQuery<>` code (`intersector` in MSL) | Missing | |
 | The ray traced effects and the path tracer, each matched against Vulkan's picture | Missing | As in `gfx/D3D12/WORKLIST.md` Phase 5 |
+
+## Running the demo levels on the Mac
+
+`~/T3D-Demos/Torque3D.app` on the Mac is a copy of the built app whose `Contents/Resources` holds T3D-Demos' `core`, `tools`, `main.tscript` and `data` (without the cache and the character folders). After a rebuild, copy `Contents/MacOS/Torque3D` into it. Start Pacific with `schedule(3000, 0, StartGame, "FPSGameplay:PacificLevel", "SinglePlayer");`. The first run generates and compiles every shader (about a minute and a half); `data/cache/shaderCache/metal` keeps them.
 
 ## Debugging
 
