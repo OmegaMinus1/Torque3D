@@ -471,10 +471,11 @@ void main(uint3 id : SV_DispatchThreadID)
                // met what the raster sees now: on a surface past them, history
                // that met them (their edge, where traced samples met them and
                // the raster saw the ground behind) would be dragged along it
-               // as a dark trail; on them, history that met what's behind
-               // their edge would show as light specks along it.
-               if (ok && viewModelMoved != 0 && !sky)
-                  ok = dist > PT_VIEW_REACH ? then.z <= 0.02 : then.z >= 0.98;
+               // as a dark trail (the sky too: dotted lines off the weapon);
+               // on them, history that met what's behind their edge would
+               // show as light specks along it.
+               if (ok && viewModelMoved != 0)
+                  ok = sky || dist > PT_VIEW_REACH ? then.z <= 0.02 : then.z >= 0.98;
             }
             const bool inner = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             if (!ok)
