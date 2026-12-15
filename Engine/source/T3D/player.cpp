@@ -6328,12 +6328,20 @@ bool Player::getRTMountedImage( U32 imageSlot, MatrixF *world, TSShapeInstance *
    shape = image.shapeInstance[imageShapeIndex];
    if ( !shape )
       return false;
-   _getMountedImageRenderTransform( imageSlot, imageShapeIndex, false, world );
+   // Posed for this frame before anything is read from it: the gather runs before the image is
+   // drawn, and the eye node it hangs from (the weapon's bob and sway) and its meshes would
+   // otherwise be last frame's, a frame off the raster's (dark fringes and light specks along the
+   // weapon's edges in the path traced view as the player walks). Drawing it later reads the
+   // same pose.
    if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape )
-   {
       _holdImageGrip( imageSlot );
+   shape->animate();
+   if ( imageShapeIndex == ShapeBaseImageData::FirstPersonImageShape && mShapeFPInstance[imageSlot] )
+   {
+      mShapeFPInstance[imageSlot]->animate();
       extra = mShapeFPInstance[imageSlot];
    }
+   _getMountedImageRenderTransform( imageSlot, imageShapeIndex, false, world );
    return true;
 }
 
