@@ -2,7 +2,7 @@
 
 Date: 2026-12-14. Branch: `vulkan/m0-shader-prep`.
 
-This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. **Milestone 2 is done** (2026-12-14): HLSL shaders, buffers, textures, pipeline states and draws are real, and the main menu and ExampleLevel draw on the M5 with validation silent; ExampleLevel matches GL on the same Mac (mean difference 0.00004 of 255). **Milestone 3 is done** (2026-12-14): every demo level and both editors draw on Metal as on GL on the same Mac (see milestone 3). Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
+This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. **Milestone 2 is done** (2026-12-14): HLSL shaders, buffers, textures, pipeline states and draws are real, and the main menu and ExampleLevel draw on the M5 with validation silent; ExampleLevel matches GL on the same Mac (mean difference 0.00004 of 255). **Milestone 3 is done** (2026-12-14): every demo level and both editors draw on Metal as on GL on the same Mac (see milestone 3). **Milestones 4 and 5 are done** (2026-12-14): compute, bindless textures and ray tracing; GPU skinning, the FFT ocean, RT shadows, AO, GI, reflections and the path tracer run on the M5 with validation silent. Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
 The layout matches `gfx/D3D12` (same classes, same milestones), so the two backends can be filled in side by side. Like D3D12, Metal is an explicit API close to Vulkan, so `gfx/Vulkan` is the model for frames in flight, upload rings, pipeline caching, bindless resources and the ray tracing entry points.
 
@@ -29,12 +29,13 @@ The layout matches `gfx/D3D12` (same classes, same milestones), so the two backe
 | `gfxMetalAdapters.mm` | `enumerateAdapters`: `MTLCopyAllDevices` on macOS (`GFXMetalCopyDevices`, shared with the device), keeping GPUs of the Metal 3 family, with SDL's display modes. Logs whether each GPU supports ray tracing. |
 | `gfxMetalBuffer.h/.mm` | Vertex and index buffers: volatile data in frame memory, dynamic data from a CPU copy each frame, static data in a shared buffer (replaced if a frame in flight uses it) |
 | `gfxMetalTexture.h/.mm` | Texture objects (shared storage written with `replaceRegion`; render targets private, written by blit), the texture manager (bitmaps, DDS, volumes, GPU mips), cube maps; cube map and texture arrays are stubs |
-| `gfxMetalShader.h/.mm` | HLSL to MSL, reflection, constant handles and constant buffers (the Vulkan backend's layout) |
+| `gfxMetalShader.h/.mm` | HLSL to MSL, reflection, constant handles and constant buffers (the Vulkan backend's layout); compute pipelines; argument buffers for the bindless table |
+| `gfxMetalAccel.h/.mm` | Acceleration structures: bottom-level builds, refits and compaction, top-level builds with user-ID instances, the instance table, binding |
 | `gfxMetalTarget.h/.mm` | Window target (the window's `CAMetalLayer`, a drawable a frame, a depth buffer) and texture target (attachments, mips after rendering) |
 | `gfxMetalResources.h/.mm` | Card profiler, state block (sampler and depth-stencil states), vertex declaration (elements by semantic), occlusion query (a count in the device's visibility result buffer), fence (the submission it was issued in) |
 | `gfxMetalUtils.h` | `GFXMETAL_NOT_IMPLEMENTED()` |
 
-The ray tracing and compute virtuals on `GFXDevice` (`supportsCompute`, `dispatch`, `createBottomAccel`, `getRayTracingCaps`, ...) are not overridden yet. Their base defaults report "not supported", so the RT scene code stays off on this device.
+Buffers read by GPU address, storage buffers, bindless textures and acceleration structures are kept resident by one `MTLResidencySet` on the queue; one `MTLFence` (the address fence) orders compute passes, acceleration structure builds and render passes that read what the others write.
 
 ## Milestones
 
@@ -87,18 +88,24 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 ### 4. Compute and bindless
 
-`supportsCompute` and `dispatch` on compute encoders, storage textures and buffers, memory barriers, and the bindless texture table as argument buffers (tier 2 on Apple silicon). The shader side needs the pointer-free buffer loads from `gfx/D3D12/WORKLIST.md` Phase 1, or Metal's GPU addresses, which can serve `vk::RawBufferLoad` more directly. GPU skinning (`skinC.hlsl`) is the first user. All **Missing**.
+| Item | Status | Notes |
+|---|---|---|
+| `supportsCompute`, `dispatch`, compute shaders (`cs_6_5`) | Done | HLSL to SPIR-V to MSL as the other stages; thread group size from reflection |
+| Storage textures and buffers, buffers by GPU address (`vk::RawBufferLoad`) | Done | SPIRV-Cross turns raw loads into device pointers; buffers read by address are resident. Its `as_type` pointer casts are rewritten to `reinterpret_cast`, which Metal accepts. |
+| Memory barriers | Done | The address fence: compute and build encoders wait for it and update it; render passes update it and wait for it after a compute pass |
+| Bindless texture table | Done | A tier 2 argument buffer at buffer 19: 15360 2D textures, then 1024 cube maps, by `gpuResourceID`; slots are freed once the frame is done |
+| *Done when:* GPU skinning and the FFT ocean run. | **Met** | 2026-12-14: Convex Land with GPU skinning matches GL (mean difference 0.80 of 255); the FFT ocean renders. |
 
 ### 5. Ray tracing (Metal RT)
 
 | Item | Status | Notes |
 |---|---|---|
-| `getRayTracingCaps` from `supportsRaytracing` and the GPU family | Missing | The M3 generation onward has hardware ray tracing; the M5 is the first test machine. |
-| Bottom-level structures (`MTLPrimitiveAccelerationStructureDescriptor`): build, refit for skinned meshes, compaction | Missing | |
-| Top-level structures (`MTLInstanceAccelerationStructureDescriptor`) from `GFXAccelInstance`: transform, instance ID, mask, cull flags; static and per-frame | Missing | |
-| `setAccelStructure`, and `useResource` for everything the structures reference | Missing | Metal requires residency to be declared |
-| Inline ray queries from the HLSL `RayQuery<>` code (`intersector` in MSL) | Missing | |
-| The ray traced effects and the path tracer, each matched against Vulkan's picture | Missing | As in `gfx/D3D12/WORKLIST.md` Phase 5 |
+| `getRayTracingCaps` | Done | Where `supportsRaytracing` and `supportsRaytracingFromRender` hold and the bindless table exists |
+| Bottom-level structures: build, refit, compaction | Done | Positions copied into frame memory, or compute-written ones found by address among the resident buffers; compaction once the build's frame is done |
+| Top-level structures from `GFXAccelInstance` | Done | User-ID instances: the ID names a row of the instance table (`rtMetalInstances`, buffer 18) holding InstanceID and the hit table index, which SPIRV-Cross can't translate. Counter-clockwise front faces, as Vulkan's flipped facing; inactive instances get mask 0. |
+| `setAccelStructure`, residency | Done | Structures at buffers 16-17 (an empty one where none is set); all structures are in the residency set |
+| Inline ray queries (`intersection_query` in MSL) | Done | The shared HLSL reads instance IDs through `RT_INSTANCE_ID` and `RT_HIT_GROUP_INDEX` |
+| The ray traced effects and the path tracer | Done, by eye | 2026-12-14 on Pacific: RT shadows (alpha-tested leaves included), AO, GI, reflections and the path tracer render; the facing debug view shows terrain and rocks front-facing. Not yet compared with Vulkan from the same camera. |
 
 ## Running the demo levels on the Mac
 
