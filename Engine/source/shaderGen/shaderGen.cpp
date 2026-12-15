@@ -174,6 +174,10 @@ void ShaderGen::initShaderGen()
          shaderPath += "/vulkan";
       else if (GFX && GFX->getAdapterType() == Metal)
          shaderPath += "/metal";
+      // The folder may not exist yet (a fresh game folder, or the first
+      // run of a device): writes into a missing folder fail silently, and
+      // every generated shader with them.
+      Torque::FS::CreatePath( shaderPath + "/" );
       Torque::FS::Mount( "shadergen", shaderPath + "/" );
    }
 
