@@ -157,6 +157,10 @@ function StartupGui::onDone(%this)
       }
    }   
    
+   // Going straight to an editor skips the main menu: stop the startup logo here.
+   if (($startGUIEditor || $startWorldEditor) && isFunction("setLogoCursorAnimating"))
+      setLogoCursorAnimating(false);
+
    if ($startGUIEditor) fastLoadGUIEdit(1);
    if ($startWorldEditor) fastLoadWorldEdit(1);
 }

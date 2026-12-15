@@ -7,6 +7,10 @@ function MainMenuGui::onAdd(%this)
 
 function MainMenuGui::onWake(%this)
 {
+   // The menu is up: swap the spinning startup logo for the normal pointer.
+   if(isFunction("setLogoCursorAnimating"))
+      setLogoCursorAnimating(false);
+
    $MenuList = MainMenuButtonList;
    $MenuList.listPosition = 0;
    

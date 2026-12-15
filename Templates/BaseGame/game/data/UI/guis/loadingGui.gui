@@ -109,3 +109,16 @@ $guiContent = new GuiControl(LoadingGui) {
    };
 };
 //--- OBJECT WRITE END ---
+
+// While a level loads, the pointer is the spinning Torque3D logo.
+function LoadingGui::onWake(%this)
+{
+   if(isFunction("pushLoadingCursor"))
+      pushLoadingCursor();
+}
+
+function LoadingGui::onSleep(%this)
+{
+   if(isFunction("popLoadingCursor"))
+      popLoadingCursor();
+}

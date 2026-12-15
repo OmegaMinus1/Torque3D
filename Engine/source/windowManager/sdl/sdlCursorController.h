@@ -45,6 +45,22 @@ public:
    U32 getDoubleClickTime() override;
    S32 getDoubleClickWidth() override;
    S32 getDoubleClickHeight() override;
+
+   /// The spinning Torque3D logo (three T's) shown while the game starts up.
+   /// While it is on, setCursorShape() only records the shape the GUI asks for;
+   /// turning it off puts that shape back.
+   static void setLogoCursorAnimating( bool on );
+   static bool isLogoCursorAnimating();
+
+   /// Waits on loads: the logo spins while any is held. Waits may overlap.
+   static void pushLoadingCursor();
+   static void popLoadingCursor();
+
+   /// Turns the logo cursor on the first time a window is made, and never again.
+   static void startLogoCursorOnce();
+
+   /// Advances the logo animation; called once per pass of the SDL event loop.
+   static void tickLogoCursor();
 };
 
 

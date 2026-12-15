@@ -29,6 +29,7 @@
 #include "core/strings/unicode.h"
 #include "gfx/bitmap/gBitmap.h"
 
+#include "windowManager/sdl/sdlCursorController.h"
 #include "SDL.h"
 
 // ------------------------------------------------------------------------
@@ -330,6 +331,9 @@ PlatformWindow *PlatformWindowManagerSDL::createWindow(GFXDevice *device, const 
    SDL_SetWindowMinimumSize(window->mWindowHandle, Con::getIntVariable("$Video::minimumXResolution", 1024),
          Con::getIntVariable("$Video::minimumYResolution", 720));
 
+   // The spinning logo pointer, from the first window until the main menu.
+   PlatformCursorControllerSDL::startLogoCursorOnce();
+
    return window;
 }
 
@@ -346,6 +350,8 @@ void* PlatformWindowManagerSDL::getParentWindow()
 
 void PlatformWindowManagerSDL::_process()
 {
+   PlatformCursorControllerSDL::tickLogoCursor();
+
    SDL_Event evt;
    while( SDL_PollEvent(&evt) )
    {      

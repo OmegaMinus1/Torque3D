@@ -60,6 +60,10 @@ $guiContent = new GuiControl(EditorLoadingGui,EditorGuiGroup) {
 
 function EditorLoadingGui::onWake(%this)
 {
+   // While the editor loads, the pointer is the spinning Torque3D logo.
+   if(isFunction("pushLoadingCursor"))
+      pushLoadingCursor();
+
    %res = %this.getExtent();
    %resX = getWord(%res, 0);
    %resY = getWord(%res, 1);
@@ -84,6 +88,12 @@ function displayEditorLoadingGui(%displayText)
    
    Canvas.pushDialog( EditorLoadingGui );
    Canvas.repaint();
+}
+
+function EditorLoadingGui::onSleep(%this)
+{
+   if(isFunction("popLoadingCursor"))
+      popLoadingCursor();
 }
 
 function hideEditorLoadingGui()
