@@ -243,6 +243,12 @@ void GFXMetalTextureTarget::attachTexture(RenderSlot slot, GFXCubemap* tex, U32 
    invalidateState();
 }
 
+/// The multisampled texture a slot's texture draws into, if it has one.
+static id<MTLTexture> slotMsaa(const GFXTexHandle& tex)
+{
+   return tex.isValid() ? static_cast<GFXMetalTextureObject*>(tex.getPointer())->getNative()->msaa : nil;
+}
+
 static id<MTLTexture> slotTexture(const GFXTexHandle& tex, const GFXCubemapHandle& cube)
 {
    if (tex.isValid())
@@ -263,14 +269,16 @@ void GFXMetalTextureTarget::getPass(GFXMetalPassDesc& pass)
       id<MTLTexture> tex = slotTexture(mTextures[slot], mCubemaps[slot]);
       if (!tex)
          continue;
-      pass.color[i] = tex;
-      pass.colorLevel[i] = mMipLevels[slot];
-      pass.colorSlice[i] = mSlices[slot];
+      id<MTLTexture> msaa = slotMsaa(mTextures[slot]);
+      pass.color[i] = msaa ? msaa : tex;
+      pass.colorLevel[i] = msaa ? 0 : mMipLevels[slot];
+      pass.colorSlice[i] = msaa ? 0 : mSlices[slot];
       pass.colorCount = i + 1;
    }
-   pass.depth = slotTexture(mTextures[DepthStencil], mCubemaps[DepthStencil]);
-   pass.depthLevel = mMipLevels[DepthStencil];
-   pass.depthSlice = mSlices[DepthStencil];
+   id<MTLTexture> depthMsaa = slotMsaa(mTextures[DepthStencil]);
+   pass.depth = depthMsaa ? depthMsaa : slotTexture(mTextures[DepthStencil], mCubemaps[DepthStencil]);
+   pass.depthLevel = depthMsaa ? 0 : mMipLevels[DepthStencil];
+   pass.depthSlice = depthMsaa ? 0 : mSlices[DepthStencil];
 
    // The window's depth buffer serves a target its size only.
    if (!pass.depth && mDefaultDepth)
@@ -304,11 +312,19 @@ void GFXMetalTextureTarget::deactivate()
 
 void GFXMetalTextureTarget::resolve()
 {
-   // Multisampled targets come with milestone 3: nothing to resolve.
+   // Multisampled attachments into their textures.
+   for (U32 slot = 0; slot < MaxRenderSlotId; slot++)
+   {
+      id<MTLTexture> msaa = slotMsaa(mTextures[slot]);
+      if (msaa)
+         GFXMetalResolve(msaa, slotTexture(mTextures[slot], mCubemaps[slot]));
+   }
 }
 
 void GFXMetalTextureTarget::resolveTo(GFXTextureObject* tex)
 {
+   if (slotMsaa(mTextures[Color0]))
+      resolve();
    // Colour 0 into a texture of the same format.
    id<MTLTexture> from = slotTexture(mTextures[Color0], mCubemaps[Color0]);
    GFXMetalTextureObject* dst = static_cast<GFXMetalTextureObject*>(tex);

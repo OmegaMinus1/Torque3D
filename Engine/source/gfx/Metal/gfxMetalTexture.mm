@@ -390,8 +390,34 @@ void GFXMetalTextureManager::createTexture(GFXMetalTextureObject* tex, U32 heigh
    desc.storageMode = shared ? MTLStorageModeShared : MTLStorageModePrivate;
    desc.swizzle = info.swizzle;
 
-   tex->mNative->texture = [metalDevice()->getNative()->device newTextureWithDescriptor:desc];
+   id<MTLDevice> device = metalDevice()->getNative()->device;
+   tex->mNative->texture = [device newTextureWithDescriptor:desc];
    tex->mNative->shared = shared;
+
+   // An antialias level on a 2D render target: passes draw into a
+   // multisampled texture of the nearest supported count, resolved into
+   // this one (GFXMetalTextureTarget::resolve), as on Vulkan.
+   tex->mNative->msaa = nil;
+   if (tex->mAntialiasLevel > 1 && desc.textureType == MTLTextureType2D && (renderTarget || depthTarget))
+   {
+      U32 count = 1;
+      while ((count << 1) <= (U32)tex->mAntialiasLevel && (count << 1) <= 8 &&
+             [device supportsTextureSampleCount:count << 1])
+         count <<= 1;
+      if (count > 1)
+      {
+         MTLTextureDescriptor* ms = [MTLTextureDescriptor new];
+         ms.textureType = MTLTextureType2DMultisample;
+         ms.pixelFormat = info.format;
+         ms.width = desc.width;
+         ms.height = desc.height;
+         ms.sampleCount = count;
+         ms.usage = MTLTextureUsageRenderTarget;
+         ms.storageMode = MTLStorageModePrivate;
+         tex->mNative->msaa = [device newTextureWithDescriptor:ms];
+         tex->mNative->msaa.label = @"Multisampled target";
+      }
+   }
    if (!tex->mNative->texture)
       Con::errorf("GFXMetalTextureManager - could not make a %ux%u texture of format %d ('%s')", width, height,
                   (S32)format, profile ? profile->getName().c_str() : "");
@@ -422,7 +448,6 @@ GFXTextureObject* GFXMetalTextureManager::_createTextureObject(U32 height, U32 w
    }
 
    tex->mProfile = profile;
-   // Multisampled targets: milestone 3.
    tex->mAntialiasLevel = antialiasLevel;
    createTexture(tex, height, width, depth, format, numMipLevels, arraySize);
    return tex;
@@ -542,6 +567,7 @@ bool GFXMetalTextureManager::_freeTexture(GFXTextureObject* texture, bool zombif
 {
    // Frames still on the GPU keep their own reference to the texture.
    static_cast<GFXMetalTextureObject*>(texture)->getNative()->texture = nil;
+   static_cast<GFXMetalTextureObject*>(texture)->getNative()->msaa = nil;
    return true;
 }
 

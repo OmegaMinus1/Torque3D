@@ -100,6 +100,8 @@ GFXMetalDevice::GFXMetalDevice(U32 adapterIndex)
      mAdapterIndex(adapterIndex),
      mPixVersion(5.0f),
      mFrameNumber(0),
+     mSubmitSerial(1),
+     mActiveQuery(-1),
      mFrameOpen(false),
      mCurrentState(NULL),
      mCurrentDecl(NULL),
@@ -166,6 +168,13 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
 void GFXMetalDevice::_initDefaults()
 {
    id<MTLDevice> device = mNative->device;
+
+   // Occlusion query results, one 64-bit count per query.
+   mNative->visibility = [device newBufferWithLength:MaxQueries * sizeof(U64) options:MTLResourceStorageModeShared];
+   dMemset(mNative->visibility.contents, 0, MaxQueries * sizeof(U64));
+   mNative->visibility.label = @"Occlusion queries";
+   for (S32 i = MaxQueries - 1; i >= 0; i--)
+      mFreeQuerySlots.push_back(i);
 
    // Zeros for vertex inputs the format lacks, read with a constant step.
    mNative->dummyVertices = [device newBufferWithLength:256 options:MTLResourceStorageModeShared];
@@ -492,7 +501,10 @@ void GFXMetalDevice::ensureCommandBuffer()
 
    mNative->commands = [mNative->queue commandBuffer];
    GFXMetalNative* native = mNative;
+   const U64 serial = mSubmitSerial;
    [mNative->commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+      // Command buffers complete in order on the queue.
+      native->completedSerial.store(serial, std::memory_order_release);
       // Metal's thread: the console is the main thread's.
       if (done.status == MTLCommandBufferStatusError && !native->gpuFailed.load(std::memory_order_relaxed))
       {
@@ -560,6 +572,33 @@ id<MTLBlitCommandEncoder> GFXMetalFrameBlitEncoder()
    return native->frameBlit;
 }
 
+void GFXMetalResolve(id<MTLTexture> msaa, id<MTLTexture> dst)
+{
+   GFXMetalDevice* device = metalDevice();
+   GFXMetalNative* native = device->getNative();
+   if (!msaa || !dst)
+      return;
+   device->endRenderPass();
+   device->ensureCommandBuffer();
+   if (native->frameBlit)
+   {
+      [native->frameBlit endEncoding];
+      native->frameBlit = nil;
+   }
+   // A pass that draws nothing: its store action resolves.
+   MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+   const bool depth = GFXMetalGetFormatIsDepth(msaa.pixelFormat);
+   MTLRenderPassAttachmentDescriptor* attachment =
+      depth ? (MTLRenderPassAttachmentDescriptor*)pass.depthAttachment : pass.colorAttachments[0];
+   attachment.texture = msaa;
+   attachment.loadAction = MTLLoadActionLoad;
+   attachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+   attachment.resolveTexture = dst;
+   if (depth)
+      pass.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
+   [[native->commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+}
+
 bool GFXMetalReadTexture(id<MTLTexture> texture, U32 mip, U32 slice, U32 width, U32 height, U32 texelBytes,
                          Vector<U8>& out)
 {
@@ -618,8 +657,67 @@ void GFXMetalDevice::submitAndWait()
    {
       [mNative->commands commit];
       [mNative->commands waitUntilCompleted];
+      mNative->lastCommitted = nil;
       mNative->commands = nil;
+      mSubmitSerial++;
    }
+}
+
+U64 GFXMetalDevice::getCompletedSerial() const
+{
+   return mNative->completedSerial.load(std::memory_order_acquire);
+}
+
+void GFXMetalDevice::waitForSerial(U64 serial)
+{
+   if (getCompletedSerial() >= serial)
+      return;
+   if (serial >= mSubmitSerial)
+   {
+      submitAndWait();
+      return;
+   }
+   // The last one committed finishes after the ones before it.
+   id<MTLCommandBuffer> last = mNative->lastCommitted;
+   if (last)
+      [last waitUntilCompleted];
+}
+
+S32 GFXMetalDevice::allocQuerySlot()
+{
+   if (mFreeQuerySlots.empty())
+      return -1;
+   const S32 slot = mFreeQuerySlots.last();
+   mFreeQuerySlots.pop_back();
+   return slot;
+}
+
+void GFXMetalDevice::freeQuerySlot(S32 slot)
+{
+   if (slot < 0)
+      return;
+   if (mActiveQuery == slot)
+      endQuery();
+   mFreeQuerySlots.push_back(slot);
+}
+
+void GFXMetalDevice::beginQuery(S32 slot)
+{
+   mActiveQuery = slot;
+   if (mNative->encoder)
+      [mNative->encoder setVisibilityResultMode:MTLVisibilityResultModeCounting offset:slot * sizeof(U64)];
+}
+
+void GFXMetalDevice::endQuery()
+{
+   if (mNative->encoder && mActiveQuery >= 0)
+      [mNative->encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+   mActiveQuery = -1;
+}
+
+U64* GFXMetalDevice::getQueryResults() const
+{
+   return (U64*)mNative->visibility.contents;
 }
 
 bool GFXMetalDevice::beginSceneInternal()
@@ -731,7 +829,9 @@ void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
       dispatch_semaphore_signal(frames);
    }];
    [mNative->commands commit];
+   mNative->lastCommitted = mNative->commands;
    mNative->commands = nil;
+   mSubmitSerial++;
    mFrameOpen = false;
 }
 
@@ -822,7 +922,11 @@ void* GFXMetalDevice::_beginRenderPass()
    mNative->clearColorMask = 0;
    mNative->clearDepth = mNative->clearStencil = false;
 
+   desc.visibilityResultBuffer = mNative->visibility;
    mNative->encoder = [mNative->commands renderCommandEncoderWithDescriptor:desc];
+   // A query spanning passes counts on in this one.
+   if (mActiveQuery >= 0)
+      [mNative->encoder setVisibilityResultMode:MTLVisibilityResultModeCounting offset:mActiveQuery * sizeof(U64)];
    mNative->boundPipeline = nil;
    mNative->boundDepthStencil = nil;
    for (U32 i = 0; i < 4; i++)
@@ -1003,6 +1107,12 @@ static bool canBlend(MTLPixelFormat format)
    default:
       return true;
    }
+}
+
+bool GFXMetalGetFormatIsDepth(MTLPixelFormat format)
+{
+   return format == MTLPixelFormatDepth16Unorm || format == MTLPixelFormatDepth32Float ||
+          format == MTLPixelFormatDepth32Float_Stencil8;
 }
 
 bool GFXMetalNativeFormatHasStencil(MTLPixelFormat format)

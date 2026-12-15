@@ -121,6 +121,12 @@ struct GFXMetalNative
    id<MTLBlitCommandEncoder> frameBlit;
    /// The latest frame the GPU has finished, set on Metal's thread.
    std::atomic<U64> completedFrame{ 0 };
+   /// The latest submission the GPU has finished, set on Metal's thread,
+   /// and the last command buffer committed with a frame's commands.
+   std::atomic<U64> completedSerial{ 0 };
+   id<MTLCommandBuffer> lastCommitted;
+   /// Occlusion query results (GFXMetalDevice::MaxQueries 64-bit counts).
+   id<MTLBuffer> visibility;
 
    /// @name Clears waiting for the next render pass's load actions
    /// @{
@@ -189,6 +195,9 @@ struct GFXMetalShaderNative
 struct GFXMetalTextureNative
 {
    id<MTLTexture> texture;
+   /// For a render target with an antialias level: what passes draw into,
+   /// resolved into texture by GFXMetalResolve.
+   id<MTLTexture> msaa;
    bool shared = false;   ///< CPU-visible: written with replaceRegion.
 };
 
@@ -226,12 +235,17 @@ id<MTLBlitCommandEncoder> GFXMetalUploadEncoder();
 /// A blit encoder in this frame's commands, after what the frame has drawn
 /// so far (ends the render pass being recorded).
 id<MTLBlitCommandEncoder> GFXMetalFrameBlitEncoder();
+/// Resolves a multisampled texture into a single-sampled one of the same
+/// size and format, after what this frame has drawn into it.
+void GFXMetalResolve(id<MTLTexture> msaa, id<MTLTexture> dst);
 /// Reads a mip level and slice of a texture into out, rows of
 /// width * texelBytes, once the GPU has done everything recorded so far.
 bool GFXMetalReadTexture(id<MTLTexture> texture, U32 mip, U32 slice, U32 width, U32 height, U32 texelBytes,
                          Vector<U8>& out);
 /// @}
 
+/// Depth formats.
+bool GFXMetalGetFormatIsDepth(MTLPixelFormat format);
 /// Depth formats with a stencil plane.
 bool GFXMetalNativeFormatHasStencil(MTLPixelFormat format);
 

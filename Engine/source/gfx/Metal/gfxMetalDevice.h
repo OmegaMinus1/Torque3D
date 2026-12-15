@@ -133,6 +133,28 @@ public:
    U64 getFrameNumber() const { return mFrameNumber; }
    /// The latest frame the GPU has finished.
    U64 getCompletedFrame() const;
+   /// Counts submissions (command buffers committed with the frame's
+   /// commands); the one being recorded is the latest.
+   U64 getRecordingSerial() const { return mSubmitSerial; }
+   /// The latest submission the GPU has finished.
+   U64 getCompletedSerial() const;
+   /// Waits until the GPU has finished a submission, committing what is
+   /// being recorded first if that is the one.
+   void waitForSerial(U64 serial);
+   /// @}
+
+   /// @name Occlusion queries, in the visibility result buffer
+   /// @{
+   static const U32 MaxQueries = 8192;
+   /// A query's slot, or -1 if all are taken.
+   S32 allocQuerySlot();
+   void freeQuerySlot(S32 slot);
+   /// Counts samples into a slot until endQuery, in this and later render
+   /// passes.
+   void beginQuery(S32 slot);
+   void endQuery();
+   /// The slots' sample counts, as the GPU wrote them.
+   U64* getQueryResults() const;
    /// @}
 
    /// Binds a texture (or nothing) to a texture unit, as setTextureInternal
@@ -179,6 +201,10 @@ private:
    RectI mClipRect;
 
    U64 mFrameNumber;
+   U64 mSubmitSerial;
+   /// The query counting samples, or -1.
+   S32 mActiveQuery;
+   Vector<S32> mFreeQuerySlots;
    /// A frame has started and not yet been presented.
    bool mFrameOpen;
 

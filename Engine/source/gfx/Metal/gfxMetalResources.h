@@ -108,6 +108,7 @@ class GFXMetalOcclusionQuery : public GFXOcclusionQuery
 {
 public:
    GFXMetalOcclusionQuery(GFXDevice* device);
+   ~GFXMetalOcclusionQuery();
 
    bool begin() override;
    void end() override;
@@ -116,25 +117,32 @@ public:
    const String describeSelf() const override;
    void zombify() override {}
    void resurrect() override {}
+
+private:
+   /// Its count in the device's visibility result buffer, or -1.
+   S32 mSlot;
+   /// The submission its last end() was recorded into; 0 before any.
+   U64 mSerial;
+   bool mBegun;
 };
 
-/// Fence. Always reports "processed"; milestone 1 backs it with an
-/// MTLSharedEvent value signalled by the command buffer.
+/// Fence: the submission it was issued in, done when the GPU has finished
+/// that.
 class GFXMetalFence : public GFXFence
 {
 public:
-   GFXMetalFence(GFXDevice* device) : GFXFence(device), mIssued(false) {}
+   GFXMetalFence(GFXDevice* device) : GFXFence(device), mSerial(0) {}
 
-   void issue() override { mIssued = true; }
-   FenceStatus getStatus() const override { return mIssued ? Processed : Unset; }
-   void block() override {}
+   void issue() override;
+   FenceStatus getStatus() const override;
+   void block() override;
 
    const String describeSelf() const override;
    void zombify() override {}
    void resurrect() override {}
 
 private:
-   bool mIssued;
+   U64 mSerial;
 };
 
 #endif // _GFXMETALRESOURCES_H_

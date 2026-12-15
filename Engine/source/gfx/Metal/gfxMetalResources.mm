@@ -244,37 +244,92 @@ GFXMetalVertexDecl::GFXMetalVertexDecl(const GFXVertexFormat* format)
 //-----------------------------------------------------------------------------
 
 GFXMetalOcclusionQuery::GFXMetalOcclusionQuery(GFXDevice* device)
-   : GFXOcclusionQuery(device)
+   : GFXOcclusionQuery(device),
+     mSlot(-1),
+     mSerial(0),
+     mBegun(false)
 {
+}
+
+GFXMetalOcclusionQuery::~GFXMetalOcclusionQuery()
+{
+   if (GFX && mSlot >= 0)
+      static_cast<GFXMetalDevice*>(GFX)->freeQuerySlot(mSlot);
 }
 
 bool GFXMetalOcclusionQuery::begin()
 {
-   GFXMETAL_NOT_IMPLEMENTED();
+   GFXMetalDevice* device = static_cast<GFXMetalDevice*>(GFX);
+   if (mSlot < 0)
+      mSlot = device->allocQuerySlot();
+   if (mSlot < 0)
+      return false;
+   // A slot no draw counts into in this pass keeps its old value: clear it,
+   // once the GPU is done with the last result.
+   if (device->getCompletedSerial() >= mSerial)
+      device->getQueryResults()[mSlot] = 0;
+   device->beginQuery(mSlot);
+   mBegun = true;
    return true;
 }
 
 void GFXMetalOcclusionQuery::end()
 {
+   if (!mBegun)
+      return;
+   GFXMetalDevice* device = static_cast<GFXMetalDevice*>(GFX);
+   device->endQuery();
+   mSerial = device->getRecordingSerial();
+   mBegun = false;
 }
 
 GFXOcclusionQuery::OcclusionQueryStatus GFXMetalOcclusionQuery::getStatus(bool block, U32* data)
 {
+   if (mSlot < 0 || mSerial == 0)
+      return Unset;
+   GFXMetalDevice* device = static_cast<GFXMetalDevice*>(GFX);
+   if (device->getCompletedSerial() < mSerial)
+   {
+      if (!block)
+         return Waiting;
+      device->waitForSerial(mSerial);
+   }
+   const U64 samples = device->getQueryResults()[mSlot];
    if (data)
-      *data = 1;
-   return NotOccluded;
+      *data = (U32)std::min<U64>(samples, U32_MAX);
+   return samples ? NotOccluded : Occluded;
 }
 
 const String GFXMetalOcclusionQuery::describeSelf() const
 {
-   return String("Metal occlusion query (skeleton)");
+   return String::ToString("Metal occlusion query (slot %d)", mSlot);
 }
 
 //-----------------------------------------------------------------------------
 // GFXMetalFence
 //-----------------------------------------------------------------------------
 
+void GFXMetalFence::issue()
+{
+   GFXMetalDevice* device = static_cast<GFXMetalDevice*>(GFX);
+   device->ensureCommandBuffer();
+   mSerial = device->getRecordingSerial();
+}
+
+GFXFence::FenceStatus GFXMetalFence::getStatus() const
+{
+   if (mSerial == 0)
+      return Unset;
+   return static_cast<GFXMetalDevice*>(GFX)->getCompletedSerial() >= mSerial ? Processed : Pending;
+}
+
+void GFXMetalFence::block()
+{
+   if (mSerial)
+      static_cast<GFXMetalDevice*>(GFX)->waitForSerial(mSerial);
+}
+
 const String GFXMetalFence::describeSelf() const
 {
-   return String("Metal fence (skeleton)");
+   return String::ToString("Metal fence (submission %llu)", (unsigned long long)mSerial);
 }
