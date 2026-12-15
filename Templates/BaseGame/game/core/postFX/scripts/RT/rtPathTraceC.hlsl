@@ -121,6 +121,7 @@ uniform float4 waterBox[PT_MAX_WATER];
 uniform float4 waterSurf[PT_MAX_WATER];
 uniform float4 waterColor[PT_MAX_WATER];
 uniform float4 waterOptics[PT_MAX_WATER];
+uniform float4 waterFFT[PT_MAX_WATER];     // an FFT ocean's cascade sizes, metres (x 0: none); its ripple texture holds their slopes side by side
 uniform float4 waterRiver[PT_MAX_WATER];   // a river's first slice and count (0: flat), its lowest and highest z
 #define PT_MAX_RIVER_SLICES 128
 uniform float4 riverLeft[PT_MAX_RIVER_SLICES];   // its slices' left edges, w the depth
@@ -599,11 +600,77 @@ float3 sampleRipple(int w, float2 uv, float lod)
 // Body w's surface normal at p, rippled as the raster's water shader ripples
 // it (its normal map's three layers, still); footprint is the ray's width
 // there, for the map's level of detail. up is the unrippled normal.
+// One FFT cascade's slopes and Jacobian at world xy p, wrapping round its
+// tile: bilinear by hand, since the cascades sit side by side in one texture.
+float3 fftCascade(int w, int c, float2 p, float size)
+{
+   uint tw, th, levels;
+   if (w == 0)
+      waterRipple0.GetDimensions(0, tw, th, levels);
+   else if (w == 1)
+      waterRipple1.GetDimensions(0, tw, th, levels);
+   else if (w == 2)
+      waterRipple2.GetDimensions(0, tw, th, levels);
+   else
+      waterRipple3.GetDimensions(0, tw, th, levels);
+   const int n = (int)max(th, 1u);
+   const float2 x = frac(p / size) * n - 0.5;
+   const int2 i0 = (int2)floor(x);
+   const float2 f = x - i0;
+   float3 v[4];
+   [unroll]
+   for (int k = 0; k < 4; k++)
+   {
+      const int2 t = (i0 + int2(k & 1, k >> 1) + n) % n;
+      const int3 at = int3(c * n + t.x, t.y, 0);
+      if (w == 0)
+         v[k] = waterRipple0.Load(at).xyz;
+      else if (w == 1)
+         v[k] = waterRipple1.Load(at).xyz;
+      else if (w == 2)
+         v[k] = waterRipple2.Load(at).xyz;
+      else
+         v[k] = waterRipple3.Load(at).xyz;
+   }
+   return lerp(lerp(v[0], v[1], f.x), lerp(v[2], v[3], f.x), f.y);
+}
+
+// An FFT ocean's normal (WaterFFT, as the raster's waterP: (slopes, 1)), each
+// cascade fading out as its texels shrink below the footprint (there are no
+// mips to average them).
+float3 fftNormal(int w, float2 p, float footprint)
+{
+   uint tw, th, levels;
+   if (w == 0)
+      waterRipple0.GetDimensions(0, tw, th, levels);
+   else if (w == 1)
+      waterRipple1.GetDimensions(0, tw, th, levels);
+   else if (w == 2)
+      waterRipple2.GetDimensions(0, tw, th, levels);
+   else
+      waterRipple3.GetDimensions(0, tw, th, levels);
+   const float4 sizes = waterFFT[w];
+   const float4 fade = saturate(sizes * 2.0 / (max(footprint, 1e-4) * max((float)th, 1.0)));
+   float2 s = 0;
+   [unroll]
+   for (int c = 0; c < 4; c++)
+      if (fade[c] > 0.0)
+         s += fftCascade(w, c, p, sizes[c]).xy * fade[c];
+   return normalize(float3(s, 1.0));
+}
+
 float3 waterNormal(int w, float3 p, float3 up, float footprint)
 {
    const float overall = waterOptics[w].w;
    if (overall <= 0.0)
       return up;
+   if (waterFFT[w].x > 0.0)
+   {
+      const float3 n = fftNormal(w, p.xy, footprint);
+      float3 t, b;
+      basis(up, t, b);
+      return normalize(t * n.x + b * n.y + up * n.z);
+   }
    float texSize = 256.0;
    {
       uint tw, th, levels;

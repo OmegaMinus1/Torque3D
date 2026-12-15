@@ -71,6 +71,9 @@ public:
 
    GFXTextureObject* getDisplacement( U32 i ) const { return mDisp[i]; }
    GFXTextureObject* getSlopes( U32 i ) const { return mSlope[i]; }
+   /// Every cascade's slopes and Jacobian side by side, cascade i at x from
+   /// i * size: one texture for the path tracer, whose slots are full.
+   GFXTextureObject* getSlopeAtlas() const { return mSlopeAtlas; }
 
 private:
    struct Pass
@@ -89,6 +92,7 @@ private:
    GFXTexHandle mSpec;                   ///< The cascades side by side: h + i Dx, Dy.
    GFXTexHandle mDisp[Cascades];
    GFXTexHandle mSlope[Cascades];
+   GFXTexHandle mSlopeAtlas;
    S32 mSize;
    F32 mLastTime;
 };

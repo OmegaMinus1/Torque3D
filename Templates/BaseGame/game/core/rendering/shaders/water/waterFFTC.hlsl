@@ -181,6 +181,7 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID)
 Texture2D<float4> specIn : register(t0);
 RWTexture2D<float4> dispOut : register(u0);
 RWTexture2D<float4> slopeOut : register(u1);
+RWTexture2D<float4> slopeAtlas : register(u2);   // the cascades side by side (the path tracer's)
 
 // The displacement at texel t of this cascade: the centred spectrum's sign
 // ((-1)^(x + y)) undone; x and y the choppy sideways moves, z the height.
@@ -206,6 +207,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float jacobian = (1.0 + gx.x) * (1.0 + gy.y) - gx.y * gy.x;
    dispOut[id.xy] = float4(displacement(t, n), 0.0);
    slopeOut[id.xy] = float4(nrm.xy / nrm.z, jacobian, 0.0);
+   slopeAtlas[uint2(cascade * n + id.x, id.y)] = float4(nrm.xy / nrm.z, jacobian, 0.0);
 }
 
 #endif

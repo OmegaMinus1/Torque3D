@@ -94,6 +94,7 @@ bool WaterFFT::_sizeTextures( S32 size )
    mLastTime = -1.0f;
    const char* desc = "WaterFFT";
    bool ok = mSpec.set( size * Cascades, size, GFXFormatR32G32B32A32F, &WaterFFTProfile, desc );
+   ok = ok && mSlopeAtlas.set( size * Cascades, size, GFXFormatR16G16B16A16F, &WaterFFTProfile, desc );
    for ( U32 i = 0; ok && i < Cascades; i++ )
    {
       ok = mDisp[i].set( size, size, GFXFormatR16G16B16A16F, &WaterFFTProfile, desc );
@@ -165,10 +166,12 @@ bool WaterFFT::update( const Settings& s, F32 time )
       _setConsts( mUnpack, s, time, i, 0 );
       GFX->setStorageTexture( 0, mDisp[i] );
       GFX->setStorageTexture( 1, mSlope[i] );
+      GFX->setStorageTexture( 2, mSlopeAtlas );
       GFX->dispatch( ( mSize + 7 ) / 8, ( mSize + 7 ) / 8, 1 );
    }
    GFX->setStorageTexture( 0, NULL );
    GFX->setStorageTexture( 1, NULL );
+   GFX->setStorageTexture( 2, NULL );
    GFX->setTexture( 0, NULL );
 
    GFX->endGpuTimer();

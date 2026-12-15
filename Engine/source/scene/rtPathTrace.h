@@ -210,6 +210,9 @@ private:
    U32 mStillFrames = 0;      ///< Frames the view has held still.
    F32 mWaterTime = -1.0f;        ///< The render time the water is traced at (s): moves on with the picture.
    bool mWaterTimeFollows = false; ///< The camera moved: the water's time follows the clock next frame.
+   /// An FFT ocean's waves at mWaterTime (the plane's own run at the
+   /// clock's, which a held view would average flat).
+   class WaterFFT* mWaterFFT = NULL;
    bool mRotShown = false;    ///< The rotating set's picture is the one shown.
    bool _sizeRotate(const Point2I& size);
    void _releaseRotate();

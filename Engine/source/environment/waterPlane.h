@@ -121,6 +121,15 @@ private:
    void innerRender( SceneRenderState *state ) override;
    void setMultiPassProjection();
 
+public:
+
+   /// The FFT ocean's settings, or NULL if it isn't drawing one (off, basic
+   /// lighting, no compute): for the path tracer, which runs its own.
+   const WaterFFT::Settings* getFFTSettings() const
+   {
+      return mFFTOcean && !mBasicLighting && WaterFFT::isSupported() ? &mFFTSettings : NULL;
+   }
+
 protected:
 
    //-------------------------------------------------------

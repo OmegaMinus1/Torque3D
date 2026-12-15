@@ -31,6 +31,7 @@
 #include "scene/sceneManager.h"
 #include "environment/waterObject.h"
 #include "environment/waterPlane.h"
+#include "environment/waterFFT.h"
 #include "T3D/objectTypes.h"
 #include "core/util/tAlignedArray.h"
 #include "renderInstance/renderPassManager.h"
@@ -199,6 +200,7 @@ RTPathTrace::~RTPathTrace()
 
 void RTPathTrace::_release()
 {
+   SAFE_DELETE(mWaterFFT);
    mTarget.setTexture(NULL);
    mAccum = mGuide = mAlbedo = mOut = mCount = NULL;
    mPrevAccum = mPrevGuide = mPrevAlbedo = mPrevCount = NULL;
@@ -516,10 +518,13 @@ void RTPathTrace::_render(const SceneRenderState* state)
    // view held still averages one moment of the water, so it comes out sharp
    // rather than the ripples smeared flat over the seconds it gathers.
    AlignedArray<Point4F> rippleShift(MaxWater * 3, sizeof(Point4F));
+   // An FFT ocean's cascade sizes (x 0: none); its slopes take the ripple slot.
+   AlignedArray<Point4F> waterFFT(MaxWater, sizeof(Point4F));
    AlignedArray<Point4F> foamShift(MaxWater, sizeof(Point4F));
    if (mSamples == 0 || mWaterTimeFollows || mWaterTime < 0.0f)
       mWaterTime = (F32)Sim::getRenderTime() / 1000.0f;
    const F32 waterTime = mWaterTime;
+   S32 fftSlot = -1;
    AlignedArray<Point4F> foamParams(MaxWater, sizeof(Point4F));
    GFXTexHandle foamTex[MaxWater];
    U32 waterCount = 0;
@@ -590,6 +595,24 @@ void RTPathTrace::_render(const SceneRenderState* state)
             rippleScale[slot * 3 + l] = Point4F(size.x > 0.0f ? 1.0f / size.x : 0.0f, size.y > 0.0f ? 1.0f / size.y : 0.0f,
                                                 w->getRippleMagnitude(l), 0.0f);
          }
+         // An FFT ocean (one: the first found) at the water's time.
+         if (slot == fftSlot)
+            fftSlot = -1;
+         waterFFT[slot] = Point4F(0, 0, 0, 0);
+         if (WaterPlane* plane = dynamic_cast<WaterPlane*>(w))
+            if (const WaterFFT::Settings* fs = plane->getFFTSettings())
+               if (fftSlot < 0)
+               {
+                  if (!mWaterFFT)
+                     mWaterFFT = new WaterFFT;
+                  if (mWaterFFT->update(*fs, waterTime))
+                  {
+                     fftSlot = slot;
+                     rippleTex[slot] = mWaterFFT->getSlopeAtlas();
+                     waterOptics[slot].w = 1.0f;
+                     waterFFT[slot] = fs->patchSizes;
+                  }
+               }
          if (River* river = dynamic_cast<River*>(w))
          {
             // Every slice that fits (every few on a long river, the last kept).
@@ -699,6 +722,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
             sig.push_back(rippleScale[i * 3 + l][k] + rippleMat[i * 3 + l][k]);
          sig.push_back(foamScale[i][k]);
          sig.push_back(foamParams[i][k]);
+         sig.push_back(waterFFT[i][k]);
       }
    const RTSceneManager* rt = RTSceneManager::get();
    const RTSceneManager::Stats& stats = rt->getStats();
@@ -942,6 +966,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
                c->setSafe(p.shader->getShaderConstHandle("$rippleScale"), rippleScale);
                c->setSafe(p.shader->getShaderConstHandle("$foamScale"), foamScale);
                c->setSafe(p.shader->getShaderConstHandle("$rippleShift"), rippleShift);
+               c->setSafe(p.shader->getShaderConstHandle("$waterFFT"), waterFFT);
                c->setSafe(p.shader->getShaderConstHandle("$foamShift"), foamShift);
                c->setSafe(p.shader->getShaderConstHandle("$foamParams"), foamParams);
                if (riverSlices > 0)
