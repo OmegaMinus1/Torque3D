@@ -26,7 +26,9 @@ This fork follows upstream Torque3D's roadmap and doesn't open pull requests aga
 * A GPU and driver with `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`: for example AMD RX 6000 or newer, NVIDIA RTX 20 series or newer, Intel Arc.
 * Verified so far on an AMD RX 7600S (RADV) only; NVIDIA runs start this month.
 
-**Windows and macOS:** they build as upstream does, on D3D11 or OpenGL. The Vulkan renderer stays off on Windows until its build is verified.
+**macOS (Apple silicon):** a native Metal renderer with ray tracing, built and tested on an M5 with macOS 26.6 and Xcode 26.6; OpenGL is still built alongside. Build steps are under [Building on macOS](#building-on-macos-apple-silicon) below.
+
+**Windows:** builds as upstream does, on D3D11 or OpenGL. The Vulkan renderer stays off on Windows until its build is verified.
 
 ---
 
@@ -124,6 +126,49 @@ Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>
 ```
 
 It starts on Vulkan, which needs a Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu, or your GPU vendor's); without one it falls back to OpenGL. Pick the renderer in Options → Video, or on the command line with `-vulkan` or `-opengl`.
+
+## Building on macOS (Apple silicon)
+
+**1. Install the tools:** Xcode (with its command line tools, `xcode-select --install`), [CMake](https://cmake.org/download/) 3.21 or newer, Ninja and pkg-config. With [Homebrew](https://brew.sh):
+
+```bash
+brew install cmake ninja pkgconf
+```
+
+**2. Build the DXC shader compiler.** The Metal renderer compiles the engine's HLSL at run time with DXC, and Microsoft publishes no DXC for macOS, so build it once from source. It takes about 25 minutes on an M5:
+
+```bash
+git clone --depth 1 --branch v1.10.2611 --recurse-submodules --shallow-submodules \
+    https://github.com/microsoft/DirectXShaderCompiler.git dxc-src
+cmake -S dxc-src -B dxc-build -G Ninja -C dxc-src/cmake/caches/PredefinedParams.cmake \
+    -DCMAKE_BUILD_TYPE=Release -DSPIRV_BUILD_TESTS=OFF -DLLVM_INCLUDE_TESTS=OFF \
+    -DCLANG_INCLUDE_TESTS=OFF -DHLSL_INCLUDE_TESTS=OFF
+ninja -C dxc-build dxc dxcompiler dxildll
+mkdir -p dxc/include/dxc dxc/lib dxc/bin
+cp dxc-src/include/dxc/{dxcapi.h,dxcerrors.h,dxcisense.h,WinAdapter.h} dxc/include/dxc/
+cp -L dxc-build/lib/libdxcompiler.dylib dxc-build/lib/libdxil.dylib dxc/lib/
+cp dxc-build/bin/dxc dxc/bin/
+```
+
+Keep the `dxc` folder; the next step points at it. More on this in [`Tools/CMake/vcpkg/ports/directx-dxc/README.md`](Tools/CMake/vcpkg/ports/directx-dxc/README.md).
+
+**3. Configure and build** from the repository's root, with the full path to that `dxc` folder:
+
+```bash
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTORQUE_APP_NAME=Torque3D \
+    -DTORQUE_METAL=ON -DTORQUE_DXC_ROOT=/full/path/to/dxc
+cmake --build build-mac
+```
+
+The first configure fetches vcpkg into `build-mac/vcpkg` and builds the libraries the engine needs with it, which takes a while.
+
+**4. Run** with `-metal`; without it the game starts on OpenGL:
+
+```bash
+open "My Projects/Torque3D/game/Torque3D.app" --args -metal
+```
+
+The app runs from its own copy of the game folder, in `Torque3D.app/Contents/Resources`, made when it is built. Ninja copies the folder again only when the folder itself changes, so after editing scripts or shaders in `My Projects/Torque3D/game`, delete `Torque3D.app` and build again. The Metal renderer's state, what's done and what isn't, is in [`Engine/source/gfx/Metal/STATUS.md`](Engine/source/gfx/Metal/STATUS.md).
 
 ### Legacy Links
 * [Legacy Repository](https://github.com/GarageGames/Torque3D)
