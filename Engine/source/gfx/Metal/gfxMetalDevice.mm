@@ -33,6 +33,7 @@
 #include "gfx/Metal/gfxMetalResources.h"
 #include "gfx/Metal/gfxMetalAccel.h"
 #include "gfx/screenshot.h"
+#include "gfx/video/videoCapture.h"
 #include "materials/shaderData.h"
 #include "shaderGen/shaderGen.h"
 #include "console/simBase.h"
@@ -55,37 +56,99 @@ static GFXMetalDevice* metalDevice()
    return static_cast<GFXMetalDevice*>(GFX);
 }
 
-/// Screenshots: the window's back buffer, read once the GPU has drawn it.
+/// The window's back buffer as RGB, read once the GPU has drawn it (NULL without a window).
+static GBitmap* GFXMetalReadBackBuffer()
+{
+   GFXMetalWindowTarget* target = dynamic_cast<GFXMetalWindowTarget*>(GFX->getActiveRenderTarget());
+   // Outside rendering the active target may be a texture target: use
+   // the first window's.
+   if (!target && WindowManager && WindowManager->getFirstWindow())
+      target = dynamic_cast<GFXMetalWindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+   id<MTLTexture> backBuffer = target ? target->getNative()->backBuffer : nil;
+   if (!backBuffer)
+      return NULL;
+
+   const U32 w = (U32)backBuffer.width, h = (U32)backBuffer.height;
+   Vector<U8> texels;
+   if (!GFXMetalReadTexture(backBuffer, 0, 0, w, h, 4, texels))
+      return NULL;
+   GBitmap* bitmap = new GBitmap(w, h, false, GFXFormatR8G8B8);
+   U8* dst = bitmap->getWritableBits();
+   const U8* src = texels.address();
+   for (U32 i = 0; i < w * h; i++, src += 4, dst += 3)
+   {
+      dst[0] = src[0];
+      dst[1] = src[1];
+      dst[2] = src[2];
+   }
+   return bitmap;
+}
+
+/// Screenshots: the window's back buffer.
 class GFXMetalScreenShot : public ScreenShot
 {
 protected:
-   GBitmap* _captureBackBuffer() override
-   {
-      GFXMetalWindowTarget* target = dynamic_cast<GFXMetalWindowTarget*>(GFX->getActiveRenderTarget());
-      // Outside rendering the active target may be a texture target: use
-      // the first window's.
-      if (!target && WindowManager && WindowManager->getFirstWindow())
-         target = dynamic_cast<GFXMetalWindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
-      id<MTLTexture> backBuffer = target ? target->getNative()->backBuffer : nil;
-      if (!backBuffer)
-         return NULL;
-
-      const U32 w = (U32)backBuffer.width, h = (U32)backBuffer.height;
-      Vector<U8> texels;
-      if (!GFXMetalReadTexture(backBuffer, 0, 0, w, h, 4, texels))
-         return NULL;
-      GBitmap* bitmap = new GBitmap(w, h, false, GFXFormatR8G8B8);
-      U8* dst = bitmap->getWritableBits();
-      const U8* src = texels.address();
-      for (U32 i = 0; i < w * h; i++, src += 4, dst += 3)
-      {
-         dst[0] = src[0];
-         dst[1] = src[1];
-         dst[2] = src[2];
-      }
-      return bitmap;
-   }
+   GBitmap* _captureBackBuffer() override { return GFXMetalReadBackBuffer(); }
 };
+
+/// Video capture (startVideoCapture) frames. The canvas asks before it draws the next frame, so
+/// the back buffer (a texture of its own, copied to the drawable at present) still holds the
+/// last one; the read waits for the GPU.
+class GFXMetalFrameGrabber : public VideoFrameGrabber
+{
+   GBitmap* mLast;
+
+protected:
+   void captureBackBuffer() override
+   {
+      if (GBitmap* bitmap = GFXMetalReadBackBuffer())
+      {
+         delete mLast;
+         mLast = bitmap;
+      }
+   }
+
+   void makeBitmap() override
+   {
+      if (!mLast)
+         return;
+      // Frames go out at the encoder's size (mResolution), which can be larger than the back buffer:
+      // Theora rounds both sides up to a multiple of 16 and reads rows that wide. The edge pixels
+      // repeat into the extra columns and rows, as on Vulkan.
+      const U32 srcW = mLast->getWidth(), srcH = mLast->getHeight();
+      const U32 outW = mResolution.x > 0 ? (U32)mResolution.x : srcW;
+      const U32 outH = mResolution.y > 0 ? (U32)mResolution.y : srcH;
+      if (outW == srcW && outH == srcH)
+      {
+         pushNewBitmap(new GBitmap(*mLast));
+         return;
+      }
+      GBitmap* out = new GBitmap(outW, outH, false, mLast->getFormat());
+      const U32 bpp = mLast->getBytesPerPixel();
+      const U32 copyW = getMin(srcW, outW);
+      for (U32 y = 0; y < outH; y++)
+      {
+         const U8* src = mLast->getAddress(0, getMin(y, srcH - 1));
+         U8* dst = out->getAddress(0, y);
+         dMemcpy(dst, src, copyW * bpp);
+         for (U32 x = copyW; x < outW; x++)
+            dMemcpy(dst + x * bpp, src + (copyW - 1) * bpp, bpp);
+      }
+      pushNewBitmap(out);
+   }
+
+   void releaseTextures() override
+   {
+      delete mLast;
+      mLast = NULL;
+   }
+
+public:
+   GFXMetalFrameGrabber() : mLast(NULL) {}
+   ~GFXMetalFrameGrabber() { delete mLast; }
+};
+
+static GFXMetalFrameGrabber* sFrameGrabber = NULL;
 
 /// Each frame's memory starts as one chunk this size; larger requests get
 /// chunks of their own size.
@@ -122,6 +185,14 @@ GFXMetalDevice::~GFXMetalDevice()
       delete i->value;
    mVertexDecls.clear();
 
+   if (sFrameGrabber)
+   {
+      // At shutdown the video capture singleton may be gone before the device.
+      if (VideoCapture* vidcap = ManagedSingleton<VideoCapture>::instanceOrNull())
+         vidcap->setFrameGrabber(NULL);
+      delete sFrameGrabber;
+      sFrameGrabber = NULL;
+   }
    SAFE_DELETE(mCardProfiler);
    SAFE_DELETE(gScreenShot);
    delete mNative;
@@ -161,6 +232,11 @@ void GFXMetalDevice::init(const GFXVideoMode& mode, PlatformWindow* window)
    mCardProfiler->init();
 
    gScreenShot = new GFXMetalScreenShot();
+   if (!sFrameGrabber)
+   {
+      sFrameGrabber = new GFXMetalFrameGrabber();
+      VIDCAP->setFrameGrabber(sFrameGrabber);
+   }
 
    mInitialized = true;
    deviceInited();
