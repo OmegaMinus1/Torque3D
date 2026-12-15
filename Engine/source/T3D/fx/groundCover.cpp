@@ -1216,8 +1216,13 @@ GroundCoverCell* GroundCover::_generateCell( const Point2I& index,
          // disturb the random sequence if the terrain geometry
          // or cover layers change.
 
-         // Get the random position.      
-         cp.set( rand.randF(), rand.randF() );
+         // Get the random position. Two draws in one argument list would be
+         // taken in whatever order the compiler likes (GCC and MSVC right to
+         // left, Clang left to right), swapping x and y between platforms:
+         // the first draw is y, the order those compilers have always used.
+         const F32 randY = rand.randF();
+         const F32 randX = rand.randF();
+         cp.set( randX, randY );
 
          // Prepare the clump info.
          clumpExponent = mClampF( mPow( rand.randF(), mClumpCountExponent[type] ), 0.0f, 1.0f );
