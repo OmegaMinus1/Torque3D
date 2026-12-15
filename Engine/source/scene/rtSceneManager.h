@@ -576,8 +576,10 @@ private:
    static const U32 MaxMovingBoxes = 64;
    Map<SimObjectId, MatrixF> mObjectTransforms;      ///< This frame's, object to world.
    Map<SimObjectId, MatrixF> mPrevObjectTransforms;  ///< Last frame's.
-   MatrixF mViewModelCamera;      ///< This frame's camera to world, for the first person images' motion.
+   MatrixF mViewModelCamera;      ///< This frame's first person image to world (the camera's when none), for their motion.
    MatrixF mPrevViewModelCamera;  ///< Last frame's.
+   MatrixF mViewModelImage;       ///< This frame's first image at the eye, as drawn: the camera with the image's bob and sway.
+   bool mHasViewModelImage;
    bool mHasViewModel;
    bool mHadViewModel;
    Map<BaseMatInstance*, U32> mMaterialIndex;

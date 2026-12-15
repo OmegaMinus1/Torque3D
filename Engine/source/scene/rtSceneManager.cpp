@@ -205,7 +205,9 @@ RTSceneManager::RTSceneManager()
      mViewModelCamera(true),
      mPrevViewModelCamera(true),
      mHasViewModel(false),
-     mHadViewModel(false)
+     mHadViewModel(false),
+     mViewModelImage(true),
+     mHasViewModelImage(false)
 {
    SceneManager::getPreRenderSignal().notify(this, &RTSceneManager::_onPreRender);
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
@@ -691,18 +693,22 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
 
 void RTSceneManager::_addViewModelMotion(const MatrixF& camToWorld)
 {
-   // Fixed in the view: a point on them was last frame where last frame's
-   // camera puts it, prev camera * inverse(this camera).
+   // A point on them was last frame where last frame's transform puts it,
+   // prev * inverse(this). The transform is the first image's as drawn: the
+   // camera's, with the image's bob and sway as the player walks and turns
+   // (with the camera's alone, those left the history behind as streaks).
+   const MatrixF now = mHasViewModelImage ? mViewModelImage : camToWorld;
+   mHasViewModelImage = false;
    MatrixF motion(true);
-   const bool moved = mHadViewModel && dMemcmp((const F32*)mPrevViewModelCamera, (const F32*)camToWorld, 12 * sizeof(F32)) != 0;
+   const bool moved = mHadViewModel && dMemcmp((const F32*)mPrevViewModelCamera, (const F32*)now, 12 * sizeof(F32)) != 0;
    if (moved)
    {
-      MatrixF worldToCam = camToWorld;
-      worldToCam.fullInverse();
+      MatrixF worldToNow = now;
+      worldToNow.fullInverse();
       motion = mPrevViewModelCamera;
-      motion.mul(worldToCam);
+      motion.mul(worldToNow);
    }
-   mViewModelCamera = camToWorld;
+   mViewModelCamera = now;
    mHasViewModel = true;
    const F32* m = motion;
    const U32 objectIndex = mObjectMotion.size() / 12;
@@ -1066,6 +1072,11 @@ bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
          if (shapes[s] && shapes[s]->getShape())
          {
             mShapeMask = shadowBody ? GFXAccelInstance::MaskReflection : 0;
+            if (viewModel && !mHasViewModelImage)
+            {
+               mViewModelImage = mat;
+               mHasViewModelImage = true;
+            }
             _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), viewModel ? objectIndex + 1 : objectIndex);
             mShapeMask = 0;
             added = true;
