@@ -25,6 +25,7 @@
 
 #include "gfx/gfxVertexBuffer.h"
 #include "gfx/gfxPrimitiveBuffer.h"
+#include "gfx/gfxAccelStructure.h"
 
 struct GFXMetalBufferNative;
 
@@ -50,6 +51,9 @@ public:
    /// The MTLBuffer (id<MTLBuffer>, bridged) and offset to draw from this
    /// frame; false if there is nothing to draw from.
    bool getBinding(void*& outBuffer, U32& outOffset);
+   /// A static buffer's GPU address, for shaders that reach it by address;
+   /// it is made resident from then on. 0 for other kinds.
+   U64 getAddress();
 
 private:
    GFXMetalBufferNative* mNative;
@@ -60,6 +64,7 @@ private:
    bool mLocked;
    U64 mFrame;           ///< The frame mNative's frame memory belongs to.
    U64 mLastUsedFrame;   ///< Static: the last frame that drew from it.
+   bool mResident;       ///< In the device's residency set.
 };
 
 class GFXMetalVertexBuffer : public GFXVertexBuffer
@@ -76,8 +81,30 @@ public:
 
    GFXMetalBufferStorage& getStorage() { return mStorage; }
 
+   /// For allocComputeVertexBuffer's buffers: their address.
+   U64 getDeviceAddress() const override { return mCompute ? mStorage.getAddress() : 0; }
+   void setCompute() { mCompute = true; }
+
 private:
-   GFXMetalBufferStorage mStorage;
+   mutable GFXMetalBufferStorage mStorage;
+   bool mCompute = false;
+};
+
+/// A buffer shaders reach by address (GFXDevice::createStorageBuffer).
+class GFXMetalStorageBuffer : public GFXStorageBuffer
+{
+public:
+   GFXMetalStorageBuffer(const void* data, U32 size);
+   ~GFXMetalStorageBuffer();
+
+   U64 getAddress() const override { return mAddress; }
+   U32 getSize() const override { return mSize; }
+   const String describeSelf() const override;
+
+private:
+   GFXMetalBufferNative* mNative;
+   U32 mSize;
+   U64 mAddress;
 };
 
 /// Index buffer, 16-bit indices.

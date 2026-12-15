@@ -48,14 +48,60 @@ GFXMetalBufferStorage::GFXMetalBufferStorage()
      mShadowDirty(false),
      mLocked(false),
      mFrame(0),
-     mLastUsedFrame(0)
+     mLastUsedFrame(0),
+     mResident(false)
 {
 }
 
 GFXMetalBufferStorage::~GFXMetalBufferStorage()
 {
+   if (mResident && GFX)
+      metalDevice()->retireResident((__bridge void*)mNative->buffer);
    delete[] mShadow;
    delete mNative;
+}
+
+U64 GFXMetalBufferStorage::getAddress()
+{
+   if ((mType != GFXBufferTypeStatic && mType != GFXBufferTypeImmutable) || !mNative->buffer)
+      return 0;
+   if (!mResident)
+   {
+      metalDevice()->makeResident((__bridge void*)mNative->buffer);
+      mResident = true;
+   }
+   return mNative->buffer.gpuAddress;
+}
+
+//-----------------------------------------------------------------------------
+// GFXMetalStorageBuffer
+//-----------------------------------------------------------------------------
+
+GFXMetalStorageBuffer::GFXMetalStorageBuffer(const void* data, U32 size)
+   : mNative(new GFXMetalBufferNative()),
+     mSize(size),
+     mAddress(0)
+{
+   id<MTLDevice> device = metalDevice()->getNative()->device;
+   // Unified memory: the CPU's copy is the GPU's, there before any work
+   // committed after this.
+   mNative->buffer = data ? [device newBufferWithBytes:data length:getMax(size, 4U) options:MTLResourceStorageModeShared]
+                          : [device newBufferWithLength:getMax(size, 4U) options:MTLResourceStorageModeShared];
+   mNative->buffer.label = @"Storage buffer";
+   metalDevice()->makeResident((__bridge void*)mNative->buffer);
+   mAddress = mNative->buffer.gpuAddress;
+}
+
+GFXMetalStorageBuffer::~GFXMetalStorageBuffer()
+{
+   if (GFX)
+      metalDevice()->retireResident((__bridge void*)mNative->buffer);
+   delete mNative;
+}
+
+const String GFXMetalStorageBuffer::describeSelf() const
+{
+   return String::ToString("Metal storage buffer (%u bytes)", mSize);
 }
 
 void GFXMetalBufferStorage::init(GFXBufferType type, U32 size, const void* data)

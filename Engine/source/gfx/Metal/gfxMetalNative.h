@@ -59,6 +59,14 @@ enum GFXMetalBufferIndex
    GFXMetalDummyVertexBuffer = 30,  ///< Zeros, for inputs the vertex format lacks.
 };
 
+/// Texture argument table: texture units (t#) keep their numbers; a compute
+/// shader's storage textures (u#) follow them.
+enum GFXMetalTextureIndex
+{
+   GFXMetalStorageTextureBase = 16,
+   GFXMetalStorageTextureCount = 8,
+};
+
 /// How a GFXFormat is held in Metal.
 struct GFXMetalFormatInfo
 {
@@ -128,6 +136,23 @@ struct GFXMetalNative
    /// Occlusion query results (GFXMetalDevice::MaxQueries 64-bit counts).
    id<MTLBuffer> visibility;
 
+   /// Buffers shaders reach by address: storage buffers, compute-written
+   /// vertex buffers and the frame memory. Metal doesn't see those uses,
+   /// so they stay resident through this set on the queue.
+   id<MTLResidencySet> residency;
+   bool residencyDirty = false;
+   /// Orders encoders around memory shaders reach by address, which Metal
+   /// doesn't track: compute encoders wait for it and update it; render
+   /// encoders update it, and wait for it after a dispatch.
+   id<MTLFence> addressFence;
+   bool computeSinceRender = false;
+   bool fenceUpdated = false;
+   /// Buffers no longer resident once the frame they were last used in
+   /// (the first) is done.
+   std::vector<std::pair<U64, id<MTLBuffer>>> retiredResident;
+   /// Bound where a compute shader has a storage texture unit with none.
+   id<MTLTexture> dummyStorage;
+
    /// @name Clears waiting for the next render pass's load actions
    /// @{
    U32 clearColorMask = 0;
@@ -188,7 +213,9 @@ struct GFXMetalNative
 /// A shader's Metal functions, by GFXMetalShader::Stage (vertex, pixel).
 struct GFXMetalShaderNative
 {
-   id<MTLFunction> functions[2];
+   id<MTLFunction> functions[3];   ///< By GFXMetalShader::Stage.
+   /// A compute shader's pipeline, made with its function.
+   id<MTLComputePipelineState> computePipeline;
 };
 
 /// A texture object's Metal texture.

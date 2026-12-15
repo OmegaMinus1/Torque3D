@@ -161,6 +161,30 @@ public:
    /// and cube maps do.
    void setTextureUnit(U32 unit, GFXMetalTextureObject* texture);
 
+   /// @name Compute
+   /// @{
+   bool supportsCompute() const override { return true; }
+   void setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip = 0) override;
+   void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
+   const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
+   GFXStorageBuffer* createStorageBuffer(const void* data, U32 size) override;
+   GFXVertexBuffer* allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
+                                             const void* data) override;
+   /// Encoders after a dispatch wait for it (GFXMetalNative::addressFence),
+   /// and dispatches for the render work before them, so both barriers
+   /// are already in place.
+   void storageBufferBarrier() override {}
+   void storageBufferWriteBarrier() override {}
+   U64 allocFrameStorage(const void* data, U32 size) override;
+
+   /// Keeps an MTLBuffer (bridged) resident for shaders that reach it by
+   /// address; retireResident lets it go once frames in flight are done.
+   void makeResident(void* buffer);
+   void retireResident(void* buffer);
+   /// Commits residency changes, and lets go of what retired frames used.
+   void updateResidency();
+   /// @}
+
 protected:
    static GFXAdapter::CreateDeviceInstanceDelegate mCreateDeviceInstance;
 
@@ -215,7 +239,11 @@ private:
    const GFXMetalVertexDecl* mCurrentDecl;
    GFXMetalTextureObject* mUnitTextures[GFX_TEXTURE_STAGE_COUNT];
    U32 mDrawInstances;
+   GFXTexHandle mStorageTextures[8];
+   U32 mStorageMips[8];
    /// @}
+
+   RayTracingCaps mRayTracingCaps;
 
    GFXShaderRef mGenericShader[GS_COUNT];
    GFXShaderConstBufferRef mGenericShaderBuffer[GS_COUNT];

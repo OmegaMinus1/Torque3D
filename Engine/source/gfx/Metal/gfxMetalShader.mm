@@ -61,11 +61,13 @@ U32 GFXMetalShader::smNextBlockLayoutId = 1;
 
 // The same compile setup as the Vulkan device: b# of each stage at its own
 // binding base, t#, s# and u# at fixed bases (gfxVulkanShaderCompiler.h).
-static const U32 kUniformBase[GFXMetalShader::StageCount] = { 0, 16 };
-static const char* const kProfiles[GFXMetalShader::StageCount] = { "vs_6_0", "ps_6_0" };
-static const GFXShaderStage kGfxStages[GFXMetalShader::StageCount] = { VERTEX_SHADER, PIXEL_SHADER };
+static const U32 kUniformBase[GFXMetalShader::StageCount] = { 0, 16, 48 };
+// Compute uses 6.5 as on Vulkan, so ray queries need no profile change.
+static const char* const kProfiles[GFXMetalShader::StageCount] = { "vs_6_0", "ps_6_0", "cs_6_5" };
+static const GFXShaderStage kGfxStages[GFXMetalShader::StageCount] = { VERTEX_SHADER, PIXEL_SHADER, COMPUTE_SHADER };
 static const spv::ExecutionModel kModels[GFXMetalShader::StageCount] = { spv::ExecutionModelVertex,
-                                                                        spv::ExecutionModelFragment };
+                                                                        spv::ExecutionModelFragment,
+                                                                        spv::ExecutionModelGLCompute };
 
 /// Bit index of a stage flag: the stage number D3D11 keys constant buffers by.
 static U32 stageIndexOf(U32 stageFlag)
@@ -413,7 +415,7 @@ GFXMetalShader::~GFXMetalShader()
 
 bool GFXMetalShader::isValid() const
 {
-   return mNative->functions[StageVertex] != nil;
+   return isCompute() ? mNative->computePipeline != nil : mNative->functions[StageVertex] != nil;
 }
 
 bool GFXMetalShader::_init()
@@ -422,6 +424,9 @@ bool GFXMetalShader::_init()
 
    for (U32 i = 0; i < StageCount; i++)
       mNative->functions[i] = nil;
+   mNative->computePipeline = nil;
+   mStorageSlots.clear();
+   mThreadGroupSize[0] = mThreadGroupSize[1] = mThreadGroupSize[2] = 1;
    mUniformBlocks.clear();
    mTextureSlots.clear();
    mSamplerSlots.clear();
@@ -430,13 +435,7 @@ bool GFXMetalShader::_init()
    mSamplerDescriptions.clear();
    mBuffers.clear();
 
-   if (!mComputeFile.isEmpty())
-   {
-      Con::errorf("GFXMetalShader::_init - '%s': compute shaders aren't supported on Metal yet",
-                  mDescription.c_str());
-      _buildBlockLayout();
-      return false;
-   }
+   const bool compute = isCompute();
    // Metal has no geometry stage. The vertex shader feeds the pixel shader
    // directly, which works where the geometry shader only expands
    // primitives (the GUI's thick lines draw one pixel wide).
@@ -457,12 +456,12 @@ bool GFXMetalShader::_init()
    macros.last().value = "1";
 
    StageCode stages[StageCount];
-   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile };
+   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mComputeFile };
    bool ok = true;
    for (U32 i = 0; i < StageCount && ok; i++)
-      if (!files[i]->isEmpty())
+      if (!files[i]->isEmpty() && compute == (i == StageCompute))
          ok = _loadStage(*files[i], (Stage)i, macros, stages[i]);
-   if (ok && stages[StageVertex].code.empty())
+   if (ok && !compute && stages[StageVertex].code.empty())
    {
       Con::errorf("GFXMetalShader::_init - no vertex shader in '%s'", mDescription.c_str());
       ok = false;
@@ -481,6 +480,13 @@ bool GFXMetalShader::_init()
          break;
       }
       stages[i].reflection = module;
+      if (i == StageCompute && module->entry_point_count)
+      {
+         const SpvReflectEntryPoint& entry = module->entry_points[0];
+         mThreadGroupSize[0] = getMax(entry.local_size.x, 1U);
+         mThreadGroupSize[1] = getMax(entry.local_size.y, 1U);
+         mThreadGroupSize[2] = getMax(entry.local_size.z, 1U);
+      }
    }
 
    if (ok)
@@ -704,7 +710,7 @@ void GFXMetalShader::_reflectResources(Stage stage, StageCode& stageCode)
 {
    SpvReflectShaderModule* module = stageCode.reflection;
    const GFXShaderStage gfxStage = kGfxStages[stage];
-   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile };
+   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mComputeFile };
 
    U32 count = 0;
    spvReflectEnumerateDescriptorBindings(module, &count, NULL);
@@ -865,9 +871,26 @@ void GFXMetalShader::_reflectResources(Stage stage, StageCode& stageCode)
          break;
       }
 
+      case SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+      {
+         const U32 base = GFXVulkanShaderCompiler::UavCompileBase;
+         if (binding->set != 0 || binding->binding < base || binding->binding - base >= GFXMetalStorageTextureCount)
+         {
+            Con::errorf("GFXMetalShader - '%s': storage texture '%s' must be at u0-u%d",
+                        files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?",
+                        GFXMetalStorageTextureCount - 1);
+            break;
+         }
+         const U32 unit = binding->binding - base;
+         _addSlot(mStorageSlots, unit, stage, binding->image.arrayed ? Dim2DArray : Dim2D);
+         mapped.texture = GFXMetalStorageTextureBase + unit;
+         stageCode.bindings.push_back(mapped);
+         break;
+      }
+
       default:
-         // Storage images, the bindless table and acceleration structures
-         // come with the compute and ray tracing milestones.
+         // The bindless table and acceleration structures come with the
+         // ray tracing milestone.
          Con::warnf("GFXMetalShader - '%s' uses resource '%s' of a kind the Metal backend doesn't bind yet",
                     files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?");
          break;
@@ -955,7 +978,7 @@ void GFXMetalShader::_linkStages(StageCode& producer, StageCode& consumer)
 
 bool GFXMetalShader::_createFunctions(StageCode* stages)
 {
-   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile };
+   const Torque::Path* files[StageCount] = { &mVertexFile, &mPixelFile, &mComputeFile };
    id<MTLDevice> device = metalDevice()->getNative()->device;
 
    for (U32 s = 0; s < StageCount; s++)
@@ -1023,6 +1046,16 @@ bool GFXMetalShader::_createFunctions(StageCode* stages)
             return false;
          }
          mNative->functions[s].label = @(files[s]->getFileName().c_str());
+         if (s == StageCompute)
+         {
+            mNative->computePipeline = [device newComputePipelineStateWithFunction:mNative->functions[s] error:&error];
+            if (!mNative->computePipeline)
+            {
+               Con::errorf("GFXMetalShader - '%s': no compute pipeline: %s", files[s]->getFullPath().c_str(),
+                           error.localizedDescription.UTF8String);
+               return false;
+            }
+         }
       }
    }
    return true;

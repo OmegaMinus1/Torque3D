@@ -159,7 +159,7 @@ public:
    typedef Map<String, GFXMetalShaderConstHandle*> HandleMap;
    typedef Map<String, GFXShaderConstDesc> BufferMap;
 
-   enum Stage { StageVertex, StagePixel, StageCount };
+   enum Stage { StageVertex, StagePixel, StageCompute, StageCount };
 
    struct UniformBlock
    {
@@ -213,7 +213,15 @@ public:
    const Vector<TextureSlot>& getTextureSlots() const { return mTextureSlots; }
    /// Sampler units, with the stages that read each (1 << Stage).
    const Vector<TextureSlot>& getSamplerSlots() const { return mSamplerSlots; }
+   Vector<TextureSlot> mStorageSlots;
+   U32 mThreadGroupSize[3];
    U32 getBlockLayoutId() const { return mBlockLayoutId; }
+   /// Storage texture units (u#), at Metal texture index
+   /// GFXMetalStorageTextureBase + unit.
+   const Vector<TextureSlot>& getStorageSlots() const { return mStorageSlots; }
+   bool isCompute() const { return !mComputeFile.isEmpty(); }
+   /// A compute shader's [numthreads].
+   const U32* getThreadGroupSize() const { return mThreadGroupSize; }
 
    /// Changes every time the shader is (re)built; pipelines key on it.
    U32 getPipelineId() const { return mPipelineId; }

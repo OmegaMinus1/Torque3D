@@ -169,6 +169,34 @@ void GFXMetalDevice::_initDefaults()
 {
    id<MTLDevice> device = mNative->device;
 
+   // Compute: buffers reached by address stay resident through a set on
+   // the queue (macOS 15); a fence orders encoders around them.
+   if (@available(macOS 15.0, *))
+   {
+      MTLResidencySetDescriptor* residency = [MTLResidencySetDescriptor new];
+      residency.label = @"Buffers reached by address";
+      NSError* error = nil;
+      mNative->residency = [device newResidencySetWithDescriptor:residency error:&error];
+      if (mNative->residency)
+         [mNative->queue addResidencySet:mNative->residency];
+      else
+         Con::errorf("Metal: no residency set: %s", error.localizedDescription.UTF8String);
+   }
+   mNative->addressFence = [device newFence];
+   mNative->addressFence.label = @"Memory reached by address";
+   MTLTextureDescriptor* storage =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1 height:1 mipmapped:NO];
+   storage.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+   storage.storageMode = MTLStorageModePrivate;
+   mNative->dummyStorage = [device newTextureWithDescriptor:storage];
+   mNative->dummyStorage.label = @"Unbound storage texture";
+
+   // Shaders read buffers by address; there are no acceleration structures
+   // or bindless tables yet.
+   mRayTracingCaps = RayTracingCaps();
+   mRayTracingCaps.bufferDeviceAddress = mNative->residency != nil;
+   mRayTracingCaps.int64 = true;
+
    // Occlusion query results, one 64-bit count per query.
    mNative->visibility = [device newBufferWithLength:MaxQueries * sizeof(U64) options:MTLResourceStorageModeShared];
    dMemset(mNative->visibility.contents, 0, MaxQueries * sizeof(U64));
@@ -490,6 +518,7 @@ void GFXMetalDevice::ensureCommandBuffer()
       mNative->transientChunk = 0;
       for (auto& chunk : mNative->transient[mNative->frameSlot])
          chunk.used = 0;
+      updateResidency();
 
       // As the Vulkan device on device loss: say so once.
       if (mNative->gpuFailed.load(std::memory_order_acquire) && !mReportedGpuError)
@@ -532,6 +561,8 @@ GFXMetalTransient GFXMetalAllocTransient(U32 size, U32 align)
                                                             MTLResourceCPUCacheModeWriteCombined];
          chunk.buffer.label = @"Frame memory";
          chunk.used = 0;
+         // allocFrameStorage hands out addresses in it.
+         device->makeResident((__bridge void*)chunk.buffer);
          chunks.push_back(chunk);
       }
       GFXMetalNative::Chunk& chunk = chunks[native->transientChunk];
@@ -924,6 +955,12 @@ void* GFXMetalDevice::_beginRenderPass()
 
    desc.visibilityResultBuffer = mNative->visibility;
    mNative->encoder = [mNative->commands renderCommandEncoderWithDescriptor:desc];
+   // What dispatches wrote through addresses, before the vertex stage reads it.
+   if (mNative->computeSinceRender)
+   {
+      [mNative->encoder waitForFence:mNative->addressFence beforeStages:MTLRenderStageVertex];
+      mNative->computeSinceRender = false;
+   }
    // A query spanning passes counts on in this one.
    if (mActiveQuery >= 0)
       [mNative->encoder setVisibilityResultMode:MTLVisibilityResultModeCounting offset:mActiveQuery * sizeof(U64)];
@@ -943,6 +980,9 @@ void GFXMetalDevice::endRenderPass()
       _beginRenderPass();
    if (mNative->encoder)
    {
+      // Later dispatches that rewrite what this pass read wait for it.
+      [mNative->encoder updateFence:mNative->addressFence afterStages:MTLRenderStageFragment];
+      mNative->fenceUpdated = true;
       [mNative->encoder endEncoding];
       mNative->encoder = nil;
    }
@@ -1495,6 +1535,194 @@ bool GFXMetalDevice::_prepareDraw(GFXPrimitiveType primType)
          [encoder setFragmentSamplerState:sampler atIndex:slot.unit];
    }
    return true;
+}
+
+//-----------------------------------------------------------------------------
+// Compute
+//-----------------------------------------------------------------------------
+
+void GFXMetalDevice::makeResident(void* buffer)
+{
+   if (!mNative->residency || !buffer)
+      return;
+   [mNative->residency addAllocation:(__bridge id<MTLBuffer>)buffer];
+   mNative->residencyDirty = true;
+}
+
+void GFXMetalDevice::retireResident(void* buffer)
+{
+   if (!mNative->residency || !buffer)
+      return;
+   // Work already recorded may still reach it.
+   mNative->retiredResident.push_back(std::make_pair(mFrameNumber, (__bridge id<MTLBuffer>)buffer));
+}
+
+void GFXMetalDevice::updateResidency()
+{
+   if (!mNative->residency)
+      return;
+   const U64 completed = getCompletedFrame();
+   std::vector<std::pair<U64, id<MTLBuffer>>>& retired = mNative->retiredResident;
+   for (size_t i = 0; i < retired.size();)
+   {
+      if (retired[i].first <= completed)
+      {
+         [mNative->residency removeAllocation:retired[i].second];
+         mNative->residencyDirty = true;
+         retired[i] = retired.back();
+         retired.pop_back();
+      }
+      else
+         i++;
+   }
+   if (mNative->residencyDirty)
+   {
+      [mNative->residency commit];
+      mNative->residencyDirty = false;
+   }
+}
+
+void GFXMetalDevice::setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip)
+{
+   if (unit >= GFXMetalStorageTextureCount)
+      return;
+   mStorageTextures[unit] = texture;
+   mStorageMips[unit] = mip;
+}
+
+GFXStorageBuffer* GFXMetalDevice::createStorageBuffer(const void* data, U32 size)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !size)
+      return NULL;
+   GFXMetalStorageBuffer* buffer = new GFXMetalStorageBuffer(data, size);
+   buffer->registerResourceWithDevice(this);
+   return buffer;
+}
+
+GFXVertexBuffer* GFXMetalDevice::allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat,
+                                                          U32 vertSize, const void* data)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !numVerts)
+      return NULL;
+   GFXMetalVertexBuffer* buffer = new GFXMetalVertexBuffer(this, numVerts, vertexFormat, vertSize, GFXBufferTypeStatic,
+                                                           (void*)data);
+   buffer->registerResourceWithDevice(this);
+   buffer->setCompute();
+   if (!buffer->getDeviceAddress())
+   {
+      delete buffer;
+      return NULL;
+   }
+   return buffer;
+}
+
+U64 GFXMetalDevice::allocFrameStorage(const void* data, U32 size)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !size)
+      return 0;
+   GFXMetalTransient memory = GFXMetalAllocTransient(size, 16);
+   if (data)
+      dMemcpy(memory.ptr, data, size);
+   return memory.buffer.gpuAddress + memory.offset;
+}
+
+void GFXMetalDevice::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
+{
+   if (mStateDirty)
+      updateStates();
+   GFXMetalShader* shader = static_cast<GFXMetalShader*>(mCurrentShader.getPointer());
+   if (!shader || !shader->isCompute() || !shader->isValid() || !groupsX || !groupsY || !groupsZ)
+      return;
+
+   endRenderPass();
+   ensureCommandBuffer();
+   if (mNative->frameBlit)
+   {
+      [mNative->frameBlit endEncoding];
+      mNative->frameBlit = nil;
+   }
+   updateResidency();
+
+   id<MTLComputeCommandEncoder> encoder = [mNative->commands computeCommandEncoder];
+   // After what earlier passes and dispatches did through addresses.
+   if (mNative->fenceUpdated)
+      [encoder waitForFence:mNative->addressFence];
+   [encoder setComputePipelineState:shader->getNative()->computePipeline];
+
+   // Constant buffers, at their registers.
+   const U32 computeIndex = 5; // COMPUTE_SHADER is bit 5
+   GFXMetalShaderConstBuffer* constants = static_cast<GFXMetalShaderConstBuffer*>(mCurrentShaderConstBuffer);
+   if (constants && constants->getShader() != shader)
+      constants = NULL;
+   const Vector<GFXMetalShader::UniformBlock>& blocks = shader->getUniformBlocks();
+   for (U32 i = 0; i < blocks.size(); i++)
+   {
+      const GFXMetalShader::UniformBlock& ub = blocks[i];
+      if (ub.stageIndex != computeIndex)
+         continue;
+      const GFXMetalShaderConstBuffer::Block* block =
+         constants ? constants->getBlockMemory(shader->getBlockLayoutId(), ub.blockIndex, ub.bindPoint, ub.stageIndex)
+                   : NULL;
+      if (block)
+         [encoder setBuffer:(__bridge id<MTLBuffer>)block->gpuBuffer offset:block->gpuOffset atIndex:ub.bindPoint];
+      else
+      {
+         GFXMetalTransient zeros = GFXMetalAllocTransient(ub.size, 256);
+         dMemset(zeros.ptr, 0, ub.size);
+         [encoder setBuffer:zeros.buffer offset:zeros.offset atIndex:ub.bindPoint];
+      }
+   }
+
+   // Textures and samplers by unit, as for draws.
+   static const MTLTextureType kSlotTypes[5] = { MTLTextureType2D, MTLTextureType2DArray, MTLTextureType3D,
+                                                 MTLTextureTypeCube, MTLTextureTypeCubeArray };
+   const Vector<GFXMetalShader::TextureSlot>& textures = shader->getTextureSlots();
+   for (U32 i = 0; i < textures.size(); i++)
+   {
+      const GFXMetalShader::TextureSlot& slot = textures[i];
+      GFXMetalTextureObject* tex = mUnitTextures[slot.unit];
+      id<MTLTexture> texture = tex ? tex->getNative()->texture : nil;
+      if (!texture || texture.textureType != kSlotTypes[slot.dim])
+         texture = mNative->dummyTextures[slot.dim];
+      [encoder setTexture:texture atIndex:slot.unit];
+   }
+   const Vector<GFXMetalShader::TextureSlot>& samplers = shader->getSamplerSlots();
+   for (U32 i = 0; i < samplers.size(); i++)
+   {
+      const GFXMetalShader::TextureSlot& slot = samplers[i];
+      id<MTLSamplerState> sampler = mCurrentState ? mCurrentState->getNative()->samplers[slot.unit] : nil;
+      [encoder setSamplerState:sampler ? sampler : mNative->defaultSampler atIndex:slot.unit];
+   }
+
+   // Storage textures: the mip asked for, as a view of that level.
+   const Vector<GFXMetalShader::TextureSlot>& storage = shader->getStorageSlots();
+   for (U32 i = 0; i < storage.size(); i++)
+   {
+      const U32 unit = storage[i].unit;
+      GFXMetalTextureObject* tex = static_cast<GFXMetalTextureObject*>(mStorageTextures[unit].getPointer());
+      id<MTLTexture> texture = tex ? tex->getNative()->texture : nil;
+      if (texture && !(texture.usage & MTLTextureUsageShaderWrite))
+      {
+         Con::errorf("GFXMetalDevice::dispatch - storage texture u%u wasn't made with UnorderedAccess", unit);
+         texture = nil;
+      }
+      if (texture && (mStorageMips[unit] > 0 || texture.mipmapLevelCount > 1))
+      {
+         const U32 mip = getMin(mStorageMips[unit], (U32)texture.mipmapLevelCount - 1);
+         texture = [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:texture.textureType
+                                                   levels:NSMakeRange(mip, 1)
+                                                   slices:NSMakeRange(0, texture.textureType == MTLTextureType2DArray ? texture.arrayLength : 1)];
+      }
+      [encoder setTexture:texture ? texture : mNative->dummyStorage atIndex:GFXMetalStorageTextureBase + unit];
+   }
+
+   const U32* size = shader->getThreadGroupSize();
+   [encoder dispatchThreadgroups:MTLSizeMake(groupsX, groupsY, groupsZ)
+           threadsPerThreadgroup:MTLSizeMake(size[0], size[1], size[2])];
+   [encoder updateFence:mNative->addressFence];
+   [encoder endEncoding];
+   mNative->fenceUpdated = true;
+   mNative->computeSinceRender = true;
 }
 
 void GFXMetalDevice::drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount)
