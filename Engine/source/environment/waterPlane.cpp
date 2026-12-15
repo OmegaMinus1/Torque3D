@@ -48,6 +48,7 @@
 #include "materials/materialManager.h"
 #include "materials/materialParameters.h"
 #include "gfx/gfxVertexTypes.h"
+#include "scene/rtPathTrace.h"
 
 extern ColorI gCanvasClearColor;
 
@@ -814,9 +815,13 @@ void WaterPlane::prepRenderImage( SceneRenderState *state )
    mPlaneReflector.refplane = mWaterPlane;
    updateUnderwaterEffect( state );
 
-   // The ocean's cascades for this frame, before anything draws.
+   // The ocean's cascades for this frame, before anything draws; not where
+   // the path tracer draws the view (it runs its own, and the raster's
+   // surface lies flat as the traced one: see setShaderParams).
    mFFTReady = false;
-   if ( mFFTOcean && !mBasicLighting && WaterFFT::isSupported() )
+   bool viewLens;
+   if ( mFFTOcean && !mBasicLighting && WaterFFT::isSupported() &&
+        !RTPathTrace::coversTranslucentBin( state, viewLens ) )
    {
       if ( !mFFT )
          mFFT = new WaterFFT;

@@ -1010,8 +1010,13 @@ void WaterObject::setShaderParams( SceneRenderState *state, BaseMatInstance *mat
       mConstArray[i].set( -mWaveDir[i].x, -mWaveDir[i].y );
    matParams->setSafe( paramHandles.mWaveDirSC, mConstArray );
 
+   // Where the path tracer draws the view, the surface lies flat as the
+   // traced one does: where its rays meet nothing the raster shows through,
+   // and its waves would stand over the traced water's horizon there.
+   bool viewLens;
+   const F32 waveScale = RTPathTrace::coversTranslucentBin( state, viewLens ) ? 0.0f : 1.0f;
    for ( U32 i = 0; i < MAX_WAVES; i++ )
-      mConstArray[i].set( mWaveSpeed[i], mWaveMagnitude[i] * mOverallWaveMagnitude );   
+      mConstArray[i].set( mWaveSpeed[i], mWaveMagnitude[i] * mOverallWaveMagnitude * waveScale );
    matParams->setSafe( paramHandles.mWaveDataSC, mConstArray );   
 
    // Foam...
