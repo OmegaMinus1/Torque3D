@@ -349,6 +349,10 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
 // Whether nothing blocks the ray from origin along dir for dist, by mask.
 // Every shadow ray goes through here: each place a shader traces from is
 // inlined whole, traversal and alpha tests, and holds registers.
+// Within this of the eye (metres), shadow rays leave the player's own
+// shadow-only body out (the first person weapon and arms).
+#define PT_SELF_SHADOW_REACH 1.2
+
 bool ptVisible(float3 origin, float3 dir, float dist, uint mask)
 {
    RayDesc ray;
@@ -455,6 +459,14 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int whic
          dist = max(dist - 0.05, 0.0);
          mask = rtTerrainMask(L);
       }
+      // From the first person weapon and arms (right at the eye), without
+      // the shadow-only instances: the player's own body, left out of the
+      // view but kept for its shadow, sits about where they are drawn and
+      // would shadow them, in broken pieces across the hands and grip. The
+      // ground at the player's feet, farther, still takes its shadow.
+      const float3 fromEye = origin - camEye;
+      if (dot(fromEye, fromEye) < PT_SELF_SHADOW_REACH * PT_SELF_SHADOW_REACH)
+         mask &= ~0x04u;
       if (shadowed && !ptVisible(origin, L, dist, mask))
          continue;
       light += l;
