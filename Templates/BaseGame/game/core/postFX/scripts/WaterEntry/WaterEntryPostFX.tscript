@@ -1,0 +1,88 @@
+//-----------------------------------------------------------------------------
+// Going into the water and coming out, as the eye sees it, the same in
+// every view (raster, ray traced lighting, path traced, a path traced
+// movie): it runs after the picture is made.
+//
+//  - Under water: the picture sways a little, softens and darkens toward
+//    its edges, eased in and out over about a third of a second (as
+//    Q2RTX eases its underwater bloom), not switched.
+//  - Going in: a moment's splash, the picture blurred, clearing as the eye
+//    settles.
+//  - Coming out: water on the lens, drops that bend what is behind them and
+//    run down, drying off over a couple of seconds.
+//
+// The water tells it how deep the eye is ($Water::eyeDepth, by the flat
+// surface, each frame the body the control object is in is drawn). Times
+// are the game's, so a held movie frame holds them too.
+//-----------------------------------------------------------------------------
+
+$WaterEntry::easeIn = 0.33;   // seconds to reach full under water
+$WaterEntry::splash = 0.6;    // seconds the splash going in takes to clear
+$WaterEntry::dry = 2.5;       // seconds the lens takes to dry coming out
+
+singleton GFXStateBlockData( PFX_WaterEntryStateBlock : PFX_DefaultStateBlock )
+{
+   zDefined = false;
+   zEnable = false;
+   zWriteEnable = false;
+   samplersDefined = true;
+   samplerStates[0] = SamplerClampLinear;
+};
+
+singleton ShaderData( PFX_WaterEntryShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile    = "./waterEntryP.hlsl";
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
+   OGLPixelShaderFile   = "./waterEntryP.glsl";
+   samplerNames[0] = "$inputTex";
+   pixVersion = 3.0;
+};
+
+singleton PostEffect( WaterEntryPostFX )
+{
+   enabled = true;
+   allowReflectPass = false;
+   renderTime = "PFXAfterDiffuse";
+   renderBin = "FogBin";
+   renderPriority = 0.4;
+   shader = PFX_WaterEntryShader;
+   stateBlock = PFX_WaterEntryStateBlock;
+   texture[0] = "$backBuffer";
+};
+
+function WaterEntryPostFX::setShaderConsts( %this )
+{
+   %now = getSimTime();
+   %dt = 0;
+   if ( $WaterEntry::last !$= "" )
+      %dt = mClamp( ( %now - $WaterEntry::last ) / 1000, 0, 0.25 );
+   $WaterEntry::last = %now;
+
+   // Read once a frame; the water sets it again while the eye is in it.
+   %depth = $Water::eyeDepth $= "" ? -1000 : $Water::eyeDepth;
+   $Water::eyeDepth = -1000;
+   %under = %depth > 0;
+
+   if ( %under && !$WaterEntry::wasUnder )
+      $WaterEntry::splashLeft = 1;
+   if ( !%under && $WaterEntry::wasUnder )
+   {
+      $WaterEntry::wetLeft = 1;
+      $WaterEntry::dropStart = %now;
+   }
+   $WaterEntry::wasUnder = %under;
+
+   %step = %dt / getMax( $WaterEntry::easeIn, 0.01 );
+   %amount = $WaterEntry::amount $= "" ? 0 : $WaterEntry::amount;
+   %amount = %under ? getMin( %amount + %step, 1 ) : getMax( %amount - %step, 0 );
+   $WaterEntry::amount = %amount;
+   $WaterEntry::splashLeft = getMax( $WaterEntry::splashLeft - %dt / getMax( $WaterEntry::splash, 0.01 ), 0 );
+   $WaterEntry::wetLeft = getMax( $WaterEntry::wetLeft - %dt / getMax( $WaterEntry::dry, 0.01 ), 0 );
+
+   %this.setShaderConst( "$under", %amount );
+   %this.setShaderConst( "$splash", $WaterEntry::splashLeft );
+   %this.setShaderConst( "$wet", $WaterEntry::wetLeft );
+   %this.setShaderConst( "$waterTime", ( %now % 1000000 ) / 1000 );
+   %this.setShaderConst( "$dropTime", ( %now - $WaterEntry::dropStart ) / 1000 );
+}

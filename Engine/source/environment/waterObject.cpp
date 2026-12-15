@@ -1102,6 +1102,24 @@ void WaterObject::updateUnderwaterEffect( SceneRenderState *state )
 {
    AssertFatal( isClientObject(), "uWaterObject::updateUnderwaterEffect() called on the server" );
 
+   // How deep the eye is under this body (negative above it), each frame
+   // it is drawn with the eye over or in it: for the effects that follow
+   // going into the water and coming out (WaterEntryPostFX), whatever the
+   // eye is on (a player, a free camera). By the flat surface, as the path
+   // traced water's; the deepest of the bodies drawn (the effect resets it
+   // each frame).
+   {
+      const Point3F &eye = state->getCameraPosition();
+      const Box3F &box = getWorldBox();
+      if ( eye.x >= box.minExtents.x && eye.x <= box.maxExtents.x &&
+           eye.y >= box.minExtents.y && eye.y <= box.maxExtents.y && eye.z >= box.minExtents.z )
+      {
+         const F32 depth = -mWaterPlane.distToPlane( eye );
+         if ( depth > Con::getFloatVariable( "$Water::eyeDepth", -1000.0f ) )
+            Con::setFloatVariable( "$Water::eyeDepth", depth );
+      }
+   }
+
    PostEffect *effect = getUnderwaterEffect();
    if ( !effect )
       return;

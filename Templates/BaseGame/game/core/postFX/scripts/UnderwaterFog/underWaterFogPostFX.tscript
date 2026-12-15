@@ -75,7 +75,8 @@ singleton PostEffect( underWaterFogPostFX )
 
 function underWaterFogPostFX::onEnabled( %this )
 {
-   TurbulencePostFX.enable();
+   // No TurbulencePostFX: WaterEntryPostFX sways the view under water,
+   // eased in and out, in every view.
    CausticsPFX.enable();
    return true;
 }

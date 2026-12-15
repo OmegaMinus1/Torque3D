@@ -1,0 +1,6 @@
+<PostEffectAsset
+    canSave="true"
+    canSaveDynamicFields="true"
+    AssetName="WaterEntryPostFX"
+    scriptFile="@assetFile=WaterEntryPostFX.tscript"
+    VersionId="1" />
