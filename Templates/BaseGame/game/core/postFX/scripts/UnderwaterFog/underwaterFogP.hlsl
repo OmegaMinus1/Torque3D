@@ -120,11 +120,20 @@ float4 main( PFXVertToPix IN ) : TORQUE_TARGET0
       
    float delta = length( hitPos - rayStart );  
       
-   float fogAmt = 1.0 - saturate( exp( -FOG_DENSITY * ( delta - FOG_DENSITY_OFFSET ) ) );   
+   // Colour by colour, as the path traced water: red goes first, then
+   // green, then blue, so the farther the bluer-green (Q2RTX's ratios).
+   const float3 absorb = float3( 2.7, 1.0, 0.92 );
+   float3 fogAmt = 1.0 - saturate( exp( -FOG_DENSITY * absorb * max( delta - FOG_DENSITY_OFFSET, 0.0 ) ) );
    //return float4( fogAmt.rrr, 1 );
 
    // Calculate the water "base" color based on depth.
-   float4 fogColor = waterColor * TORQUE_TEX1D( waterDepthGradMap, saturate( delta / waterDepthGradMax ) );      
+   // The water's glow: its colour by the depth below the surface (the
+   // body's ramp), dimmed by the light lost on the way down to there, so
+   // lighter toward the surface, darker down, and far off one colour.
+   float3 mid = rayStart + rayDir * ( min( delta, 20.0 ) * 0.5 );
+   float below = max( -( dot( plane.xyz, mid ) + plane.w ), 0.0 );
+   float4 fogColor = waterColor * TORQUE_TEX1D( waterDepthGradMap, saturate( below / waterDepthGradMax ) );
+   fogColor.rgb *= exp( -FOG_DENSITY * absorb * ( below + FOG_DENSITY_OFFSET ) );      
    // Modulate baseColor by the ambientColor.
    fogColor *= float4( ambientColor.rgb, 1 );
    
