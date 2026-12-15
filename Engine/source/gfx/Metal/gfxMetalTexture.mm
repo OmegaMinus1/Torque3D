@@ -331,6 +331,7 @@ void GFXMetalTextureManager::createTexture(GFXMetalTextureObject* tex, U32 heigh
                                            GFXFormat format, U32 numMipLevels, U32 arraySize, bool forceArray)
 {
    GFXTextureProfile* profile = tex->mProfile;
+   GFXMetalReleaseBindless(tex);
    tex->mNative->texture = nil;
 
    GFXMetalFormatInfo info = GFXMetalGetFormat(format);
@@ -428,6 +429,23 @@ void GFXMetalTextureManager::createTexture(GFXMetalTextureObject* tex, U32 heigh
    tex->mMipLevels = numMipLevels;
    tex->mFormat = format;
    tex->mArraySize = arraySize;
+
+   // In the bindless table, as on Vulkan: 2D textures and cube maps that
+   // shaders sample.
+   id<MTLTexture> made = tex->mNative->texture;
+   if (made && !depthTarget && (made.textureType == MTLTextureType2D || made.textureType == MTLTextureTypeCube))
+   {
+      tex->mNative->bindlessCube = made.textureType == MTLTextureTypeCube;
+      tex->mNative->bindless = metalDevice()->registerBindless((__bridge void*)made, tex->mNative->bindlessCube);
+   }
+}
+
+void GFXMetalReleaseBindless(GFXMetalTextureObject* tex)
+{
+   GFXMetalTextureNative* native = tex->getNative();
+   if (native->bindless != U32_MAX && GFX)
+      metalDevice()->releaseBindless(native->bindless, native->bindlessCube, (__bridge void*)native->texture);
+   native->bindless = U32_MAX;
 }
 
 GFXTextureObject* GFXMetalTextureManager::_createTextureObject(U32 height, U32 width, U32 depth, GFXFormat format,
@@ -566,6 +584,7 @@ bool GFXMetalTextureManager::_refreshTexture(GFXTextureObject* texture)
 bool GFXMetalTextureManager::_freeTexture(GFXTextureObject* texture, bool zombify)
 {
    // Frames still on the GPU keep their own reference to the texture.
+   GFXMetalReleaseBindless(static_cast<GFXMetalTextureObject*>(texture));
    static_cast<GFXMetalTextureObject*>(texture)->getNative()->texture = nil;
    static_cast<GFXMetalTextureObject*>(texture)->getNative()->msaa = nil;
    return true;

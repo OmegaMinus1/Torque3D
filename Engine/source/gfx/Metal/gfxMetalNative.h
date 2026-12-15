@@ -41,6 +41,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <vector>
+#include <map>
 
 // Torque's headers may follow Apple's.
 #include "platform/platform.h"
@@ -65,6 +66,20 @@ enum GFXMetalTextureIndex
 {
    GFXMetalStorageTextureBase = 16,
    GFXMetalStorageTextureCount = 8,
+};
+
+/// Ray tracing's bindings, in the buffer argument table after the constant
+/// buffers: the top-level structures (HLSL space1 t0, t1), the instance
+/// table (rtMetalInstances, space1 t2) and the bindless table (space2).
+enum GFXMetalRayTracingIndex
+{
+   GFXMetalAccelBufferBase = 16,
+   GFXMetalAccelSlotCount = 2,
+   GFXMetalInstanceTableBuffer = 18,
+   GFXMetalBindlessBuffer = 19,
+   /// The bindless table's sizes, as the Vulkan device's.
+   GFXMetalBindless2DCount = 15360,
+   GFXMetalBindlessCubeCount = 1024,
 };
 
 /// How a GFXFormat is held in Metal.
@@ -146,10 +161,36 @@ struct GFXMetalNative
    /// encoders update it, and wait for it after a dispatch.
    id<MTLFence> addressFence;
    bool computeSinceRender = false;
+   /// A frame has begun and its first command buffer isn't made yet.
+   bool frameStartPending = false;
    bool fenceUpdated = false;
-   /// Buffers no longer resident once the frame they were last used in
+   /// Acceleration structure builds of this frame not yet followed by other
+   /// work share this encoder.
+   id<MTLAccelerationStructureCommandEncoder> accelEncoder;
+   /// Allocations no longer resident once the frame they were last used in
    /// (the first) is done.
-   std::vector<std::pair<U64, id<MTLBuffer>>> retiredResident;
+   std::vector<std::pair<U64, id<MTLAllocation>>> retiredResident;
+
+   /// The bindless table: an argument buffer (tier 2) of MTLResourceIDs,
+   /// the 2D textures' then the cube maps' (HLSL space2 t0 and t1).
+   id<MTLBuffer> bindless;
+   /// Slots free now, and slots freed once their frame is done.
+   std::vector<U32> bindlessFree[2];
+   U32 bindlessNext[2] = { 0, 0 };
+   std::vector<std::pair<U64, U32>> retiredBindless[2];
+
+   /// Resident buffers by GPU address (start: length, buffer), to find the
+   /// buffer a shader-written address is in.
+   std::map<U64, std::pair<U64, id<MTLBuffer>>> addressRanges;
+
+   /// Ray tracing's instance table (rtMetalInstances): uint2 rows of
+   /// (InstanceID, hit table index), named by instances' user IDs.
+   id<MTLBuffer> instanceTable;
+   U32 instanceTableRows = 0;
+   /// Free row ranges (start, count) in order, and ranges freed once their
+   /// frame is done.
+   std::vector<std::pair<U32, U32>> freeRows;
+   std::vector<std::pair<U64, std::pair<U32, U32>>> retiredRows;
    /// Bound where a compute shader has a storage texture unit with none.
    id<MTLTexture> dummyStorage;
 
@@ -210,6 +251,27 @@ struct GFXMetalNative
    id<MTLTexture> dummyTextures[5];
 };
 
+/// Ends the frame's open blit and acceleration structure encoders, so
+/// other work can be recorded after them. Builds update the address fence,
+/// so passes and dispatches after them wait for them.
+inline void GFXMetalEndSideEncoders(GFXMetalNative* native)
+{
+   if (native->frameBlit)
+   {
+      [native->frameBlit endEncoding];
+      native->frameBlit = nil;
+   }
+   if (native->accelEncoder)
+   {
+      [native->accelEncoder updateFence:native->addressFence];
+      [native->accelEncoder endEncoding];
+      native->accelEncoder = nil;
+      native->fenceUpdated = true;
+      native->computeSinceRender = true;
+   }
+}
+
+
 /// A shader's Metal functions, by GFXMetalShader::Stage (vertex, pixel).
 struct GFXMetalShaderNative
 {
@@ -226,6 +288,9 @@ struct GFXMetalTextureNative
    /// resolved into texture by GFXMetalResolve.
    id<MTLTexture> msaa;
    bool shared = false;   ///< CPU-visible: written with replaceRegion.
+   /// Its slot in the bindless table (GFXMetalDevice::registerBindless).
+   U32 bindless = U32_MAX;
+   bool bindlessCube = false;
 };
 
 /// A state block's Metal objects (blending is in the pipeline state).

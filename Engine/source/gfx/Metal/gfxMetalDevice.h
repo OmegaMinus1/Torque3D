@@ -26,6 +26,7 @@
 #include "gfx/gfxDevice.h"
 #include "gfx/gfxInit.h"
 #include "gfx/gfxFence.h"
+#include "gfx/gfxAccelStructure.h"
 #include "core/util/tDictionary.h"
 
 struct GFXMetalNative;
@@ -179,10 +180,44 @@ public:
 
    /// Keeps an MTLBuffer (bridged) resident for shaders that reach it by
    /// address; retireResident lets it go once frames in flight are done.
-   void makeResident(void* buffer);
-   void retireResident(void* buffer);
+   void makeResident(void* allocation);
+   void retireResident(void* allocation);
    /// Commits residency changes, and lets go of what retired frames used.
    void updateResidency();
+
+   /// The bindless table: a slot for a 2D or cube texture (an
+   /// id<MTLTexture>, bridged), or U32_MAX if it is full.
+   U32 registerBindless(void* texture, bool cube);
+   /// Frees a slot once frames in flight are done with it.
+   void releaseBindless(U32 index, bool cube, void* texture);
+   U32 getBindlessIndex(GFXTextureObject* texture) const override;
+   U32 getBindlessIndex(GFXCubemap* cubemap) const override;
+
+   /// The resident buffer (an id<MTLBuffer>, bridged) holding a GPU
+   /// address, and the address's offset in it; NULL if none does.
+   void* findBufferByAddress(U64 address, U64& outOffset) const;
+   /// @}
+
+   /// @name Acceleration structures (gfxMetalAccel.mm)
+   /// @{
+   GFXAccelStructure* createBottomAccel(const GFXAccelGeometryDesc* geometries, U32 count,
+                                        bool allowCompaction = true, bool allowUpdate = false) override;
+   bool updateBottomAccel(GFXAccelStructure* bottom, const GFXAccelGeometryDesc* geometries, U32 count,
+                          bool rebuild = false) override;
+   GFXAccelStructure* createTopAccel() override;
+   void buildTopAccel(GFXAccelStructure* top, const GFXAccelInstance* instances, U32 count) override;
+   void setAccelStructure(U32 slot, GFXAccelStructure* top) override;
+   const AccelStats& getAccelStats() const override { return mAccelStats; }
+
+   /// The top-level structure bound at a slot, or an empty one (an
+   /// id<MTLAccelerationStructure>, bridged).
+   void* getBoundAccel(U32 slot);
+   /// Rows of the instance table for a top-level build; released rows are
+   /// reused once frames in flight are done.
+   U32 allocInstanceRows(U32 count);
+   void releaseInstanceRows(U32 start, U32 count);
+   /// A structure is going: it leaves the pending compactions and stats.
+   void forgetAccel(class GFXMetalAccelStructure* accel);
    /// @}
 
 protected:
@@ -212,6 +247,17 @@ private:
    void* _beginRenderPass();
    /// Sets everything a draw needs on the render pass; false to skip it.
    bool _prepareDraw(GFXPrimitiveType primType);
+   /// The frame's open acceleration structure encoder (bridged), begun if
+   /// none is.
+   void* _accelEncoder();
+   /// Compacts bottom-level structures whose sizes the GPU has written.
+   void _processCompactions();
+   void _freeRetiredRows();
+   /// Binds what ray tracing shaders read (structures, instance table,
+   /// bindless table) for the stages that read them: a render or compute
+   /// encoder, bridged.
+   void _bindRayTracing(void* encoder, bool compute);
+
    /// The pipeline state for the current shader, vertex layout, blending
    /// and target (an id<MTLRenderPipelineState>, bridged), made once.
    void* _getPipeline(GFXPrimitiveType primType, bool& outUsesDummyStream);
@@ -244,6 +290,17 @@ private:
    /// @}
 
    RayTracingCaps mRayTracingCaps;
+   AccelStats mAccelStats;
+   /// This frame's build counts, moved into mAccelStats when it ends.
+   AccelStats mAccelFrameStats;
+   GFXAccelStructureRef mAccelUnits[2];
+   GFXAccelStructureRef mEmptyTop;
+   struct PendingCompaction
+   {
+      class GFXMetalAccelStructure* accel;
+      U64 frame;
+   };
+   Vector<PendingCompaction> mPendingCompactions;
 
    GFXShaderRef mGenericShader[GS_COUNT];
    GFXShaderConstBufferRef mGenericShaderBuffer[GS_COUNT];

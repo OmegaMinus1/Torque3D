@@ -213,6 +213,9 @@ public:
    const Vector<TextureSlot>& getTextureSlots() const { return mTextureSlots; }
    /// Sampler units, with the stages that read each (1 << Stage).
    const Vector<TextureSlot>& getSamplerSlots() const { return mSamplerSlots; }
+   U32 mAccelStageMask[2];
+   U32 mInstanceTableStageMask;
+   U32 mBindlessStageMask;
    Vector<TextureSlot> mStorageSlots;
    U32 mThreadGroupSize[3];
    U32 getBlockLayoutId() const { return mBlockLayoutId; }
@@ -220,6 +223,11 @@ public:
    /// GFXMetalStorageTextureBase + unit.
    const Vector<TextureSlot>& getStorageSlots() const { return mStorageSlots; }
    bool isCompute() const { return !mComputeFile.isEmpty(); }
+   /// Stages (1 << Stage) that trace a top-level structure slot, read the
+   /// instance table, or read the bindless table.
+   U32 getAccelStageMask(U32 slot) const { return mAccelStageMask[slot]; }
+   U32 getInstanceTableStageMask() const { return mInstanceTableStageMask; }
+   U32 getBindlessStageMask() const { return mBindlessStageMask; }
    /// A compute shader's [numthreads].
    const U32* getThreadGroupSize() const { return mThreadGroupSize; }
 

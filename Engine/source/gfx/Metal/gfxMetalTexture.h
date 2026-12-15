@@ -95,6 +95,10 @@ protected:
    bool _freeTexture(GFXTextureObject* texture, bool zombify = false) override;
 };
 
+/// Takes a texture out of the bindless table (before it is freed or made
+/// again).
+void GFXMetalReleaseBindless(GFXMetalTextureObject* tex);
+
 /// Cube map: a cube GFXMetalTextureObject.
 class GFXMetalCubemap : public GFXCubemap
 {

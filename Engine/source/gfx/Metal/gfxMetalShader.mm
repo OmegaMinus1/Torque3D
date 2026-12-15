@@ -54,6 +54,8 @@ struct GFXMetalShader::StageCode
       U32 buffer, texture, sampler;
    };
    Vector<Binding> bindings;
+   /// It reads the bindless table (set 2), which goes in an argument buffer.
+   bool bindless = false;
 };
 
 U32 GFXMetalShader::smNextPipelineId = 1;
@@ -401,8 +403,12 @@ void GFXMetalShaderConstBuffer::set(GFXShaderConstHandle* handle, const MatrixF*
 GFXMetalShader::GFXMetalShader()
    : mNative(new GFXMetalShaderNative()),
      mPipelineId(0),
-     mBlockLayoutId(0)
+     mBlockLayoutId(0),
+     mInstanceTableStageMask(0),
+     mBindlessStageMask(0)
 {
+   mAccelStageMask[0] = mAccelStageMask[1] = 0;
+   mThreadGroupSize[0] = mThreadGroupSize[1] = mThreadGroupSize[2] = 1;
 }
 
 GFXMetalShader::~GFXMetalShader()
@@ -426,6 +432,8 @@ bool GFXMetalShader::_init()
       mNative->functions[i] = nil;
    mNative->computePipeline = nil;
    mStorageSlots.clear();
+   mAccelStageMask[0] = mAccelStageMask[1] = 0;
+   mInstanceTableStageMask = mBindlessStageMask = 0;
    mThreadGroupSize[0] = mThreadGroupSize[1] = mThreadGroupSize[2] = 1;
    mUniformBlocks.clear();
    mTextureSlots.clear();
@@ -768,6 +776,39 @@ void GFXMetalShader::_reflectResources(Stage stage, StageCode& stageCode)
       SpvReflectDescriptorBinding* binding = bindings[b];
       StageCode::Binding mapped = { binding->set, binding->binding, 0, 0, 0 };
 
+      // Ray tracing's sets: space1 holds the top-level structures (t0, t1)
+      // and, on Metal, the instance table (t2); space2 the bindless table.
+      if (binding->set == 1)
+      {
+         if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR &&
+             binding->binding < GFXMetalAccelSlotCount)
+         {
+            mAccelStageMask[binding->binding] |= 1 << stage;
+            mapped.buffer = GFXMetalAccelBufferBase + binding->binding;
+            stageCode.bindings.push_back(mapped);
+         }
+         else if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER && binding->binding == 2)
+         {
+            mInstanceTableStageMask |= 1 << stage;
+            mapped.buffer = GFXMetalInstanceTableBuffer;
+            stageCode.bindings.push_back(mapped);
+         }
+         else
+            Con::errorf("GFXMetalShader - '%s': resource '%s' in space1 isn't one Metal binds",
+                        files[stage]->getFullPath().c_str(), binding->name ? binding->name : "?");
+         continue;
+      }
+      if (binding->set == 2)
+      {
+         // Entries of the argument buffer: their [[id]]s, the cube maps'
+         // after the 2D textures'.
+         mBindlessStageMask |= 1 << stage;
+         stageCode.bindless = true;
+         mapped.texture = binding->binding == 0 ? 0 : (U32)GFXMetalBindless2DCount;
+         stageCode.bindings.push_back(mapped);
+         continue;
+      }
+
       switch (binding->descriptor_type)
       {
       case SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
@@ -997,6 +1038,21 @@ bool GFXMetalShader::_createFunctions(StageCode* stages)
          // A pixel shader that writes fewer components than its target has
          // still writes the target (D3D leaves the rest undefined).
          options.pad_fragment_output_components = true;
+         // The bindless table is an argument buffer of texture IDs (tier 2);
+         // everything else is bound on its own.
+         if (stage.bindless)
+         {
+            options.argument_buffers = true;
+            options.argument_buffers_tier = spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier2;
+            msl.add_discrete_descriptor_set(0);
+            msl.add_discrete_descriptor_set(1);
+            spirv_cross::MSLResourceBinding table;
+            table.stage = kModels[s];
+            table.desc_set = 2;
+            table.binding = spirv_cross::kArgumentBufferBinding;
+            table.msl_buffer = GFXMetalBindlessBuffer;
+            msl.add_msl_resource_binding(table);
+         }
          msl.set_msl_options(options);
 
          // Every resource at the slot the device binds it to: constant
@@ -1011,10 +1067,22 @@ bool GFXMetalShader::_createFunctions(StageCode* stages)
             to.msl_buffer = from.buffer;
             to.msl_texture = from.texture;
             to.msl_sampler = from.sampler;
+            if (from.set == 2)
+               to.count = from.binding == 0 ? GFXMetalBindless2DCount : GFXMetalBindlessCubeCount;
             msl.add_msl_resource_binding(to);
          }
 
          source = msl.compile();
+         // SPIRV-Cross bitcasts 64-bit addresses (vk::RawBufferLoad) to
+         // pointers with as_type, which Metal refuses for pointer types;
+         // reinterpret_cast is the cast it takes.
+         for (size_t at = source.find("as_type<"); at != std::string::npos; at = source.find("as_type<", at + 1))
+         {
+            const size_t close = source.find(">(", at);
+            if (close != std::string::npos && close > at && source[close - 1] == '*' &&
+                source.compare(at + 8, 6, "device") == 0)
+               source.replace(at, 7, "reinterpret_cast");
+         }
          entry = msl.get_cleansed_entry_point_name("main", kModels[s]);
       }
       catch (const std::exception& e)

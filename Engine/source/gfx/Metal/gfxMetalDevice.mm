@@ -31,6 +31,7 @@
 #include "gfx/Metal/gfxMetalShader.h"
 #include "gfx/Metal/gfxMetalTarget.h"
 #include "gfx/Metal/gfxMetalResources.h"
+#include "gfx/Metal/gfxMetalAccel.h"
 #include "gfx/screenshot.h"
 #include "materials/shaderData.h"
 #include "shaderGen/shaderGen.h"
@@ -196,6 +197,36 @@ void GFXMetalDevice::_initDefaults()
    mRayTracingCaps = RayTracingCaps();
    mRayTracingCaps.bufferDeviceAddress = mNative->residency != nil;
    mRayTracingCaps.int64 = true;
+
+   // The bindless table: an argument buffer of texture IDs (tier 2, which
+   // every Apple silicon GPU has), its textures resident through the set.
+   if (mNative->residency && device.argumentBuffersSupport >= MTLArgumentBuffersTier2)
+   {
+      const NSUInteger bytes = (GFXMetalBindless2DCount + GFXMetalBindlessCubeCount) * sizeof(MTLResourceID);
+      mNative->bindless = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+      mNative->bindless.label = @"Bindless textures";
+      dMemset(mNative->bindless.contents, 0, bytes);
+      mRayTracingCaps.bindless = true;
+      mRayTracingCaps.maxBindlessTextures = GFXMetalBindless2DCount;
+      Con::printf("Metal: bindless texture table with %u slots, %u for cube maps",
+                  (U32)GFXMetalBindless2DCount, (U32)GFXMetalBindlessCubeCount);
+   }
+
+   // Ray tracing: inline ray queries in any stage, on GPUs that have it
+   // (the M3 generation on, in hardware); the instance table starts small.
+   if (mRayTracingCaps.bindless && device.supportsRaytracing && device.supportsRaytracingFromRender)
+   {
+      mRayTracingCaps.accelerationStructures = true;
+      mRayTracingCaps.rayQuery = true;
+      mRayTracingCaps.maxInstances = 1 << 24;
+      mRayTracingCaps.maxPrimitives = 1 << 28;
+      allocInstanceRows(1);
+      releaseInstanceRows(0, 1);
+      // Bound where a shader traces a slot with nothing set.
+      mEmptyTop = createTopAccel();
+      buildTopAccel(mEmptyTop, NULL, 0);
+      Con::printf("Metal: ray tracing with acceleration structures and ray queries");
+   }
 
    // Occlusion query results, one 64-bit count per query.
    mNative->visibility = [device newBufferWithLength:MaxQueries * sizeof(U64) options:MTLResourceStorageModeShared];
@@ -515,6 +546,13 @@ void GFXMetalDevice::ensureCommandBuffer()
       mFrameNumber++;
       mFrameOpen = true;
       mNative->frameSlot = (U32)(mFrameNumber % GFXMetalFramesInFlight);
+      mNative->frameStartPending = true;
+      // Last frame's build counts.
+      mAccelStats.bottomBuildsLastFrame = mAccelFrameStats.bottomBuildsLastFrame;
+      mAccelStats.topInstancesLastFrame = mAccelFrameStats.topInstancesLastFrame;
+      mAccelStats.buildCpuMsLastFrame = mAccelFrameStats.buildCpuMsLastFrame;
+      mAccelFrameStats = AccelStats();
+      _freeRetiredRows();
       mNative->transientChunk = 0;
       for (auto& chunk : mNative->transient[mNative->frameSlot])
          chunk.used = 0;
@@ -527,6 +565,8 @@ void GFXMetalDevice::ensureCommandBuffer()
          Con::errorf("Metal: the GPU failed a frame: %s", mNative->gpuErrorText.UTF8String);
       }
    }
+   const bool newFrame = mNative->frameStartPending;
+   mNative->frameStartPending = false;
 
    mNative->commands = [mNative->queue commandBuffer];
    GFXMetalNative* native = mNative;
@@ -541,6 +581,9 @@ void GFXMetalDevice::ensureCommandBuffer()
          native->gpuFailed.store(true, std::memory_order_release);
       }
    }];
+   // Compactions whose sizes the GPU wrote in a finished frame.
+   if (newFrame && !mPendingCompactions.empty())
+      _processCompactions();
 }
 
 GFXMetalTransient GFXMetalAllocTransient(U32 size, U32 align)
@@ -599,7 +642,10 @@ id<MTLBlitCommandEncoder> GFXMetalFrameBlitEncoder()
    device->endRenderPass();
    device->ensureCommandBuffer();
    if (!native->frameBlit)
+   {
+      GFXMetalEndSideEncoders(native);
       native->frameBlit = [native->commands blitCommandEncoder];
+   }
    return native->frameBlit;
 }
 
@@ -611,11 +657,7 @@ void GFXMetalResolve(id<MTLTexture> msaa, id<MTLTexture> dst)
       return;
    device->endRenderPass();
    device->ensureCommandBuffer();
-   if (native->frameBlit)
-   {
-      [native->frameBlit endEncoding];
-      native->frameBlit = nil;
-   }
+   GFXMetalEndSideEncoders(native);
    // A pass that draws nothing: its store action resolves.
    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
    const bool depth = GFXMetalGetFormatIsDepth(msaa.pixelFormat);
@@ -678,14 +720,11 @@ void GFXMetalDevice::flushUploads()
 void GFXMetalDevice::submitAndWait()
 {
    endRenderPass();
-   if (mNative->frameBlit)
-   {
-      [mNative->frameBlit endEncoding];
-      mNative->frameBlit = nil;
-   }
+   GFXMetalEndSideEncoders(mNative);
    flushUploads();
    if (mNative->commands)
    {
+      updateResidency();
       [mNative->commands commit];
       [mNative->commands waitUntilCompleted];
       mNative->lastCommitted = nil;
@@ -818,11 +857,7 @@ void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
    {
       id<MTLTexture> drawable = window->drawable.texture;
       id<MTLRenderPipelineState> pipeline = presentPipeline(mNative, drawable.pixelFormat);
-      if (mNative->frameBlit)
-      {
-         [mNative->frameBlit endEncoding];
-         mNative->frameBlit = nil;
-      }
+      GFXMetalEndSideEncoders(mNative);
       MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
       pass.colorAttachments[0].texture = drawable;
       pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
@@ -838,11 +873,7 @@ void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
    }
 
    endRenderPass();
-   if (mNative->frameBlit)
-   {
-      [mNative->frameBlit endEncoding];
-      mNative->frameBlit = nil;
-   }
+   GFXMetalEndSideEncoders(mNative);
    // Copies for textures loaded this frame run first.
    flushUploads();
 
@@ -859,6 +890,7 @@ void GFXMetalDevice::presentWindow(GFXMetalWindowTarget* target)
       native->completedFrame.store(frame, std::memory_order_release);
       dispatch_semaphore_signal(frames);
    }];
+   updateResidency();
    [mNative->commands commit];
    mNative->lastCommitted = mNative->commands;
    mNative->commands = nil;
@@ -899,11 +931,7 @@ void* GFXMetalDevice::_beginRenderPass()
       return (__bridge void*)mNative->encoder;
 
    ensureCommandBuffer();
-   if (mNative->frameBlit)
-   {
-      [mNative->frameBlit endEncoding];
-      mNative->frameBlit = nil;
-   }
+   GFXMetalEndSideEncoders(mNative);
 
    GFXMetalPassDesc& pass = mNative->pass;
    pass = GFXMetalPassDesc();
@@ -1473,6 +1501,7 @@ bool GFXMetalDevice::_prepareDraw(GFXPrimitiveType primType)
    }
    if (usesDummy)
       [encoder setVertexBuffer:mNative->dummyVertices offset:0 atIndex:GFXMetalDummyVertexBuffer];
+   _bindRayTracing((__bridge void*)encoder, false);
 
    // Constant buffers, at their registers.
    GFXMetalShaderConstBuffer* constants = static_cast<GFXMetalShaderConstBuffer*>(mCurrentShaderConstBuffer);
@@ -1541,20 +1570,95 @@ bool GFXMetalDevice::_prepareDraw(GFXPrimitiveType primType)
 // Compute
 //-----------------------------------------------------------------------------
 
-void GFXMetalDevice::makeResident(void* buffer)
+void GFXMetalDevice::makeResident(void* allocation)
 {
-   if (!mNative->residency || !buffer)
+   if (!mNative->residency || !allocation)
       return;
-   [mNative->residency addAllocation:(__bridge id<MTLBuffer>)buffer];
+   id<MTLAllocation> object = (__bridge id<MTLAllocation>)allocation;
+   [mNative->residency addAllocation:object];
    mNative->residencyDirty = true;
+   if ([object conformsToProtocol:@protocol(MTLBuffer)])
+   {
+      id<MTLBuffer> buffer = (id<MTLBuffer>)object;
+      mNative->addressRanges[buffer.gpuAddress] = std::make_pair((U64)buffer.length, buffer);
+   }
 }
 
-void GFXMetalDevice::retireResident(void* buffer)
+void* GFXMetalDevice::findBufferByAddress(U64 address, U64& outOffset) const
 {
-   if (!mNative->residency || !buffer)
+   auto it = mNative->addressRanges.upper_bound(address);
+   if (it == mNative->addressRanges.begin())
+      return NULL;
+   --it;
+   if (address >= it->first + it->second.first)
+      return NULL;
+   outOffset = address - it->first;
+   return (__bridge void*)it->second.second;
+}
+
+void GFXMetalDevice::retireResident(void* allocation)
+{
+   if (!mNative->residency || !allocation)
       return;
+   id<MTLAllocation> object = (__bridge id<MTLAllocation>)allocation;
+   if ([object conformsToProtocol:@protocol(MTLBuffer)])
+   {
+      auto it = mNative->addressRanges.find(((id<MTLBuffer>)object).gpuAddress);
+      if (it != mNative->addressRanges.end() && it->second.second == (id<MTLBuffer>)object)
+         mNative->addressRanges.erase(it);
+   }
    // Work already recorded may still reach it.
-   mNative->retiredResident.push_back(std::make_pair(mFrameNumber, (__bridge id<MTLBuffer>)buffer));
+   mNative->retiredResident.push_back(std::make_pair(mFrameNumber, (__bridge id<MTLAllocation>)allocation));
+}
+
+U32 GFXMetalDevice::registerBindless(void* texture, bool cube)
+{
+   if (!mNative->bindless || !texture)
+      return U32_MAX;
+   const U32 kind = cube ? 1 : 0;
+   const U32 capacity = cube ? GFXMetalBindlessCubeCount : GFXMetalBindless2DCount;
+   U32 index;
+   if (!mNative->bindlessFree[kind].empty())
+   {
+      index = mNative->bindlessFree[kind].back();
+      mNative->bindlessFree[kind].pop_back();
+   }
+   else if (mNative->bindlessNext[kind] < capacity)
+      index = mNative->bindlessNext[kind]++;
+   else
+      return U32_MAX; // full: the texture just isn't reachable by index
+
+   // No frame in flight reads the slot, so it may be written now.
+   id<MTLTexture> tex = (__bridge id<MTLTexture>)texture;
+   MTLResourceID* table = (MTLResourceID*)mNative->bindless.contents;
+   table[(cube ? GFXMetalBindless2DCount : 0) + index] = tex.gpuResourceID;
+   makeResident(texture);
+   return index;
+}
+
+void GFXMetalDevice::releaseBindless(U32 index, bool cube, void* texture)
+{
+   if (index == U32_MAX || !mNative->bindless)
+      return;
+   mNative->retiredBindless[cube ? 1 : 0].push_back(std::make_pair(mFrameNumber, index));
+   retireResident(texture);
+}
+
+U32 GFXMetalDevice::getBindlessIndex(GFXTextureObject* texture) const
+{
+   GFXMetalTextureObject* tex = static_cast<GFXMetalTextureObject*>(texture);
+   if (!tex || !tex->getNative()->texture || tex->getNative()->bindlessCube)
+      return U32_MAX;
+   return tex->getNative()->bindless;
+}
+
+U32 GFXMetalDevice::getBindlessIndex(GFXCubemap* cubemap) const
+{
+   GFXMetalCubemap* cube = static_cast<GFXMetalCubemap*>(cubemap);
+   GFXMetalTextureObject* tex = cube ? cube->getTexture() : NULL;
+   if (!tex || !tex->getNative()->texture || !tex->getNative()->bindlessCube)
+      return U32_MAX;
+   return tex->getNative()->bindless;
 }
 
 void GFXMetalDevice::updateResidency()
@@ -1562,7 +1666,22 @@ void GFXMetalDevice::updateResidency()
    if (!mNative->residency)
       return;
    const U64 completed = getCompletedFrame();
-   std::vector<std::pair<U64, id<MTLBuffer>>>& retired = mNative->retiredResident;
+   for (U32 kind = 0; kind < 2; kind++)
+   {
+      std::vector<std::pair<U64, U32>>& slots = mNative->retiredBindless[kind];
+      for (size_t i = 0; i < slots.size();)
+      {
+         if (slots[i].first <= completed)
+         {
+            mNative->bindlessFree[kind].push_back(slots[i].second);
+            slots[i] = slots.back();
+            slots.pop_back();
+         }
+         else
+            i++;
+      }
+   }
+   std::vector<std::pair<U64, id<MTLAllocation>>>& retired = mNative->retiredResident;
    for (size_t i = 0; i < retired.size();)
    {
       if (retired[i].first <= completed)
@@ -1626,6 +1745,49 @@ U64 GFXMetalDevice::allocFrameStorage(const void* data, U32 size)
    return memory.buffer.gpuAddress + memory.offset;
 }
 
+void GFXMetalDevice::_bindRayTracing(void* encoderPtr, bool compute)
+{
+   GFXMetalShader* shader = static_cast<GFXMetalShader*>(mCurrentShader.getPointer());
+   const U32 vertexBit = 1 << GFXMetalShader::StageVertex, pixelBit = 1 << GFXMetalShader::StagePixel;
+   auto bindBuffer = [&](U32 mask, id<MTLBuffer> buffer, U32 index)
+   {
+      if (!mask || !buffer)
+         return;
+      if (compute)
+         [(__bridge id<MTLComputeCommandEncoder>)encoderPtr setBuffer:buffer offset:0 atIndex:index];
+      else
+      {
+         id<MTLRenderCommandEncoder> encoder = (__bridge id<MTLRenderCommandEncoder>)encoderPtr;
+         if (mask & vertexBit)
+            [encoder setVertexBuffer:buffer offset:0 atIndex:index];
+         if (mask & pixelBit)
+            [encoder setFragmentBuffer:buffer offset:0 atIndex:index];
+      }
+   };
+   for (U32 slot = 0; slot < GFXMetalAccelSlotCount; slot++)
+   {
+      const U32 mask = shader->getAccelStageMask(slot);
+      if (!mask)
+         continue;
+      id<MTLAccelerationStructure> structure = (__bridge id<MTLAccelerationStructure>)getBoundAccel(slot);
+      if (!structure)
+         continue;
+      if (compute)
+         [(__bridge id<MTLComputeCommandEncoder>)encoderPtr setAccelerationStructure:structure
+                                                                  atBufferIndex:GFXMetalAccelBufferBase + slot];
+      else
+      {
+         id<MTLRenderCommandEncoder> encoder = (__bridge id<MTLRenderCommandEncoder>)encoderPtr;
+         if (mask & vertexBit)
+            [encoder setVertexAccelerationStructure:structure atBufferIndex:GFXMetalAccelBufferBase + slot];
+         if (mask & pixelBit)
+            [encoder setFragmentAccelerationStructure:structure atBufferIndex:GFXMetalAccelBufferBase + slot];
+      }
+   }
+   bindBuffer(shader->getInstanceTableStageMask(), mNative->instanceTable, GFXMetalInstanceTableBuffer);
+   bindBuffer(shader->getBindlessStageMask(), mNative->bindless, GFXMetalBindlessBuffer);
+}
+
 void GFXMetalDevice::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
 {
    if (mStateDirty)
@@ -1636,11 +1798,7 @@ void GFXMetalDevice::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
 
    endRenderPass();
    ensureCommandBuffer();
-   if (mNative->frameBlit)
-   {
-      [mNative->frameBlit endEncoding];
-      mNative->frameBlit = nil;
-   }
+   GFXMetalEndSideEncoders(mNative);
    updateResidency();
 
    id<MTLComputeCommandEncoder> encoder = [mNative->commands computeCommandEncoder];
@@ -1648,6 +1806,7 @@ void GFXMetalDevice::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
    if (mNative->fenceUpdated)
       [encoder waitForFence:mNative->addressFence];
    [encoder setComputePipelineState:shader->getNative()->computePipeline];
+   _bindRayTracing((__bridge void*)encoder, true);
 
    // Constant buffers, at their registers.
    const U32 computeIndex = 5; // COMPUTE_SHADER is bit 5
