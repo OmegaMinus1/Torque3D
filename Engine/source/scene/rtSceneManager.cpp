@@ -704,11 +704,11 @@ void RTSceneManager::_addViewModelMotion(const MatrixF& camToWorld)
    MatrixF motion(true);
    // Moved, or animated (the arms' skin and the weapon's nodes: walking,
    // turning, firing), so their history is renewed as they move either way.
-   // Animating, only once their nodes have drifted a pixel or so from where
-   // they last counted as moved: the idle sway, a fraction of a millimetre a
-   // frame, would otherwise hold them to a short history for good, their
-   // reflections never settling.
-   const F32 PoseTolerance = 0.001f;
+   // Animating, only once their nodes have drifted two millimetres (a pixel
+   // or two) from where they last counted as moved: the idle sway, within
+   // about a millimetre and a quarter, would otherwise hold them to a short
+   // history for good, their reflections never settling.
+   const F32 PoseTolerance = 0.002f;
    F32 drift = 0.0f;
    bool posed = mViewModelNodes.size() != mViewModelRef.size();
    for (U32 i = 0; !posed && i < mViewModelNodes.size(); i++)
