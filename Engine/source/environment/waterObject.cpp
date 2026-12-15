@@ -47,6 +47,7 @@
 #include "console/typeValidators.h"
 #include "gfx/gfxTransformSaver.h"
 #include "lighting/lightManager.h"
+#include "scene/rtPathTrace.h"
 
 GFXImplementVertexFormat( GFXWaterVertex )
 {
@@ -1107,6 +1108,17 @@ void WaterObject::updateUnderwaterEffect( SceneRenderState *state )
 
    // Never use underwater postFx with Basic Lighting, we don't have depth.
    if ( mBasicLighting )
+   {
+      effect->disable();
+      return;
+   }
+
+   // The path traced picture has the water around the eye traced in it (its
+   // fog over what rays travel through under water). The raster's fog,
+   // turbulence and caustics laid over it would fog it again by the raster's
+   // depth: a flat colour cut straight across at the water's level.
+   bool viewLens;
+   if ( RTPathTrace::coversTranslucentBin( state, viewLens ) )
    {
       effect->disable();
       return;
