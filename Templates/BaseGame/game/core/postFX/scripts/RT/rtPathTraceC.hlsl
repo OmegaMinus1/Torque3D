@@ -881,15 +881,22 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix
    const float t = reach * rnd(pix, smp, 8000);
    const float3 p = o + d * t;
    float sigma, clear = 1.0, g = godRays.y;
+   float3 tint = 1.0;
    if (water >= 0)
    {
+      // Under water (as Q2RTX's god rays, which go on into it): the water
+      // scatters, more evenly than air, and what reaches p comes down through
+      // the water above it, fading colour by colour. And through the ripples:
+      // where they gather the sun's light at p's depth it is brighter (the
+      // caustics on the floor), so along a ray the light comes and goes as
+      // it crosses the gathered light, the beams that stream down from the
+      // surface and sway with it.
+      // Brighter than the air's for the same strength, as Q2RTX boosts its
+      // own (by its water's density): the shafts are what one sees under
+      // water.
       sigma = waterSurf[water].y;
-      clear = waterClear(water, t);
       g = 0.5;
-      // Sunlight reaching p through the water above it.
-      float level, depth;
-      if (waterLevel(water, p.xy, level, depth) && p.z < level)
-         clear *= waterClear(water, (level - p.z) / max(sunDir.z, 0.05));
+      tint = 5.0 * waterClear3(water, t) * lightThroughWater(p, sunDir, PT_FAR);
    }
    else
    {
@@ -915,7 +922,7 @@ float3 godRayLight(float3 o, float3 d, float dist, int water, bool sky, uint pix
    }
    if (!lit)
       return 0;
-   return sunColor * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
+   return sunColor * tint * (godRays.x * phaseHG(dot(d, sunDir), g) * sigma * clear * reach);
 }
 
 #ifdef PT_STAGE
