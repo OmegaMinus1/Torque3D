@@ -980,6 +980,16 @@ struct PTPath
 };
 
 // The camera ray of a pixel's sample.
+// The raster's depth (metres along the view) at traced pixel id's centre;
+// very far for the sky.
+float ptRasterDepth(uint2 id)
+{
+   const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id) + 0.5) * float(rasterScale)),
+                         int2(fullViewport.xy), int2(fullViewport.xy + fullViewport.zw) - 1);
+   const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
+   return isSky(depth) ? 1.0e30 : depth * nearFar.y;
+}
+
 PTPath ptCamera(uint2 id, uint pix, uint smp)
 {
    // The moment in the shutter, then the camera at that moment, its basis
@@ -999,6 +1009,7 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
    float3 d;
    float w = 1.0;
    float tMin = 0.0;
+   bool showRaster = false;
    if (proj.x == PT_VIEW)
    {
       // The view's own projection (it may be off centre), turned with the
@@ -1046,30 +1057,57 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
       d = normalize(fp - o);
    }
 
-   // A first person weapon moves with the camera, so the shutter shouldn't
-   // smear it: what lies within reach of the frame's own camera ray (the
-   // weapon and arms; a wall at arm's length) is seen along that ray,
-   // unblurred. One short ray, only while the shutter is open.
-   if (shutter.x < 1.0 && proj.x == PT_VIEW && lens.z <= 0.0)
+   // Each pixel sees what the raster sees at its centre, near or far, never
+   // a mix: at the edge of the first person weapon, rays spread over the
+   // pixel would meet the weapon in some samples and what lies behind it in
+   // others, and as the weapon and the view move apart, history carries
+   // that mix off the weapon as lines and trails.
+   if (proj.x == PT_VIEW && lens.z <= 0.0)
    {
-      const float3 fwd1 = normalize(camFwd);
-      float3 rgt1 = normalize(camRight);
-      const float3 up1 = normalize(cross(rgt1, fwd1));
-      rgt1 = normalize(cross(fwd1, up1));
-      float4 vp = mul(screenToCamera, float4(sx, sy, 0.5, 1.0));
-      vp.xyz /= vp.w;
-      const float3 c = normalize(vp.xyz);
-      const float3 d1 = normalize(rgt1 * c.x + fwd1 * c.y + up1 * c.z);
-      const float t1 = nearFar.x / max(c.y, 1e-4);
-      ptSkipCover = false;
-      ptCoverReach = 1.0e30;
-      RTHitInput nh;
-      float nt;
-      if (traceClosest(camEye, d1, t1, 1.5, 0.0, 0.0, nh, nt))
+      if (ptRasterDepth(id) > PT_VIEW_REACH)
       {
-         o = camEye;
-         d = d1;
-         tMin = t1;
+         // Past reach at the centre: nothing within reach (the weapon's edge).
+         tMin = max(tMin, PT_VIEW_REACH / max(dot(d, fwd), 1e-4));
+      }
+      else
+      {
+         // Within reach (the weapon and arms, a wall at arm's length): seen
+         // from the frame's own camera, since the weapon moves with it and
+         // the shutter shouldn't smear it, and through the pixel's centre
+         // where the spread ray misses what's within reach.
+         const float3 fwd1 = normalize(camFwd);
+         float3 rgt1 = normalize(camRight);
+         const float3 up1 = normalize(cross(rgt1, fwd1));
+         rgt1 = normalize(cross(fwd1, up1));
+         ptSkipCover = false;
+         ptCoverReach = 1.0e30;
+         bool found = false;
+         for (uint tries = 0; tries < 2 && !found; tries++)
+         {
+            const float2 s = tries == 0 ? float2(sx, sy)
+                                        : float2(((id.x + 0.5) / viewport.z) * 2.0 - 1.0, 1.0 - ((id.y + 0.5) / viewport.w) * 2.0);
+            float4 vp = mul(screenToCamera, float4(s, 0.5, 1.0));
+            vp.xyz /= vp.w;
+            const float3 c = normalize(vp.xyz);
+            const float3 d1 = normalize(rgt1 * c.x + fwd1 * c.y + up1 * c.z);
+            const float t1 = nearFar.x / max(c.y, 1e-4);
+            RTHitInput nh;
+            float nt;
+            if (traceClosest(camEye, d1, t1, PT_VIEW_REACH / max(c.y, 1e-4), 0.0, 0.0, nh, nt))
+            {
+               o = camEye;
+               d = d1;
+               tMin = t1;
+               found = true;
+            }
+         }
+         // Neither met it (the traced weapon a little off the raster's
+         // as it moves): the raster's own shows here, nothing traced over it.
+         if (!found)
+         {
+            w = 0.0;
+            showRaster = true;
+         }
       }
    }
 
@@ -1083,6 +1121,7 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
    p.fogClear = 1.0;
    p.inWater = waterAround(o);
    p.alive = true;
+   p.primaryMiss = showRaster;   // counts no coverage: the raster shows through
    return p;
 }
 
