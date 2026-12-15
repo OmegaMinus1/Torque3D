@@ -22,7 +22,6 @@
 
 #include "platform/platform.h"
 #include "scene/rtSceneManager.h"
-#include "core/crc.h"
 #include "platform/threads/parallelFor.h"
 #include "terrain/terrMaterial.h"
 
@@ -208,9 +207,7 @@ RTSceneManager::RTSceneManager()
      mHasViewModel(false),
      mHadViewModel(false),
      mViewModelImage(true),
-     mHasViewModelImage(false),
-     mViewModelPose(0),
-     mPrevViewModelPose(0)
+     mHasViewModelImage(false)
 {
    SceneManager::getPreRenderSignal().notify(this, &RTSceneManager::_onPreRender);
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
@@ -707,10 +704,21 @@ void RTSceneManager::_addViewModelMotion(const MatrixF& camToWorld)
    MatrixF motion(true);
    // Moved, or animated (the arms' skin and the weapon's nodes: walking,
    // turning, firing), so their history is renewed as they move either way.
-   const bool posed = mViewModelPose != mPrevViewModelPose;
-   mPrevViewModelPose = mViewModelPose;
-   mViewModelPose = 0;
+   // Animating, only once their nodes have drifted a pixel or so from where
+   // they last counted as moved: the idle sway, a fraction of a millimetre a
+   // frame, would otherwise hold them to a short history for good, their
+   // reflections never settling.
+   const F32 PoseTolerance = 0.001f;
+   F32 drift = 0.0f;
+   bool posed = mViewModelNodes.size() != mViewModelRef.size();
+   for (U32 i = 0; !posed && i < mViewModelNodes.size(); i++)
+      drift = getMax(drift, (mViewModelNodes[i] - mViewModelRef[i]).len());
+   posed = posed || drift > PoseTolerance;
+   mStats.poseDrift = drift;
    const bool placed = dMemcmp((const F32*)mPrevViewModelCamera, (const F32*)now, 12 * sizeof(F32)) != 0;
+   if (placed || posed)
+      mViewModelRef = mViewModelNodes;
+   mViewModelNodes.clear();
    const bool moved = mHadViewModel && (placed || posed);
    if (moved && placed)
    {
@@ -1093,9 +1101,9 @@ bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
                mViewModelImage = mat;
                mHasViewModelImage = true;
             }
-            if (viewModel && !shapes[s]->mNodeTransforms.empty())
-               mViewModelPose = CRC::calculateCRC(shapes[s]->mNodeTransforms.address(),
-                                                  shapes[s]->mNodeTransforms.size() * sizeof(MatrixF), mViewModelPose);
+            if (viewModel)
+               for (U32 n = 0; n < shapes[s]->mNodeTransforms.size(); n++)
+                  mViewModelNodes.push_back(shapes[s]->mNodeTransforms[n].getPosition());
             _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), viewModel ? objectIndex + 1 : objectIndex);
             mShapeMask = 0;
             added = true;
@@ -2977,7 +2985,7 @@ DefineEngineFunction( getRTStats, String, (), ,
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
       "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f\talphaMasks\t%u\talphaTested\t%u\tmaskedMaterials\t%u\t"
       "updateMs\t%.3f\tstaticInstances\t%u\tstaticObjects\t%u\tstaticRebuilds\t%u\tstaticBuildMs\t%.3f\t"
-      "farInstances\t%u",
+      "farInstances\t%u\tposedSelf\t%u\tposeDriftMm\t%.3f",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
       scene.skinUpdates, scene.gpuSkins, scene.pendingBuilds, scene.movingObjects,
       (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
@@ -2987,7 +2995,7 @@ DefineEngineFunction( getRTStats, String, (), ,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
       accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame, scene.alphaMasks, scene.alphaTested, scene.maskedMaterials,
       scene.updateMs, scene.staticInstances, scene.staticObjects, scene.staticRebuilds, scene.staticBuildMs,
-      scene.farInstances);
+      scene.farInstances, scene.posedSelf, scene.poseDrift * 1000.0f);
 }
 
 DefineEngineFunction( getRTInstanceObject, S32, (S32 customIndex), ,
