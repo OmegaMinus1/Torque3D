@@ -70,7 +70,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Unbound texture units | Done | 1x1 zero textures of the declared kind, as D3D11 reads zeros |
 | Occlusion queries (visibility result buffer), GPU timers (counter sample buffers) | Skeleton | Always "not occluded" |
 | Debug events | Done | Encoder debug groups and signposts, for Xcode's frame capture |
-| *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | Met | 2026-12-14: the main menu, ExampleLevel against GL's screenshot, and T3D-Demos' Pacific (terrain, foliage, water, sky, first-person weapon), validation silent and quitting cleanly. GL can't serve as Pacific's reference on the Mac: it stops on `formatByteSize - Cannot size a compressed format` in its own texture code. |
+| *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | Met | 2026-12-14: the main menu, ExampleLevel against GL's screenshot, and T3D-Demos' Pacific (terrain, foliage, water, sky, first-person weapon), validation silent and quitting cleanly. GL on the same Mac draws Pacific the same way (by eye: the spawn point varies, so the views differ slightly). |
 
 ### 3. Render targets
 
