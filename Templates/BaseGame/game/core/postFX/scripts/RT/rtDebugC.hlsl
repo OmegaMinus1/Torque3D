@@ -34,6 +34,21 @@ Texture2D deferredTex : register(t0);
 // The scene is two structures (RTSceneManager): the static part, rebuilt only
 // when the camera has gone far or something in it changed, and the part
 // rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
+#ifndef RT_INSTANCE_ID
+/// An instance's InstanceID and InstanceContributionToHitGroupIndex, of a
+/// query's Committed or Candidate hit. Metal's ray queries can't read the
+/// second, and give each instance one 32-bit user ID: the Metal device
+/// makes that a row of rtMetalInstances, which holds both.
+#ifdef TORQUE_METAL
+StructuredBuffer<uint2> rtMetalInstances : register(t2, space1);
+#define RT_INSTANCE_ID(q, which) rtMetalInstances[q.which##InstanceID()].x
+#define RT_HIT_GROUP_INDEX(q, which) rtMetalInstances[q.which##InstanceID()].y
+#else
+#define RT_INSTANCE_ID(q, which) q.which##InstanceID()
+#define RT_HIT_GROUP_INDEX(q, which) q.which##InstanceContributionToHitGroupIndex()
+#endif
+#endif
+
 RaytracingAccelerationStructure rtScene : register(t0, space1);
 RaytracingAccelerationStructure rtDynamicScene : register(t1, space1);
 RWTexture2D<float4> outTex : register(u0);
@@ -88,7 +103,7 @@ void main(uint3 id : SV_DispatchThreadID)
    bool rtHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
    float hitT = rtHit ? query.CommittedRayT() : 0.0;
    uint hitPrimitive = rtHit ? query.CommittedPrimitiveIndex() : 0;
-   uint hitObject = rtHit ? query.CommittedInstanceID() : 0;
+   uint hitObject = rtHit ? RT_INSTANCE_ID(query, Committed) : 0;
    if (rtHit)
       ray.TMax = hitT;
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
@@ -98,7 +113,7 @@ void main(uint3 id : SV_DispatchThreadID)
       rtHit = true;
       hitT = query.CommittedRayT();
       hitPrimitive = query.CommittedPrimitiveIndex();
-      hitObject = query.CommittedInstanceID();
+      hitObject = RT_INSTANCE_ID(query, Committed);
    }
 
    if (debugMode == 0)

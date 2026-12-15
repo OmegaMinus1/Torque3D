@@ -73,6 +73,21 @@ uint64_t rtAddress(uint2 a)
    return (uint64_t(a.y) << 32) | uint64_t(a.x);
 }
 
+#ifndef RT_INSTANCE_ID
+/// An instance's InstanceID and InstanceContributionToHitGroupIndex, of a
+/// query's Committed or Candidate hit. Metal's ray queries can't read the
+/// second, and give each instance one 32-bit user ID: the Metal device
+/// makes that a row of rtMetalInstances, which holds both.
+#ifdef TORQUE_METAL
+StructuredBuffer<uint2> rtMetalInstances : register(t2, space1);
+#define RT_INSTANCE_ID(q, which) rtMetalInstances[q.which##InstanceID()].x
+#define RT_HIT_GROUP_INDEX(q, which) rtMetalInstances[q.which##InstanceID()].y
+#else
+#define RT_INSTANCE_ID(q, which) q.which##InstanceID()
+#define RT_HIT_GROUP_INDEX(q, which) q.which##InstanceContributionToHitGroupIndex()
+#endif
+#endif
+
 struct RTInstance
 {
    uint64_t triangles;
@@ -353,7 +368,7 @@ bool rtCandidatePasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
    while (q.Proceed()) \
    { \
       if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \
-          RT_CANDIDATE_PASSES(q.CandidateInstanceContributionToHitGroupIndex(), q.CandidatePrimitiveIndex(), \
+          RT_CANDIDATE_PASSES(RT_HIT_GROUP_INDEX(q, Candidate), q.CandidatePrimitiveIndex(), \
                               q.CandidateTriangleBarycentrics())) \
          q.CommitNonOpaqueTriangleHit(); \
    }
@@ -375,8 +390,8 @@ struct RTTraceHit
 #define RT_TAKE_HIT_(q, h) \
    h.hit = true; \
    h.t = q.CommittedRayT(); \
-   h.instanceIndex = q.CommittedInstanceContributionToHitGroupIndex(); \
-   h.instanceID = q.CommittedInstanceID(); \
+   h.instanceIndex = RT_HIT_GROUP_INDEX(q, Committed); \
+   h.instanceID = RT_INSTANCE_ID(q, Committed); \
    h.geometryIndex = q.CommittedGeometryIndex(); \
    h.primitiveIndex = q.CommittedPrimitiveIndex(); \
    h.barycentrics = q.CommittedTriangleBarycentrics(); \

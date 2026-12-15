@@ -122,6 +122,21 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
 // from below meets back faces; so for rays that cull back faces (shadow and
 // AO) every class the ray outclimbs is left out, and traversal never visits
 // those cells. The result is the same as tracing them.
+#ifndef RT_INSTANCE_ID
+/// An instance's InstanceID and InstanceContributionToHitGroupIndex, of a
+/// query's Committed or Candidate hit. Metal's ray queries can't read the
+/// second, and give each instance one 32-bit user ID: the Metal device
+/// makes that a row of rtMetalInstances, which holds both.
+#ifdef TORQUE_METAL
+StructuredBuffer<uint2> rtMetalInstances : register(t2, space1);
+#define RT_INSTANCE_ID(q, which) rtMetalInstances[q.which##InstanceID()].x
+#define RT_HIT_GROUP_INDEX(q, which) rtMetalInstances[q.which##InstanceID()].y
+#else
+#define RT_INSTANCE_ID(q, which) q.which##InstanceID()
+#define RT_HIT_GROUP_INDEX(q, which) q.which##InstanceContributionToHitGroupIndex()
+#endif
+#endif
+
 #ifndef RT_TERRAIN_MASK
 #define RT_TERRAIN_MASK
 uint rtTerrainMask(float3 dir)
@@ -166,7 +181,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    while (query.Proceed())
    {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-          rtShadowAlphaPasses(query.CandidateInstanceContributionToHitGroupIndex(), query.CandidatePrimitiveIndex(),
+          rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
    }
@@ -177,7 +192,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    while (query.Proceed())
    {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-          rtShadowAlphaPasses(query.CandidateInstanceContributionToHitGroupIndex(), query.CandidatePrimitiveIndex(),
+          rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
    }

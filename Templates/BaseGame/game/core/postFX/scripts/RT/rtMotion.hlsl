@@ -48,6 +48,21 @@ float3 rtObjectPreviousPosition(uint objectIndex, float3 p)
 }
 
 // @a distance is the point's distance from the eye along its pixel's ray.
+#ifndef RT_INSTANCE_ID
+/// An instance's InstanceID and InstanceContributionToHitGroupIndex, of a
+/// query's Committed or Candidate hit. Metal's ray queries can't read the
+/// second, and give each instance one 32-bit user ID: the Metal device
+/// makes that a row of rtMetalInstances, which holds both.
+#ifdef TORQUE_METAL
+StructuredBuffer<uint2> rtMetalInstances : register(t2, space1);
+#define RT_INSTANCE_ID(q, which) rtMetalInstances[q.which##InstanceID()].x
+#define RT_HIT_GROUP_INDEX(q, which) rtMetalInstances[q.which##InstanceID()].y
+#else
+#define RT_INSTANCE_ID(q, which) q.which##InstanceID()
+#define RT_HIT_GROUP_INDEX(q, which) q.which##InstanceContributionToHitGroupIndex()
+#endif
+#endif
+
 float3 rtPreviousPosition(RaytracingAccelerationStructure scene, float3 position, float distance)
 {
    if (rtObjectCount <= 0 || rtMovingCount == 0 || distance <= 0.0)
@@ -76,7 +91,7 @@ float3 rtPreviousPosition(RaytracingAccelerationStructure scene, float3 position
    query.Proceed();
    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
       return position;
-   return rtObjectPreviousPosition(query.CommittedInstanceID(), position);
+   return rtObjectPreviousPosition(RT_INSTANCE_ID(query, Committed), position);
 }
 
 // For readers of the #rtVelocity target (rtMotionC.hlsl): the pixel of
