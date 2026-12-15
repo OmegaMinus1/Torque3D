@@ -171,6 +171,7 @@ public:
       U32 pendingBuilds = 0; ///< Instances skipped last frame for want of a BLAS.
       U32 movingObjects = 0; ///< Moved since the frame before (the denoisers trace these).
       U32 movingSelf = 0;    ///< Of those, the shape the camera looks out of (first person).
+      U32 posedSelf = 0;     ///< Of those, its first person weapon and arms animating in place (the view unmoved).
       U32 movingOthers = 0;  ///< The rest that moved visibly (past a millimetre, or 1e-4 turning).
       U64 triangles = 0;     ///< In all cached BLAS.
       U64 terrainSlopeClass[4] = { 0, 0, 0, 0 }; ///< Terrain triangles by slope class (MaskTerrainSlope0..3).
@@ -568,6 +569,7 @@ private:
    Vector<F32> mMovingBoxes;              ///< 8 per object that moved since last frame.
    U32 mMovingObjects;
    U32 mMovingSelf = 0;
+   U32 mPosedSelf = 0;
    U32 mMovingOthers = 0;
    /// The world box of the meshes the object being added put in the scene,
    /// for its moving box: a shape's declared bounds needn't hold its geometry.
@@ -580,6 +582,8 @@ private:
    MatrixF mPrevViewModelCamera;  ///< Last frame's.
    MatrixF mViewModelImage;       ///< This frame's first image at the eye, as drawn: the camera with the image's bob and sway.
    bool mHasViewModelImage;
+   U32 mViewModelPose;            ///< This frame's first person shapes' node poses, hashed: their animation (the arms' skin, a recoil) moves them where the transform doesn't.
+   U32 mPrevViewModelPose;        ///< Last frame's.
    bool mHasViewModel;
    bool mHadViewModel;
    Map<BaseMatInstance*, U32> mMaterialIndex;

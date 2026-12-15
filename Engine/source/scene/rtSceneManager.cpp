@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "scene/rtSceneManager.h"
+#include "core/crc.h"
 #include "platform/threads/parallelFor.h"
 #include "terrain/terrMaterial.h"
 
@@ -207,7 +208,9 @@ RTSceneManager::RTSceneManager()
      mHasViewModel(false),
      mHadViewModel(false),
      mViewModelImage(true),
-     mHasViewModelImage(false)
+     mHasViewModelImage(false),
+     mViewModelPose(0),
+     mPrevViewModelPose(0)
 {
    SceneManager::getPreRenderSignal().notify(this, &RTSceneManager::_onPreRender);
    GFXDevice::getDeviceEventSignal().notify(this, &RTSceneManager::_onDeviceEvent);
@@ -396,6 +399,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mMovingBoxes.clear();
    mMovingObjects = 0;
    mMovingSelf = 0;
+   mPosedSelf = 0;
    mMovingOthers = 0;
    mObjectTransforms.clear();
    mStats.instances = mStats.objects = mStats.pendingBuilds = mStats.skinUpdates = mStats.gpuSkins = 0;
@@ -606,6 +610,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mStats.objects += mStats.staticObjects;
    mStats.movingObjects = mMovingObjects;
    mStats.movingSelf = mMovingSelf;
+   mStats.posedSelf = mPosedSelf;
    mStats.movingOthers = mMovingOthers;
    mStats.meshBlas = 0;
    mStats.triangles = 0;
@@ -700,8 +705,14 @@ void RTSceneManager::_addViewModelMotion(const MatrixF& camToWorld)
    const MatrixF now = mHasViewModelImage ? mViewModelImage : camToWorld;
    mHasViewModelImage = false;
    MatrixF motion(true);
-   const bool moved = mHadViewModel && dMemcmp((const F32*)mPrevViewModelCamera, (const F32*)now, 12 * sizeof(F32)) != 0;
-   if (moved)
+   // Moved, or animated (the arms' skin and the weapon's nodes: walking,
+   // turning, firing), so their history is renewed as they move either way.
+   const bool posed = mViewModelPose != mPrevViewModelPose;
+   mPrevViewModelPose = mViewModelPose;
+   mViewModelPose = 0;
+   const bool placed = dMemcmp((const F32*)mPrevViewModelCamera, (const F32*)now, 12 * sizeof(F32)) != 0;
+   const bool moved = mHadViewModel && (placed || posed);
+   if (moved && placed)
    {
       MatrixF worldToNow = now;
       worldToNow.fullInverse();
@@ -717,7 +728,12 @@ void RTSceneManager::_addViewModelMotion(const MatrixF& camToWorld)
    if (!moved)
       return;
    mMovingObjects++;
-   mMovingSelf++;
+   // Placed elsewhere, they move with the view; animating in place (the
+   // arms' idle sway), the view holds still and keeps its history.
+   if (placed)
+      mMovingSelf++;
+   else
+      mPosedSelf++;
    if (mMovingObjects > MaxMovingBoxes)
       return;
    // The images stay within reach of the eye.
@@ -1077,6 +1093,9 @@ bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
                mViewModelImage = mat;
                mHasViewModelImage = true;
             }
+            if (viewModel && !shapes[s]->mNodeTransforms.empty())
+               mViewModelPose = CRC::calculateCRC(shapes[s]->mNodeTransforms.address(),
+                                                  shapes[s]->mNodeTransforms.size() * sizeof(MatrixF), mViewModelPose);
             _addShapeInstance(mat, shapes[s], _addShapeMaterials(shapes[s]), viewModel ? objectIndex + 1 : objectIndex);
             mShapeMask = 0;
             added = true;

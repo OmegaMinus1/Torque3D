@@ -709,8 +709,10 @@ void RTPathTrace::_render(const SceneRenderState* state)
       sig.push_back((F32)stats.terrainLevelTiles[i]);
    // The shape the camera looks out of moves with it: reprojected like the
    // camera (its shadow, the one thing it changes, catches up).
-   const bool othersMoved = stats.movingOthers > 0 || (smResetOnAnimation && stats.skinUpdates > 0);
-   const bool sceneMoved = stats.movingSelf > 0 || stats.movingOthers > 0 ||
+   // Its weapon and arms animating in place (the view still) move as other
+   // things do: reprojected, the rest of the picture keeping all it has.
+   const bool othersMoved = stats.movingOthers > 0 || stats.posedSelf > 0 || (smResetOnAnimation && stats.skinUpdates > 0);
+   const bool sceneMoved = stats.movingSelf > 0 || stats.posedSelf > 0 || stats.movingOthers > 0 ||
                            (smResetOnAnimation && stats.skinUpdates > 0) || stats.pendingBuilds > 0;
    // The last of the signature: what the scene holds (instances,
    // materials, terrain detail), which changes as the camera moves on
@@ -835,9 +837,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
       else if (stats.movingOthers > 0)
          movingCount = tables.movingBoxes || tables.movingCount < 0 ? tables.movingCount : -1;
       p.consts->setSafe(p.shader->getShaderConstHandle("$rtMovingCount"), movingCount);
-      // The first person weapon and arms moved (with the camera, or as the player walked): history
-      // they reached into on the surfaces past them is dropped.
-      p.consts->setSafe(p.shader->getShaderConstHandle("$viewModelMoved"), (S32)(stats.movingSelf > 0));
+      // The first person weapon and arms moved (with the camera, as the player walked, or animating):
+      // history they reached into on the surfaces past them is dropped.
+      p.consts->setSafe(p.shader->getShaderConstHandle("$viewModelMoved"), (S32)(stats.movingSelf > 0 || stats.posedSelf > 0));
       p.consts->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
       p.consts->setSafe(p.shader->getShaderConstHandle("$prevEye"), mPrevCamera.getPosition());
       p.consts->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);

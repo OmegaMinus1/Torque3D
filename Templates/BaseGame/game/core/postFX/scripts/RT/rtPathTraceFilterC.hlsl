@@ -400,6 +400,11 @@ void main(uint3 id : SV_DispatchThreadID)
    // Its distance from last frame's eye, about (along the ray it's on now).
    const float prevDist = expect * nearFar.y / along;
    float cap = historyCap;
+   // On the first person weapon and arms while they move or animate (their
+   // idle sway too): a short history, as on anything else moving, or the
+   // still view gathers them smeared across their sway.
+   if (viewModelMoved != 0 && !sky && dist <= PT_VIEW_REACH)
+      cap = min(cap, objectCap);
    bool nearMoving = rtMovingCount < 0;
    if (rtMovingCount < 0)
       cap = min(cap, objectCap);
