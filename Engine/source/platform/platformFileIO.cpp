@@ -441,6 +441,9 @@ String Platform::stripExtension( String fileName, Vector< String >& validExtensi
 // TODO: wow really shouldn't be adding everything to the string table, use the string class!
 StringTableEntry Platform::makeRelativePathName(const char *path, const char *to)
 {
+   if (!path || !path[0])
+      return StringTable->EmptyString();
+
    // Make sure 'to' is a proper absolute path terminated with a forward slash.
 
    char buffer[ 2048 ];

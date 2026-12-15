@@ -2369,7 +2369,11 @@ DefineEngineFunction( exec, bool, ( const char* fileName, bool noCalls, bool jou
 
 DefineEngineFunction( eval, const char*, ( const char* consoleString, bool echo ), (false), "eval(consoleString)")
 {
-   Con::EvalResult returnValue = Con::evaluate(consoleString, echo, Platform::makeRelativePathName(Con::getCurrentScriptModulePath(), NULL));
+   // Relative to the calling script; from no script (a schedule() event, the
+   // console) there is none, and the code is evaluated without a file name.
+   const char* scriptPath = Con::getCurrentScriptModulePath();
+   Con::EvalResult returnValue = Con::evaluate(consoleString, echo,
+                                               scriptPath ? Platform::makeRelativePathName(scriptPath, NULL) : NULL);
    return Con::getReturnBuffer(returnValue.value.getString());
 }
 
