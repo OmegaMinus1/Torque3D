@@ -6,6 +6,11 @@ function Pre40ImporterPage0::openPage(%this)
 {
    ProjectImportWindow-->nextButton.setActive(false);
    %this-->processingText.setText("Processing...");
+   
+   //The pointer is the spinning Torque3D logo while the content imports
+   if(isFunction("pushLoadingCursor"))
+      pushLoadingCursor();
+   
    Canvas.repaint();
    
    //copy binary files over
@@ -68,6 +73,9 @@ function Pre40ImporterPage0::openPage(%this)
    //Now, we need to do some initial importing processing
    T3Dpre4ProjectImporter.doContentImport(); 
    
+   if(isFunction("popLoadingCursor"))
+      popLoadingCursor();
+   
    //Once that's done, update the text of the UI
    %this-->processingText.setText("Done!");
    ProjectImportWindow-->nextButton.setActive(true);
@@ -81,10 +89,18 @@ function Pre40ImporterPage1::openPage(%this)
 {
    ProjectImportWindow-->nextButton.setActive(false);
    %this-->processingText.setText("Processing...");
+   
+   //The pointer is the spinning Torque3D logo while the scripts convert
+   if(isFunction("pushLoadingCursor"))
+      pushLoadingCursor();
+   
    Canvas.repaint();
    
    //Now, we need to do some initial importing processing
    T3Dpre4ProjectImporter.doScriptImport();
+   
+   if(isFunction("popLoadingCursor"))
+      popLoadingCursor();
    
    //Once that's done, update the text of the UI
    %this-->processingText.setText("Done!");

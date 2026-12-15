@@ -35,6 +35,14 @@ function ProbeBakeDlg_RunBake::onClick(%this)
 
    ProbeBakeDlg_Progress.setValue(0);
    ProbeBakeDlg_RunBake.setText("Cancel");
+
+   //The pointer is the spinning Torque3D logo until the bake ends
+   if (!$ProbeBakeDlg::CursorHeld && isFunction("pushLoadingCursor"))
+   {
+      pushLoadingCursor();
+      $ProbeBakeDlg::CursorHeld = true;
+   }
+
    Canvas.repaint();
 
    ProbeBakeDlg.startIteration();
@@ -54,6 +62,12 @@ function ProbeBakeDlg::startIteration(%this)
 function ProbeBakeDlg::finishBake(%this, %success)
 {
    ProbeBakeDlg_RunBake.setText("Update Probes");
+
+   if ($ProbeBakeDlg::CursorHeld)
+   {
+      $ProbeBakeDlg::CursorHeld = false;
+      popLoadingCursor();
+   }
 
    if (%success)
    {

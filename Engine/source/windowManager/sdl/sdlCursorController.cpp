@@ -597,6 +597,16 @@ void PlatformCursorControllerSDL::tickLogoCursor()
       sgLogoFrame = frame;
       SDL_SetCursor( sgLogoFrames[frame] );
    }
+
+#if defined( __APPLE__ )
+   // On macOS SDL only queues a pointer change, to be made the next time the
+   // app takes its events, and a load keeps it from taking them: the arrow
+   // stays, and after about two seconds macOS shows its spinning wait cursor.
+   // Taking the events here, which the canvas also calls on every repaint,
+   // makes the change and tells macOS the app still answers. They only go into
+   // SDL's queue; the game handles them as usual, in the event loop.
+   SDL_PumpEvents();
+#endif
 }
 
 DefineEngineFunction( setLogoCursorAnimating, void, ( bool animating ), ,

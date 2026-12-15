@@ -1807,6 +1807,11 @@ void GuiCanvas::constrainMouseCoords(Point2I mousePoint)
 void GuiCanvas::renderFrame(bool preRenderOnly, bool bufferSwap /* = true */)
 {
    AssertISV(mPlatformWindow, "GuiCanvas::renderFrame - no window present!");
+
+   // Keep an animated pointer moving even when a long job only repaints.
+   if (PlatformCursorController* cursor = mPlatformWindow->getCursorController())
+      cursor->animateCursor();
+
    if(!mPlatformWindow->isVisible() || !GFX->allowRender() || GFX->canCurrentlyRender())
       return;
 

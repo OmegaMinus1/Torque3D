@@ -92,6 +92,11 @@ public:
    virtual void setCursorShape( U32 cursorID ) = 0;
    virtual void setCursorShape( const UTF8 *filename, bool reload ) = 0;
 
+   /// Moves an animated pointer on to its next frame, if it has one. The event
+   /// loop does this; the canvas also does it on every frame it draws, so the
+   /// pointer still moves while a long job blocks the loop but repaints.
+   virtual void animateCursor() {}
+
    virtual void pushCursor( S32 cursorID );
    virtual void pushCursor( const UTF8 *fileName );
    virtual void popCursor();

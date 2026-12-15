@@ -42,6 +42,8 @@ public:
    void setCursorShape( U32 cursorID ) override;
    void setCursorShape( const UTF8 *fileName, bool reload ) override;
 
+   void animateCursor() override { tickLogoCursor(); }
+
    U32 getDoubleClickTime() override;
    S32 getDoubleClickWidth() override;
    S32 getDoubleClickHeight() override;
