@@ -205,6 +205,21 @@ void PlatformWindowSDL::_setVideoMode( const GFXVideoMode &mode )
       if(mTarget.isValid())
          mTarget->resetMode();
 
+      // pref::Video::deviceMode values 0-windowed, 1-borderless, 2-fullscreen
+      bool hasBorder = (0 == Con::getIntVariable("pref::Video::deviceMode", 0));
+
+      // Borderless on Wayland: a plain window may not cover the desktop's
+      // panels, so one the size of the screen is cut down by the compositor
+      // just after it opens (the picture shrinks and the loading screen moves).
+      // Desktop fullscreen covers the whole screen without changing its mode.
+      const char* driver = SDL_GetCurrentVideoDriver();
+      if (!hasBorder && !mOffscreenRender && driver && !dStrcmp(driver, "wayland"))
+      {
+         SDL_SetWindowFullscreen(mWindowHandle, SDL_WINDOW_FULLSCREEN_DESKTOP);
+         mSuppressReset = false;
+         return;
+      }
+
       if (!mOffscreenRender)
       {
          SDL_SetWindowFullscreen( mWindowHandle, 0);
@@ -213,8 +228,6 @@ void PlatformWindowSDL::_setVideoMode( const GFXVideoMode &mode )
       // Restore the window to it's original size/position before applying changes
       SDL_RestoreWindow(mWindowHandle);
 
-      // pref::Video::deviceMode values 0-windowed, 1-borderless, 2-fullscreen
-      bool hasBorder = (0 == Con::getIntVariable("pref::Video::deviceMode", 0));
       SDL_SetWindowBordered(mWindowHandle, hasBorder ? SDL_TRUE : SDL_FALSE);
       setSize(mode.resolution);
       SDL_SetWindowPosition(mWindowHandle, SDL_WINDOWPOS_CENTERED_DISPLAY(newDisplay), SDL_WINDOWPOS_CENTERED_DISPLAY(newDisplay));

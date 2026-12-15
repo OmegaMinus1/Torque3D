@@ -250,6 +250,13 @@ PlatformWindow *PlatformWindowManagerSDL::createWindow(GFXDevice *device, const 
    else if(GFX->getAdapterType() == Metal)
        windowFlags |= SDL_WINDOW_METAL;
 
+   // Borderless on Wayland is desktop fullscreen (see _setVideoMode). Open it
+   // that way, so the compositor never places and sizes a plain window first.
+   const char* driver = SDL_GetCurrentVideoDriver();
+   if (!mode.fullScreen && Con::getIntVariable("pref::Video::deviceMode", 0) == 1 &&
+       driver && !dStrcmp(driver, "wayland"))
+      windowFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+
    window->mWindowHandle = SDL_CreateWindow("", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, mode.resolution.x, mode.resolution.y, windowFlags );
    window->mWindowId = SDL_GetWindowID( window->mWindowHandle );
    window->mOwningManager = this;
