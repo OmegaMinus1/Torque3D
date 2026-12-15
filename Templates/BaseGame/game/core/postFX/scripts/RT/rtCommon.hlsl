@@ -34,6 +34,12 @@ uniform float2 nearFar;
 uniform float3 camForward;
 
 // The G-buffer's linear depth, in far-plane units.
+// Within this of the eye (metres), a camera ray's first hit counts as the
+// first person weapon and arms (or a wall at arm's length): the path
+// tracer's reprojection keeps such hits out of history it carries onto
+// farther surfaces while the view model moves.
+#define PT_VIEW_REACH 2.0
+
 float gbufferDepth(float4 gbuffer)
 {
    return dot(gbuffer.zw, float2(1.0, 1.0 / 65535.0));

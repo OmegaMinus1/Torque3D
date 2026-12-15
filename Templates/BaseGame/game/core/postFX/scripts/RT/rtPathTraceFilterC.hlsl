@@ -87,6 +87,7 @@ uniform float objectCap;       // the cap near what moved (other than the camera
 uniform float3 toSun;
 uniform uint2 rtMovingBoxes;
 uniform int rtMovingCount;     // 0 nothing else moved; -1 too many to list: the object cap everywhere
+uniform int viewModelMoved;    // the first person weapon and arms moved in the world (the camera turned, the player walked)
 #else
 Texture2D<float4> colorTex : register(t0);    // demod/resolve: the average; a-trous: the last step
 Texture2D<float4> guideTex : register(t1);    // normal, distance (w -1 for the sky)
@@ -425,7 +426,7 @@ void main(uint3 id : SV_DispatchThreadID)
       }
    }
    float4 acc = 0, alb = 0, gd = 0;
-   float cnt = 0, wsum = 0;
+   float cnt = 0, wsum = 0, nearShare = 0;
    if (havePrev)
    {
       const int2 p0 = int2(floor(pp));
@@ -466,6 +467,14 @@ void main(uint3 id : SV_DispatchThreadID)
                   const float w = prevGuideTex.Load(lq).w;
                   ok = w >= 0.0 && abs(w - prevDist) < 0.15 * prevDist + 0.05;
                }
+               // While the weapon and arms move, history is kept only where it
+               // met what the raster sees now: on a surface past them, history
+               // that met them (their edge, where traced samples met them and
+               // the raster saw the ground behind) would be dragged along it
+               // as a dark trail; on them, history that met what's behind
+               // their edge would show as light specks along it.
+               if (ok && viewModelMoved != 0 && !sky)
+                  ok = dist > PT_VIEW_REACH ? then.z <= 0.02 : then.z >= 0.98;
             }
             const bool inner = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             if (!ok)
@@ -490,6 +499,7 @@ void main(uint3 id : SV_DispatchThreadID)
             acc += w * float4(a.rgb, a.a / n);     // hits as a share, scaled back below
             alb += w * float4(b.rgb, b.a / n);
             gd += w * prevGuideTex.Load(lq);
+            nearShare += w * then.z;
             cnt += w * n;
             wsum += w;
          }
@@ -511,7 +521,7 @@ void main(uint3 id : SV_DispatchThreadID)
       accumOut[tp] = float4(acc.rgb, acc.a * n);
       albedoOut[tp] = float4(alb.rgb, alb.a * n);
       guideOut[tp] = gd.w < 0.0 ? float4(0, 0, 0, -1) : float4(normalize(gd.xyz + float3(0, 0, 1e-6)), gd.w);
-      countOut[tp] = float4(n, here, 0, 0);
+      countOut[tp] = float4(n, here, nearShare / wsum, 0);
    }
    else
    {

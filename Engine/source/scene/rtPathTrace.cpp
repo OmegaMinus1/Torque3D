@@ -835,6 +835,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
       else if (stats.movingOthers > 0)
          movingCount = tables.movingBoxes || tables.movingCount < 0 ? tables.movingCount : -1;
       p.consts->setSafe(p.shader->getShaderConstHandle("$rtMovingCount"), movingCount);
+      // The first person weapon and arms moved (with the camera, or as the player walked): history
+      // they reached into on the surfaces past them is dropped.
+      p.consts->setSafe(p.shader->getShaderConstHandle("$viewModelMoved"), (S32)(stats.movingSelf > 0));
       p.consts->setSafe(p.shader->getShaderConstHandle("$eyePosWorld"), eye);
       p.consts->setSafe(p.shader->getShaderConstHandle("$prevEye"), mPrevCamera.getPosition());
       p.consts->setSafe(p.shader->getShaderConstHandle("$nearFar"), nearFar);

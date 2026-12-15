@@ -1493,7 +1493,7 @@ bool ptPixel(inout uint2 id, out int2 tp, out uint pix, out float done, out uint
 // (sum) and coverage (weightSum), and their first hits' base colour, normal
 // and distance (albedoHits of them met something).
 void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weightSum,
-             float3 albedoSum, float albedoHits, float4 guideSum)
+             float3 albedoSum, float albedoHits, float4 guideSum, float nearHits)
 {
    // The average over all samples (those that met nothing add only what the
    // air scattered, over the raster's sky), so premultiplied by how many met
@@ -1508,7 +1508,11 @@ void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weigh
       const int2 fp = clamp(int2(fullViewport.xy) + int2((float2(id) + 0.5) * float(rasterScale)),
                             int2(fullViewport.xy), int2(fullViewport.xy + fullViewport.zw) - 1);
       const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
-      countTex[tp] = float4(done + count, isSky(depth) ? -1.0 : depth, 0, 0);
+      // z: the share of the samples whose first hit was within reach of the
+      // eye (PT_VIEW_REACH: the weapon and arms), for the reprojection.
+      const float prevNear = done > 0 ? countTex[tp].z : 0.0;
+      countTex[tp] = float4(done + count, isSky(depth) ? -1.0 : depth,
+                            (prevNear * done + nearHits) / max(done + count, 1.0), 0);
    }
    // The base colour the first hits meet is averaged like the light: the
    // filter divides the average light by it and multiplies it back, so one
@@ -1554,6 +1558,7 @@ void main(uint3 id : SV_DispatchThreadID)
    float3 albedoSum = 0;
    float albedoHits = 0;
    float4 guideSum = 0;
+   float nearHits = 0;
    for (int k = 0; k < samplesNow; k++)
    {
       const uint smp = smpBase + (uint)k;
@@ -1567,8 +1572,9 @@ void main(uint3 id : SV_DispatchThreadID)
       albedoSum += p.albedo;
       albedoHits += p.albedoHits;
       guideSum += p.guide;
+      nearHits += (p.albedoHits > 0.0 && p.guide.w < PT_VIEW_REACH) ? 1.0 : 0.0;
    }
-   ptStore(id.xy, tp, done, (float)samplesNow, sum, weightSum, albedoSum, albedoHits, guideSum);
+   ptStore(id.xy, tp, done, (float)samplesNow, sum, weightSum, albedoSum, albedoHits, guideSum, nearHits);
 }
 
 #else
@@ -1696,7 +1702,8 @@ void main(uint3 id : SV_DispatchThreadID)
    float3 sum = 0;
    float weightSum = 0;
    ptFinish(p, sum, weightSum);
-   ptStore(id.xy, tp, done, 1.0, sum, weightSum, p.albedo, p.albedoHits, p.guide);
+   ptStore(id.xy, tp, done, 1.0, sum, weightSum, p.albedo, p.albedoHits, p.guide,
+           (p.albedoHits > 0.0 && p.guide.w < PT_VIEW_REACH) ? 1.0 : 0.0);
 #endif
 }
 
