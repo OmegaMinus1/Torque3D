@@ -476,11 +476,13 @@ void main(uint3 id : SV_DispatchThreadID)
                // met what the raster sees now: on a surface past them, history
                // that met them (their edge, where traced samples met them and
                // the raster saw the ground behind) would be dragged along it
-               // as a dark trail (the sky too: dotted lines off the weapon);
-               // on them, history that met what's behind their edge would
-               // show as light specks along it.
+               // as a dark trail (the sky too: dotted lines off the weapon).
+               // On them, none: their swing is partly animation inside the
+               // model, which the reprojection doesn't follow, so their
+               // history would lay last frames' weapon under this one's, a
+               // trailing copy as it swings.
                if (ok && viewModelMoved != 0)
-                  ok = sky || dist > PT_VIEW_REACH ? then.z <= 0.02 : then.z >= 0.98;
+                  ok = (sky || dist > PT_VIEW_REACH) && then.z <= 0.02;
                // Over the sky, history is carried by direction alone, as if
                // all of it were at infinity: samples that met something
                // nearer there (the edge of a branch the raster's pixel
