@@ -532,6 +532,45 @@ void PlatformWindowSDL::_triggerKeyNotify(const SDL_Event& evt)
 
    U32 torqueModifiers = getTorqueModFromSDL(evt.key.keysym.mod);
    U32 torqueKey = KeyMapSDL::getTorqueScanCodeFromSDL(tKey.scancode);
+
+#ifdef TORQUE_OS_MAC
+   // A Mac's top row sends brightness, volume and the like unless fn is held,
+   // and macOS keeps some F keys even then (fn-F11 is Show Desktop). So
+   // Cmd-Option with 1 to 9, 0, minus and equals also gives F1 to F12, and
+   // every F key binding works on a Mac. Shift and the Control key carry over
+   // (Control-Cmd-Option-2 is ctrl F2); Cmd and Option don't. A key's repeats
+   // and its release follow its press, even if Cmd or Option is let go first.
+   {
+      static bool sAsFKey[SDL_NUM_SCANCODES] = { false };
+      S32 fIndex = -1;
+      if (tKey.scancode >= SDL_SCANCODE_1 && tKey.scancode <= SDL_SCANCODE_0)
+         fIndex = tKey.scancode - SDL_SCANCODE_1;        // 1..9 then 0: F1..F10
+      else if (tKey.scancode == SDL_SCANCODE_MINUS)
+         fIndex = 10;
+      else if (tKey.scancode == SDL_SCANCODE_EQUALS)
+         fIndex = 11;
+
+      if (fIndex >= 0)
+      {
+         const U16 mod = tKey.mod;
+         if (evt.type == SDL_KEYDOWN && !evt.key.repeat)
+            sAsFKey[tKey.scancode] = (mod & KMOD_GUI) && (mod & KMOD_ALT);
+
+         if (sAsFKey[tKey.scancode])
+         {
+            torqueKey = KEY_F1 + fIndex;
+            torqueModifiers = 0;
+            if (mod & KMOD_LSHIFT) torqueModifiers |= SI_LSHIFT | SI_SHIFT;
+            if (mod & KMOD_RSHIFT) torqueModifiers |= SI_RSHIFT | SI_SHIFT;
+            if (mod & KMOD_LCTRL)  torqueModifiers |= SI_LCTRL | SI_CTRL;
+            if (mod & KMOD_RCTRL)  torqueModifiers |= SI_RCTRL | SI_CTRL;
+         }
+
+         if (evt.type == SDL_KEYUP)
+            sAsFKey[tKey.scancode] = false;
+      }
+   }
+#endif
    if(tKey.scancode)
    {
       keyEvent.trigger(getWindowId(), torqueModifiers, inputAction, torqueKey);

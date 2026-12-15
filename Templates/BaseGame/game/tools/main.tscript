@@ -435,3 +435,14 @@ GlobalActionMap.bind(keyboard, "F11", fastLoadWorldEdit);
 exec("tools/worldEditor/scripts/commandPort.ed." @ $TorqueScriptFileExtension);
 GlobalActionMap.bind(keyboard, "F10", fastLoadGUIEdit);
 
+// macOS keeps F10 and F11 for itself (mute and volume up, and fn-F11 is Show
+// Desktop). On a Mac, Cmd-Option with 1 to 9, 0, minus and equals gives F1 to
+// F12 (the engine does that, for every F key), so Cmd-Option-minus is F11 and
+// Cmd-Option-0 is F10; the editors also open with Cmd-Option-E and
+// Cmd-Option-G. Torque reads Cmd as ctrl there, and SDL reports Option as alt.
+if ($platform $= "macos")
+{
+   GlobalActionMap.bind(keyboard, "ctrl-alt e", fastLoadWorldEdit);
+   GlobalActionMap.bind(keyboard, "ctrl-alt g", fastLoadGUIEdit);
+}
+
