@@ -481,6 +481,14 @@ void main(uint3 id : SV_DispatchThreadID)
                // show as light specks along it.
                if (ok && viewModelMoved != 0)
                   ok = sky || dist > PT_VIEW_REACH ? then.z <= 0.02 : then.z >= 0.98;
+               // Over the sky, history is carried by direction alone, as if
+               // all of it were at infinity: samples that met something
+               // nearer there (the edge of a branch the raster's pixel
+               // centre missed) would be left behind in the sky as the view
+               // moves on, dotted lines where the branch was. Only history
+               // that met nothing is kept there.
+               if (ok && sky)
+                  ok = prevAlbedoTex.Load(lq).a <= 0.02 * then.x;
             }
             const bool inner = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             if (!ok)
