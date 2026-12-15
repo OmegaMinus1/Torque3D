@@ -2,7 +2,7 @@
 
 Date: 2026-12-14. Branch: `vulkan/m0-shader-prep`.
 
-This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. **Milestone 2 is done** (2026-12-14): HLSL shaders, buffers, textures, pipeline states and draws are real, and the main menu and ExampleLevel draw on the M5 with validation silent; ExampleLevel matches GL on the same Mac (mean difference 0.00004 of 255). Render targets are mostly in place too (milestone 3 lists what is left). Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
+This folder holds a native Metal device, in progress. The target is macOS on Apple silicon (an M5 first), including ray tracing; MoltenVK is not used. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. **Milestone 1 is done** (2026-12-14, on an M5 with macOS 26.6): the device, its queue, frames in flight and the window's `CAMetalLayer` are real, and every frame clears and presents the window (the canvas's magenta, as no GUI is drawn yet), with Metal's API validation silent. **Milestone 2 is done** (2026-12-14): HLSL shaders, buffers, textures, pipeline states and draws are real, and the main menu and ExampleLevel draw on the M5 with validation silent; ExampleLevel matches GL on the same Mac (mean difference 0.00004 of 255). **Milestone 3 is done** (2026-12-14): every demo level and both editors draw on Metal as on GL on the same Mac (see milestone 3). Everything past that still returns a safe default. Calls that still need real work go through `GFXMETAL_NOT_IMPLEMENTED()` (`gfxMetalUtils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
 The layout matches `gfx/D3D12` (same classes, same milestones), so the two backends can be filled in side by side. Like D3D12, Metal is an explicit API close to Vulkan, so `gfx/Vulkan` is the model for frames in flight, upload rings, pipeline caching, bindless resources and the ray tracing entry points.
 
@@ -31,7 +31,7 @@ The layout matches `gfx/D3D12` (same classes, same milestones), so the two backe
 | `gfxMetalTexture.h/.mm` | Texture objects (shared storage written with `replaceRegion`; render targets private, written by blit), the texture manager (bitmaps, DDS, volumes, GPU mips), cube maps; cube map and texture arrays are stubs |
 | `gfxMetalShader.h/.mm` | HLSL to MSL, reflection, constant handles and constant buffers (the Vulkan backend's layout) |
 | `gfxMetalTarget.h/.mm` | Window target (the window's `CAMetalLayer`, a drawable a frame, a depth buffer) and texture target (attachments, mips after rendering) |
-| `gfxMetalResources.h/.mm` | Card profiler, state block (sampler and depth-stencil states), vertex declaration (elements by semantic), occlusion query (reports "not occluded"), fence (reports "processed") |
+| `gfxMetalResources.h/.mm` | Card profiler, state block (sampler and depth-stencil states), vertex declaration (elements by semantic), occlusion query (a count in the device's visibility result buffer), fence (the submission it was issued in) |
 | `gfxMetalUtils.h` | `GFXMETAL_NOT_IMPLEMENTED()` |
 
 The ray tracing and compute virtuals on `GFXDevice` (`supportsCompute`, `dispatch`, `createBottomAccel`, `getRayTracingCaps`, ...) are not overridden yet. Their base defaults report "not supported", so the RT scene code stays off on this device.
@@ -47,11 +47,11 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Adapter enumeration | Done | `gfxMetalAdapters.mm` |
 | Register with GFXInit | Done | `GFXMetalRegisterDevice`, as on Vulkan |
 | `MTLDevice` for the chosen adapter, command queue | Done | `GFXMetalDevice::init`, run from the first `allocWindowTarget` as on Vulkan. Validation comes from `MTL_DEBUG_LAYER=1`. |
-| Window layer: `SDL_Metal_CreateView` (the SDL window gets `SDL_WINDOW_METAL`), `CAMetalLayer` in `BGRA8Unorm_sRGB`, `drawableSize` | Done | Sized to the window's client extent, as GL renders. **Retina scaling is missing**: the drawable is in points, not pixels. |
+| Window layer: `SDL_Metal_CreateView` (the SDL window gets `SDL_WINDOW_METAL`), `CAMetalLayer` in `BGRA8Unorm_sRGB`, `drawableSize` | Done | Sized to the window's client extent in points, as GL renders; macOS scales it on Retina screens. |
 | Frames in flight (2, as on Vulkan) with a semaphore and command buffer completion handlers | Done | `ensureCommandBuffer` |
 | Clear the drawable and present (`presentDrawable`), resize, vsync (`displaySyncEnabled`) | Done | A window clear is a render pass with a clear load action. *Done when* met 2026-12-14: the canvas's magenta, validation silent. Resizing is not yet checked by hand. |
 | Card profiler: name, `recommendedMaxWorkingSetSize` | Done | |
-| Fences on an `MTLSharedEvent` | Skeleton | `GFXMetalFence` |
+| Fences | Done | `GFXMetalFence`: the submission (committed command buffer) it was issued in, finished when that buffer's completion handler has run; `block()` waits on it |
 | GPU errors (command buffer status) | Done (reported once, no quit yet) | Recorded on Metal's completion thread, logged on the main thread |
 
 ### 2. Buffers, textures, shaders and draws
@@ -68,7 +68,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Vertex declarations to `MTLVertexDescriptor` | Done | Shader inputs matched by semantic; missing inputs read zeros from a dummy buffer |
 | `drawPrimitive`, `drawIndexedPrimitive`, instancing | Done | 16-bit indices; offsets that aren't 4-byte aligned draw from an aligned copy |
 | Unbound texture units | Done | 1x1 zero textures of the declared kind, as D3D11 reads zeros |
-| Occlusion queries (visibility result buffer), GPU timers (counter sample buffers) | Skeleton | Always "not occluded" |
+| Occlusion queries (visibility result buffer), GPU timers (counter sample buffers) | Partial | Occlusion queries are done: each owns a 64-bit count in an 8192-slot visibility result buffer, counted across render passes, read when its submission completes. GPU timers are missing. |
 | Debug events | Done | Encoder debug groups and signposts, for Xcode's frame capture |
 | *Done when:* the menus and a demo level draw, matching GL on the same Mac within the tolerance the Vulkan renderer meets against GL. | Met | 2026-12-14: the main menu, ExampleLevel against GL's screenshot, and T3D-Demos' Pacific (terrain, foliage, water, sky, first-person weapon), validation silent and quitting cleanly. GL on the same Mac draws Pacific the same way (by eye: the spawn point varies, so the views differ slightly). |
 
@@ -79,11 +79,11 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Texture targets: MRT, depth, cube faces, mips, 3D slices | Done | Render pass descriptors from the attachments; `sDefaultDepthStencil` uses the window's depth buffer when the sizes match. Not yet checked against GL. |
 | `clear`, `clearColorAttachment` | Done | Load actions of the next render pass; a clear with no draw after it still runs |
 | Mip generation after rendering, `copyResource` (cube face to 2D), texture target `resolveTo` | Done | Blits in the frame's commands |
-| MSAA targets and resolves | Missing | |
+| MSAA targets and resolves | Done, untested | A 2D target with an antialias level draws into a multisampled texture of the nearest supported count; `resolve` and `resolveTo` resolve it with a store action. Advanced lighting turns antialiasing off, so no demo level uses it. |
 | Window back buffer, `resolveTo`, screenshots | Done | The engine draws the window into an RGBA8 sRGB back buffer the window target owns; at present a built-in MSL shader draws it into the layer's BGRA drawable. Back buffer copies are blits, and screenshots read the back buffer. |
-| Retina (drawables in pixels) | Missing | |
-| Multiple windows (the editors) | Missing | One layer per window |
-| *Done when:* every demo level, the editors and screenshots match GL on the same Mac. | | |
+| Retina (drawables in pixels) | Deferred | GL on the Mac renders in points too. Pixels would need the GUI and input to scale, engine-wide. |
+| The editors | Done | The World Editor (with the Material Editor's preview) and the GUI Editor match GL exactly. Each window target has its own layer. |
+| *Done when:* every demo level, the editors and screenshots match GL on the same Mac. | **Met** | 2026-12-14: twelve demo levels from the same player position, mean difference 0.0 to 1.4 of 255 (foliage in the wind); both Pacific levels' windows came out 2 pixels apart, so their pixel numbers are higher, but by eye they match. No fatals; validation silent. Scripted by T3D-Demos' `scripts/mac/compare-levels.sh`. |
 
 ### 4. Compute and bindless
 
