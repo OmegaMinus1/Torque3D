@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "scene/rtSceneManager.h"
+#include "platform/threads/parallelFor.h"
 #include "terrain/terrMaterial.h"
 
 #include <chrono>
@@ -1594,7 +1595,6 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
          entry.normals[v].zero();
          skinnedTangents[v].zero();
       }
-      Point3F p, n, tan;
       // dual quaternion skinning, as the renderer does it for this shape (TSShape::setDualQuatSkinning)
       static Vector<TSDualQuat> dualQuats;
       const bool dualQuat = mesh->usesDualQuatSkinning();
@@ -1604,48 +1604,51 @@ RTSceneManager::SkinEntry* RTSceneManager::_getSkinBlas(TSShapeInstance* shape, 
          for (U32 b = 0; b < bones.size(); b++)
             dualQuats[b].set(bones[b]);
       }
-      for (U32 i = 0; dualQuat && i < batch.vertexBatchOperations.size(); i++)
+      // Each vertex writes only its own outputs.
+      const TSSkinMesh::BatchData::BatchedVertex* ops = batch.vertexBatchOperations.address();
+      parallelFor(0, S32(batch.vertexBatchOperations.size()) - 1, [&](S32 from, S32 to)
       {
-         const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
-         const U32 v = bv.vertexIndex;
-         if (v >= vertCount)
-            continue;
-         TSDualQuatBlend blend;
-         for (S32 t = 0; t < bv.transformCount; t++)
+         Point3F p, n, tan;
+         for (S32 i = from; i <= to; i++)
          {
-            const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
-            if (op.transformIndex >= 0 && op.transformIndex < dualQuats.size())
-               blend.add(dualQuats[op.transformIndex], op.weight);
-         }
-         if (!blend.finish())
-            continue;
-         entry.positions[v] = blend.mulP(restVerts[v]);
-         entry.normals[v] = blend.mulV(restNorms[v]);
-         if (hitData)
-            skinnedTangents[v] = blend.mulV(entry.restTangents[v].asPoint3F());
-      }
-      for (U32 i = 0; !dualQuat && i < batch.vertexBatchOperations.size(); i++)
-      {
-         const TSSkinMesh::BatchData::BatchedVertex& bv = batch.vertexBatchOperations[i];
-         const U32 v = bv.vertexIndex;
-         if (v >= vertCount)
-            continue;
-         for (S32 t = 0; t < bv.transformCount; t++)
-         {
-            const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
-            if (op.transformIndex < 0 || op.transformIndex >= bones.size())
+            const TSSkinMesh::BatchData::BatchedVertex& bv = ops[i];
+            const U32 v = bv.vertexIndex;
+            if (v >= vertCount)
                continue;
-            bones[op.transformIndex].mulP(restVerts[v], &p);
-            bones[op.transformIndex].mulV(restNorms[v], &n);
-            entry.positions[v] += p * op.weight;
-            entry.normals[v] += n * op.weight;
-            if (hitData)
+            if (dualQuat)
             {
-               bones[op.transformIndex].mulV(entry.restTangents[v].asPoint3F(), &tan);
-               skinnedTangents[v] += tan * op.weight;
+               TSDualQuatBlend blend;
+               for (S32 t = 0; t < bv.transformCount; t++)
+               {
+                  const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
+                  if (op.transformIndex >= 0 && op.transformIndex < dualQuats.size())
+                     blend.add(dualQuats[op.transformIndex], op.weight);
+               }
+               if (!blend.finish())
+                  continue;
+               entry.positions[v] = blend.mulP(restVerts[v]);
+               entry.normals[v] = blend.mulV(restNorms[v]);
+               if (hitData)
+                  skinnedTangents[v] = blend.mulV(entry.restTangents[v].asPoint3F());
+               continue;
+            }
+            for (S32 t = 0; t < bv.transformCount; t++)
+            {
+               const TSSkinMesh::BatchData::TransformOp& op = bv.transform[t];
+               if (op.transformIndex < 0 || op.transformIndex >= bones.size())
+                  continue;
+               bones[op.transformIndex].mulP(restVerts[v], &p);
+               bones[op.transformIndex].mulV(restNorms[v], &n);
+               entry.positions[v] += p * op.weight;
+               entry.normals[v] += n * op.weight;
+               if (hitData)
+               {
+                  bones[op.transformIndex].mulV(entry.restTangents[v].asPoint3F(), &tan);
+                  skinnedTangents[v] += tan * op.weight;
+               }
             }
          }
-      }
+      }, 256);
       for (U32 v = 0; v < vertCount; v++)
       {
          entry.normals[v].normalizeSafe();

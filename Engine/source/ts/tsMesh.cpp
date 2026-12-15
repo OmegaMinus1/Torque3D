@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "ts/tsMesh.h"
+#include "platform/threads/parallelFor.h"
 #include "ts/tsDualQuat.h"
 
 #include "ts/tsMeshIntrinsics.h"
@@ -1256,12 +1257,7 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
    if (!dest)
       return;
 
-   Point3F srcVtx, srcNrm;
-
    AssertFatal(batchData.vertexBatchOperations.size() == batchData.initialVerts.size(), "Assumption failed!");
-
-   Point3F skinnedVert;
-   Point3F skinnedNorm;
 
    if (usesDualQuatSkinning())
    {
@@ -1270,23 +1266,32 @@ void TSSkinMesh::updateSkinBuffer( const Vector<MatrixF> &transforms, U8* buffer
       for (S32 i = 0; i < sBoneTransforms.size(); i++)
          sDualQuats[i].set(sBoneTransforms[i]);
 
-      for (Vector<BatchData::BatchedVertex>::const_iterator itr = batchData.vertexBatchOperations.begin();
-         itr != batchData.vertexBatchOperations.end(); itr++)
+      // Each vertex writes only its own place in the buffer.
+      const BatchData::BatchedVertex* ops = batchData.vertexBatchOperations.address();
+      const TSDualQuat* quats = sDualQuats.address();
+      parallelFor(0, batchData.vertexBatchOperations.size() - 1, [&](S32 from, S32 to)
       {
-         const BatchData::BatchedVertex &curVert = *itr;
-         TSDualQuatBlend blend;
-         for (S32 tOp = 0; tOp < curVert.transformCount; tOp++)
-            blend.add(sDualQuats[curVert.transform[tOp].transformIndex], curVert.transform[tOp].weight);
-         if (!blend.finish())
-            continue;
+         for (S32 i = from; i <= to; i++)
+         {
+            const BatchData::BatchedVertex &curVert = ops[i];
+            TSDualQuatBlend blend;
+            for (S32 tOp = 0; tOp < curVert.transformCount; tOp++)
+               blend.add(quats[curVert.transform[tOp].transformIndex], curVert.transform[tOp].weight);
+            if (!blend.finish())
+               continue;
 
-         __TSMeshVertexBase *dvert = (__TSMeshVertexBase*)(dest + (mVertSize * curVert.vertexIndex));
-         dvert->vert(blend.mulP(inVerts[curVert.vertexIndex]));
-         dvert->normal(blend.mulV(inNorms[curVert.vertexIndex]));
-      }
+            __TSMeshVertexBase *dvert = (__TSMeshVertexBase*)(dest + (mVertSize * curVert.vertexIndex));
+            dvert->vert(blend.mulP(inVerts[curVert.vertexIndex]));
+            dvert->normal(blend.mulV(inNorms[curVert.vertexIndex]));
+         }
+      }, 256);
       return;
    }
 
+   // Serial: in parallel (parallelFor) this loop measured slower on 6
+   // cores, as a mesh's few thousand vertices take less time than waking the
+   // workers. The dual quaternion loop above, with more work a vertex, gains.
+   Point3F srcVtx, srcNrm, skinnedVert, skinnedNorm;
    for (Vector<BatchData::BatchedVertex>::const_iterator itr = batchData.vertexBatchOperations.begin();
       itr != batchData.vertexBatchOperations.end(); itr++)
    {
