@@ -29,13 +29,20 @@
 #include "tWGL.h"
 #elif defined(TORQUE_OS_LINUX)
 #include "tXGL.h"
+#include <SDL.h>
 #endif
 
 namespace GL
 {
    void gglPerformBinds()
    {
-      if (!gladLoadGL()) 
+#if defined(TORQUE_OS_LINUX)
+      // Through SDL: its context is GLX on X11 but EGL on Wayland, and
+      // gladLoadGL() only knows glXGetProcAddress.
+      if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress))
+#else
+      if (!gladLoadGL())
+#endif
       {
 	     AssertFatal(false, "Unable to load GLAD. Make sure your OpenGL drivers are up to date!");
       }

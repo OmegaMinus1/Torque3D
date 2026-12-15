@@ -587,8 +587,16 @@ void InitWindowingSystem()
 AFTER_MODULE_INIT(gfx)
 {
 #if !defined(TORQUE_DEDICATED)
+#if defined(TORQUE_OS_LINUX)
+   // Native Wayland first, X11 where there is no Wayland. Left to itself SDL 2
+   // takes X11 whenever there's an X server, which on a Wayland desktop means
+   // Xwayland (and on the Pi's V3D, 8-bit swapchains only). A user's own
+   // SDL_VIDEODRIVER still wins: SDL lets the environment override this.
+   SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
+#endif
    int res = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS | SDL_INIT_NOPARACHUTE);
    AssertFatal(res != -1, avar("SDL error:%s", SDL_GetError()));
+   Con::printf("SDL video driver: %s", SDL_GetCurrentVideoDriver());
 
    // By default, SDL enables text input. We disable it on initialization, and
    // we will enable it whenever the time is right.
