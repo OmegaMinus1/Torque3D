@@ -392,9 +392,12 @@ void fxShapeReplicator::CreateShapes(void)
       else
       {
          // No, so choose a new Rotation (in Radians).
-         ShapeRotation.set(	mDegToRad(RandomGen.randF(mFieldData.mShapeRotateMin.x, mFieldData.mShapeRotateMax.x)),
-            mDegToRad(RandomGen.randF(mFieldData.mShapeRotateMin.y, mFieldData.mShapeRotateMax.y)),
-            mDegToRad(RandomGen.randF(mFieldData.mShapeRotateMin.z, mFieldData.mShapeRotateMax.z)));
+         // One draw per statement: draws in one argument list come in the
+         // compiler's order. z, y, x, as GCC and MSVC took them.
+         const F32 rotZ = RandomGen.randF(mFieldData.mShapeRotateMin.z, mFieldData.mShapeRotateMax.z);
+         const F32 rotY = RandomGen.randF(mFieldData.mShapeRotateMin.y, mFieldData.mShapeRotateMax.y);
+         const F32 rotX = RandomGen.randF(mFieldData.mShapeRotateMin.x, mFieldData.mShapeRotateMax.x);
+         ShapeRotation.set( mDegToRad(rotX), mDegToRad(rotY), mDegToRad(rotZ) );
       }
 
       // Set Quaternion Roation.
@@ -410,9 +413,11 @@ void fxShapeReplicator::CreateShapes(void)
       fxStatic->setTransform(XForm);
 
       // Choose a new Scale.
-      ShapeScale.set(	RandomGen.randF(mFieldData.mShapeScaleMin.x, mFieldData.mShapeScaleMax.x),
-         RandomGen.randF(mFieldData.mShapeScaleMin.y, mFieldData.mShapeScaleMax.y),
-         RandomGen.randF(mFieldData.mShapeScaleMin.z, mFieldData.mShapeScaleMax.z));
+      // z, y, x, as GCC and MSVC took them from one argument list.
+      const F32 scaleZ = RandomGen.randF(mFieldData.mShapeScaleMin.z, mFieldData.mShapeScaleMax.z);
+      const F32 scaleY = RandomGen.randF(mFieldData.mShapeScaleMin.y, mFieldData.mShapeScaleMax.y);
+      const F32 scaleX = RandomGen.randF(mFieldData.mShapeScaleMin.x, mFieldData.mShapeScaleMax.x);
+      ShapeScale.set( scaleX, scaleY, scaleZ );
 
       // Set Shape Scale.
       fxStatic->setScale(ShapeScale);

@@ -44,9 +44,12 @@ void ColladaExtension_effect::applyTextureTransform(Point2F& uv, F32 time)
    if (time != lastAnimTime) {
       // Update texture transform
       textureTransform.set(EulerF(0, 0, rotateUV.getValue(time)));
+      // V first, as GCC and MSVC took the draws from one argument list.
+      const F32 noiseV01 = gRandGen.randF();
+      const F32 noiseU01 = gRandGen.randF();
       textureTransform.setPosition(Point3F(
-         offsetU.getValue(time) + noiseU.getValue(time)*gRandGen.randF(),
-         offsetV.getValue(time) + noiseV.getValue(time)*gRandGen.randF(),
+         offsetU.getValue(time) + noiseU.getValue(time)*noiseU01,
+         offsetV.getValue(time) + noiseV.getValue(time)*noiseV01,
          0));
       textureTransform.scale(Point3F(repeatU.getValue(time), repeatV.getValue(time), 1.0f));
 

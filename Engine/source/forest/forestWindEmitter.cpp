@@ -114,7 +114,11 @@ void ForestWind::processTick()
          turbVec = (mRandom.randF() * mParent->mWindTurbulenceStrength) * windDir;
 
       mLastGustTime = simTime + (mParent->mWindGustFrequency * 1000.0f);
-      Point2F gustVec = (mRandom.randF() * mParent->mWindGustStrength + mRandom.randF() * mParent->mWindGustWobbleStrength) * windDir;
+      // One draw per statement: the two sides of + are taken in whichever
+      // order the compiler picks.
+      const F32 gustRand = mRandom.randF();
+      const F32 gustWobbleRand = mRandom.randF();
+      Point2F gustVec = (gustRand * mParent->mWindGustStrength + gustWobbleRand * mParent->mWindGustWobbleStrength) * windDir;
 
       finalVec += gustVec + turbVec;
       //finalVec.normalizeSafe();
@@ -125,7 +129,9 @@ void ForestWind::processTick()
    if ( mLastYawTime < simTime )
    {
       mLastYawTime = simTime + (mParent->mWindGustYawFrequency * 1000.0f);
-      F32 rotateAmt = mRandom.randF() * mParent->mWindGustYawAngle + mRandom.randF() * mParent->mWindGustWobbleStrength;
+      const F32 yawRand = mRandom.randF();
+      const F32 yawWobbleRand = mRandom.randF();
+      F32 rotateAmt = yawRand * mParent->mWindGustYawAngle + yawWobbleRand * mParent->mWindGustWobbleStrength;
       
       if ( mRandom.randF() <= 0.5f )
          rotateAmt = -rotateAmt;

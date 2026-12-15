@@ -716,7 +716,11 @@ void Lightning::processEvent(LightningStrikeEvent* pEvent)
       {
          F32 randStart = boltStartRadius;
          F32 height = mObjScale.z * 0.5f + getPosition().z;
-         pStrike->bolt[i].startPoint.set( pStrike->xVal + gRandGen.randF( -randStart, randStart ), pStrike->yVal + gRandGen.randF( -randStart, randStart ), height );
+         // One draw per statement: the order of draws inside one argument
+         // list is the compiler's choice. y first, as GCC and MSVC took them.
+         const F32 offsetY = gRandGen.randF( -randStart, randStart );
+         const F32 offsetX = gRandGen.randF( -randStart, randStart );
+         pStrike->bolt[i].startPoint.set( pStrike->xVal + offsetX, pStrike->yVal + offsetY, height );
          pStrike->bolt[i].endPoint = strikePoint;
          pStrike->bolt[i].width = strikeWidth;
          pStrike->bolt[i].numMajorNodes = 10;
@@ -748,7 +752,10 @@ void Lightning::warningFlashes()
 {
    AssertFatal(isServerObject(), "Error, client objects may not initiate lightning!");
 
-   Point3F strikePoint( gRandGen.randF( 0.0f, 1.0f ), gRandGen.randF( 0.0f, 1.0f ), 0.0f );
+   // y first, as GCC and MSVC took them from one argument list.
+   const F32 strikeY = gRandGen.randF( 0.0f, 1.0f );
+   const F32 strikeX = gRandGen.randF( 0.0f, 1.0f );
+   Point3F strikePoint( strikeX, strikeY, 0.0f );
 
    SimGroup* pClientGroup = Sim::getClientGroup();
    for (SimGroup::iterator itr = pClientGroup->begin(); itr != pClientGroup->end(); itr++) {
@@ -771,7 +778,10 @@ void Lightning::strikeRandomPoint()
    AssertFatal(isServerObject(), "Error, client objects may not initiate lightning!");
 
 
-   Point3F strikePoint( gRandGen.randF( 0.0f, 1.0f ), gRandGen.randF( 0.0f, 1.0f ), 0.0f );
+   // y first, as GCC and MSVC took them from one argument list.
+   const F32 strikeY = gRandGen.randF( 0.0f, 1.0f );
+   const F32 strikeX = gRandGen.randF( 0.0f, 1.0f );
+   Point3F strikePoint( strikeX, strikeY, 0.0f );
 
    // check if an object is within target range
    Point3F worldPosStrikePoint = strikePoint;

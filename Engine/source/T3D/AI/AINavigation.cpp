@@ -462,7 +462,10 @@ bool AINavigation::flock()
 
       if (getCtrl()->mMovement.mMoveState == AIController::ModeStuck)
       {
-         Point3F shuffle = Point3F(mRandF() - 0.5, mRandF() - 0.5, 0);
+         // y first, as GCC and MSVC took them from one argument list.
+         const F32 shuffleY = mRandF() - 0.5f;
+         const F32 shuffleX = mRandF() - 0.5f;
+         Point3F shuffle = Point3F(shuffleX, shuffleY, 0);
          shuffle.normalize();
          dest += shuffle * flockingData.mMin;
       }
