@@ -23,7 +23,7 @@ set(_torqueRequired
     "freetype2|fonts|libfreetype-dev|freetype-devel|freetype2"
     "x11|windows (X11)|libx11-dev|libX11-devel|libx11"
     "xext|windows (X11)|libxext-dev|libXext-devel|libxext"
-    "xft|fonts (X11)|libxft-dev|libXft-devel|libxft"
+    "fontconfig|fonts|libfontconfig-dev|fontconfig-devel|fontconfig"
     "alsa|sound (OpenAL)|libasound2-dev|alsa-lib-devel|alsa-lib"
 )
 # The file dialogs use GTK 3 unless they're set to run Zenity.

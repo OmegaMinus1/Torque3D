@@ -75,9 +75,8 @@ if (WIN32)
 	set(TORQUE_SOURCE_FILES ${TORQUE_SOURCE_FILES} ${TORQUE_PLATFORM_WIN_SOURCES})
 endif (WIN32)
 
-# Linux requires X11 & freetype
+# Linux requires X11 (GLX), FreeType and fontconfig
 if (UNIX AND NOT APPLE)
-	set(TORQUE_SOURCE_FILES ${TORQUE_SOURCE_FILES} ${TORQUE_PLATFORM_X11_SOURCES})
 	find_package(Freetype REQUIRED)
 	set(TORQUE_INCLUDE_DIRECTORIES ${TORQUE_INCLUDE_DIRECTORIES} ${FREETYPE_INCLUDE_DIRS})
 endif (UNIX AND NOT APPLE)
@@ -325,9 +324,9 @@ endif (WIN32)
 # Handle platformSDL
 torqueAddSourceDirectories("platformSDL" "platformSDL/threads")
 
-# Handle platformX11
+# Handle platformFreeType: fonts on Linux, through FreeType and fontconfig
 if (UNIX AND NOT APPLE)
-  torqueAddSourceDirectories("platformX11")
+  torqueAddSourceDirectories("platformFreeType")
 endif (UNIX AND NOT APPLE)
 
 if(TORQUE_TESTING)

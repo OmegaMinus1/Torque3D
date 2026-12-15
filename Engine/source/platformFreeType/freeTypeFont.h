@@ -20,47 +20,41 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
+#ifndef _FREETYPEFONT_H_
+#define _FREETYPEFONT_H_
+
 #ifndef _PLATFORMFONT_H_
 #include "platform/platformFont.h"
-#include "platform/platform.h"
 #endif
 
-#ifndef _X86UNIXFONT_H_
-#define _X86UNIXFONT_H_
-// Needed by createFont
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
-#include <X11/Xos.h>
-#include <X11/Xatom.h>
-
-class x86UNIXFont : public PlatformFont
+/// Fonts on Linux, straight from FreeType with fontconfig choosing the file:
+/// no X server needed, so the game runs on Wayland alone. It asks fontconfig
+/// for what the old Xft code asked for, and copies Xft's metrics, hinting and
+/// glyph cells, so text looks as it did.
+class FreeTypeFont : public PlatformFont
 {
-	private:
-		int baseline;
-		int height;
-		StringTableEntry  mFontName;
-	public:
-		x86UNIXFont();
-		virtual ~x86UNIXFont();
-    
-    	// PlatformFont virtual methods
-		virtual bool isValidChar(const UTF16 ch) const;
-		virtual bool isValidChar(const UTF8 *str) const;
+public:
+   FreeTypeFont();
+   virtual ~FreeTypeFont();
 
-		inline U32 getFontHeight() const
-		{
-			return height;
-		}
-		
-		inline U32 getFontBaseLine() const
-		{
-			return baseline;
-		}
+   bool isValidChar(const UTF16 ch) const override;
+   bool isValidChar(const UTF8 *str) const override;
 
-		virtual PlatformFont::CharInfo &getCharInfo(const UTF16 ch) const;
-		virtual PlatformFont::CharInfo &getCharInfo(const UTF8 *str) const;
+   U32 getFontHeight() const override { return mHeight; }
+   U32 getFontBaseLine() const override { return mBaseline; }
 
-		virtual bool create(const char *name, dsize_t size, U32 charset = TGE_ANSI_CHARSET);
+   PlatformFont::CharInfo &getCharInfo(const UTF16 ch) const override;
+   PlatformFont::CharInfo &getCharInfo(const UTF8 *str) const override;
+
+   bool create(const char *name, dsize_t size, U32 charset = TGE_ANSI_CHARSET) override;
+
+private:
+   void* mFace;         ///< FT_Face, kept out of this header.
+   S32 mLoadFlags;      ///< FT_LOAD_* from fontconfig's hinting settings.
+   bool mEmbolden;      ///< fontconfig asked for a synthetic bold.
+   bool mAntialias;
+   U32 mHeight;
+   U32 mBaseline;
 };
 
-#endif
+#endif // _FREETYPEFONT_H_
