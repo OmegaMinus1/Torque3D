@@ -396,6 +396,10 @@ bool isFoliage(RTSurface s)
    return isFoliageFlags(s.flags);
 }
 
+// Light from a light along L reaching o under water (1 above it): defined
+// with the water below.
+float3 lightThroughWater(float3 o, float3 L, float dist);
+
 // The light reaching s from the sun and the local lights, leaving toward V:
 // the sun first (i -1), then each light, all through one shadow ray site.
 // which: 0 all; one part alone, for $RTPathTrace::debug: 1 the sun, 2 the
@@ -469,7 +473,7 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int whic
          mask &= ~0x04u;
       if (shadowed && !ptVisible(origin, L, dist, mask))
          continue;
-      light += l;
+      light += l * lightThroughWater(origin, L, dist);
    }
    return light;
 }
@@ -731,6 +735,19 @@ int waterAround(float3 p)
    return -1;
 }
 
+// Whether p is within a metre of a body's surface, above or below (the
+// raster's waves reach about that far from it).
+bool ptEyeAtWater(float3 p)
+{
+   for (int i = 0; i < waterCount; i++)
+   {
+      float level, depth;
+      if (waterLevel(i, p.xy, level, depth) && abs(p.z - level) < 1.0)
+         return true;
+   }
+   return false;
+}
+
 // What a stretch of water dist long lets through, and the light it scatters
 // toward the ray: its colour, lit by the sky and the sun overhead, thickening
 // as the raster's water fog does.
@@ -762,6 +779,60 @@ float3 waterGlow(int w, float depth)
    // overhead on top made the colour near white, so the water faded what
    // it held toward white rather than toward its colour.
    return c * ambientColor;
+}
+
+// What a stretch of water dist long lets through, colour by colour: red
+// goes first, then green, then blue, so the farther things are the more
+// blue-green they turn (the ratios Q2RTX's water uses, green the water's
+// own density).
+float3 waterClear3(int w, float dist)
+{
+   const float3 k = float3(2.7, 1.0, 0.92);
+   return exp(-waterSurf[w].y * k * max(dist - waterSurf[w].z, 0.0));
+}
+
+// Light along L reaching o, when o is under water: dimmed colour by colour
+// over the water it crosses, and gathered or spread by the ripples it came
+// through on the way in (caustics). Each ripple tilts the light it lets in;
+// at o's depth that moves where the light lands, and where neighbouring
+// light lands closer together it is brighter, farther apart darker: the
+// ratio of the patch of surface to the patch of floor it lights. Flat water
+// moves nothing, so averages out to no change.
+float3 lightThroughWater(float3 o, float3 L, float dist)
+{
+   const int w = waterAround(o);
+   if (w < 0)
+      return 1;
+   float level, depth;
+   waterLevel(w, o.xy, level, depth);
+   if (L.z <= 0.02)
+      return waterClear3(w, min(dist, 1.0e3));
+   const float t = (level - o.z) / L.z;
+   if (t >= dist)
+      return waterClear3(w, dist);              // a light in the water
+   const float3 ps = o + L * t;
+   float caustic = 1.0;
+   if (waterOptics[w].w > 0.0)
+   {
+      // The ripples a little blurred (a coarser level of their map): the
+      // finest only sparkle, as the light from the sun's disc smears them.
+      const float e = 0.08;
+      const float3 up = float3(0, 0, 1);
+      const float3 n0 = waterNormal(w, ps, up, 0.15);
+      const float3 nx = waterNormal(w, ps + float3(e, 0, 0), up, 0.15);
+      const float3 ny = waterNormal(w, ps + float3(0, e, 0), up, 0.15);
+      const float eta = 1.0 / 1.33;
+      const float3 r0 = refract(-L, n0, eta), rx = refract(-L, nx, eta), ry = refract(-L, ny, eta);
+      // Where each lands at o's depth, from the light's way in.
+      const float h = level - o.z;
+      const float2 f0 = r0.xy * (h / min(r0.z, -0.05));
+      const float2 fx = rx.xy * (h / min(rx.z, -0.05));
+      const float2 fy = ry.xy * (h / min(ry.z, -0.05));
+      const float2 dx = float2(e, 0) - (fx - f0), dy = float2(0, e) - (fy - f0);
+      const float area = abs(dx.x * dy.y - dx.y * dy.x) / (e * e);
+      caustic = clamp(1.0 / max(area, 1e-3), 0.0, 3.0);
+   }
+   return waterClear3(w, t) * caustic;
 }
 
 // What the scene's fog lets through from p to the eye, as the raster's fog
@@ -1115,7 +1186,11 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
          }
          // Neither met it (the traced weapon a little off the raster's
          // as it moves): the raster's own shows here, nothing traced over it.
-         if (!found)
+         // But with the eye at the water's surface what the raster has within
+         // reach may be its own waves (its surface rises and falls a metre or
+         // so, the traced one stays flat): there the pixel is traced as any
+         // ray, from the eye, or the raster's water shows through the traced.
+         if (!found && !ptEyeAtWater(eye))
          {
             w = 0.0;
             showRaster = true;
@@ -1181,10 +1256,12 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       hitT += travelled;
    }
 
-   // Water on the way: its surface, met before what the ray hit.
+   // Water on the way: its surface, met before what the ray hit. From the
+   // eye itself: the near range a camera ray skips is the weapon's, and the
+   // water's surface can be right there (a swimmer's, looking up or down).
    float tw;
    float3 wn;
-   const int water = traceWater(o, d, tMin, found ? hitT : PT_FAR, tw, wn);
+   const int water = traceWater(o, d, bounce == 0 ? 0.0 : tMin, found ? hitT : PT_FAR, tw, wn);
    // The camera ray's own stretch: light scattered toward the camera on
    // it, or over the raster's sky, how much to dim it.
    if (bounce == 0)
@@ -1202,8 +1279,16 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    {
       const float seg = water >= 0 ? tw : (found ? hitT : PT_FAR);
       const float clear = waterClear(inWater, seg);
-      rad += thr * (1.0 - clear) * clampLight(waterGlow(inWater, seg), bounce);
-      thr *= clear;
+      // The water glows by the light reaching it from above, so less the
+      // deeper the stretch goes: lighter toward the surface, darker down.
+      // Its colour by that depth too (the body's ramp), not by how far the
+      // ray went: far off it fades to the one colour, not to a dark wall.
+      float level, depth;
+      waterLevel(inWater, o.xy, level, depth);
+      const float below = max(level - (o.z + d.z * min(seg, 20.0) * 0.5), 0.0);
+      const float3 lit = waterClear3(inWater, below + waterSurf[inWater].z);
+      rad += thr * (1.0 - clear) * clampLight(waterGlow(inWater, below) * lit, bounce);
+      thr *= waterClear3(inWater, seg);
       if (!found && water < 0)
          return false;                                    // into the deep
    }
