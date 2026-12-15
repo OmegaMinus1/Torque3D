@@ -24,6 +24,7 @@
 #include "gfx/gl/tGL/tGL.h"
 #include "math/mRect.h"
 #include "gfx/gl/gfxGLTextureObject.h"
+#include "gfx/bitmap/imageUtils.h"
 #include "gfx/gfxDevice.h"
 #include "gfx/gl/gfxGLEnumTranslate.h"
 #include "gfx/gl/gfxGLTextureManager.h"
@@ -346,16 +347,14 @@ void GFXGLTextureObject::updateTextureSlot(const GFXTexHandle& texHandle, const 
       return;
    }
 
-   // Fallback: CPU-side copy using glGetTexImage + glTexSubImage
+   // Fallback: CPU-side copy using glGetTexImage + glTexSubImage (Apple's
+   // GL 4.1 has no copyImage). Compressed formats copy their blocks as they
+   // are, sized by the driver: they have no bytes per pixel.
+   const bool compressed = ImageUtil::isCompressedFormat(mFormat);
    for (U32 mip = 0; mip < getMipLevels() && mip < srcTex->getMipLevels(); ++mip)
    {
       const GLsizei mipW = getMax(1u, srcTex->getWidth() >> mip);
       const GLsizei mipH = getMax(1u, srcTex->getHeight() >> mip);
-      const U32 pixelSize = GFXFormat_getByteSize(mFormat); // assuming same fmt for src/dst
-      const U32 dataSize = mipW * mipH * pixelSize;
-
-      FrameAllocatorMarker mem;
-      U8* buffer = (U8*)mem.alloc(dataSize);
 
       glBindTexture(srcTarget, srcTex->getHandle());
       glBindTexture(dstTarget, mHandle);
@@ -366,8 +365,26 @@ void GFXGLTextureObject::updateTextureSlot(const GFXTexHandle& texHandle, const 
          if (srcTarget == GL_TEXTURE_CUBE_MAP)
             srcFaceTarget = GFXGLFaceType[f];
 
+         U32 dataSize;
+         if (compressed)
+         {
+            GLint size = 0;
+            glGetTexLevelParameteriv(srcFaceTarget, mip, GL_TEXTURE_COMPRESSED_IMAGE_SIZE, &size);
+            dataSize = (U32)getMax(size, 0);
+         }
+         else
+            dataSize = mipW * mipH * GFXFormat_getByteSize(mFormat); // assuming same fmt for src/dst
+         if (dataSize == 0)
+            continue;
+
+         FrameAllocatorMarker mem;
+         U8* buffer = (U8*)mem.alloc(dataSize);
+
          // read pixels from source
-         glGetTexImage(srcFaceTarget, mip, GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
+         if (compressed)
+            glGetCompressedTexImage(srcFaceTarget, mip, buffer);
+         else
+            glGetTexImage(srcFaceTarget, mip, GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
 
          GLint dstLayer = 0;
          if (dstTarget == GL_TEXTURE_CUBE_MAP_ARRAY)
@@ -379,21 +396,23 @@ void GFXGLTextureObject::updateTextureSlot(const GFXTexHandle& texHandle, const 
          else
             dstLayer = 0;
 
-         if (dstTarget == GL_TEXTURE_CUBE_MAP)
+         const GLenum internalFormat = GFXGLTextureInternalFormat[mFormat];
+         if (dstTarget == GL_TEXTURE_CUBE_MAP || dstTarget == GL_TEXTURE_2D)
          {
-            GLenum dstFaceTarget = GFXGLFaceType[f];
-            glTexSubImage2D(dstFaceTarget, mip, 0, 0, mipW, mipH,
-               GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
-         }
-         else if (dstTarget == GL_TEXTURE_2D)
-         {
-            glTexSubImage2D(GL_TEXTURE_2D, mip, 0, 0, mipW, mipH,
-               GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
+            const GLenum dstFaceTarget = dstTarget == GL_TEXTURE_CUBE_MAP ? GFXGLFaceType[f] : GL_TEXTURE_2D;
+            if (compressed)
+               glCompressedTexSubImage2D(dstFaceTarget, mip, 0, 0, mipW, mipH, internalFormat, dataSize, buffer);
+            else
+               glTexSubImage2D(dstFaceTarget, mip, 0, 0, mipW, mipH,
+                  GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
          }
          else if (dstTarget == GL_TEXTURE_2D_ARRAY || dstTarget == GL_TEXTURE_CUBE_MAP_ARRAY)
          {
-            glTexSubImage3D(dstTarget, mip, 0, 0, dstLayer, mipW, mipH, 1,
-               GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
+            if (compressed)
+               glCompressedTexSubImage3D(dstTarget, mip, 0, 0, dstLayer, mipW, mipH, 1, internalFormat, dataSize, buffer);
+            else
+               glTexSubImage3D(dstTarget, mip, 0, 0, dstLayer, mipW, mipH, 1,
+                  GFXGLTextureFormat[mFormat], GFXGLTextureType[mFormat], buffer);
          }
       }
    }
