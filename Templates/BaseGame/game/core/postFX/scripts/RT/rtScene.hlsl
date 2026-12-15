@@ -425,7 +425,7 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
 /// structure goes first: it holds the terrain, which most rays meet, and
 /// its hit then bounds the larger static traversal. One query object traces
 /// both: a second would double its traversal state, which costs occupancy.
-#define RT_TRACE_CLOSEST(FLAGS, mask, ray, h) \
+#define RT_TRACE_CLOSEST_ONCE_(FLAGS, mask, ray, h) \
    { \
       RayDesc rtRay_ = ray; \
       h = (RTTraceHit)0; \
@@ -444,6 +444,24 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
          RT_TAKE_HIT_(RT_CLOSEST_Q_, h); \
       } \
    }
+
+/// On Metal (Apple M5, macOS 26) a ray query that doesn't force opacity
+/// now and then misses what it should hit: the same ray traced twice in one
+/// thread misses at different pixels each time (about 70 of 1.4 million eye
+/// rays at 1600x900, never both), mostly along terrain triangle edges. It
+/// needs non-opaque instances in the structure; forcing every ray or
+/// instance opaque ends it, which alpha tests can't have. So a miss there
+/// traces once more. Vulkan and D3D12 trace once.
+#ifdef TORQUE_METAL
+#define RT_TRACE_CLOSEST(FLAGS, mask, ray, h) \
+   { \
+      RT_TRACE_CLOSEST_ONCE_(FLAGS, mask, ray, h) \
+      if (!h.hit) \
+         RT_TRACE_CLOSEST_ONCE_(FLAGS, mask, ray, h) \
+   }
+#else
+#define RT_TRACE_CLOSEST(FLAGS, mask, ray, h) RT_TRACE_CLOSEST_ONCE_(FLAGS, mask, ray, h)
+#endif
 
 /// Any hit of @a ray in either structure into @a h (the first one a query
 /// commits, for occlusion): the dynamic structure first (terrain ends most
