@@ -32,6 +32,11 @@
 #include "gfx/bitmap/gBitmap.h"
 
 #include "SDL.h"
+#include "SDL_syswm.h"
+
+#if defined(TORQUE_OS_LINUX)
+#include <dlfcn.h>
+#endif
 
 static struct { U32 id; SDL_SystemCursor resourceID; SDL_Cursor *cursor;} sgCursorShapeMap[]=
 {
@@ -606,14 +611,52 @@ void PlatformCursorControllerSDL::tickLogoCursor()
 
    sgLogoFrame = frame;
    SDL_SetCursor( sgLogoFrames[frame] );
+   sendPointerChange();
+}
 
-   // SDL only hands a pointer change to the system the next time the app
-   // takes its events: macOS queues it (and after about two seconds of not
-   // taking events shows its spinning wait cursor), and on Wayland the
-   // request waits in the connection until it is flushed. A load keeps the
-   // app from taking them, so take them here. They only go into SDL's queue;
-   // the game handles them as usual, in the event loop.
+// SDL only hands a pointer change to the system the next time the app takes
+// its events, and a load keeps the app from taking them.
+void PlatformCursorControllerSDL::sendPointerChange()
+{
+#if defined(TORQUE_OS_LINUX)
+   // Wayland: send the requests waiting in the connection, and take no events.
+   // Taking them here also accepts a resize from the compositor in the middle
+   // of a load (a window opened larger than the desktop leaves room for):
+   // SDL then fits the frames, still the old size, into the new window, so
+   // the picture shrinks and the loading screen moves up, until the game's
+   // loop resizes its frames once the load is over. X11: SDL_SetCursor sends
+   // the change itself.
+   static S32   sWayland = -1;
+   static void* sDisplay = NULL;
+   static int (*sFlush)( void* ) = NULL;
+   if ( sWayland < 0 )
+   {
+      // Decided once a window is there to ask.
+      PlatformWindowSDL* window = dynamic_cast<PlatformWindowSDL*>( WindowManager->getFirstWindow() );
+      if ( !window )
+         return;
+      sWayland = 0;
+      const char* driver = SDL_GetCurrentVideoDriver();
+      SDL_SysWMinfo info;
+      SDL_VERSION( &info.version );
+      if ( driver && !dStrcmp( driver, "wayland" ) &&
+           SDL_GetWindowWMInfo( window->getSDLWindow(), &info ) && info.subsystem == SDL_SYSWM_WAYLAND )
+      {
+         // SDL has libwayland-client loaded already; don't link it ourselves.
+         void* lib = dlopen( "libwayland-client.so.0", RTLD_LAZY | RTLD_NOLOAD );
+         sFlush   = lib ? (int (*)( void* ))dlsym( lib, "wl_display_flush" ) : NULL;
+         sDisplay = info.info.wl.display;
+         sWayland = ( sFlush && sDisplay ) ? 1 : 0;
+      }
+   }
+   if ( sWayland == 1 )
+      sFlush( sDisplay );
+#else
+   // macOS queues the change (and after about two seconds of not taking
+   // events shows its spinning wait cursor), so take the events. They only go
+   // into SDL's queue; the game handles them as usual, in the event loop.
    SDL_PumpEvents();
+#endif
 }
 
 DefineEngineFunction( setLogoCursorAnimating, void, ( bool animating ), ,

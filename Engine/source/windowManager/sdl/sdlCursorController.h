@@ -63,6 +63,8 @@ public:
 
    /// Advances the logo animation; called once per pass of the SDL event loop.
    static void tickLogoCursor();
+   /// Hands a pointer change to the system while the app isn't taking events.
+   static void sendPointerChange();
 };
 
 
