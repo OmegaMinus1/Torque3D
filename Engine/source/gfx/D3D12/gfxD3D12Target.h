@@ -27,11 +27,16 @@
 #include "gfx/gfxTextureHandle.h"
 #include "gfx/gfxCubemap.h"
 
-/// Window target. Milestone 1 (STATUS.md) gives it a flip-model DXGI swap
-/// chain on the window's HWND, frames in flight with a fence, and present.
+struct IDXGISwapChain3;
+struct ID3D12Resource;
+
+/// Window target: a flip-model DXGI swap chain on the window's HWND. The
+/// buffers are RGBA8 viewed as sRGB; they follow the window's client size.
 class GFXD3D12WindowTarget : public GFXWindowTarget
 {
 public:
+   enum { BufferCount = 3 };
+
    GFXD3D12WindowTarget(PlatformWindow* window);
    virtual ~GFXD3D12WindowTarget();
 
@@ -40,12 +45,26 @@ public:
    bool present() override;
    void resetMode() override;
    void resolveTo(GFXTextureObject* tex) override;
+   void activate() override;
 
    void zombify() override {}
    void resurrect() override {}
 
 private:
+   /// Makes the swap chain the first time it is needed. False without one.
+   bool _ensureSwapChain();
+   void _getBuffers();
+   void _releaseBuffers();
+   /// Resizes the buffers to the window's client area, after the GPU is idle.
+   void _resize(const Point2I& size);
+   Point2I _wantedSize() const;
+
    Point2I mSize;
+   IDXGISwapChain3* mSwapChain;
+   ID3D12Resource* mBuffers[BufferCount];
+   U32 mRtvs[BufferCount];
+   U32 mCurrent;           ///< the back buffer being drawn
+   bool mCurrentIsTarget;  ///< it is in the render target state (else present)
 };
 
 /// Render-to-texture target. Keeps what is attached to each slot; milestone

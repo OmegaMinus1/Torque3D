@@ -38,7 +38,10 @@ public:
    const String& getName() const override { return mName; }
    GFXShaderConstType getType() const override { return GFXSCT_Float4; }
    U32 getArraySize() const override { return 1; }
-   S32 getSamplerRegister() const override { return -1; }
+   // Stage 0 until milestone 2 reflects the real register: callers such as
+   // CloudLayer pass it straight to GFX->setTexture, and -1 indexes past the
+   // device's texture arrays.
+   S32 getSamplerRegister() const override { return 0; }
 
 private:
    String mName;

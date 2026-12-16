@@ -28,14 +28,22 @@
 #include "gfx/gfxFence.h"
 #include "core/util/tDictionary.h"
 
-/// Direct3D 12 GFX device: a skeleton.
+// The interfaces the device keeps; gfxD3D12Api.h has the real headers.
+struct ID3D12Device;
+struct ID3D12CommandQueue;
+struct ID3D12CommandAllocator;
+struct ID3D12GraphicsCommandList;
+struct ID3D12Fence;
+struct ID3D12DescriptorHeap;
+struct IDXGIFactory4;
+
+/// Direct3D 12 GFX device, in progress (STATUS.md).
 ///
-/// Every pure virtual of GFXDevice is overridden here. None of them talks to
-/// D3D12 yet: they keep the bookkeeping GFXDevice needs and return safe
-/// defaults (see GFXD3D12_NOT_IMPLEMENTED). Only adapter enumeration
-/// (gfxD3D12Adapters.cpp) uses DXGI and D3D12, so the adapters a machine
-/// offers show up in the log. STATUS.md lists the milestones that turn the
-/// skeleton into a renderer, ending with DXR.
+/// Milestone 1 is real: the device (with the debug layer and DRED when
+/// TORQUE_D3D12_DEBUG is set), the direct queue, frames in flight, and the
+/// window's flip-model swap chain, which clears and presents. The other
+/// overrides keep the bookkeeping GFXDevice needs and return safe defaults
+/// (see GFXD3D12_NOT_IMPLEMENTED) until their milestone lands.
 ///
 /// Automatic adapter selection (GFXInit::getBestAdapterChoice) never picks
 /// this device; it runs only when asked for by name ("D3D12").
@@ -44,6 +52,12 @@ class GFXD3D12Device : public GFXDevice
    typedef GFXDevice Parent;
 
 public:
+   enum
+   {
+      FramesInFlight = 2,  ///< as on Vulkan
+      MaxRtvs = 256,       ///< render target views in the CPU-only RTV heap
+   };
+
    GFXD3D12Device(U32 adapterIndex);
    virtual ~GFXD3D12Device();
 
@@ -93,6 +107,39 @@ public:
    void setClipRect(const RectI& rect) override;
    const RectI& getClipRect() const override { return mClipRect; }
 
+   // For the backend's resources
+   /// The device while it exists, NULL once it is gone (resources outliving
+   /// the device check this before touching it).
+   static GFXD3D12Device* getInstance() { return smInstance; }
+   ID3D12Device* getD3DDevice() const { return mD3DDevice; }
+   ID3D12CommandQueue* getQueue() const { return mQueue; }
+   IDXGIFactory4* getFactory() const { return mFactory; }
+   ID3D12GraphicsCommandList* getCommandList() const { return mCmdList; }
+   bool allowsTearing() const { return mAllowTearing; }
+   static bool vsyncEnabled() { return smEnableVSync; }
+
+   /// A slot in the RTV heap, or U32_MAX when it is full.
+   U32 allocRtv();
+   void freeRtv(U32 index);
+   /// The CPU descriptor handle (D3D12_CPU_DESCRIPTOR_HANDLE::ptr) of a slot.
+   U64 getRtvHandle(U32 index) const;
+   /// The render target views the next clears and draws go to.
+   void setRenderTargetViews(const U64* rtvs, U32 count);
+
+   /// Closes the frame's command list and submits it.
+   void executeCommandList();
+   /// After present: fences the frame, moves to the next slot, waits until the
+   /// GPU is done with that slot's previous use and reopens the command list.
+   void advanceFrame();
+   /// Submits what is recorded, waits for the GPU to finish everything and
+   /// reopens the command list (resizes, shutdown).
+   void flushAndWait();
+
+   /// True when hr succeeded. Logs failures; reports a removed device once
+   /// and asks the game to quit.
+   static bool checkResult(S32 hr, const char* expr, const char* file, int line);
+   static bool isDeviceLost() { return smDeviceLost; }
+
 protected:
    static GFXAdapter::CreateDeviceInstanceDelegate mCreateDeviceInstance;
 
@@ -115,9 +162,52 @@ protected:
    void setVertexStreamFrequency(U32 stream, U32 frequency) override;
 
 private:
+   bool _createDevice();
+   void _logCapabilities();
+   void _waitForFence(U64 value);
+   void _reportDeviceRemoved();
+   void _releaseAll();
+
+   static GFXD3D12Device* smInstance;
+   static bool smDeviceLost;
+
    U32 mAdapterIndex;
    F32 mPixVersion;
    RectI mClipRect;
+
+   ID3D12Device* mD3DDevice;
+   IDXGIFactory4* mFactory;
+   ID3D12CommandQueue* mQueue;
+   ID3D12CommandAllocator* mAllocators[FramesInFlight];
+   ID3D12GraphicsCommandList* mCmdList;
+   bool mCmdListOpen;
+   ID3D12Fence* mFence;
+   void* mFenceEvent;                  ///< HANDLE
+   U64 mFenceValue;                    ///< last value signalled
+   U64 mFrameFence[FramesInFlight];    ///< value that ends each slot's last frame
+   U32 mFrameSlot;
+
+   ID3D12DescriptorHeap* mRtvHeap;
+   U32 mRtvDescSize;
+   Vector<U32> mFreeRtvs;
+   U64 mCurrentRtvs[8];
+   U32 mCurrentRtvCount;
+
+   bool mDebugLayer;
+   bool mAllowTearing;
+   U32 mDebugCallbackCookie;
+   U32 mDebugMessages;                 ///< errors and warnings the debug layer sent
+
+   // The capability gate (WORKLIST.md, decision 1), logged at start.
+   U32 mFeatureLevel;
+   U32 mRaytracingTier;
+   U32 mShaderModel;
+   U32 mBindingTier;
+   bool mPassesRtGate;
+
+public:
+   /// The debug layer's message callback counts what it logs here.
+   void noteDebugMessage() { mDebugMessages++; }
 
    /// One declaration per vertex format, keyed by its description; owned.
    typedef Map<String, GFXVertexDecl*> VertexDeclMap;

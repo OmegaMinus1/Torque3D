@@ -28,10 +28,16 @@
 #include "gfx/D3D12/gfxD3D12Shader.h"
 #include "gfx/D3D12/gfxD3D12Target.h"
 #include "gfx/D3D12/gfxD3D12Resources.h"
+#include "gfx/D3D12/gfxD3D12Api.h"
 #include "gfx/screenshot.h"
 #include "core/util/safeDelete.h"
+#include "windowManager/platformWindow.h"
+
+#include <stdlib.h>
 
 GFXAdapter::CreateDeviceInstanceDelegate GFXD3D12Device::mCreateDeviceInstance(GFXD3D12Device::createInstance);
+GFXD3D12Device* GFXD3D12Device::smInstance = NULL;
+bool GFXD3D12Device::smDeviceLost = false;
 
 GFXDevice* GFXD3D12Device::createInstance(U32 adapterIndex)
 {
@@ -44,10 +50,39 @@ GFXDevice* GFXD3D12Device::createInstance(U32 adapterIndex)
 
 GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    : mAdapterIndex(adapterIndex),
-     mPixVersion(5.0f)
+     mPixVersion(5.0f),
+     mD3DDevice(NULL),
+     mFactory(NULL),
+     mQueue(NULL),
+     mCmdList(NULL),
+     mCmdListOpen(false),
+     mFence(NULL),
+     mFenceEvent(NULL),
+     mFenceValue(0),
+     mFrameSlot(0),
+     mRtvHeap(NULL),
+     mRtvDescSize(0),
+     mCurrentRtvCount(0),
+     mDebugLayer(false),
+     mAllowTearing(false),
+     mDebugCallbackCookie(0),
+     mDebugMessages(0),
+     mFeatureLevel(0),
+     mRaytracingTier(0),
+     mShaderModel(0),
+     mBindingTier(0),
+     mPassesRtGate(false)
 {
+   for (U32 i = 0; i < FramesInFlight; i++)
+   {
+      mAllocators[i] = NULL;
+      mFrameFence[i] = 0;
+   }
+   for (U32 i = 0; i < 8; i++)
+      mCurrentRtvs[i] = 0;
    mClipRect.set(0, 0, 0, 0);
    mTextureManager = new GFXD3D12TextureManager();
+   smInstance = this;
 }
 
 GFXD3D12Device::~GFXD3D12Device()
@@ -58,14 +93,189 @@ GFXD3D12Device::~GFXD3D12Device()
 
    SAFE_DELETE(mCardProfiler);
    SAFE_DELETE(gScreenShot);
+
+   _releaseAll();
+   smInstance = NULL;
+}
+
+/// The debug layer's messages, into the console.
+static void __stdcall d3d12DebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity,
+                                        D3D12_MESSAGE_ID id, LPCSTR description, void* context)
+{
+   if (severity == D3D12_MESSAGE_SEVERITY_INFO || severity == D3D12_MESSAGE_SEVERITY_MESSAGE)
+      return;
+   static_cast<GFXD3D12Device*>(context)->noteDebugMessage();
+   const bool error = severity == D3D12_MESSAGE_SEVERITY_CORRUPTION || severity == D3D12_MESSAGE_SEVERITY_ERROR;
+   if (error)
+      Con::errorf("D3D12 debug layer: [%d] %s", (S32)id, description);
+   else
+      Con::warnf("D3D12 debug layer: [%d] %s", (S32)id, description);
+}
+
+bool GFXD3D12Device::_createDevice()
+{
+   // TORQUE_D3D12_DEBUG=1: the debug layer and DRED; 2 adds GPU-based
+   // validation (slow; for hunting bugs).
+   const char* debugEnv = getenv("TORQUE_D3D12_DEBUG");
+   const S32 debugLevel = debugEnv ? dAtoi(debugEnv) : 0;
+   if (debugLevel > 0)
+   {
+      ID3D12Debug1* debug = NULL;
+      if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
+      {
+         debug->EnableDebugLayer();
+         if (debugLevel > 1)
+            debug->SetEnableGPUBasedValidation(TRUE);
+         debug->Release();
+         mDebugLayer = true;
+         Con::printf("D3D12: debug layer on%s", debugLevel > 1 ? ", with GPU-based validation" : "");
+      }
+      else
+         Con::warnf("D3D12: TORQUE_D3D12_DEBUG is set but there is no debug layer (install the Graphics Tools optional feature)");
+
+      ID3D12DeviceRemovedExtendedDataSettings* dred = NULL;
+      if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dred))))
+      {
+         dred->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+         dred->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+         dred->Release();
+      }
+   }
+
+   if (!D3D12_CHECK(CreateDXGIFactory2(mDebugLayer ? DXGI_CREATE_FACTORY_DEBUG : 0, IID_PPV_ARGS(&mFactory))))
+      return false;
+
+   // The adapter enumerateAdapters listed, found again by its LUID.
+   LUID luid;
+   dMemcpy(&luid, &getAdapter().mLUID, sizeof(luid));
+   IDXGIAdapter1* adapter = NULL;
+   if (!D3D12_CHECK(mFactory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter))))
+      return false;
+
+   DXGI_ADAPTER_DESC1 desc;
+   adapter->GetDesc1(&desc);
+   const bool created = D3D12_CHECK(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&mD3DDevice)));
+   adapter->Release();
+   if (!created)
+      return false;
+   mD3DDevice->SetName(L"Torque D3D12 device");
+   Con::printf("D3D12: %s, %u MB dedicated video memory", getAdapter().getName(), (U32)(desc.DedicatedVideoMemory >> 20));
+
+   if (mDebugLayer)
+   {
+      ID3D12InfoQueue1* infoQueue = NULL;
+      if (SUCCEEDED(mD3DDevice->QueryInterface(IID_PPV_ARGS(&infoQueue))))
+      {
+         DWORD cookie = 0;
+         infoQueue->RegisterMessageCallback(d3d12DebugMessage, D3D12_MESSAGE_CALLBACK_FLAG_NONE, this, &cookie);
+         mDebugCallbackCookie = cookie;
+         infoQueue->Release();
+      }
+      else
+         Con::warnf("D3D12: no ID3D12InfoQueue1 (Windows 11 needed): debug layer messages go to the debugger only");
+   }
+
+   IDXGIFactory5* factory5 = NULL;
+   if (SUCCEEDED(mFactory->QueryInterface(IID_PPV_ARGS(&factory5))))
+   {
+      BOOL tearing = FALSE;
+      if (SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof(tearing))))
+         mAllowTearing = tearing != FALSE;
+      factory5->Release();
+   }
+
+   _logCapabilities();
+
+   D3D12_COMMAND_QUEUE_DESC queueDesc = {};
+   queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+   if (!D3D12_CHECK(mD3DDevice->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&mQueue))))
+      return false;
+   mQueue->SetName(L"Torque direct queue");
+
+   for (U32 i = 0; i < FramesInFlight; i++)
+   {
+      if (!D3D12_CHECK(mD3DDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&mAllocators[i]))))
+         return false;
+      mAllocators[i]->SetName(i ? L"Torque frame allocator 1" : L"Torque frame allocator 0");
+   }
+   if (!D3D12_CHECK(mD3DDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, mAllocators[0], NULL,
+                                                   IID_PPV_ARGS(&mCmdList))))
+      return false;
+   mCmdList->SetName(L"Torque frame command list");
+   mCmdListOpen = true;
+
+   if (!D3D12_CHECK(mD3DDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&mFence))))
+      return false;
+   mFence->SetName(L"Torque frame fence");
+   mFenceEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+   if (!mFenceEvent)
+      return false;
+
+   D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
+   rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+   rtvDesc.NumDescriptors = MaxRtvs;
+   if (!D3D12_CHECK(mD3DDevice->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&mRtvHeap))))
+      return false;
+   mRtvHeap->SetName(L"Torque RTV heap");
+   mRtvDescSize = mD3DDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+   mFreeRtvs.reserve(MaxRtvs);
+   for (S32 i = MaxRtvs - 1; i >= 0; i--)
+      mFreeRtvs.push_back((U32)i);
+
+   return true;
+}
+
+void GFXD3D12Device::_logCapabilities()
+{
+   const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_12_2, D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0 };
+   D3D12_FEATURE_DATA_FEATURE_LEVELS fl = {};
+   fl.NumFeatureLevels = sizeof(levels) / sizeof(levels[0]);
+   fl.pFeatureLevelsRequested = levels;
+   if (SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &fl, sizeof(fl))))
+      mFeatureLevel = (U32)fl.MaxSupportedFeatureLevel;
+
+   D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5 = {};
+   if (SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
+      mRaytracingTier = (U32)options5.RaytracingTier;
+
+   D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+   if (SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))))
+      mBindingTier = (U32)options.ResourceBindingTier;
+
+   // The highest shader model: ask from the top down; a runtime that doesn't
+   // know a model refuses it with E_INVALIDARG.
+   const U32 models[] = { 0x69, 0x68, 0x67, 0x66, 0x65, 0x64, 0x63, 0x62, 0x61, 0x60 };
+   for (U32 i = 0; i < sizeof(models) / sizeof(models[0]); i++)
+   {
+      D3D12_FEATURE_DATA_SHADER_MODEL sm = { (D3D_SHADER_MODEL)models[i] };
+      if (SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm))))
+      {
+         mShaderModel = (U32)sm.HighestShaderModel;
+         break;
+      }
+   }
+
+   // WORKLIST.md decision 1: 12_1, DXR 1.1 (inline ray queries), SM 6.6, binding tier 3.
+   mPassesRtGate = mFeatureLevel >= (U32)D3D_FEATURE_LEVEL_12_1 &&
+                   mRaytracingTier >= (U32)D3D12_RAYTRACING_TIER_1_1 &&
+                   mShaderModel >= 0x66 &&
+                   mBindingTier >= (U32)D3D12_RESOURCE_BINDING_TIER_3;
+
+   Con::printf("D3D12: feature level %u_%u, raytracing tier %u.%u, shader model %u.%u, binding tier %u: %s the ray tracing gate",
+               (mFeatureLevel >> 12) & 0xF, (mFeatureLevel >> 8) & 0xF,
+               mRaytracingTier / 10, mRaytracingTier % 10,
+               mShaderModel >> 4, mShaderModel & 0xF, mBindingTier,
+               mPassesRtGate ? "passes" : "fails");
 }
 
 void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
 {
-   // Milestone 1 (STATUS.md): D3D12CreateDevice on adapter mAdapterIndex,
-   // the debug layer and DRED, the direct queue, per-frame command
-   // allocators and fences, and the descriptor heaps.
-   Con::warnf("D3D12: '%s' is a skeleton device; nothing is drawn yet", getAdapter().getName());
+   if (!_createDevice())
+   {
+      _releaseAll();
+      AssertISV(false, "D3D12: the device could not be created (see the console log)");
+      return;
+   }
 
    mCardProfiler = new GFXD3D12CardProfiler(getAdapter().getName());
    mCardProfiler->init();
@@ -78,8 +288,224 @@ void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
 
 void GFXD3D12Device::preDestroy()
 {
-   // Milestone 1: wait for the GPU before resources are freed.
+   // Nothing may be freed while the GPU still uses it.
+   if (mD3DDevice)
+      flushAndWait();
    Parent::preDestroy();
+}
+
+void GFXD3D12Device::_releaseAll()
+{
+   if (mQueue && mFence && !smDeviceLost)
+   {
+      // Last frames still on the GPU: wait for them.
+      mFenceValue++;
+      if (SUCCEEDED(mQueue->Signal(mFence, mFenceValue)))
+         _waitForFence(mFenceValue);
+   }
+
+   if (mDebugLayer)
+      Con::printf("D3D12: the debug layer reported %u errors and warnings", mDebugMessages);
+
+   d3d12Release(mRtvHeap);
+   d3d12Release(mCmdList);
+   for (U32 i = 0; i < FramesInFlight; i++)
+      d3d12Release(mAllocators[i]);
+   d3d12Release(mFence);
+   if (mFenceEvent)
+   {
+      CloseHandle((HANDLE)mFenceEvent);
+      mFenceEvent = NULL;
+   }
+   d3d12Release(mQueue);
+   d3d12Release(mD3DDevice);
+   d3d12Release(mFactory);
+}
+
+//-----------------------------------------------------------------------------
+// Frames, fences and descriptors
+//-----------------------------------------------------------------------------
+
+void GFXD3D12Device::_waitForFence(U64 value)
+{
+   if (!mFence || mFence->GetCompletedValue() >= value)
+      return;
+   if (SUCCEEDED(mFence->SetEventOnCompletion(value, (HANDLE)mFenceEvent)))
+      WaitForSingleObject((HANDLE)mFenceEvent, INFINITE);
+}
+
+void GFXD3D12Device::executeCommandList()
+{
+   if (!mCmdListOpen)
+      return;
+   mCmdListOpen = false;
+   if (!D3D12_CHECK(mCmdList->Close()))
+      return;
+   ID3D12CommandList* lists[] = { mCmdList };
+   mQueue->ExecuteCommandLists(1, lists);
+}
+
+void GFXD3D12Device::advanceFrame()
+{
+   executeCommandList();
+
+   mFenceValue++;
+   D3D12_CHECK(mQueue->Signal(mFence, mFenceValue));
+   mFrameFence[mFrameSlot] = mFenceValue;
+
+   mFrameSlot = (mFrameSlot + 1) % FramesInFlight;
+   _waitForFence(mFrameFence[mFrameSlot]);
+
+   D3D12_CHECK(mAllocators[mFrameSlot]->Reset());
+   D3D12_CHECK(mCmdList->Reset(mAllocators[mFrameSlot], NULL));
+   mCmdListOpen = true;
+
+   // A new command list has no state: targets and viewport go again.
+   mCurrentRtvCount = 0;
+   mRTDirty = true;
+   mViewportDirty = true;
+}
+
+void GFXD3D12Device::flushAndWait()
+{
+   executeCommandList();
+
+   mFenceValue++;
+   D3D12_CHECK(mQueue->Signal(mFence, mFenceValue));
+   _waitForFence(mFenceValue);
+   for (U32 i = 0; i < FramesInFlight; i++)
+      mFrameFence[i] = mFenceValue;
+
+   D3D12_CHECK(mAllocators[mFrameSlot]->Reset());
+   D3D12_CHECK(mCmdList->Reset(mAllocators[mFrameSlot], NULL));
+   mCmdListOpen = true;
+
+   mCurrentRtvCount = 0;
+   mRTDirty = true;
+   mViewportDirty = true;
+}
+
+U32 GFXD3D12Device::allocRtv()
+{
+   if (mFreeRtvs.empty())
+   {
+      Con::errorf("D3D12: the RTV heap is full (%u views)", (U32)MaxRtvs);
+      return U32_MAX;
+   }
+   const U32 index = mFreeRtvs.last();
+   mFreeRtvs.pop_back();
+   return index;
+}
+
+void GFXD3D12Device::freeRtv(U32 index)
+{
+   if (index < MaxRtvs)
+      mFreeRtvs.push_back(index);
+}
+
+U64 GFXD3D12Device::getRtvHandle(U32 index) const
+{
+   return (U64)mRtvHeap->GetCPUDescriptorHandleForHeapStart().ptr + (U64)index * mRtvDescSize;
+}
+
+void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, U32 count)
+{
+   mCurrentRtvCount = getMin(count, 8U);
+   D3D12_CPU_DESCRIPTOR_HANDLE handles[8];
+   for (U32 i = 0; i < mCurrentRtvCount; i++)
+   {
+      mCurrentRtvs[i] = rtvs[i];
+      handles[i].ptr = (SIZE_T)rtvs[i];
+   }
+   mCmdList->OMSetRenderTargets(mCurrentRtvCount, mCurrentRtvCount ? handles : NULL, FALSE, NULL);
+}
+
+//-----------------------------------------------------------------------------
+// Errors and device removal
+//-----------------------------------------------------------------------------
+
+static const char* d3d12DredOpName(D3D12_AUTO_BREADCRUMB_OP op)
+{
+   switch (op)
+   {
+   case D3D12_AUTO_BREADCRUMB_OP_SETMARKER: return "SetMarker";
+   case D3D12_AUTO_BREADCRUMB_OP_BEGINEVENT: return "BeginEvent";
+   case D3D12_AUTO_BREADCRUMB_OP_ENDEVENT: return "EndEvent";
+   case D3D12_AUTO_BREADCRUMB_OP_DRAWINSTANCED: return "DrawInstanced";
+   case D3D12_AUTO_BREADCRUMB_OP_DRAWINDEXEDINSTANCED: return "DrawIndexedInstanced";
+   case D3D12_AUTO_BREADCRUMB_OP_DISPATCH: return "Dispatch";
+   case D3D12_AUTO_BREADCRUMB_OP_COPYBUFFERREGION: return "CopyBufferRegion";
+   case D3D12_AUTO_BREADCRUMB_OP_COPYTEXTUREREGION: return "CopyTextureRegion";
+   case D3D12_AUTO_BREADCRUMB_OP_COPYRESOURCE: return "CopyResource";
+   case D3D12_AUTO_BREADCRUMB_OP_RESOLVESUBRESOURCE: return "ResolveSubresource";
+   case D3D12_AUTO_BREADCRUMB_OP_CLEARRENDERTARGETVIEW: return "ClearRenderTargetView";
+   case D3D12_AUTO_BREADCRUMB_OP_CLEARDEPTHSTENCILVIEW: return "ClearDepthStencilView";
+   case D3D12_AUTO_BREADCRUMB_OP_RESOURCEBARRIER: return "ResourceBarrier";
+   case D3D12_AUTO_BREADCRUMB_OP_PRESENT: return "Present";
+   case D3D12_AUTO_BREADCRUMB_OP_BUILDRAYTRACINGACCELERATIONSTRUCTURE: return "BuildRaytracingAccelerationStructure";
+   case D3D12_AUTO_BREADCRUMB_OP_DISPATCHRAYS: return "DispatchRays";
+   default: return "other";
+   }
+}
+
+void GFXD3D12Device::_reportDeviceRemoved()
+{
+   if (!mD3DDevice)
+      return;
+   const HRESULT reason = mD3DDevice->GetDeviceRemovedReason();
+   Con::errorf("D3D12: device removed, reason 0x%08X", (U32)reason);
+
+   ID3D12DeviceRemovedExtendedData* dred = NULL;
+   if (FAILED(mD3DDevice->QueryInterface(IID_PPV_ARGS(&dred))))
+   {
+      Con::errorf("D3D12: no DRED breadcrumbs (set TORQUE_D3D12_DEBUG=1 to record them)");
+      return;
+   }
+
+   D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs = {};
+   if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs)))
+   {
+      for (const D3D12_AUTO_BREADCRUMB_NODE* node = crumbs.pHeadAutoBreadcrumbNode; node; node = node->pNext)
+      {
+         const U32 done = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
+         if (done >= node->BreadcrumbCount)
+            continue;   // this list finished
+         Con::errorf("D3D12: command list '%s' stopped after %u of %u operations; next: %s",
+                     node->pCommandListDebugNameA ? node->pCommandListDebugNameA : "?", done, node->BreadcrumbCount,
+                     d3d12DredOpName(node->pCommandHistory[done]));
+      }
+   }
+
+   D3D12_DRED_PAGE_FAULT_OUTPUT fault = {};
+   if (SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault)) && fault.PageFaultVA)
+      Con::errorf("D3D12: page fault at GPU address 0x%llX", (unsigned long long)fault.PageFaultVA);
+   dred->Release();
+}
+
+bool GFXD3D12Device::checkResult(S32 result, const char* expr, const char* file, int line)
+{
+   const HRESULT hr = (HRESULT)result;
+   if (SUCCEEDED(hr))
+      return true;
+
+   const bool removed = hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+                        hr == DXGI_ERROR_DEVICE_HUNG || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+   if (removed)
+   {
+      // Every call after a removal fails the same way: say it once.
+      if (smDeviceLost)
+         return false;
+      smDeviceLost = true;
+      Con::errorf("D3D12: %s returned 0x%08X (%s:%d): the GPU device was removed, nothing more can be drawn; quitting.",
+                  expr, (U32)hr, file, line);
+      if (smInstance)
+         smInstance->_reportDeviceRemoved();
+      Platform::postQuitMessage(1);
+      return false;
+   }
+   if (!smDeviceLost)
+      Con::errorf("D3D12: %s failed with 0x%08X (%s:%d)", expr, (U32)hr, file, line);
+   return false;
 }
 
 void GFXD3D12Device::enumerateVideoModes()
@@ -149,6 +575,9 @@ GFXTextureTarget* GFXD3D12Device::allocRenderToTextureTarget(bool genMips)
 GFXWindowTarget* GFXD3D12Device::allocWindowTarget(PlatformWindow* window)
 {
    AssertFatal(window, "GFXD3D12Device::allocWindowTarget - no window");
+   // The first window makes the device, as on the other backends.
+   if (!mInitialized)
+      init(window->getVideoMode(), window);
    GFXD3D12WindowTarget* target = new GFXD3D12WindowTarget(window);
    target->registerResourceWithDevice(this);
    return target;
@@ -249,7 +678,7 @@ void GFXD3D12Device::initStates()
 
 bool GFXD3D12Device::beginSceneInternal()
 {
-   mCanCurrentlyRender = true;
+   mCanCurrentlyRender = mCmdListOpen && !smDeviceLost;
    return mCanCurrentlyRender;
 }
 
@@ -274,7 +703,17 @@ void GFXD3D12Device::_updateRenderTargets()
       mRTDirty = false;
    }
 
-   // Milestone 3: RSSetViewports from mViewport.
+   if (mViewportDirty && mCmdListOpen && mViewport.extent.x > 0 && mViewport.extent.y > 0)
+   {
+      D3D12_VIEWPORT vp;
+      vp.TopLeftX = (F32)mViewport.point.x;
+      vp.TopLeftY = (F32)mViewport.point.y;
+      vp.Width = (F32)mViewport.extent.x;
+      vp.Height = (F32)mViewport.extent.y;
+      vp.MinDepth = 0.0f;
+      vp.MaxDepth = 1.0f;
+      mCmdList->RSSetViewports(1, &vp);
+   }
    mViewportDirty = false;
 }
 
@@ -326,13 +765,34 @@ void GFXD3D12Device::clear(U32 flags, const LinearColorF& color, F32 z, U32 sten
 {
    // Render target changes are applied here, as on the other devices.
    _updateRenderTargets();
-   GFXD3D12_NOT_IMPLEMENTED();
+   if (!mCmdListOpen)
+      return;
+
+   if (flags & GFXClearTarget)
+   {
+      const FLOAT c[4] = { color.red, color.green, color.blue, color.alpha };
+      for (U32 i = 0; i < mCurrentRtvCount; i++)
+      {
+         D3D12_CPU_DESCRIPTOR_HANDLE h;
+         h.ptr = (SIZE_T)mCurrentRtvs[i];
+         mCmdList->ClearRenderTargetView(h, c, 0, NULL);
+      }
+   }
+
+   // Milestone 3: depth and stencil targets.
+   if (flags & (GFXClearZBuffer | GFXClearStencil))
+      GFXD3D12_NOT_IMPLEMENTED();
 }
 
 void GFXD3D12Device::clearColorAttachment(const U32 attachment, const LinearColorF& color)
 {
    _updateRenderTargets();
-   GFXD3D12_NOT_IMPLEMENTED();
+   if (!mCmdListOpen || attachment >= mCurrentRtvCount)
+      return;
+   const FLOAT c[4] = { color.red, color.green, color.blue, color.alpha };
+   D3D12_CPU_DESCRIPTOR_HANDLE h;
+   h.ptr = (SIZE_T)mCurrentRtvs[attachment];
+   mCmdList->ClearRenderTargetView(h, c, 0, NULL);
 }
 
 void GFXD3D12Device::drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount)

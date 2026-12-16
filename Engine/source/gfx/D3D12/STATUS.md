@@ -1,6 +1,10 @@
 # Direct3D 12 GFX device: status
 
-Date: 2026-12-13. Branch: `vulkan/m0-shader-prep`.
+Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
+
+**Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
+
+Everything past milestone 1 is still the **skeleton** described below.
 
 This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
@@ -11,7 +15,7 @@ The plan for DXR, with D3D11 kept as the fallback, is in `WORKLIST.md` next to t
 * CMake option `TORQUE_D3D12`, **off** by default. It exists on Windows only. `Engine/source/CMakeLists.txt` forces it off everywhere else, so Linux and macOS builds never compile this folder.
 * It links `d3d12` and `dxgi`.
 * The adapter type is `Direct3D12`, named `"D3D12"` (`$pref::Video::displayDevice = "D3D12"`). Automatic selection (`GFXInit::getBestAdapterChoice`) never picks it, not even as a last resort. It runs only when asked for by name.
-* Nothing here has been compiled on Windows yet. Every file except `gfxD3D12Adapters.cpp` passes a syntax check with the Linux build's flags (2026-12-13).
+* Builds on Windows with MSVC 2026 (2026-12-16), alongside Vulkan and D3D11 in one executable.
 
 ## Files
 
@@ -36,16 +40,17 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 | Item | Status | Notes |
 |---|---|---|
-| Adapter enumeration (DXGI) | Done, not compiled | `gfxD3D12Adapters.cpp`. Software adapters (WARP) are flagged `mSoftware`. |
-| Register with GFXInit | Done | `GFXD3D12RegisterDevice`, as on Vulkan |
-| `D3D12CreateDevice`, debug layer, DRED, object names | Missing | `GFXD3D12Device::init` |
-| Capability gate (feature level, DXR tier, SM 6.6, binding tier) | Missing | Decision 1 in `WORKLIST.md` |
-| Direct queue, per-frame command allocators and lists, fences | Missing | Frames in flight as on Vulkan (2) |
-| Flip-model swap chain, present, resize, vsync | Skeleton | `GFXD3D12WindowTarget`: `present()` returns true; `resetMode()` re-reads the window size |
-| Clear the back buffer and present | Missing | *Done when:* the main menu window shows the clear colour and resizes cleanly, with the debug layer silent. |
-| Card profiler strings and VRAM from `DXGI_ADAPTER_DESC1` | Skeleton | Adapter name only |
-| Fences on an `ID3D12Fence` | Skeleton | `GFXD3D12Fence` |
-| Device removed: report once and quit | Missing | As the Vulkan device does |
+| Adapter enumeration (DXGI) | Done | `gfxD3D12Adapters.cpp`. Software adapters (WARP) are flagged `mSoftware`. |
+| Register with GFXInit | Done | `GFXD3D12RegisterDevice`, as on Vulkan. The first `allocWindowTarget` calls `init`, as on the other devices. |
+| `D3D12CreateDevice`, debug layer, DRED, object names | Done | `GFXD3D12Device::_createDevice`, on the adapter found again by LUID. `TORQUE_D3D12_DEBUG=1`: debug layer, DRED breadcrumbs and page faults, debug messages into the console through `ID3D12InfoQueue1` and counted at exit; `=2` adds GPU-based validation. |
+| Capability gate (feature level, DXR tier, SM 6.6, binding tier) | Logged | `_logCapabilities` checks and logs it; nothing acts on it until Phase 6 (the renderer choice) |
+| Direct queue, per-frame command allocators and lists, fences | Done | 2 frames in flight; `executeCommandList`, `advanceFrame`, `flushAndWait` |
+| Flip-model swap chain, present, resize, vsync | Done | `GFXD3D12WindowTarget`: 3 RGBA8 buffers viewed as sRGB, `FLIP_DISCARD`, tearing allowed without vsync; follows the window's client size after present and in `resetMode`. Exclusive full screen is not handled: the window manager's borderless full screen is used. |
+| Clear the back buffer and present | Done | The main menu shows the clear colour, a resize from 1920x1080 to 1280x720 rebuilds the buffers, the debug layer reports 0 messages (2026-12-16). |
+| Card profiler strings and VRAM from `DXGI_ADAPTER_DESC1` | Partial | VRAM is logged; the profiler still has the adapter name only |
+| Fences on an `ID3D12Fence` | Skeleton | `GFXD3D12Fence` (the device's own frame fence is real) |
+| Device removed: report once and quit | Done | `checkResult`: logs the reason and DRED's unfinished command lists and page fault, then quits, as the Vulkan device does |
+| RTV heap | Done | 256 CPU-only RTVs with a free list; the window target takes 3 |
 
 ### 2. Buffers, textures, shaders and draws
 
