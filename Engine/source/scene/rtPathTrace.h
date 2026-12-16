@@ -91,6 +91,9 @@ public:
    static bool smReproject;
    static S32 smMoveHistory;
    static S32 smObjectHistory;
+   /// While the water's waves move with the clock, the most samples a pixel on water keeps; 0: the
+   /// water holds still while a still view gathers, moving on only with the camera.
+   static S32 smWaterHistory;
    static S32 smCacheBounce;
    /// Trace in passes: the camera rays, each bounce and its lighting, then the averages, the
    /// paths kept in a storage buffer between them (mPaths), instead of one
@@ -210,6 +213,7 @@ private:
    U32 mStillFrames = 0;      ///< Frames the view has held still.
    F32 mWaterTime = -1.0f;        ///< The render time the water is traced at (s): moves on with the picture.
    bool mWaterTimeFollows = false; ///< The camera moved: the water's time follows the clock next frame.
+   bool mWaterMoved = false;      ///< The water's time moved on this frame (waterHistory): its pixels keep few samples.
    /// An FFT ocean's waves at mWaterTime (the plane's own run at the
    /// clock's, which a held view would average flat).
    class WaterFFT* mWaterFFT = NULL;

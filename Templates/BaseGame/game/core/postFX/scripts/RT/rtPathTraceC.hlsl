@@ -83,6 +83,7 @@ uniform int samplesNow;         // to add this frame
 uniform int rotateScale;        // over 1: one pixel of each block this size a frame (threads run over the blocks)
 uniform int rotateFrame;        // frames traced so far, with rotateScale
 uniform int sampleBase;         // this frame's first sample index (frames since the average started)
+uniform int waterHistory;       // the water moved on this frame: the most samples a pixel on it keeps (0: no cap)
 
 // The camera now and a frame ago (motion blur): eye, forward, right, up.
 uniform float3 camEye;
@@ -1169,6 +1170,7 @@ struct PTPath
    float3 albedo;         // the first hit's base colour (none: 0)
    float albedoHits;      // 1 if it met something
    float4 guide;          // its normal and distance
+   bool firstWater;       // the first hit was a water surface
 };
 
 // The camera ray of a pixel's sample.
@@ -1327,7 +1329,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
                   inout float coneStart, inout float spread, inout float3 thr, inout float3 rad, float w,
                   inout uint ndiff, inout uint nglos, inout int inWater, inout bool primaryMiss, inout bool diffuseRay,
                   inout float fogClear, inout float3 scatter, inout float skyShade,
-                  inout float3 firstAlbedo, inout float firstHits, inout float4 firstGuide)
+                  inout float3 firstAlbedo, inout float firstHits, inout float4 firstGuide, inout bool firstWater)
 {
    const bool lensView = proj.x != PT_VIEW;
    const uint maxBounces = (uint)tracing.x;
@@ -1443,6 +1445,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          firstAlbedo += albedo;
          firstHits += 1.0;
          firstGuide += float4(sh.N, tw);
+         firstWater = true;
       }
    }
    else if (!found)
@@ -1704,7 +1707,7 @@ bool ptBounce(inout PTPath p, uint bounce, uint pix, uint smp)
 {
    return ptBounceBody(bounce, pix, smp, p.o, p.d, p.tMin, p.coneStart, p.spread, p.thr, p.rad, p.w,
                        p.ndiff, p.nglos, p.inWater, p.primaryMiss, p.diffuseRay, p.fogClear, p.scatter, p.skyShade,
-                       p.albedo, p.albedoHits, p.guide);
+                       p.albedo, p.albedoHits, p.guide, p.firstWater);
 }
 
 // A finished path's light into the sums of the pixel's samples.
@@ -1754,12 +1757,22 @@ bool ptPixel(inout uint2 id, out int2 tp, out uint pix, out float done, out uint
 // (sum) and coverage (weightSum), and their first hits' base colour, normal
 // and distance (albedoHits of them met something).
 void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weightSum,
-             float3 albedoSum, float albedoHits, float4 guideSum, float nearHits)
+             float3 albedoSum, float albedoHits, float4 guideSum, float nearHits, float waterHits)
 {
+   // On water, while its waves move: only the last few samples, so the
+   // picture moves with them rather than averaging them flat (the rest of
+   // the view gathers on).
+   float keep = 1.0;
+   if (waterHistory > 0 && rotateScale <= 1 && done > float(waterHistory) && countTex[tp].w >= 0.5)
+   {
+      keep = float(waterHistory) / done;
+      done = float(waterHistory);
+   }
    // The average over all samples (those that met nothing add only what the
    // air scattered, over the raster's sky), so premultiplied by how many met
    // something, which .a counts: the resolve's alpha.
-   const float4 prev = done > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
+   float4 prev = done > 0 ? accumTex[tp] : float4(0, 0, 0, 0);
+   prev.a *= keep;
    const float n = prev.a + weightSum;
    accumTex[tp] = float4((prev.rgb * done + sum) / max(done + count, 1.0), n);
    if (rotateScale <= 1)
@@ -1771,9 +1784,11 @@ void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weigh
       const float depth = gbufferDepth(deferredTex.Load(int3(fp, 0)));
       // z: the share of the samples whose first hit was within reach of the
       // eye (PT_VIEW_REACH: the weapon and arms), for the reprojection.
-      const float prevNear = done > 0 ? countTex[tp].z : 0.0;
+      // w: the share whose first hit was water (its history is kept short
+      // while the waves move).
+      const float2 prevShares = done > 0 ? countTex[tp].zw : float2(0, 0);
       countTex[tp] = float4(done + count, isSky(depth) ? -1.0 : depth,
-                            (prevNear * done + nearHits) / max(done + count, 1.0), 0);
+                            (prevShares * done + float2(nearHits, waterHits)) / max(done + count, 1.0));
    }
    // The base colour the first hits meet is averaged like the light: the
    // filter divides the average light by it and multiplies it back, so one
@@ -1783,7 +1798,8 @@ void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weigh
    // none of its neighbours where thin things (grass) cross. .a counts the
    // hits averaged; the guide's average shares it (its normal renormalised),
    // distance -1 where none has met anything yet.
-   const float4 prevAlbedo = done > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
+   float4 prevAlbedo = done > 0 ? albedoTex[tp] : float4(0, 0, 0, 0);
+   prevAlbedo.a *= keep;
    const float hits = prevAlbedo.a + albedoHits;
    if (hits > 0.0)
    {
@@ -1819,7 +1835,7 @@ void main(uint3 id : SV_DispatchThreadID)
    float3 albedoSum = 0;
    float albedoHits = 0;
    float4 guideSum = 0;
-   float nearHits = 0;
+   float nearHits = 0, waterHits = 0;
    for (int k = 0; k < samplesNow; k++)
    {
       const uint smp = smpBase + (uint)k;
@@ -1834,8 +1850,9 @@ void main(uint3 id : SV_DispatchThreadID)
       albedoHits += p.albedoHits;
       guideSum += p.guide;
       nearHits += (p.albedoHits > 0.0 && p.guide.w < PT_VIEW_REACH) ? 1.0 : 0.0;
+      waterHits += p.firstWater ? 1.0 : 0.0;
    }
-   ptStore(id.xy, tp, done, (float)samplesNow, sum, weightSum, albedoSum, albedoHits, guideSum, nearHits);
+   ptStore(id.xy, tp, done, (float)samplesNow, sum, weightSum, albedoSum, albedoHits, guideSum, nearHits, waterHits);
 }
 
 #else
@@ -1860,6 +1877,7 @@ PTPath ptLoadPath(uint pix, bool firstHit)
    p.ndiff = (flags >> 8) & 0xFFu;
    p.nglos = (flags >> 16) & 0xFFu;
    p.inWater = int(flags >> 24) - 1;
+   p.firstWater = (flags & 8u) != 0;
    const float4 scatter = ptUnpack4h(v3.xy);
    p.scatter = scatter.rgb;
    p.skyShade = scatter.w;
@@ -1896,7 +1914,7 @@ void ptSavePath(uint pix, PTPath p, bool firstHit)
    ptSave(pix, 0, float4(p.o, p.tMin));
    ptSave(pix, 1, float4(ptOct(p.d), p.coneStart, p.spread));
    ptSave(pix, 2, float4(ptPack4h(p.thr, p.w), ptPack4h(p.rad, p.fogClear)));
-   const uint flags = (p.alive ? 1u : 0u) | (p.primaryMiss ? 2u : 0u) | (p.diffuseRay ? 4u : 0u) | (min(p.ndiff, 255u) << 8) |
+   const uint flags = (p.alive ? 1u : 0u) | (p.primaryMiss ? 2u : 0u) | (p.diffuseRay ? 4u : 0u) | (p.firstWater ? 8u : 0u) | (min(p.ndiff, 255u) << 8) |
                       (min(p.nglos, 255u) << 16) | (uint(p.inWater + 1) << 24);
    ptSave(pix, 3, float4(ptPack4h(p.scatter, p.skyShade), asfloat(flags), 0));
    if (firstHit)
@@ -1964,7 +1982,7 @@ void main(uint3 id : SV_DispatchThreadID)
    float weightSum = 0;
    ptFinish(p, sum, weightSum);
    ptStore(id.xy, tp, done, 1.0, sum, weightSum, p.albedo, p.albedoHits, p.guide,
-           (p.albedoHits > 0.0 && p.guide.w < PT_VIEW_REACH) ? 1.0 : 0.0);
+           (p.albedoHits > 0.0 && p.guide.w < PT_VIEW_REACH) ? 1.0 : 0.0, p.firstWater ? 1.0 : 0.0);
 #endif
 }
 

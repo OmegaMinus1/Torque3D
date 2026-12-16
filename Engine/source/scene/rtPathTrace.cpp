@@ -56,6 +56,7 @@ const char* RTPathTrace::smSampler = "sobol";
 bool RTPathTrace::smReproject = true;
 S32 RTPathTrace::smMoveHistory = 32;
 S32 RTPathTrace::smObjectHistory = 8;
+S32 RTPathTrace::smWaterHistory = 4;
 S32 RTPathTrace::smCacheBounce = 0;
 bool RTPathTrace::smSplit = true;
 F32 RTPathTrace::smCoverReach = 3.0f;
@@ -118,6 +119,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
          { "$RTPathTrace::coverReach", TypeF32, &RTPathTrace::smCoverReach, "Metres along a diffuse first bounce ray within which it meets ground cover; past them it goes on without (0: all the way; 3 by default). Glossy rays see all of it; later bounces none.\n@ingroup Rendering" },
          { "$RTPathTrace::split", TypeBool, &RTPathTrace::smSplit, "Trace in passes: every pixel's camera ray, then each bounce of every path and its lighting by the sun and the lights, then the averages, the paths kept in a buffer between them. Each pass holds less, so more threads run at once than in the one kernel that takes each path to its end (true by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::waterHistory", TypeS32, &RTPathTrace::smWaterHistory, "The waves move with the clock, and a pixel on water keeps at most this many samples, so the water stays in motion while the rest of a still view gathers (4 by default). 0: the water holds still while a still view gathers (sharp, but it moves only when the camera does).\n@ingroup Rendering" },
          { "$RTPathTrace::objectHistory", TypeS32, &RTPathTrace::smObjectHistory, "With reproject: the most samples a pixel keeps near something else that moved, or in its shadow from the sun, so its shadow and light catch up soon (8 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::maxSamples", TypeS32, &RTPathTrace::smMaxSamples, "Paths per pixel at which the path traced view stops.\n@ingroup Rendering" },
          { "$RTPathTrace::bounces", TypeS32, &RTPathTrace::smBounces, "The most bounces a path makes in all, diffuse and glossy together (0-32; 6 by default). 0 shows only direct light.\n@ingroup Rendering" },
@@ -521,8 +523,13 @@ void RTPathTrace::_render(const SceneRenderState* state)
    // An FFT ocean's cascade sizes (x 0: none); its slopes take the ripple slot.
    AlignedArray<Point4F> waterFFT(MaxWater, sizeof(Point4F));
    AlignedArray<Point4F> foamShift(MaxWater, sizeof(Point4F));
-   if (mSamples == 0 || mWaterTimeFollows || mWaterTime < 0.0f)
+   // With waterHistory the water moves on every frame (render time holds
+   // still while a captured frame gathers, so a movie's frame still averages
+   // one moment), its pixels' history kept short instead.
+   const F32 prevWaterTime = mWaterTime;
+   if (smWaterHistory > 0 || mSamples == 0 || mWaterTimeFollows || mWaterTime < 0.0f)
       mWaterTime = (F32)Sim::getRenderTime() / 1000.0f;
+   mWaterMoved = smWaterHistory > 0 && prevWaterTime >= 0.0f && mWaterTime != prevWaterTime;
    const F32 waterTime = mWaterTime;
    S32 fftSlot = -1;
    AlignedArray<Point4F> foamParams(MaxWater, sizeof(Point4F));
@@ -689,6 +696,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const MatrixF& prevCamera = !shutterValid ? cameraToWorld : captureHold ? mCaptureCamera : mPrevCamera;
 
    // What the average saw: a change in any of it starts over.
+   mWaterMoved = mWaterMoved && waterCount > 0;
    Vector<F32> sig;
    sig.reserve(80);
    const F32* m0 = cameraToWorld;
@@ -825,7 +833,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const U32 perFrame = (U32)mClamp(smSamplesPerFrame, 1, 64);
    // Rotating, every turn takes the same samples (a pixel's count follows
    // from its turns).
-   const U32 samplesNow = samples >= maxSamples ? 0 : rotate ? perFrame : getMin(perFrame, maxSamples - samples);
+   // Moving water goes on tracing past maxSamples (its pixels keep few).
+   const U32 samplesNow = samples >= maxSamples ? (mWaterMoved && !rotate ? perFrame : 0) :
+                          rotate ? perFrame : getMin(perFrame, maxSamples - samples);
    const U32 rotateArea = rotate ? U32(rotate * rotate) : 1;
    // Rotating, the threads run over the blocks.
    const Point3I traceGroups(((S32)viewportParam.z + (rotate ? rotate : 1) * 8 - 1) / ((rotate ? rotate : 1) * 8),
@@ -925,6 +935,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
             c->setSafe(p.shader->getShaderConstHandle("$rotateScale"), rotate);
             c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
             c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
+            c->setSafe(p.shader->getShaderConstHandle("$waterHistory"), mWaterMoved ? getMax(smWaterHistory, 1) : 0);
             c->setSafe(p.shader->getShaderConstHandle("$benchOpaque"), (S32)(RTPathTrace::smDebug == 10));
             c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
             c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);

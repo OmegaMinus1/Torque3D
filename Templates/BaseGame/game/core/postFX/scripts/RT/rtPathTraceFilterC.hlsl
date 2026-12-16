@@ -431,7 +431,7 @@ void main(uint3 id : SV_DispatchThreadID)
       }
    }
    float4 acc = 0, alb = 0, gd = 0;
-   float cnt = 0, wsum = 0, nearShare = 0;
+   float cnt = 0, wsum = 0, nearShare = 0, waterShare = 0;
    if (havePrev)
    {
       const int2 p0 = int2(floor(pp));
@@ -516,6 +516,7 @@ void main(uint3 id : SV_DispatchThreadID)
             alb += w * float4(b.rgb, b.a / n);
             gd += w * prevGuideTex.Load(lq);
             nearShare += w * then.z;
+            waterShare += w * then.w;
             cnt += w * n;
             wsum += w;
          }
@@ -557,6 +558,7 @@ void main(uint3 id : SV_DispatchThreadID)
             acc += float4(a.rgb, a.a / n);
             alb += float4(b.rgb, b.a / n);
             gd += prevGuideTex.Load(lq);
+            waterShare += then.w;
             wsum += 1.0;
          }
       }
@@ -573,7 +575,7 @@ void main(uint3 id : SV_DispatchThreadID)
       accumOut[tp] = float4(acc.rgb, acc.a * n);
       albedoOut[tp] = float4(alb.rgb, alb.a * n);
       guideOut[tp] = gd.w < 0.0 ? float4(0, 0, 0, -1) : float4(normalize(gd.xyz + float3(0, 0, 1e-6)), gd.w);
-      countOut[tp] = float4(n, here, nearShare / wsum, 0);
+      countOut[tp] = float4(n, here, nearShare / wsum, waterShare / wsum);
    }
    else
    {
