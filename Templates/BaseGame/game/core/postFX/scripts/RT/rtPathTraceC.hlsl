@@ -1574,8 +1574,13 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       const float3 R = refract(d, H, eta);
       const bool total = dot(R, R) < 1e-6;
       // The raster's Fresnel: its bias and power, times reflectivity.
+      // And as the raster scales it, by how murky the water is along the
+      // ray (its fog over the stretch down to what lies under it): clear
+      // shallows reflect little, so the waterline melts into the sand
+      // rather than a film of water mirroring the sky in a hard white cut.
+      const float murk = entering && found ? 1.0 - waterClear(water, hitT - tw) : 1.0;
       const float F = total ? 1.0 : saturate((waterOptics[water].x + (1.0 - waterOptics[water].x) *
-                                              pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w);
+                                              pow(1.0 - cosI, waterOptics[water].y)) * waterSurf[water].w * murk);
       float3 next;
       if (rnd(pix, smp, dim) < F)
       {
