@@ -44,6 +44,7 @@ SamplerState materialSampler : register(s0);   // wrapping, linear
 SamplerState cubeSampler : register(s2);       // clamped, linear
 
 #define RT_SAMPLER materialSampler
+#define RT_NAN_GUARD   // NaN rays are skipped (rtScene.hlsl)
 #include "rtScene.hlsl"
 
 // The ray traced GI volume, when it runs: indirect light at hits in place of

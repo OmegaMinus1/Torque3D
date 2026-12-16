@@ -27,6 +27,7 @@
 // their channel and upsample it (rtLocalShadow.hlsl).
 
 #include "rtCommon.hlsl"
+#define RT_NAN_GUARD   // NaN rays are skipped (rtScene.hlsl)
 #include "rtScene.hlsl"
 
 #define RT_LOCAL_SLOTS 16

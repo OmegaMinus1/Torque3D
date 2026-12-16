@@ -26,6 +26,7 @@
 //    z  linear depth, for the passes after
 
 #include "rtCommon.hlsl"
+#define RT_NAN_GUARD   // NaN rays are skipped (rtScene.hlsl)
 #include "rtScene.hlsl"
 
 Texture2D deferredTex : register(t0);

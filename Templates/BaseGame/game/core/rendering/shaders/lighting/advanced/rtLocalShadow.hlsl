@@ -173,6 +173,9 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    ray.Direction = toLight / distance;
    ray.TMin = 0.0;
    ray.TMax = distance - 0.01;
+   // A NaN or infinite ray is forbidden and, on AMD's drivers, can fault the GPU: lit.
+   if (!all(isfinite(ray.Origin)) || !all(isfinite(ray.Direction)) || isnan(ray.TMax))
+      return 1.0;
    // Back faces are skipped, as for the sun: a ray starting just inside a mesh would meet its own.
    // Both structures: the one rebuilt every frame first (it holds the terrain, which ends most blocked rays),
    // then the static part.

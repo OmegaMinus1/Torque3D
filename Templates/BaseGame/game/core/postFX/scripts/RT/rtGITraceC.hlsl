@@ -40,6 +40,7 @@ SamplerState cubeSampler : register(s1);       // clamped, linear
 
 #define RT_SAMPLER materialSampler
 #define RT_STOCHASTIC_ALPHA
+#define RT_NAN_GUARD   // NaN rays are skipped (rtScene.hlsl)
 #include "rtScene.hlsl"
 
 #define GI_SAMPLE_VOLUME

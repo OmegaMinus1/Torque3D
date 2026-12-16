@@ -420,6 +420,21 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
 #define RT_ANY_Q_ rtQa_
 #endif
 
+/// A shader that defines RT_NAN_GUARD before including this file skips
+/// rays with a NaN or infinite origin or direction, or a NaN extent, as
+/// misses. The spec forbids them, and on AMD's drivers a traversal fed a
+/// NaN can read outside the structures: a page fault, the device lost.
+/// Without the define the traces expand exactly as before.
+#ifdef RT_NAN_GUARD
+#define RT_GUARD_BEGIN_(ray) \
+      if (all(isfinite(ray.Origin)) && all(isfinite(ray.Direction)) && !isnan(ray.TMin) && !isnan(ray.TMax)) \
+      {
+#define RT_GUARD_END_ }
+#else
+#define RT_GUARD_BEGIN_(ray)
+#define RT_GUARD_END_
+#endif
+
 /// The closest hit of @a ray (a RayDesc) in both structures, into @a h (an
 /// RTTraceHit): RayQuery<FLAGS>, with alpha tests resolved. The dynamic
 /// structure goes first: it holds the terrain, which most rays meet, and
@@ -429,6 +444,7 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
    { \
       RayDesc rtRay_ = ray; \
       h = (RTTraceHit)0; \
+      RT_GUARD_BEGIN_(rtRay_) \
       RT_DECLARE_CLOSEST_(FLAGS) \
       RT_CLOSEST_Q_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, rtRay_); \
       RT_RESOLVE_ALPHA_TEST(RT_CLOSEST_Q_); \
@@ -443,6 +459,7 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
       { \
          RT_TAKE_HIT_(RT_CLOSEST_Q_, h); \
       } \
+      RT_GUARD_END_ \
    }
 
 /// On Metal (Apple M5, macOS 26) a ray query that doesn't force opacity
@@ -469,6 +486,7 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
 #define RT_TRACE_ANY(FLAGS, mask, ray, h) \
    { \
       h = (RTTraceHit)0; \
+      RT_GUARD_BEGIN_(ray) \
       RT_DECLARE_ANY_(FLAGS) \
       RT_ANY_Q_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, ray); \
       RT_RESOLVE_ALPHA_TEST(RT_ANY_Q_); \
@@ -481,6 +499,7 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
       { \
          RT_TAKE_HIT_(RT_ANY_Q_, h); \
       } \
+      RT_GUARD_END_ \
    }
 
 /// A terrain's detail maps at a hit, as the raster's terrain detail feature
