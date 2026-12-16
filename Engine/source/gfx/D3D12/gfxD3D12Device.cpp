@@ -64,6 +64,7 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
      mUploadBytes(0),
      mVolatilePending(false),
      mCbvDirty(0),
+     mCurrentIB(NULL),
      mRtvHeap(NULL),
      mRtvDescSize(0),
      mCurrentRtvCount(0),
@@ -85,6 +86,11 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    for (U32 i = 0; i < 8; i++)
       mCurrentRtvs[i] = 0;
    dMemset(mCbvAddress, 0, sizeof(mCbvAddress));
+   for (U32 i = 0; i < VERTEX_STREAM_COUNT; i++)
+   {
+      mCurrentVB[i] = NULL;
+      mVBFrequency[i] = 0;
+   }
    mClipRect.set(0, 0, 0, 0);
    mTextureManager = new GFXD3D12TextureManager();
    smInstance = this;
@@ -815,10 +821,15 @@ void GFXD3D12Device::setVertexDecl(const GFXVertexDecl* decl)
 
 void GFXD3D12Device::setVertexStream(U32 stream, GFXVertexBuffer* buffer)
 {
+   if (stream < VERTEX_STREAM_COUNT)
+      mCurrentVB[stream] = static_cast<GFXD3D12VertexBuffer*>(buffer);
 }
 
 void GFXD3D12Device::setVertexStreamFrequency(U32 stream, U32 frequency)
 {
+   // Stream 0's frequency is the instance count, as on D3D11.
+   if (stream < VERTEX_STREAM_COUNT)
+      mVBFrequency[stream] = frequency;
 }
 
 void GFXD3D12Device::initStates()

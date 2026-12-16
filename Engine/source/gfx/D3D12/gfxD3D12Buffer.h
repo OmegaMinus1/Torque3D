@@ -25,12 +25,54 @@
 
 #include "gfx/gfxVertexBuffer.h"
 #include "gfx/gfxPrimitiveBuffer.h"
-#include "core/util/tVector.h"
 
-/// Vertex buffer. For now the data lives in system memory, so lock() and
-/// unlock() behave and callers can fill it; nothing reaches the GPU yet.
-/// Milestone 2 (STATUS.md) moves static buffers into default-heap resources
-/// and volatile/dynamic ones into a per-frame upload ring.
+struct ID3D12Resource;
+
+/// The GPU side of a vertex or index buffer.
+///
+/// Volatile buffers (written and drawn once) live in the frame's upload
+/// memory: every lock gets fresh memory, so draws already recorded keep
+/// theirs. Static, dynamic and immutable buffers are default-heap buffers:
+/// a lock hands out upload memory for the locked range, and unlock records
+/// the copy into the buffer between two barriers, so it lands in order with
+/// the draws around it. Locked memory starts uninitialized, as on D3D11.
+class GFXD3D12BufferStorage
+{
+public:
+   GFXD3D12BufferStorage(GFXBufferType type, U32 size, U32 readState, const wchar_t* name);
+   ~GFXD3D12BufferStorage();
+
+   /// Memory for bytes [start, end) of the buffer.
+   void* lock(U32 start, U32 end);
+   void unlock();
+   bool isLocked() const { return mLocked; }
+
+   /// Where draws read the buffer; 0 when it holds nothing yet.
+   U64 getGpuAddress() const { return mGpuAddress; }
+   U32 getSize() const { return mSize; }
+   /// Bytes a view may cover: the whole buffer, or a volatile buffer's last lock.
+   U32 getViewSize() const { return mViewSize; }
+
+private:
+   bool _createDefaultBuffer();
+   void _transition(U32 to);
+
+   GFXBufferType mType;
+   U32 mSize;
+   U32 mReadState;            ///< D3D12_RESOURCE_STATES draws read it in
+   U32 mState;                ///< the state recorded last
+   const wchar_t* mName;
+   ID3D12Resource* mBuffer;   ///< default heap; NULL for volatile
+   U64 mGpuAddress;
+   U32 mViewSize;
+
+   bool mLocked;
+   U32 mLockStart;
+   U32 mLockEnd;
+   ID3D12Resource* mLockUpload;   ///< upload page the lock memory is in
+   U64 mLockUploadOffset;
+};
+
 class GFXD3D12VertexBuffer : public GFXVertexBuffer
 {
 public:
@@ -39,17 +81,19 @@ public:
 
    void lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr) override;
    void unlock() override;
-   void prepare() override;
+   void prepare() override {}
 
    void zombify() override {}
    void resurrect() override {}
 
+   U64 getGpuAddress() const { return mStorage.getGpuAddress(); }
+   U32 getByteSize() const { return mStorage.getViewSize(); }
+
 private:
-   Vector<U8> mShadow;
+   GFXD3D12BufferStorage mStorage;
 };
 
-/// Index buffer, 16-bit indices. Same system-memory stand-in as the
-/// vertex buffer.
+/// Index buffer, 16-bit indices.
 class GFXD3D12PrimitiveBuffer : public GFXPrimitiveBuffer
 {
 public:
@@ -63,9 +107,11 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
+   U64 getGpuAddress() const { return mStorage.getGpuAddress(); }
+   U32 getByteSize() const { return mStorage.getViewSize(); }
+
 private:
-   Vector<U16> mShadow;
-   bool mLocked;
+   GFXD3D12BufferStorage mStorage;
 };
 
 #endif // _GFXD3D12BUFFER_H_

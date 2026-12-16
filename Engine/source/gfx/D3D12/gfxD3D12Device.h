@@ -166,6 +166,8 @@ public:
 
    /// The root constant buffer view for a shader stage's b# (GFXD3D12Shader::Stage).
    void setConstantBuffer(U32 stage, U32 slot, U64 gpuAddress);
+   /// The index buffer the next indexed draws use (GFXPrimitiveBuffer::prepare).
+   void setIndexBuffer(class GFXD3D12PrimitiveBuffer* buffer) { mCurrentIB = buffer; }
 
    /// True when hr succeeded. Logs failures; reports a removed device once
    /// and asks the game to quit.
@@ -241,6 +243,12 @@ private:
 
    U64 mCbvAddress[3][4];              ///< [GFXD3D12Shader::Stage][b#]
    U32 mCbvDirty;                      ///< bit per stage
+
+   /// Bound buffers: GFXDevice holds the references; their GPU addresses are
+   /// read at draw time (a volatile buffer moves with every lock).
+   class GFXD3D12VertexBuffer* mCurrentVB[VERTEX_STREAM_COUNT];
+   U32 mVBFrequency[VERTEX_STREAM_COUNT];
+   class GFXD3D12PrimitiveBuffer* mCurrentIB;
 
    ID3D12DescriptorHeap* mRtvHeap;
    U32 mRtvDescSize;

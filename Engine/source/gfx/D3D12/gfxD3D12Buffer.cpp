@@ -21,9 +21,129 @@
 //-----------------------------------------------------------------------------
 
 #include "platform/platform.h"
+#include "gfx/D3D12/gfxD3D12Api.h"
 #include "gfx/D3D12/gfxD3D12Buffer.h"
-#include "gfx/D3D12/gfxD3D12Utils.h"
-#include "gfx/gfxDevice.h"
+#include "console/console.h"
+
+//-----------------------------------------------------------------------------
+// GFXD3D12BufferStorage
+//-----------------------------------------------------------------------------
+
+GFXD3D12BufferStorage::GFXD3D12BufferStorage(GFXBufferType type, U32 size, U32 readState, const wchar_t* name)
+   : mType(type),
+     mSize(size),
+     mReadState(readState),
+     mState(D3D12_RESOURCE_STATE_COMMON),
+     mName(name),
+     mBuffer(NULL),
+     mGpuAddress(0),
+     mViewSize(size),
+     mLocked(false),
+     mLockStart(0),
+     mLockEnd(0),
+     mLockUpload(NULL),
+     mLockUploadOffset(0)
+{
+}
+
+GFXD3D12BufferStorage::~GFXD3D12BufferStorage()
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (mBuffer)
+   {
+      // Draws recorded this frame or the last may still read it.
+      if (device)
+         device->releaseLater(mBuffer);
+      else
+         mBuffer->Release();
+      mBuffer = NULL;
+   }
+}
+
+bool GFXD3D12BufferStorage::_createDefaultBuffer()
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device || !mSize)
+      return false;
+
+   D3D12_HEAP_PROPERTIES heap = {};
+   heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+   D3D12_RESOURCE_DESC desc = {};
+   desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   desc.Width = (mSize + 3) & ~3u;
+   desc.Height = 1;
+   desc.DepthOrArraySize = 1;
+   desc.MipLevels = 1;
+   desc.SampleDesc.Count = 1;
+   desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   if (!D3D12_CHECK(device->getD3DDevice()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                     D3D12_RESOURCE_STATE_COMMON, NULL,
+                                                                     IID_PPV_ARGS(&mBuffer))))
+      return false;
+   mBuffer->SetName(mName);
+   mState = D3D12_RESOURCE_STATE_COMMON;
+   mGpuAddress = mBuffer->GetGPUVirtualAddress();
+   return true;
+}
+
+void GFXD3D12BufferStorage::_transition(U32 to)
+{
+   if (mState == to)
+      return;
+   D3D12_RESOURCE_BARRIER barrier = d3d12Transition(mBuffer, (D3D12_RESOURCE_STATES)mState, (D3D12_RESOURCE_STATES)to);
+   GFXD3D12Device::getInstance()->getCommandList()->ResourceBarrier(1, &barrier);
+   mState = to;
+}
+
+void* GFXD3D12BufferStorage::lock(U32 start, U32 end)
+{
+   AssertFatal(!mLocked, "GFXD3D12BufferStorage::lock - already locked");
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device || end <= start || end > mSize)
+      return NULL;
+
+   // Before taking memory: a load with no present for a while reuses its
+   // upload memory here (never between a volatile lock and its draw).
+   if (mType != GFXBufferTypeVolatile)
+      device->maybeFlushUploads();
+
+   GFXD3D12Device::UploadAlloc upload;
+   if (!device->allocUpload(end - start, 16, upload))
+      return NULL;
+
+   mLocked = true;
+   mLockStart = start;
+   mLockEnd = end;
+   mLockUpload = upload.resource;
+   mLockUploadOffset = upload.offset;
+
+   if (mType == GFXBufferTypeVolatile)
+   {
+      // The draw reads this memory directly; the buffer starts at the lock.
+      mGpuAddress = upload.gpu - start;
+      mViewSize = end;
+      device->noteVolatileUpload();
+   }
+   return upload.cpu;
+}
+
+void GFXD3D12BufferStorage::unlock()
+{
+   AssertFatal(mLocked, "GFXD3D12BufferStorage::unlock - not locked");
+   mLocked = false;
+   if (mType == GFXBufferTypeVolatile)
+      return;
+
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device || !device->getCommandList())
+      return;
+   if (!mBuffer && !_createDefaultBuffer())
+      return;
+
+   _transition(D3D12_RESOURCE_STATE_COPY_DEST);
+   device->getCommandList()->CopyBufferRegion(mBuffer, mLockStart, mLockUpload, mLockUploadOffset, mLockEnd - mLockStart);
+   _transition(mReadState);
+}
 
 //-----------------------------------------------------------------------------
 // GFXD3D12VertexBuffer
@@ -31,11 +151,18 @@
 
 GFXD3D12VertexBuffer::GFXD3D12VertexBuffer(GFXDevice* device, U32 numVerts, const GFXVertexFormat* vertexFormat,
                                            U32 vertexSize, GFXBufferType bufferType, void* data)
-   : GFXVertexBuffer(device, numVerts, vertexFormat, vertexSize, bufferType)
+   : GFXVertexBuffer(device, numVerts, vertexFormat, vertexSize, bufferType),
+     mStorage(bufferType, numVerts * vertexSize, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"Torque vertex buffer")
 {
-   mShadow.setSize(numVerts * vertexSize);
-   if (data && mShadow.size())
-      dMemcpy(mShadow.address(), data, mShadow.size());
+   mVolatileStart = 0;
+   if (data && numVerts && vertexSize)
+   {
+      void* dst = NULL;
+      lock(0, numVerts, &dst);
+      if (dst)
+         dMemcpy(dst, data, numVerts * vertexSize);
+      unlock();
+   }
 }
 
 void GFXD3D12VertexBuffer::lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr)
@@ -48,21 +175,21 @@ void GFXD3D12VertexBuffer::lock(U32 vertexStart, U32 vertexEnd, void** vertexPtr
    lockedVertexStart = vertexStart;
    lockedVertexEnd = vertexEnd;
    isLocked = true;
-   *vertexPtr = mShadow.size() ? mShadow.address() + vertexStart * mVertexSize : NULL;
+   *vertexPtr = mStorage.lock(vertexStart * mVertexSize, vertexEnd * mVertexSize);
+   lockedVertexPtr = *vertexPtr;
+   if (!*vertexPtr)
+      isLocked = false;
 }
 
 void GFXD3D12VertexBuffer::unlock()
 {
-   AssertFatal(isLocked, "GFXD3D12VertexBuffer::unlock - not locked");
+   if (!isLocked)
+      return;
+   mStorage.unlock();
    isLocked = false;
    lockedVertexStart = 0;
    lockedVertexEnd = 0;
-   // Milestone 2: copy the locked range to the GPU buffer here.
-}
-
-void GFXD3D12VertexBuffer::prepare()
-{
-   GFXD3D12_NOT_IMPLEMENTED();
+   lockedVertexPtr = NULL;
 }
 
 //-----------------------------------------------------------------------------
@@ -72,34 +199,36 @@ void GFXD3D12VertexBuffer::prepare()
 GFXD3D12PrimitiveBuffer::GFXD3D12PrimitiveBuffer(GFXDevice* device, U32 indexCount, U32 primitiveCount,
                                                  GFXBufferType bufferType, void* data)
    : GFXPrimitiveBuffer(device, indexCount, primitiveCount, bufferType),
-     mLocked(false)
+     mStorage(bufferType, indexCount * sizeof(U16), D3D12_RESOURCE_STATE_INDEX_BUFFER, L"Torque index buffer")
 {
-   mShadow.setSize(indexCount);
+   mVolatileStart = 0;
    if (data && indexCount)
-      dMemcpy(mShadow.address(), data, indexCount * sizeof(U16));
+   {
+      void* dst = NULL;
+      lock(0, indexCount, &dst);
+      if (dst)
+         dMemcpy(dst, data, indexCount * sizeof(U16));
+      unlock();
+   }
 }
 
 void GFXD3D12PrimitiveBuffer::lock(U32 indexStart, U32 indexEnd, void** indexPtr)
 {
-   AssertFatal(!mLocked, "GFXD3D12PrimitiveBuffer::lock - already locked");
    if (indexEnd == 0 || indexEnd > mIndexCount)
       indexEnd = mIndexCount;
    AssertFatal(indexStart <= indexEnd, "GFXD3D12PrimitiveBuffer::lock - bad range");
-
-   mLocked = true;
-   *indexPtr = mShadow.size() ? mShadow.address() + indexStart : NULL;
+   *indexPtr = mStorage.lock(indexStart * sizeof(U16), indexEnd * sizeof(U16));
 }
 
 void GFXD3D12PrimitiveBuffer::unlock()
 {
-   AssertFatal(mLocked, "GFXD3D12PrimitiveBuffer::unlock - not locked");
-   mLocked = false;
-   // Milestone 2: copy the locked range to the GPU buffer here.
+   if (mStorage.isLocked())
+      mStorage.unlock();
 }
 
 void GFXD3D12PrimitiveBuffer::prepare()
 {
-   // Binding the index buffer goes through the device; nothing to do until
-   // the device records command lists.
-   GFXD3D12_NOT_IMPLEMENTED();
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (device)
+      device->setIndexBuffer(this);
 }
