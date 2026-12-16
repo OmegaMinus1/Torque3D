@@ -30,7 +30,13 @@
 #include <string>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+// dxcapi.h takes COM (IUnknown, REFCLSID, BOOL...) from the Windows headers.
+#include "platform/tmm_off.h"
+#include <windows.h>
+#include <unknwn.h>
+#include "platform/tmm_on.h"
+#else
 // DXC's COM emulation for non-Windows platforms.
 #include <directx-dxc/WinAdapter.h>
 #endif
