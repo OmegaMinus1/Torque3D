@@ -1526,11 +1526,20 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       // point up whichever way a card faces, so it lights as the ground; the
       // rays that rise to meet it on a slope above the eye would turn them
       // down, and the grass went dark along the camera's horizon.
-      if (dot(s.Ng, d) > 0.0 && (s.flags & RT_MAT_GROUND_COVER) == 0)
+      // The terrain by the face the ray met: its smooth normals lean past
+      // the triangles' own on a brow (the bank where a beach drops to the
+      // water), and a grazing ray from afar meeting such a slope from above
+      // was taken for one from below: its normal turned into the ground,
+      // shadowed, a black line along the brow that shrank as the camera
+      // came closer. There the normal only turns toward the ray.
+      const bool terrain = (s.flags & RT_MAT_TERRAIN) != 0;
+      if (terrain ? !hit.frontFace : (dot(s.Ng, d) > 0.0 && (s.flags & RT_MAT_GROUND_COVER) == 0))
       {
          s.Ng = -s.Ng;
          s.N = -s.N;
       }
+      if (terrain && dot(s.Ng, d) > 0.0)
+         s.Ng = normalize(s.Ng - d * (dot(s.Ng, d) + 1e-3));
       if (dot(s.N, d) > 0.0)
          s.N = normalize(s.N - d * (dot(s.N, d) + 1e-3));
       if (bounce == 0)
