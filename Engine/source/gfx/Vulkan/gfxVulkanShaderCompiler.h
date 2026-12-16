@@ -62,6 +62,19 @@ namespace GFXVulkanShaderCompiler
    bool compile(const String& path, const char* profile, const Vector<Macro>& macros, U32 cbufferBase,
                 Vector<U32>& outSpirv, String& outLog, Vector<String>* outIncludes = NULL);
 
+   /// The same HLSL to DXIL, for the D3D12 device: registers stay as written
+   /// (the root signature maps them). The DXIL is signed when dxil.dll is
+   /// next to dxcompiler. outReflection is the reflection part, for
+   /// createReflection.
+   /// @param profile  vs_6_0, ps_6_0, gs_6_0, cs_6_6...
+   bool compileDxil(const String& path, const char* profile, const Vector<Macro>& macros,
+                    Vector<U8>& outDxil, Vector<U8>& outReflection, String& outLog,
+                    Vector<String>* outIncludes = NULL);
+
+   /// An interface (ID3D12ShaderReflection: pass its IID) over a reflection
+   /// part from compileDxil. @param iid  a const IID*.
+   bool createReflection(const Vector<U8>& reflection, const void* iid, void** outInterface);
+
    /// True once DXC has loaded; false if the library is missing.
    bool isAvailable();
 }

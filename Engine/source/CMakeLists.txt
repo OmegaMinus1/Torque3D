@@ -140,6 +140,17 @@ endif (WIN32 AND TORQUE_D3D11)
 if (TORQUE_D3D12)
   torqueAddSourceDirectories("gfx/D3D12")
   set(TORQUE_LINK_WINDOWS ${TORQUE_LINK_WINDOWS} d3d12 dxgi)
+  # Shaders go through DXC to DXIL, with the Vulkan backend's compiler.
+  if (NOT TORQUE_VULKAN)
+    set(TORQUE_SOURCE_FILES ${TORQUE_SOURCE_FILES}
+        "${CMAKE_CURRENT_SOURCE_DIR}/gfx/Vulkan/gfxVulkanShaderCompiler.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/gfx/Vulkan/gfxVulkanShaderCompiler.h")
+    find_package(directx-dxc CONFIG REQUIRED)
+    set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} Microsoft::DirectXShaderCompiler)
+    # dxil.dll signs the DXIL; D3D12 refuses unsigned shaders.
+    set(TORQUE_ADDITIONAL_LIBRARY_BINARIES ${TORQUE_ADDITIONAL_LIBRARY_BINARIES}
+        "$<TARGET_FILE:Microsoft::DirectXShaderCompiler>" "$<TARGET_FILE:Microsoft::DXIL>")
+  endif()
 endif (TORQUE_D3D12)
 
 if (TORQUE_METAL)

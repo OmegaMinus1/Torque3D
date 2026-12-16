@@ -167,11 +167,13 @@ void ShaderGen::initShaderGen()
    }
    else
    {
-      // The Vulkan and Metal devices' HLSL differs from D3D11's (uniforms are
-      // globals), so each keeps its own cache rather than reusing or
-      // overwriting D3D11's.
+      // The Vulkan, D3D12 and Metal devices' HLSL differs from D3D11's
+      // (uniforms are globals), so each keeps its own cache rather than
+      // reusing or overwriting D3D11's.
       if (GFX && GFX->getAdapterType() == Vulkan)
          shaderPath += "/vulkan";
+      else if (GFX && GFX->getAdapterType() == Direct3D12)
+         shaderPath += "/d3d12";
       else if (GFX && GFX->getAdapterType() == Metal)
          shaderPath += "/metal";
       // The folder may not exist yet (a fresh game folder, or the first

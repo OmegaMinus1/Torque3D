@@ -28,27 +28,40 @@
 
 class GFXD3D12Shader;
 
-/// Shader constant handle. Every handle is invalid until reflection exists
-/// (milestone 2, STATUS.md), so setSafe() skips them.
+/// Shader constant handle: the constant's place in each stage's constant
+/// buffer, from DXC's reflection, as on D3D11.
 class GFXD3D12ShaderConstHandle : public GFXShaderConstHandle
 {
-public:
-   GFXD3D12ShaderConstHandle(const String& name) : mName(name) {}
+   friend class GFXD3D12Shader;
+   friend class GFXD3D12ShaderConstBuffer;
 
-   const String& getName() const override { return mName; }
-   GFXShaderConstType getType() const override { return GFXSCT_Float4; }
-   U32 getArraySize() const override { return 1; }
-   // Stage 0 until milestone 2 reflects the real register: callers such as
-   // CloudLayer pass it straight to GFX->setTexture, and -1 indexes past the
-   // device's texture arrays.
-   S32 getSamplerRegister() const override { return 0; }
+public:
+   GFXD3D12ShaderConstHandle(GFXD3D12Shader* shader);
+   GFXD3D12ShaderConstHandle(GFXD3D12Shader* shader, const GFXShaderConstDesc& desc);
+
+   const String& getName() const override { return mDesc.name; }
+   GFXShaderConstType getType() const override { return mDesc.constType; }
+   U32 getArraySize() const override { return mDesc.arraySize; }
+   S32 getSamplerRegister() const override { return (!isSampler() || !mValid) ? -1 : mDesc.samplerReg; }
+
+   bool isSampler() const { return getType() >= GFXSCT_Sampler; }
+   void setValid(bool valid) { mValid = valid; }
+   void addDesc(U32 stageIndex, const GFXShaderConstDesc& desc);
+
+   /// Back to the state of a handle the shader does not have (before a reload).
+   void clear();
 
 private:
-   String mName;
+   GFXShaderConstDesc mDesc;
+   GFXShaderConstDesc mStageDesc[3];   ///< by GFXD3D12Shader::Stage
+   U32 mStageMask;                     ///< bit per GFXD3D12Shader::Stage
+   GFXD3D12Shader* mShader;
+   bool mInstancingConstant;
 };
 
-/// Shader constant buffer. Values are accepted and dropped; milestone 2
-/// writes them into the per-frame constant ring the root signature reads.
+/// Shader constant buffer: a CPU copy of each stage's constant buffers in
+/// the D3D11 layout. activate() copies them into the frame's upload memory
+/// and hands their addresses to the device as root constant buffer views.
 class GFXD3D12ShaderConstBuffer : public GFXShaderConstBuffer
 {
 public:
@@ -57,31 +70,33 @@ public:
 
    GFXShader* getShader() override;
 
-   /// The shader was (re)built: callers must set every constant again.
-   void markLost() { mWasLost = true; }
+   /// Uploads the buffers and binds them for the next draw.
+   void activate();
+   /// The shader was rebuilt: the buffers take its new layout.
+   void onShaderReload(GFXD3D12Shader* shader);
 
-   void set(GFXShaderConstHandle* handle, const F32 f) override {}
-   void set(GFXShaderConstHandle* handle, const Point2F& fv) override {}
-   void set(GFXShaderConstHandle* handle, const Point3F& fv) override {}
-   void set(GFXShaderConstHandle* handle, const Point4F& fv) override {}
-   void set(GFXShaderConstHandle* handle, const PlaneF& fv) override {}
-   void set(GFXShaderConstHandle* handle, const LinearColorF& fv) override {}
-   void set(GFXShaderConstHandle* handle, const S32 f) override {}
-   void set(GFXShaderConstHandle* handle, const Point2I& fv) override {}
-   void set(GFXShaderConstHandle* handle, const Point3I& fv) override {}
-   void set(GFXShaderConstHandle* handle, const Point4I& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<F32>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<Point2F>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<Point3F>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<Point4F>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<S32>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<Point2I>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<Point3I>& fv) override {}
-   void set(GFXShaderConstHandle* handle, const AlignedArray<Point4I>& fv) override {}
+   void set(GFXShaderConstHandle* handle, const F32 f) override;
+   void set(GFXShaderConstHandle* handle, const Point2F& fv) override;
+   void set(GFXShaderConstHandle* handle, const Point3F& fv) override;
+   void set(GFXShaderConstHandle* handle, const Point4F& fv) override;
+   void set(GFXShaderConstHandle* handle, const PlaneF& fv) override;
+   void set(GFXShaderConstHandle* handle, const LinearColorF& fv) override;
+   void set(GFXShaderConstHandle* handle, const S32 f) override;
+   void set(GFXShaderConstHandle* handle, const Point2I& fv) override;
+   void set(GFXShaderConstHandle* handle, const Point3I& fv) override;
+   void set(GFXShaderConstHandle* handle, const Point4I& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<F32>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<Point2F>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<Point3F>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<Point4F>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<S32>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<Point2I>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<Point3I>& fv) override;
+   void set(GFXShaderConstHandle* handle, const AlignedArray<Point4I>& fv) override;
    void set(GFXShaderConstHandle* handle, const MatrixF& mat,
-            const GFXShaderConstType matrixType = GFXSCT_Float4x4) override {}
+            const GFXShaderConstType matrixType = GFXSCT_Float4x4) override;
    void set(GFXShaderConstHandle* handle, const MatrixF* mat, const U32 arraySize,
-            const GFXShaderConstType matrixType = GFXSCT_Float4x4) override {}
+            const GFXShaderConstType matrixType = GFXSCT_Float4x4) override;
 
    // GFXResource
    const String describeSelf() const override;
@@ -89,23 +104,50 @@ public:
    void resurrect() override {}
 
 private:
+   struct Block
+   {
+      U32 stage;        ///< GFXD3D12Shader::Stage
+      U32 bindPoint;    ///< b#
+      U32 size;
+      U8* data;
+   };
+
+   void _setBlocks(GFXD3D12Shader* shader);
+   void _freeBlocks();
+   U8* _blockData(U32 stage, U32 bindPoint);
+   void _internalSet(GFXShaderConstHandle* handle, U32 size, const void* data);
+   static void _setMatrix(const GFXShaderConstDesc& desc, U32 size, const void* data, U8* base);
+
    /// Weak: a buffer can outlive its shader.
    WeakRefPtr<GFXD3D12Shader> mShader;
+   Vector<Block> mBlocks;
 };
 
-/// Shader. _init() succeeds without compiling anything, so materials load.
-/// Milestone 2 compiles the HLSL to DXIL with DXC (the compiler the Vulkan
-/// backend already uses for SPIR-V) and reflects the constants.
+/// Shader: the HLSL compiled to DXIL by DXC (the compiler the Vulkan
+/// backend uses for SPIR-V), with the constants reflected as on D3D11.
 class GFXD3D12Shader : public GFXShader
 {
    typedef GFXShader Parent;
+   friend class GFXD3D12ShaderConstBuffer;
 
 public:
+   enum Stage
+   {
+      StageVertex,
+      StagePixel,
+      StageGeometry,
+      StageCount,
+   };
+
+   /// Constant buffers b0..b(MaxCBuffers-1) per stage: the root signature's
+   /// root constant buffer views.
+   enum { MaxCBuffers = 4 };
+
    GFXD3D12Shader();
    virtual ~GFXD3D12Shader();
 
    GFXShaderConstBufferRef allocConstBuffer() override;
-   const Vector<GFXShaderConstDesc>& getShaderConstDesc() const override { return mConstDesc; }
+   const Vector<GFXShaderConstDesc>& getShaderConstDesc() const override { return mShaderConsts; }
    GFXShaderConstHandle* getShaderConstHandle(const String& name) override;
    GFXShaderConstHandle* findShaderConstHandle(const String& name) override;
    U32 getAlignmentValue(const GFXShaderConstType constType) const override;
@@ -114,12 +156,34 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
+   /// The stage's DXIL; empty when the shader has no such stage.
+   const Vector<U8>& getCode(Stage stage) const { return mCode[stage]; }
+   /// Changes on every (re)compile, so pipeline states built on an older
+   /// build are not reused.
+   U32 getSerial() const { return mSerial; }
+   bool isValidForDraw() const { return !mCode[StageVertex].empty(); }
+
 protected:
-   friend class GFXD3D12ShaderConstBuffer;
    bool _init() override;
 
 private:
-   Vector<GFXShaderConstDesc> mConstDesc;
+   struct CBufferDesc
+   {
+      U32 stage;
+      U32 bindPoint;
+      U32 size;
+   };
+
+   bool _compileStage(const Torque::Path& file, Stage stage, const Vector<GFXShaderMacro>& macros);
+   void _reflect(void* reflection, Stage stage);
+   void _buildShaderConstantHandles();
+   void _buildInstancingShaderConstantHandles();
+
+   Vector<U8> mCode[StageCount];
+   U32 mSerial;
+   Vector<CBufferDesc> mCBuffers;
+   Vector<GFXShaderConstDesc> mShaderConsts;
+   Vector<GFXShaderConstDesc> mSamplerDescriptions;
    typedef Map<String, GFXD3D12ShaderConstHandle*> HandleMap;
    HandleMap mHandles;
 };

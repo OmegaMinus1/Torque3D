@@ -60,6 +60,10 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
      mFenceEvent(NULL),
      mFenceValue(0),
      mFrameSlot(0),
+     mUploadPage(0),
+     mUploadBytes(0),
+     mVolatilePending(false),
+     mCbvDirty(0),
      mRtvHeap(NULL),
      mRtvDescSize(0),
      mCurrentRtvCount(0),
@@ -80,6 +84,7 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    }
    for (U32 i = 0; i < 8; i++)
       mCurrentRtvs[i] = 0;
+   dMemset(mCbvAddress, 0, sizeof(mCbvAddress));
    mClipRect.set(0, 0, 0, 0);
    mTextureManager = new GFXD3D12TextureManager();
    smInstance = this;
@@ -93,6 +98,12 @@ GFXD3D12Device::~GFXD3D12Device()
 
    SAFE_DELETE(mCardProfiler);
    SAFE_DELETE(gScreenShot);
+
+   // As on Vulkan: textures still cached by profile (a water object's
+   // reflection, say) are otherwise freed by the base manager's destructor,
+   // through a pure virtual.
+   if (mTextureManager)
+      mTextureManager->kill();
 
    _releaseAll();
    smInstance = NULL;
@@ -307,6 +318,13 @@ void GFXD3D12Device::_releaseAll()
    if (mDebugLayer)
       Con::printf("D3D12: the debug layer reported %u errors and warnings", mDebugMessages);
 
+   for (U32 i = 0; i < FramesInFlight; i++)
+   {
+      for (U32 j = 0; j < mDeferredRelease[i].size(); j++)
+         mDeferredRelease[i][j]->Release();
+      mDeferredRelease[i].clear();
+   }
+   _releaseUploadPages();
    d3d12Release(mRtvHeap);
    d3d12Release(mCmdList);
    for (U32 i = 0; i < FramesInFlight; i++)
@@ -355,15 +373,12 @@ void GFXD3D12Device::advanceFrame()
 
    mFrameSlot = (mFrameSlot + 1) % FramesInFlight;
    _waitForFence(mFrameFence[mFrameSlot]);
+   _recycleFrame(mFrameSlot);
 
    D3D12_CHECK(mAllocators[mFrameSlot]->Reset());
    D3D12_CHECK(mCmdList->Reset(mAllocators[mFrameSlot], NULL));
    mCmdListOpen = true;
-
-   // A new command list has no state: targets and viewport go again.
-   mCurrentRtvCount = 0;
-   mRTDirty = true;
-   mViewportDirty = true;
+   _invalidateCommandListState();
 }
 
 void GFXD3D12Device::flushAndWait()
@@ -374,15 +389,150 @@ void GFXD3D12Device::flushAndWait()
    D3D12_CHECK(mQueue->Signal(mFence, mFenceValue));
    _waitForFence(mFenceValue);
    for (U32 i = 0; i < FramesInFlight; i++)
+   {
       mFrameFence[i] = mFenceValue;
+      _recycleFrame(i);
+   }
 
    D3D12_CHECK(mAllocators[mFrameSlot]->Reset());
    D3D12_CHECK(mCmdList->Reset(mAllocators[mFrameSlot], NULL));
    mCmdListOpen = true;
+   _invalidateCommandListState();
+}
 
+void GFXD3D12Device::_invalidateCommandListState()
+{
    mCurrentRtvCount = 0;
    mRTDirty = true;
    mViewportDirty = true;
+   mCbvDirty = 0x7;
+}
+
+void GFXD3D12Device::_recycleFrame(U32 slot)
+{
+   for (U32 i = 0; i < mDeferredRelease[slot].size(); i++)
+      mDeferredRelease[slot][i]->Release();
+   mDeferredRelease[slot].clear();
+
+   Vector<UploadPage>& pages = mUploadPages[slot];
+   for (U32 i = 0; i < pages.size(); i++)
+      pages[i].used = 0;
+   // A load can grow a slot far past a normal frame: give back the pages
+   // beyond what a frame needs.
+   U64 kept = 0;
+   for (U32 i = 0; i < pages.size(); )
+   {
+      kept += pages[i].size;
+      if (kept > UploadKeepBytes && i > 0)
+      {
+         pages[i].resource->Release();
+         pages.erase(i);
+         continue;
+      }
+      i++;
+   }
+   if (slot == mFrameSlot)
+   {
+      mUploadPage = 0;
+      mUploadBytes = 0;
+      mVolatilePending = false;
+   }
+}
+
+void GFXD3D12Device::_releaseUploadPages()
+{
+   for (U32 s = 0; s < FramesInFlight; s++)
+   {
+      for (U32 i = 0; i < mUploadPages[s].size(); i++)
+         mUploadPages[s][i].resource->Release();
+      mUploadPages[s].clear();
+   }
+   mUploadPage = 0;
+   mUploadBytes = 0;
+}
+
+bool GFXD3D12Device::allocUpload(U64 size, U64 align, UploadAlloc& out)
+{
+   if (!mD3DDevice || size == 0)
+      return false;
+   if (align < 16)
+      align = 16;
+
+   Vector<UploadPage>& pages = mUploadPages[mFrameSlot];
+   for (; mUploadPage < pages.size(); mUploadPage++)
+   {
+      UploadPage& page = pages[mUploadPage];
+      const U64 offset = (page.used + align - 1) & ~(align - 1);
+      if (offset + size <= page.size)
+      {
+         page.used = offset + size;
+         out.cpu = page.cpu + offset;
+         out.gpu = page.gpu + offset;
+         out.resource = page.resource;
+         out.offset = offset;
+         mUploadBytes += size;
+         return true;
+      }
+   }
+
+   // A new page, big enough for this request.
+   UploadPage page;
+   page.size = (size + align + 0xFFFF) & ~(U64)0xFFFF;
+   if (page.size < UploadPageBytes)
+      page.size = UploadPageBytes;
+   page.used = 0;
+   page.resource = NULL;
+
+   D3D12_HEAP_PROPERTIES heap = {};
+   heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+   D3D12_RESOURCE_DESC desc = {};
+   desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   desc.Width = page.size;
+   desc.Height = 1;
+   desc.DepthOrArraySize = 1;
+   desc.MipLevels = 1;
+   desc.SampleDesc.Count = 1;
+   desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   if (!D3D12_CHECK(mD3DDevice->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                        NULL, IID_PPV_ARGS(&page.resource))))
+      return false;
+   page.resource->SetName(L"Torque upload page");
+   D3D12_RANGE noRead = { 0, 0 };
+   void* cpu = NULL;
+   if (!D3D12_CHECK(page.resource->Map(0, &noRead, &cpu)))
+   {
+      page.resource->Release();
+      return false;
+   }
+   page.cpu = (U8*)cpu;
+   page.gpu = page.resource->GetGPUVirtualAddress();
+   pages.push_back(page);
+   mUploadPage = pages.size() - 1;
+   return allocUpload(size, align, out);
+}
+
+void GFXD3D12Device::maybeFlushUploads()
+{
+   if (mUploadBytes < UploadFlushBytes || mVolatilePending || !mCmdListOpen)
+      return;
+   flushAndWait();
+}
+
+void GFXD3D12Device::releaseLater(IUnknown* object)
+{
+   if (object)
+      mDeferredRelease[mFrameSlot].push_back(object);
+}
+
+void GFXD3D12Device::setConstantBuffer(U32 stage, U32 slot, U64 gpuAddress)
+{
+   if (stage >= 3 || slot >= 4)
+      return;
+   if (mCbvAddress[stage][slot] != gpuAddress)
+   {
+      mCbvAddress[stage][slot] = gpuAddress;
+      mCbvDirty |= BIT(stage);
+   }
 }
 
 U32 GFXD3D12Device::allocRtv()
@@ -648,7 +798,10 @@ void GFXD3D12Device::setStateBlockInternal(GFXStateBlock* block, bool force)
 
 void GFXD3D12Device::setShaderConstBufferInternal(GFXShaderConstBuffer* buffer)
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   // As on D3D11, the buffer is (re)activated at every draw: its values go
+   // into upload memory then, so later changes don't touch recorded draws.
+   if (buffer)
+      static_cast<GFXD3D12ShaderConstBuffer*>(buffer)->activate();
 }
 
 void GFXD3D12Device::setTextureInternal(U32 textureUnit, const GFXTextureObject* texture)

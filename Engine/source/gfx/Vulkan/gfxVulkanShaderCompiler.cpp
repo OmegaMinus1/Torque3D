@@ -338,16 +338,17 @@ static void useUnknownStorageFormats(Vector<U32>& spirv)
    }
 }
 
-bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, const Vector<Macro>& macros,
-                                      U32 cbufferBase, Vector<U32>& outSpirv, String& outLog,
-                                      Vector<String>* outIncludes)
+/// One DXC run of an HLSL file: the arguments both targets share, then the
+/// target's own. Returns the result (the caller releases it), or NULL with
+/// outLog saying why.
+static IDxcResult* runDxc(const String& path, const char* profile, const Vector<GFXVulkanShaderCompiler::Macro>& macros,
+                          const std::vector<std::wstring>& targetArgs, String& outLog, Vector<String>* outIncludes)
 {
-   outSpirv.clear();
    outLog = String::EmptyString;
    if (!loadDXC())
    {
       outLog = "DXC is not available";
-      return false;
+      return NULL;
    }
 
    void* source = NULL;
@@ -355,13 +356,8 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    if (!Torque::FS::ReadFile(path, source, sourceSize, true))
    {
       outLog = String::ToString("could not read '%s'", path.c_str());
-      return false;
+      return NULL;
    }
-
-   const String bBase = String::ToString("%u", cbufferBase);
-   const String tBase = String::ToString("%u", (U32)TextureCompileBase);
-   const String sBase = String::ToString("%u", (U32)SamplerCompileBase);
-   const String uBase = String::ToString("%u", (U32)UavCompileBase);
 
    // std::vector: Torque's Vector moves elements with memcpy, which breaks
    // std::wstring's small-string buffer.
@@ -370,14 +366,7 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    args.push_back(L"-E"); args.push_back(L"main");
    args.push_back(L"-T"); args.push_back(toWide(profile));
    args.push_back(L"-HV"); args.push_back(L"2018");
-   args.push_back(L"-spirv");
-   args.push_back(L"-fspv-target-env=vulkan1.3");
-   args.push_back(L"-fvk-use-dx-layout");
-   args.push_back(L"-fvk-b-shift"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
-   args.push_back(L"-fvk-t-shift"); args.push_back(toWide(tBase.c_str())); args.push_back(L"0");
-   args.push_back(L"-fvk-s-shift"); args.push_back(toWide(sBase.c_str())); args.push_back(L"0");
-   args.push_back(L"-fvk-u-shift"); args.push_back(toWide(uBase.c_str())); args.push_back(L"0");
-   args.push_back(L"-fvk-bind-globals"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
+   args.insert(args.end(), targetArgs.begin(), targetArgs.end());
    args.push_back(L"-Wno-ignored-attributes");
 #ifdef TORQUE_DEBUG
    args.push_back(L"-Zi");
@@ -411,7 +400,7 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    if (FAILED(hr) || !result)
    {
       outLog = "DXC Compile call failed";
-      return false;
+      return NULL;
    }
 
    IDxcBlobUtf8* errors = NULL;
@@ -424,21 +413,101 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
 
    HRESULT status = E_FAIL;
    result->GetStatus(&status);
-   bool ok = SUCCEEDED(status);
+   if (FAILED(status))
+   {
+      result->Release();
+      return NULL;
+   }
+   return result;
+}
+
+/// A DXC output blob's bytes, appended to out.
+static bool takeOutput(IDxcResult* result, DXC_OUT_KIND kind, Vector<U8>& out)
+{
+   out.clear();
+   IDxcBlob* blob = NULL;
+   if (FAILED(result->GetOutput(kind, __uuidof(IDxcBlob), (void**)&blob, NULL)) || !blob)
+      return false;
+   out.setSize((U32)blob->GetBufferSize());
+   if (out.size())
+      dMemcpy(out.address(), blob->GetBufferPointer(), out.size());
+   blob->Release();
+   return !out.empty();
+}
+
+bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, const Vector<Macro>& macros,
+                                      U32 cbufferBase, Vector<U32>& outSpirv, String& outLog,
+                                      Vector<String>* outIncludes)
+{
+   outSpirv.clear();
+
+   const String bBase = String::ToString("%u", cbufferBase);
+   const String tBase = String::ToString("%u", (U32)TextureCompileBase);
+   const String sBase = String::ToString("%u", (U32)SamplerCompileBase);
+   const String uBase = String::ToString("%u", (U32)UavCompileBase);
+
+   std::vector<std::wstring> args;
+   args.push_back(L"-spirv");
+   args.push_back(L"-fspv-target-env=vulkan1.3");
+   args.push_back(L"-fvk-use-dx-layout");
+   args.push_back(L"-fvk-b-shift"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-t-shift"); args.push_back(toWide(tBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-s-shift"); args.push_back(toWide(sBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-u-shift"); args.push_back(toWide(uBase.c_str())); args.push_back(L"0");
+   args.push_back(L"-fvk-bind-globals"); args.push_back(toWide(bBase.c_str())); args.push_back(L"0");
+
+   IDxcResult* result = runDxc(path, profile, macros, args, outLog, outIncludes);
+   if (!result)
+      return false;
+
+   Vector<U8> code;
+   bool ok = takeOutput(result, DXC_OUT_OBJECT, code);
+   result->Release();
    if (ok)
    {
-      IDxcBlob* code = NULL;
-      if (SUCCEEDED(result->GetOutput(DXC_OUT_OBJECT, __uuidof(IDxcBlob), (void**)&code, NULL)) && code)
-      {
-         const U32 words = U32(code->GetBufferSize() / sizeof(U32));
-         outSpirv.setSize(words);
-         dMemcpy(outSpirv.address(), code->GetBufferPointer(), words * sizeof(U32));
-         code->Release();
-      }
+      const U32 words = code.size() / sizeof(U32);
+      outSpirv.setSize(words);
+      dMemcpy(outSpirv.address(), code.address(), words * sizeof(U32));
       ok = !outSpirv.empty();
-      if (ok)
-         useUnknownStorageFormats(outSpirv);
    }
-   result->Release();
+   if (ok)
+      useUnknownStorageFormats(outSpirv);
    return ok;
+}
+
+bool GFXVulkanShaderCompiler::compileDxil(const String& path, const char* profile, const Vector<Macro>& macros,
+                                          Vector<U8>& outDxil, Vector<U8>& outReflection, String& outLog,
+                                          Vector<String>* outIncludes)
+{
+   outDxil.clear();
+   outReflection.clear();
+
+   // Reflection in its own part (-Qstrip_reflect keeps it out of the DXIL
+   // the driver gets); -Qembed_debug only matters with -Zi.
+   std::vector<std::wstring> args;
+   args.push_back(L"-Qstrip_reflect");
+#ifdef TORQUE_DEBUG
+   args.push_back(L"-Qembed_debug");
+#endif
+
+   IDxcResult* result = runDxc(path, profile, macros, args, outLog, outIncludes);
+   if (!result)
+      return false;
+   const bool ok = takeOutput(result, DXC_OUT_OBJECT, outDxil) && takeOutput(result, DXC_OUT_REFLECTION, outReflection);
+   result->Release();
+   if (!ok && outLog.isEmpty())
+      outLog = "DXC produced no DXIL or no reflection";
+   return ok;
+}
+
+bool GFXVulkanShaderCompiler::createReflection(const Vector<U8>& reflection, const void* iid, void** outInterface)
+{
+   *outInterface = NULL;
+   if (!loadDXC() || reflection.empty())
+      return false;
+   DxcBuffer buffer;
+   buffer.Ptr = reflection.address();
+   buffer.Size = reflection.size();
+   buffer.Encoding = 0;
+   return SUCCEEDED(sUtils->CreateReflection(&buffer, *(const IID*)iid, outInterface));
 }

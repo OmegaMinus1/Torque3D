@@ -325,12 +325,13 @@ void ParamsDefHLSL::assignConstantNumbers()
    }
 }
 
-/// DXC (the Vulkan and Metal backends' compiler) has no uniform entry-point
-/// parameters, so for them the uniforms are written as globals before
-/// main. D3D11 keeps FXC's parameter form.
+/// DXC (the Vulkan, D3D12 and Metal backends' compiler) has no uniform
+/// entry-point parameters, so for them the uniforms are written as globals
+/// before main. D3D11 keeps FXC's parameter form.
 static bool uniformsAsGlobals()
 {
-   return GFX && (GFX->getAdapterType() == Vulkan || GFX->getAdapterType() == Metal);
+   return GFX && (GFX->getAdapterType() == Vulkan || GFX->getAdapterType() == Direct3D12 ||
+                  GFX->getAdapterType() == Metal);
 }
 
 static void printUniformGlobals(Stream& stream)

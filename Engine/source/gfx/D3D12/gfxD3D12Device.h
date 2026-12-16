@@ -35,7 +35,9 @@ struct ID3D12CommandAllocator;
 struct ID3D12GraphicsCommandList;
 struct ID3D12Fence;
 struct ID3D12DescriptorHeap;
+struct ID3D12Resource;
 struct IDXGIFactory4;
+struct IUnknown;
 
 /// Direct3D 12 GFX device, in progress (STATUS.md).
 ///
@@ -57,6 +59,13 @@ public:
       FramesInFlight = 2,  ///< as on Vulkan
       MaxRtvs = 256,       ///< render target views in the CPU-only RTV heap
    };
+
+   // Upload memory: pages of 8 MB per frame slot; a slot keeps 64 MB of
+   // pages between frames; past 256 MB in one frame (a level loading),
+   // static uploads submit and wait so the memory is reused.
+   static const U64 UploadPageBytes = 8ull << 20;
+   static const U64 UploadKeepBytes = 64ull << 20;
+   static const U64 UploadFlushBytes = 256ull << 20;
 
    GFXD3D12Device(U32 adapterIndex);
    virtual ~GFXD3D12Device();
@@ -135,6 +144,29 @@ public:
    /// reopens the command list (resizes, shutdown).
    void flushAndWait();
 
+   /// Memory in the frame's upload heap: written by the CPU, read by the GPU
+   /// until this frame slot comes round again.
+   struct UploadAlloc
+   {
+      U8* cpu;
+      U64 gpu;                   ///< GPU virtual address
+      ID3D12Resource* resource;  ///< the upload buffer it is in
+      U64 offset;                ///< from the start of resource
+   };
+   bool allocUpload(U64 size, U64 align, UploadAlloc& out);
+   /// Before a big upload outside drawing (textures, static buffers while a
+   /// level loads, with no present for a while): submits and waits when the
+   /// frame's upload memory has grown past a limit, so it is reused.
+   void maybeFlushUploads();
+   /// Volatile vertex data was written for a draw to come: no flush until it is drawn.
+   void noteVolatileUpload() { mVolatilePending = true; }
+
+   /// Releases a D3D12 object once the GPU is done with the frames that may use it.
+   void releaseLater(IUnknown* object);
+
+   /// The root constant buffer view for a shader stage's b# (GFXD3D12Shader::Stage).
+   void setConstantBuffer(U32 stage, U32 slot, U64 gpuAddress);
+
    /// True when hr succeeded. Logs failures; reports a removed device once
    /// and asks the game to quit.
    static bool checkResult(S32 hr, const char* expr, const char* file, int line);
@@ -167,6 +199,12 @@ private:
    void _waitForFence(U64 value);
    void _reportDeviceRemoved();
    void _releaseAll();
+   /// The GPU is done with slot's last frame: its deferred releases go and
+   /// its upload memory is reused.
+   void _recycleFrame(U32 slot);
+   void _releaseUploadPages();
+   /// A new command list holds no state: everything is set again.
+   void _invalidateCommandListState();
 
    static GFXD3D12Device* smInstance;
    static bool smDeviceLost;
@@ -186,6 +224,23 @@ private:
    U64 mFenceValue;                    ///< last value signalled
    U64 mFrameFence[FramesInFlight];    ///< value that ends each slot's last frame
    U32 mFrameSlot;
+
+   struct UploadPage
+   {
+      ID3D12Resource* resource;
+      U8* cpu;
+      U64 gpu;
+      U64 size;
+      U64 used;
+   };
+   Vector<UploadPage> mUploadPages[FramesInFlight];
+   U32 mUploadPage;                    ///< page being filled in the current slot
+   U64 mUploadBytes;                   ///< handed out since the slot was recycled
+   bool mVolatilePending;
+   Vector<IUnknown*> mDeferredRelease[FramesInFlight];
+
+   U64 mCbvAddress[3][4];              ///< [GFXD3D12Shader::Stage][b#]
+   U32 mCbvDirty;                      ///< bit per stage
 
    ID3D12DescriptorHeap* mRtvHeap;
    U32 mRtvDescSize;
