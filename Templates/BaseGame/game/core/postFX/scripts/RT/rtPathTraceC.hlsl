@@ -1723,7 +1723,12 @@ void ptFinish(PTPath p, inout float3 sum, inout float weightSum)
       weightSum += p.skyShade;
       return;
    }
-   sum += lerp(fogColor * p.w, rad, p.fogClear) + p.scatter;
+   // God rays too: a NaN there reached the screen, and the bloom spread it
+   // into blocks.
+   float3 scatter = p.scatter;
+   if (any(isnan(scatter)) || any(isinf(scatter)))
+      scatter = 0;
+   sum += lerp(fogColor * p.w, rad, p.fogClear) + scatter;
    weightSum += 1.0;
 }
 
