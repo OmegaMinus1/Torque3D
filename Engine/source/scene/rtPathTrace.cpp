@@ -688,7 +688,16 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const F32 shutterOpen = 1.0f - mClampF(smShutterAngle, 0.0f, 360.0f) / 360.0f;
    // A held video frame (captureSamples) opens its shutter where the frame captured before was.
    const bool captureHold = smCaptureSamples > 0 && VIDCAP->isRecording();
-   const bool shutterValid = captureHold ? mCaptureCameraValid : mPrevCameraValid;
+   // A video's first frame has no frame captured before it: the camera
+   // then was wherever the view was before it began (the live view before
+   // a replay), and its shutter blended that place in. Nor does a cut (the
+   // camera put somewhere else) blur across.
+   if (captureHold && !mWasCapturing)
+      mCaptureCameraValid = false;
+   mWasCapturing = captureHold;
+   bool shutterValid = captureHold ? mCaptureCameraValid : mPrevCameraValid;
+   if (shutterValid && ((captureHold ? mCaptureCamera : mPrevCamera).getPosition() - cameraToWorld.getPosition()).len() > 5.0f)
+      shutterValid = false;
    const Point4F shutter(shutterValid ? shutterOpen : 1.0f, 1.0f, mClampF(smEdgeWeight, -1.0f, 1.0f), 0.0f);
    const S32 bounces = mClamp(smBounces, 0, 32);
    const Point4F tracing((F32)bounces, (F32)mClamp(smDiffuseBounces, 0, 32),
