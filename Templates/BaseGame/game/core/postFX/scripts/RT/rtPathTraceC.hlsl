@@ -769,12 +769,13 @@ float3 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
    // raster's water lights it (foamAmbientLerp of it; the rest the map's own colour).
    const float3 foamLight = ambientColor + sunColor * saturate(sunDir.z);
    foam.rgb = lerp(foam.rgb, foam.rgb * foamLight, fp.z);
-   const float delta = saturate(depth / fp.y);
-   float amount = 1.0 - delta * delta;
-   // Thinner at the very edge: a softer shoreline.
-   const float diff = 0.8 - amount;
-   if (diff < 0.0)
-      amount -= amount * abs(diff) / 0.2;
+   // depth is straight down to the bed: the foam is thickest where the
+   // water meets the land and gone a twentieth of foamMaxDepth down (a
+   // quarter metre for the sea's 5), a band along the shore even where
+   // the beach is nearly flat, only its first few centimetres faded in
+   // so the line isn't hard.
+   const float delta = saturate(depth / (0.05 * fp.y));
+   const float amount = (1.0 - delta) * (1.0 - delta) * saturate(depth / 0.04);
    const float k = fp.x * foam.a;
    return foam.rgb * (k * k * amount);
 }
@@ -1436,7 +1437,8 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       // the raster's water adds it; the water under it stays clear.
       if (entering)
       {
-         const float under = found ? hitT - tw : 1.0e6;
+         // How deep the water is there, straight down to what the ray meets under it.
+         const float under = found ? (hitT - tw) * max(-d.z, 0.0) : 1.0e6;
          own += waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
       }
       if (bounce == 0)
