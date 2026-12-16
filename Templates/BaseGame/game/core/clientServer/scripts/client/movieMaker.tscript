@@ -265,7 +265,54 @@ function movieMakerStartCapture()
    $PostFX::HDRPostFX::adaptReset = true;
    startVideoCapture( Canvas, $MovieMaker::movie, $pref::MovieMaker::encoder, $pref::MovieMaker::fps );
    echo( "MovieMaker: rendering about " @ $MovieMaker::frames @ " frames to " @ $MovieMaker::movie );
+   // Timing in the console: where a render loses time (a slow start, stalls later).
+   $MovieMaker::lastFrames = 0;
+   $MovieMaker::lastFrameTime = $MovieMaker::renderStart;
+   $MovieMaker::lastMark = 0;
+   $MovieMaker::lastMarkTime = $MovieMaker::renderStart;
+   $MovieMaker::firstFrameMs = "";
+   $MovieMaker::stalled = false;
+   $MovieMaker::slowestMark = 0;
+   $MovieMaker::slowestMarkMs = 0;
    movieMakerProgress();
+}
+
+/// Logs a line every 100 frames, the first frame, and any 5 s or more without a new frame.
+function movieMakerTiming( %done, %now )
+{
+   if ( %done > $MovieMaker::lastFrames )
+   {
+      if ( $MovieMaker::firstFrameMs $= "" )
+      {
+         $MovieMaker::firstFrameMs = %now - $MovieMaker::renderStart;
+         echo( "MovieMaker: first frame after " @ mFloatLength( $MovieMaker::firstFrameMs / 1000, 1 ) @ " s" );
+      }
+      if ( $MovieMaker::stalled )
+         echo( "MovieMaker: frames again after a stall of " @ mFloatLength( ( %now - $MovieMaker::lastFrameTime ) / 1000, 1 ) @
+               " s at frame " @ $MovieMaker::lastFrames );
+      $MovieMaker::stalled = false;
+      $MovieMaker::lastFrames = %done;
+      $MovieMaker::lastFrameTime = %now;
+   }
+   else if ( !$MovieMaker::stalled && %now - $MovieMaker::lastFrameTime >= 5000 )
+   {
+      $MovieMaker::stalled = true;
+      echo( "MovieMaker: no new frame for 5 s at frame " @ %done );
+   }
+
+   while ( %done >= $MovieMaker::lastMark + 100 )
+   {
+      $MovieMaker::lastMark += 100;
+      %ms = %now - $MovieMaker::lastMarkTime;
+      $MovieMaker::lastMarkTime = %now;
+      if ( %ms > $MovieMaker::slowestMarkMs )
+      {
+         $MovieMaker::slowestMarkMs = %ms;
+         $MovieMaker::slowestMark = $MovieMaker::lastMark;
+      }
+      echo( "MovieMaker: frame " @ $MovieMaker::lastMark @ " at " @ mFloatLength( ( %now - $MovieMaker::renderStart ) / 1000, 1 ) @
+            " s, the last 100 in " @ mFloatLength( %ms / 1000, 1 ) @ " s" );
+   }
 }
 
 /// Progress in the window's title (the picture itself is what's recorded).
@@ -275,6 +322,7 @@ function movieMakerProgress()
       return;
    %elapsed = ( getRealTime() - $MovieMaker::renderStart ) / 1000;
    %done = getVideoCaptureFrames();
+   movieMakerTiming( %done, getRealTime() );
    %text = "Rendering " @ fileBase( $MovieMaker::take ) @ ": frame " @ %done;
    if ( $MovieMaker::frames > 0 )
       %text = %text @ " of about " @ $MovieMaker::frames;
@@ -301,6 +349,7 @@ function movieMakerFinish( %stopped, %exiting )
    $MovieMaker::rendering = false;
    cancel( $MovieMaker::progress );
    movieMakerHoldF8( false );
+   movieMakerTiming( getVideoCaptureFrames(), getRealTime() );
    stopVideoCapture();
    if ( !%exiting )
       deactivatePackage( MovieMakerRender );
@@ -335,6 +384,11 @@ function movieMakerFinish( %stopped, %exiting )
    %where = $MovieMaker::movie @ ( $pref::MovieMaker::encoder $= "THEORA" ? ".ogv" : "/" );
    echo( "MovieMaker: " @ ( %stopped ? "stopped; the frames so far are in " : "done: " ) @ %where @
          " (" @ mFloor( %secs / 60 ) @ " min " @ ( %secs % 60 ) @ " s)" );
+   %frames = $MovieMaker::lastFrames;
+   if ( %frames > 0 && $MovieMaker::firstFrameMs !$= "" )
+      echo( "MovieMaker: timing: " @ %frames @ " frames, first after " @ mFloatLength( $MovieMaker::firstFrameMs / 1000, 1 ) @
+            " s, average " @ mFloatLength( %secs * 1000 / %frames, 0 ) @ " ms a frame, slowest 100 ending at frame " @
+            $MovieMaker::slowestMark @ " in " @ mFloatLength( $MovieMaker::slowestMarkMs / 1000, 1 ) @ " s" );
    // Back to the main menu. Always: when the take plays out, the engine has already deleted the
    // replay's connection, and leaving it there kept the empty view and the movement keys.
    if ( !%exiting )
