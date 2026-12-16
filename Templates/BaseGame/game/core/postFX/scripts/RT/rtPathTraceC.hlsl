@@ -84,6 +84,7 @@ uniform int rotateScale;        // over 1: one pixel of each block this size a f
 uniform int rotateFrame;        // frames traced so far, with rotateScale
 uniform int sampleBase;         // this frame's first sample index (frames since the average started)
 uniform int waterHistory;       // the water moved on this frame: the most samples a pixel on it keeps (0: no cap)
+uniform int waterOnly;          // past maxSamples, traced on for the water: only its pixels change
 
 // The camera now and a frame ago (motion blur): eye, forward, right, up.
 uniform float3 camEye;
@@ -1364,6 +1365,11 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    if (max(thr.x, max(thr.y, thr.z)) <= 0.0)
       return false;
    const uint dim = 32 + bounce * 16;
+   // Seen from in the water, all of it is lit through the moving waves
+   // (caustics, the shafts): kept short like the surface itself, or the
+   // still view gathered them like a long exposure.
+   if (bounce == 0 && inWater >= 0)
+      firstWater = true;
    ptSkipCover = bounce >= 2;
    ptCoverReach = bounce == 1 && diffuseRay && coverReach > 0.0 ? coverReach : 1.0e30;
    const float3 V = -d;
@@ -1797,7 +1803,11 @@ void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weigh
    // picture moves with them rather than averaging them flat (the rest of
    // the view gathers on).
    float keep = 1.0;
-   if (waterHistory > 0 && rotateScale <= 1 && done > float(waterHistory) && countTex[tp].w >= 0.5)
+   const bool onWater = rotateScale <= 1 && countTex[tp].w >= 0.5;
+   // The rest has all its samples: it stays as it is.
+   if (waterOnly != 0 && done > 0 && !onWater)
+      return;
+   if (waterHistory > 0 && onWater && done > float(waterHistory))
    {
       keep = float(waterHistory) / done;
       done = float(waterHistory);

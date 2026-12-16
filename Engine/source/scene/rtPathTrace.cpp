@@ -945,6 +945,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
             c->setSafe(p.shader->getShaderConstHandle("$rotateFrame"), (S32)mRotateFrames);
             c->setSafe(p.shader->getShaderConstHandle("$sampleBase"), (S32)mSampleBase);
             c->setSafe(p.shader->getShaderConstHandle("$waterHistory"), mWaterMoved ? getMax(smWaterHistory, 1) : 0);
+            c->setSafe(p.shader->getShaderConstHandle("$waterOnly"), (S32)(samples >= maxSamples));
             c->setSafe(p.shader->getShaderConstHandle("$benchOpaque"), (S32)(RTPathTrace::smDebug == 10));
             c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
             c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
