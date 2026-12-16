@@ -1526,9 +1526,15 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       float3 next;
       if (rnd(pix, smp, dim) < F)
       {
+         // Off the wave; failing that the ripple, then the flat surface: at
+         // a grazing look a steep wave (the FFT ocean's) can turn even the
+         // ripple's reflection under the water, where it lit the floor as
+         // air: black specks across the sea.
          next = reflect(d, H);
          if (dot(next, sh.Ng) <= 0.0)
             next = reflect(d, sh.N);
+         if (dot(next, sh.Ng) <= 0.0)
+            next = reflect(d, sh.Ng);
          nglos++;
       }
       else
@@ -1536,8 +1542,18 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          next = normalize(R);
          if (dot(next, sh.Ng) >= 0.0)
             next = normalize(refract(d, sh.N, eta));
+         bool through = true;
+         if (dot(next, sh.Ng) >= 0.0 || any(isnan(next)))
+         {
+            // Through the flat surface, or off it where it can't pass
+            // (from below, past the critical angle).
+            const float3 g = refract(d, sh.Ng, eta);
+            through = dot(g, g) > 1e-6;
+            next = through ? normalize(g) : reflect(d, sh.Ng);
+         }
          // Through the surface: into the water, or out of it.
-         inWater = entering ? water : -1;
+         if (through)
+            inWater = entering ? water : -1;
       }
       if (nglos > (uint)tracing.z)
          return false;
