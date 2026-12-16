@@ -527,6 +527,42 @@ void main(uint3 id : SV_DispatchThreadID)
          alb.rgb = clamp(cubicAlb / cubicW, loAlb, hiAlb) * wsum;
       }
    }
+   // Uncovered (the weapon or arms were here a frame ago, or the view's
+   // edge): nothing of this surface was seen here, so it starts over, and
+   // a patch of fresh samples the shape of where they were stood out from
+   // the gathered picture around it (smooth water most of all) until it
+   // caught up. It starts from what its neighbours of the same surface
+   // gathered (nearest ring of them that has any), worth one sample,
+   // so its own samples soon take over.
+   if (wsum <= 0.0 && havePrev && !sky && dist > PT_VIEW_REACH)
+   {
+      const float2 dirs[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1),
+                               float2(0.7071, 0.7071), float2(-0.7071, 0.7071),
+                               float2(0.7071, -0.7071), float2(-0.7071, -0.7071) };
+      for (float r = 4.0; r <= 64.0 && wsum <= 0.0; r *= 2.0)
+      {
+         for (int k = 0; k < 8; k++)
+         {
+            const int2 q = int2(floor(pp + dirs[k] * r + 0.5));
+            if (any(q < 0) || any(q >= int2(viewport.zw)))
+               continue;
+            const int3 lq = int3(q + int2(viewport.xy), 0);
+            const float4 then = prevCountTex.Load(lq);
+            if (!(then.x > 0.0 && then.y >= 0.0 && then.z <= 0.02 &&
+                  abs(then.y - expect) < 0.05 * expect + 0.05 / nearFar.y))
+               continue;
+            const float n = then.x;
+            const float4 a = prevAccumTex.Load(lq);
+            const float4 b = prevAlbedoTex.Load(lq);
+            acc += float4(a.rgb, a.a / n);
+            alb += float4(b.rgb, b.a / n);
+            gd += prevGuideTex.Load(lq);
+            wsum += 1.0;
+         }
+      }
+      cnt = wsum;                     // one sample's worth, once averaged
+      nearShare = 0.0;
+   }
    const float here = sky ? -1.0 : depth;
    if (wsum > 0.0)
    {
