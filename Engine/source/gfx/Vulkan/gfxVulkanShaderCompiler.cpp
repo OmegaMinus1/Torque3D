@@ -107,6 +107,58 @@ namespace
       return String(out.c_str());
    }
 
+   /// DXC never sees a Torque mount ("shadergen:/x.h"): on Windows its path
+   /// code takes "shadergen:" for a drive and hands the include handler
+   /// ".\shadergen:." with the file name gone (then crashes in Compile).
+   /// Mount prefixes become a plain directory, "__mount_shadergen/x.h", in
+   /// the file name and in every #include; the handler maps them back.
+   const char* const sMountDir = "__mount_";
+
+   std::string hideMounts(const char* text, size_t size)
+   {
+      std::string out;
+      out.reserve(size + 64);
+      size_t i = 0;
+      while (i < size)
+      {
+         // A quote, then a name of 2+ word characters, then ":/".
+         if (text[i] == '"' || i == 0)
+         {
+            const size_t nameStart = text[i] == '"' ? i + 1 : i;
+            size_t j = nameStart;
+            while (j < size && (isalnum((U8)text[j]) || text[j] == '_'))
+               j++;
+            if (j - nameStart >= 2 && j + 1 < size && text[j] == ':' && text[j + 1] == '/')
+            {
+               out.append(text + i, nameStart - i);
+               out.append(sMountDir);
+               out.append(text + nameStart, j - nameStart);
+               out.push_back('/');
+               i = j + 2;
+               continue;
+            }
+         }
+         out.push_back(text[i++]);
+      }
+      return out;
+   }
+
+   /// "dir/__mount_shadergen/x.h" back to "shadergen:/x.h". The last mount
+   /// wins: DXC first tries an include beside the including file, which may
+   /// itself sit under a mount ("__mount_shadergen/a/__mount_shadergen/x.h").
+   String showMounts(const String& path)
+   {
+      const std::string s(path.c_str());
+      const size_t at = s.rfind(sMountDir);
+      if (at == std::string::npos)
+         return path;
+      String rest = String(s.c_str() + at + dStrlen(sMountDir));
+      const String::SizeType slash = rest.find('/');
+      if (slash == String::NPos)
+         return path;
+      return rest.substr(0, slash) + ":/" + rest.substr(slash + 1);
+   }
+
    /// DXC hands includes to the handler as "<including file's dir>/<name>".
    /// Turn that back into something Torque's file system can open: drop
    /// "./" segments, and keep a mount path such as "shadergen:/x.h" whole.
@@ -114,6 +166,7 @@ namespace
    {
       String path = raw;
       path.replace('\\', '/');
+      path = showMounts(path);
 
       // A Torque mount ("name:/...") somewhere after a joined directory.
       const String::SizeType mount = path.find(":/");
@@ -161,7 +214,10 @@ namespace
             {
                const String::SizeType slash = rest.find('/');
                if (slash == String::NPos)
+               {
+                  Con::warnf("GFXVulkanShaderCompiler: include '%s' (as '%s') not found", toUTF8(pFilename).c_str(), path.c_str());
                   return E_FAIL; // DXC goes on to its other search paths
+               }
                rest = rest.substr(slash + 1);
                found = Torque::FS::ReadFile(rest, data, size, true);
             }
@@ -170,9 +226,10 @@ namespace
          if (mOpened && !mOpened->contains(foundPath))
             mOpened->push_back(foundPath);
 
-         IDxcBlobEncoding* blob = NULL;
-         const HRESULT hr = mUtils->CreateBlob(data, size, DXC_CP_UTF8, &blob);
+         const std::string text = hideMounts((const char*)data, size);
          delete[] (U8*)data;
+         IDxcBlobEncoding* blob = NULL;
+         const HRESULT hr = mUtils->CreateBlob(text.data(), (UINT32)text.size(), DXC_CP_UTF8, &blob);
          if (FAILED(hr))
             return hr;
          *ppIncludeSource = blob;
@@ -309,7 +366,7 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    // std::vector: Torque's Vector moves elements with memcpy, which breaks
    // std::wstring's small-string buffer.
    std::vector<std::wstring> args;
-   args.push_back(toWide(path.c_str()));
+   args.push_back(toWide(hideMounts(path.c_str(), path.length()).c_str()));
    args.push_back(L"-E"); args.push_back(L"main");
    args.push_back(L"-T"); args.push_back(toWide(profile));
    args.push_back(L"-HV"); args.push_back(L"2018");
@@ -339,16 +396,17 @@ bool GFXVulkanShaderCompiler::compile(const String& path, const char* profile, c
    for (U32 i = 0; i < args.size(); i++)
       argPtrs.push_back(args[i].c_str());
 
+   const std::string text = hideMounts((const char*)source, sourceSize);
+   delete[] (U8*)source;
    DxcBuffer buffer;
-   buffer.Ptr = source;
-   buffer.Size = sourceSize;
+   buffer.Ptr = text.data();
+   buffer.Size = text.size();
    buffer.Encoding = DXC_CP_UTF8;
 
    IncludeHandler* includes = new IncludeHandler(sUtils, outIncludes);
    IDxcResult* result = NULL;
    HRESULT hr = sCompiler->Compile(&buffer, argPtrs.address(), argPtrs.size(), includes, __uuidof(IDxcResult), (void**)&result);
    includes->Release();
-   delete[] (U8*)source;
 
    if (FAILED(hr) || !result)
    {
