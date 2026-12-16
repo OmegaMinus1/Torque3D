@@ -57,6 +57,8 @@ extern ColorI gCanvasClearColor;
 
 IMPLEMENT_CO_NETOBJECT_V1(WaterPlane);
 
+bool WaterPlane::smFFTWaves = true;
+
 ConsoleDocClass( WaterPlane,
    "@brief Represents a large body of water stretching to the horizon in all directions.\n\n"
 
@@ -178,6 +180,11 @@ void WaterPlane::initPersistFields()
          "The random sea: another seed, another arrangement of the same waves." );
 
    endGroup( "FFT ocean" );
+
+   Con::addVariable( "$pref::Water::fftWaves", TypeBool, &WaterPlane::smFFTWaves,
+      "False draws fftOcean water planes with their classic, gentler waves in place of the FFT "
+      "ocean's swell. Only the raster's drawing: the path tracer's water is not affected.\n"
+      "@ingroup Rendering" );
 
    Parent::initPersistFields();
 
@@ -820,7 +827,7 @@ void WaterPlane::prepRenderImage( SceneRenderState *state )
    // surface lies flat as the traced one: see setShaderParams).
    mFFTReady = false;
    bool viewLens;
-   if ( mFFTOcean && !mBasicLighting && WaterFFT::isSupported() &&
+   if ( mFFTOcean && smFFTWaves && !mBasicLighting && WaterFFT::isSupported() &&
         !RTPathTrace::coversTranslucentBin( state, viewLens ) )
    {
       if ( !mFFT )

@@ -102,6 +102,7 @@ private:
    WaterFFT::Settings mFFTSettings;
    WaterFFT*          mFFT;
    bool               mFFTReady;          ///< Updated for this frame.
+   static bool        smFFTWaves;         ///< $pref::Water::fftWaves: off draws the classic waves.
    BaseMatInstance*   mFFTMat[FFTMatCount];
    WaterMatParams     mFFTMatParams[FFTMatCount];
    MaterialParameterHandle* mFFTDispSC[FFTMatCount][WaterFFT::Cascades];
