@@ -530,6 +530,25 @@ bool rayMeetsRiverBox(int i, float3 o, float3 d, float tMin, float tMax)
    return enter <= leave;
 }
 
+// Whether p lies under a flat body other than river w (the sea a river runs
+// down into): there the river is the sea's water, its surface none (Pacific's
+// lower river ends metres below the sea, and its slope under the sea read as
+// a second surface, pale, with a hard edge where it crosses the sea's).
+bool waterLevel(int i, float2 p, out float level, out float depth);
+
+bool riverUnderSea(int w, float3 p)
+{
+   for (int j = 0; j < waterCount; j++)
+   {
+      if (j == w || (int)waterRiver[j].y >= 2)
+         continue;
+      float level, depth;
+      if (waterLevel(j, p.xy, level, depth) && p.z < level)
+         return true;
+   }
+   return false;
+}
+
 // The nearest water surface along the ray before tMax: its distance, its
 // normal (upward), and the body, or -1. Flat bodies are their level within
 // their box; rivers the quads between their slices.
@@ -551,11 +570,11 @@ int traceWater(float3 o, float3 d, float tMin, float tMax, out float tw, out flo
             const float3 l0 = riverLeft[k].xyz, r0 = riverRight[k].xyz;
             const float3 l1 = riverLeft[k + 1].xyz, r1 = riverRight[k + 1].xyz;
             float t = rayTriangle(o, d, l0, r0, r1);
-            bool hit = t > tMin && t < tw;
+            bool hit = t > tMin && t < tw && !riverUnderSea(i, o + d * t);
             if (hit)
                tw = t;
             t = rayTriangle(o, d, l0, r1, l1);
-            if (t > tMin && t < tw)
+            if (t > tMin && t < tw && !riverUnderSea(i, o + d * t))
             {
                tw = t;
                hit = true;
@@ -796,7 +815,8 @@ int waterAround(float3 p)
    for (int i = 0; i < waterCount; i++)
    {
       float level, depth;
-      if (waterLevel(i, p.xy, level, depth) && p.z < level && p.z > level - depth)
+      if (waterLevel(i, p.xy, level, depth) && p.z < level && p.z > level - depth &&
+          !((int)waterRiver[i].y >= 2 && riverUnderSea(i, p)))
          return i;
    }
    return -1;
