@@ -27,6 +27,8 @@
 #include "gfx/gfxTextureObject.h"
 #include "gfx/D3D12/gfxD3D12Api.h"
 #include "windowManager/platformWindow.h"
+#include "gfx/bitmap/gBitmap.h"
+#include "gfx/screenshot.h"
 
 //-----------------------------------------------------------------------------
 // GFXD3D12WindowTarget
@@ -37,7 +39,14 @@ GFXD3D12WindowTarget::GFXD3D12WindowTarget(PlatformWindow* window)
      mSize(0, 0),
      mSwapChain(NULL),
      mCurrent(0),
-     mCurrentIsTarget(false)
+     mCurrentIsTarget(false),
+     mCaptureBuffer(NULL),
+     mCaptureBytes(0),
+     mCaptureWidth(0),
+     mCaptureHeight(0),
+     mCaptureRowPitch(0),
+     mCaptureReady(false),
+     mCaptureRequested(false)
 {
    for (U32 i = 0; i < BufferCount; i++)
    {
@@ -58,6 +67,7 @@ GFXD3D12WindowTarget::~GFXD3D12WindowTarget()
       for (U32 i = 0; i < BufferCount; i++)
          device->freeRtv(mRtvs[i]);
    }
+   d3d12Release(mCaptureBuffer);
    d3d12Release(mSwapChain);
 }
 
@@ -181,7 +191,7 @@ void GFXD3D12WindowTarget::activate()
    if (!device || !_ensureSwapChain() || !mBuffers[mCurrent])
    {
       if (device)
-         device->setRenderTargetViews(NULL, 0);
+         device->setRenderTargetViews(NULL, NULL, 0);
       stateApplied();
       return;
    }
@@ -194,7 +204,8 @@ void GFXD3D12WindowTarget::activate()
    }
 
    const U64 rtv = device->getRtvHandle(mRtvs[mCurrent]);
-   device->setRenderTargetViews(&rtv, 1);
+   const U32 format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;   // the views of _getBuffers
+   device->setRenderTargetViews(&rtv, &format, 1);
    stateApplied();
 }
 
@@ -204,6 +215,11 @@ bool GFXD3D12WindowTarget::present()
    if (!device || GFXD3D12Device::isDeviceLost() || !_ensureSwapChain())
       return false;
 
+   if ((gScreenShot && gScreenShot->isPending()) || mCaptureRequested)
+   {
+      _recordCapture();
+      mCaptureRequested = false;
+   }
    if (mCurrentIsTarget && mBuffers[mCurrent])
    {
       D3D12_RESOURCE_BARRIER b = d3d12Transition(mBuffers[mCurrent], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
@@ -243,6 +259,99 @@ void GFXD3D12WindowTarget::resetMode()
    else
       mSize = _wantedSize();
    mWindow->setSuppressReset(false);
+}
+
+void GFXD3D12WindowTarget::_recordCapture()
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   ID3D12Resource* buffer = mBuffers[mCurrent];
+   if (!device || !buffer || !device->getCommandList())
+      return;
+
+   const D3D12_RESOURCE_DESC desc = buffer->GetDesc();
+   D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
+   UINT rows = 0;
+   UINT64 rowSize = 0, total = 0;
+   device->getD3DDevice()->GetCopyableFootprints(&desc, 0, 1, 0, &fp, &rows, &rowSize, &total);
+   if (!mCaptureBuffer || mCaptureBytes < total)
+   {
+      d3d12Release(mCaptureBuffer);
+      D3D12_HEAP_PROPERTIES heap = {};
+      heap.Type = D3D12_HEAP_TYPE_READBACK;
+      D3D12_RESOURCE_DESC bufDesc = {};
+      bufDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+      bufDesc.Width = total;
+      bufDesc.Height = 1;
+      bufDesc.DepthOrArraySize = 1;
+      bufDesc.MipLevels = 1;
+      bufDesc.SampleDesc.Count = 1;
+      bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+      if (!D3D12_CHECK(device->getD3DDevice()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufDesc,
+                                                                        D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+                                                                        IID_PPV_ARGS(&mCaptureBuffer))))
+      {
+         mCaptureBuffer = NULL;
+         return;
+      }
+      mCaptureBuffer->SetName(L"Torque back buffer capture");
+      mCaptureBytes = total;
+   }
+
+   // Rendered (or only presented, when nothing drew this frame) -> copy
+   // source -> present; present() then has no barrier left to record.
+   const D3D12_RESOURCE_STATES from = mCurrentIsTarget ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_PRESENT;
+   D3D12_RESOURCE_BARRIER b = d3d12Transition(buffer, from, D3D12_RESOURCE_STATE_COPY_SOURCE);
+   device->getCommandList()->ResourceBarrier(1, &b);
+   D3D12_TEXTURE_COPY_LOCATION src = {};
+   src.pResource = buffer;
+   src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+   src.SubresourceIndex = 0;
+   D3D12_TEXTURE_COPY_LOCATION dst = {};
+   dst.pResource = mCaptureBuffer;
+   dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+   dst.PlacedFootprint = fp;
+   device->getCommandList()->CopyTextureRegion(&dst, 0, 0, 0, &src, NULL);
+   b = d3d12Transition(buffer, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
+   device->getCommandList()->ResourceBarrier(1, &b);
+   mCurrentIsTarget = false;
+
+   mCaptureWidth = (U32)desc.Width;
+   mCaptureHeight = desc.Height;
+   mCaptureRowPitch = fp.Footprint.RowPitch;
+   mCaptureReady = true;
+}
+
+GBitmap* GFXD3D12WindowTarget::captureBackBuffer()
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!mCaptureReady || !mCaptureBuffer || !device)
+      return NULL;
+
+   // The copy was submitted with the last present.
+   device->flushAndWait();
+   void* mapped = NULL;
+   D3D12_RANGE range = { 0, (SIZE_T)mCaptureBytes };
+   if (!D3D12_CHECK(mCaptureBuffer->Map(0, &range, &mapped)))
+      return NULL;
+
+   // RGB like the GL and D3D11 captures: tiled screenshots copy rows
+   // assuming three bytes a pixel. The buffers are RGBA.
+   GBitmap* bitmap = new GBitmap(mCaptureWidth, mCaptureHeight, false, GFXFormatR8G8B8);
+   U8* dest = bitmap->getWritableBits();
+   for (U32 y = 0; y < mCaptureHeight; y++)
+   {
+      const U8* src = (const U8*)mapped + (U64)y * mCaptureRowPitch;
+      for (U32 x = 0; x < mCaptureWidth; x++, src += 4, dest += 3)
+      {
+         dest[0] = src[0];
+         dest[1] = src[1];
+         dest[2] = src[2];
+      }
+   }
+   D3D12_RANGE noWrite = { 0, 0 };
+   mCaptureBuffer->Unmap(0, &noWrite);
+   mCaptureReady = false;
+   return bitmap;
 }
 
 void GFXD3D12WindowTarget::resolveTo(GFXTextureObject* tex)
@@ -325,7 +434,7 @@ void GFXD3D12TextureTarget::activate()
    // Milestone 3: OMSetRenderTargets with this target's RTVs and DSV. Until
    // then nothing is bound, so clears meant for it don't hit the window.
    if (GFXD3D12Device* device = GFXD3D12Device::getInstance())
-      device->setRenderTargetViews(NULL, 0);
+      device->setRenderTargetViews(NULL, NULL, 0);
    stateApplied();
 }
 

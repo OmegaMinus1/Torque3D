@@ -55,6 +55,10 @@ public:
    /// A draw reads the buffer: a buffer in COMMON is promoted to its read
    /// state, which a later copy in the same command list must leave by a barrier.
    void noteRead();
+   /// Before a draw: a volatile buffer locked in the other frame slot is
+   /// copied into this slot's upload memory (D3D11 keeps volatile contents
+   /// until the next lock). False when there is nothing valid to draw.
+   bool prepareForDraw();
 
 private:
    bool _createDefaultBuffer();
@@ -76,6 +80,9 @@ private:
    U32 mLockStart;
    U32 mLockEnd;
    ID3D12Resource* mLockUpload;   ///< upload page the lock memory is in
+   U8* mVolatileCpu;              ///< a volatile buffer's memory, from its start
+   U32 mVolatileSlot;             ///< frame slot and epoch it was taken in
+   U64 mVolatileEpoch;
    U64 mLockUploadOffset;
 };
 
@@ -95,6 +102,7 @@ public:
    U64 getGpuAddress() const { return mStorage.getGpuAddress(); }
    U32 getByteSize() const { return mStorage.getViewSize(); }
    void noteRead() { mStorage.noteRead(); }
+   bool prepareForDraw() { return mStorage.prepareForDraw(); }
 
 private:
    GFXD3D12BufferStorage mStorage;
@@ -117,6 +125,7 @@ public:
    U64 getGpuAddress() const { return mStorage.getGpuAddress(); }
    U32 getByteSize() const { return mStorage.getViewSize(); }
    void noteRead() { mStorage.noteRead(); }
+   bool prepareForDraw() { return mStorage.prepareForDraw(); }
 
 private:
    GFXD3D12BufferStorage mStorage;

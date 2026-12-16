@@ -50,7 +50,15 @@ public:
    void zombify() override {}
    void resurrect() override {}
 
+   /// The back buffer copied out at the last present while a screenshot was
+   /// pending or a capture asked for (RGB, as the D3D11 capture); NULL when
+   /// nothing was copied. The caller owns it.
+   class GBitmap* captureBackBuffer();
+   void requestCapture() { mCaptureRequested = true; }
+
 private:
+   /// Records the copy of the current back buffer into mCaptureBuffer.
+   void _recordCapture();
    /// Makes the swap chain the first time it is needed. False without one.
    bool _ensureSwapChain();
    void _getBuffers();
@@ -65,6 +73,12 @@ private:
    U32 mRtvs[BufferCount];
    U32 mCurrent;           ///< the back buffer being drawn
    bool mCurrentIsTarget;  ///< it is in the render target state (else present)
+
+   ID3D12Resource* mCaptureBuffer;   ///< readback
+   U64 mCaptureBytes;
+   U32 mCaptureWidth, mCaptureHeight, mCaptureRowPitch;
+   bool mCaptureReady;
+   bool mCaptureRequested;
 };
 
 /// Render-to-texture target. Keeps what is attached to each slot; milestone

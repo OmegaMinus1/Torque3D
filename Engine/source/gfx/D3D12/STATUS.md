@@ -4,7 +4,7 @@ Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
 
 **Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
 
-**Milestone 2 is under way**: shaders compile to DXIL with their constants, vertex and index buffers and textures live on the GPU; the root signature, pipeline states and draws are next. The rows below say what is done. What is left is still the **skeleton** described below.
+**Milestone 2 is under way**: shaders compile to DXIL with their constants, vertex and index buffers and textures live on the GPU, and the window draws: the loading screen and menus render to the back buffer with the debug layer silent. Texture targets and depth (milestone 3) are next; until then draws into texture targets are skipped. The rows below say what is done. What is left is still the **skeleton** described below.
 
 This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
@@ -61,13 +61,13 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Volatile and dynamic data through a per-frame upload ring | Done | `allocUpload`: 8 MB pages per frame slot. Volatile buffers are read where they were written; dynamic ones are copied like static ones. |
 | Textures: 2D, 3D, cube, arrays, mips, BC formats, uploads | Done | `GFXD3D12Image`: committed resources in the shader-read state, a view in a CPU-only SRV heap (65536 slots), uploads through `GetCopyableFootprints` and `CopyTextureRegion`, readback for `copyToBmp`. RGBA byte order as on Vulkan; 32-bit DDS data has red and blue swapped at load. A bitmap's missing mips are built on the CPU (no `GenerateMips`); `generateMipMaps` waits for compute (milestone 4). |
 | Format support (`CheckFeatureSupport`) | Done | `getFormatSupport`; `selectSupportedFormat` as D3D11; render targets in an unsupported format fall back to RGBA8 |
-| Descriptor heaps: CBV/SRV/UAV, sampler, per-draw tables | Missing | |
-| Root signature for the engine's register layout | Missing | Including the unbounded bindless range in `space2` (`WORKLIST.md` Phase 2) |
+| Descriptor heaps: CBV/SRV/UAV, sampler, per-draw tables | Done | Texture views are copied at draw time into a shader-visible page of 65536 per frame slot; a full page adds another and rebinds the heaps, never a flush. Sampler sets are deduplicated in a 2048-entry heap. Unbound units read a null view, unset constant buffers a zeroed 64 KB buffer. |
+| Root signature for the engine's register layout | Done | One 1.0 signature: root CBVs b0-b3 for VS, PS and GS, and t0-t15 / s0-s15 tables visible to every stage. Still to come: the unbounded bindless range in `space2`, including the unbounded bindless range in `space2` (`WORKLIST.md` Phase 2) |
 | HLSL to DXIL with DXC, reflection, constant handles | Done | `vs/ps/gs_6_0`, `TORQUE_D3D12=1`; `ID3D12ShaderReflection` gives the buffers, constants and sampler registers. Compute waits for milestone 4. |
 | Constant buffers (per-frame ring, D3D11 layout) | Done | Each `activate` copies the buffers into upload memory and sets root CBVs b0-b3 per stage |
-| Pipeline state objects from state block, vertex format and shader; cache | Skeleton | `GFXD3D12StateBlock` keeps the description |
-| Vertex declarations to input layouts | Skeleton | `GFXD3D12VertexDecl` keeps the format |
-| `drawPrimitive`, `drawIndexedPrimitive`, instancing | Skeleton | Count draw calls and polygons only |
+| Pipeline state objects from state block, vertex format and shader; cache | Done | Cached by shader, input layout, state block, topology type and target formats. Blending is turned off for targets that cannot blend. Depth is off until a depth buffer is bound (milestone 3). |
+| Vertex declarations to input layouts | Done | D3D11's semantics; stream 1 is per-instance when instancing |
+| `drawPrimitive`, `drawIndexedPrimitive`, instancing | Done | Volatile vertex data written in the other frame slot is copied forward, as D3D11 keeps it until the next lock |
 | Occlusion queries, timestamp queries | Skeleton | Always "not occluded" |
 | Debug events (PIX markers) | Skeleton | No-ops |
 | *Done when:* the menus and a demo level draw, matching D3D11 within the tolerance the Vulkan renderer meets against GL. | | |
@@ -80,7 +80,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | `clear`, `clearColorAttachment` | Skeleton | |
 | Resolve, MSAA, `resolveTo`, mip generation after rendering | Skeleton | |
 | `copyResource` (cube face to 2D) | Done | `GFXD3D12Image::copyFrom` |
-| Window target `resolveTo`, screenshots | Skeleton | `gScreenShot` is the base class: captures nothing |
+| Window target `resolveTo`, screenshots | Partly | Screenshots copy the back buffer out at present into a readback buffer, as on Vulkan. `resolveTo` is still missing. |
 | Resource state tracking and barriers | Missing | |
 | Multiple windows (the editors) | Missing | |
 | *Done when:* every demo level, the editors and screenshots match D3D11. | | |

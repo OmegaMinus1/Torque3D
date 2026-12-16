@@ -52,34 +52,49 @@ private:
    String mAdapterName;
 };
 
-/// State block: keeps the description. Milestone 2 builds pipeline state
-/// objects from it, the vertex format and the shader.
+struct GFXD3D12StateBlockData;   // gfxD3D12Pipeline.h
+struct GFXD3D12VertexDeclData;
+
+/// State block: its blend, rasterizer, depth-stencil and sampler
+/// descriptions (GFXD3D12StateBlockData), which pipeline states and sampler
+/// tables are made from.
 class GFXD3D12StateBlock : public GFXStateBlock
 {
 public:
    explicit GFXD3D12StateBlock(const GFXStateBlockDesc& desc);
+   ~GFXD3D12StateBlock();
 
    U32 getHashValue() const override { return mHash; }
    const GFXStateBlockDesc& getDesc() const override { return mDesc; }
+   const GFXD3D12StateBlockData& getData() const { return *mData; }
 
    void zombify() override {}
    void resurrect() override {}
 
+   /// The device's sampler table for these samplers, valid while the
+   /// sampler heap generation matches.
+   U32 mSamplerTable;
+   U32 mSamplerGeneration;
+
 private:
    GFXStateBlockDesc mDesc;
    U32 mHash;
+   GFXD3D12StateBlockData* mData;
 };
 
-/// Vertex declaration: the format it was made from. Milestone 2 turns it
-/// into D3D12_INPUT_ELEMENT_DESCs for the pipeline state.
+/// Vertex declaration: the format's input elements, with a number that
+/// names it in pipeline cache keys.
 class GFXD3D12VertexDecl : public GFXVertexDecl
 {
 public:
-   explicit GFXD3D12VertexDecl(const GFXVertexFormat* format) : mFormat(format) {}
-   const GFXVertexFormat* getFormat() const { return mFormat; }
+   explicit GFXD3D12VertexDecl(const GFXVertexFormat* format);
+   ~GFXD3D12VertexDecl();
+   const GFXD3D12VertexDeclData& getData() const { return *mData; }
+   U32 getId() const { return mId; }
 
 private:
-   const GFXVertexFormat* mFormat;
+   GFXD3D12VertexDeclData* mData;
+   U32 mId;
 };
 
 /// Occlusion query. Reports "not occluded" so nothing is culled by it;

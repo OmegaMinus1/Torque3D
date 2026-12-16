@@ -29,9 +29,13 @@
 #include "gfx/D3D12/gfxD3D12Target.h"
 #include "gfx/D3D12/gfxD3D12Resources.h"
 #include "gfx/D3D12/gfxD3D12Api.h"
+#include "gfx/D3D12/gfxD3D12Pipeline.h"
+#include "materials/shaderData.h"
+#include "shaderGen/shaderGen.h"
 #include "gfx/screenshot.h"
 #include "core/util/safeDelete.h"
 #include "windowManager/platformWindow.h"
+#include "windowManager/platformWindowMgr.h"
 
 #include <stdlib.h>
 
@@ -92,6 +96,31 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    dMemset(mCbvAddress, 0, sizeof(mCbvAddress));
    for (U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
       mCurrentSrv[i] = U32_MAX;
+   for (U32 i = 0; i < GS_COUNT; i++)
+      mModelViewProjSC[i] = NULL;
+   for (U32 i = 0; i < 8; i++)
+      mCurrentRtvFormats[i] = DXGI_FORMAT_UNKNOWN;
+   mStateBlock = NULL;
+   mVertexDecl = NULL;
+   for (U32 i = 0; i < FramesInFlight; i++)
+      mSlotEpoch[i] = 0;
+   mRootSignature = NULL;
+   mViewPage = 0;
+   mViewDescSize = 0;
+   mSamplerHeap = NULL;
+   mSamplerUsed = 0;
+   mSamplerDescSize = 0;
+   mSamplerGeneration = 0;
+   mNullSrv = U32_MAX;
+   mNullCbvBuffer = NULL;
+   mNullCbv = 0;
+   mHeapsBound = false;
+   mRootSignatureBound = false;
+   mBoundPipeline = NULL;
+   mBoundTopology = U32_MAX;
+   mBoundSamplerTable = U32_MAX;
+   mBoundStencilRef = U32_MAX;
+   mScissorSet = false;
    for (U32 i = 0; i < VERTEX_STREAM_COUNT; i++)
    {
       mCurrentVB[i] = NULL;
@@ -256,7 +285,7 @@ bool GFXD3D12Device::_createDevice()
    for (S32 i = MaxSrvs - 1; i >= 0; i--)
       mFreeSrvs.push_back((U32)i);
 
-   return true;
+   return _createDrawResources();
 }
 
 void GFXD3D12Device::_logCapabilities()
@@ -302,6 +331,27 @@ void GFXD3D12Device::_logCapabilities()
                mPassesRtGate ? "passes" : "fails");
 }
 
+/// Screenshots: the window target copies its back buffer out at present
+/// while one is pending, as on Vulkan.
+class GFXD3D12ScreenShot : public ScreenShot
+{
+protected:
+   GBitmap* _captureBackBuffer() override
+   {
+      GFXD3D12WindowTarget* target = dynamic_cast<GFXD3D12WindowTarget*>(GFX->getActiveRenderTarget());
+      // Outside rendering the active target may be a texture target: use
+      // the first window's.
+      if (!target && WindowManager && WindowManager->getFirstWindow())
+         target = dynamic_cast<GFXD3D12WindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+      if (!target)
+         return NULL;
+      GBitmap* bitmap = target->captureBackBuffer();
+      // Nothing copied at the last present: ask for the next one.
+      if (!bitmap && !isPending())
+         target->requestCapture();
+      return bitmap;
+   }
+};
 void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
 {
    if (!_createDevice())
@@ -321,7 +371,7 @@ void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
    mDeviceSwizzle24 = &Swizzles::rgb;
    GFXD3D12InitFormats();
 
-   gScreenShot = new ScreenShot();
+   gScreenShot = new GFXD3D12ScreenShot();
 
    mInitialized = true;
    deviceInited();
@@ -332,6 +382,12 @@ void GFXD3D12Device::preDestroy()
    // Nothing may be freed while the GPU still uses it.
    if (mD3DDevice)
       flushAndWait();
+   for (U32 i = 0; i < GS_COUNT; i++)
+   {
+      mGenericShaderBuffer[i] = NULL;
+      mGenericShader[i] = NULL;
+   }
+   mCurrentShader = NULL;
    Parent::preDestroy();
 }
 
@@ -357,6 +413,18 @@ void GFXD3D12Device::_releaseAll()
    _releaseUploadPages();
    d3d12Release(mRtvHeap);
    d3d12Release(mSrvHeap);
+   for (Map<U64, ID3D12PipelineState*>::Iterator i = mPipelines.begin(); i != mPipelines.end(); ++i)
+      d3d12Release(i->value);
+   mPipelines.clear();
+   d3d12Release(mRootSignature);
+   for (U32 slot = 0; slot < FramesInFlight; slot++)
+   {
+      for (U32 i = 0; i < mViewPages[slot].size(); i++)
+         d3d12Release(mViewPages[slot][i].heap);
+      mViewPages[slot].clear();
+   }
+   d3d12Release(mSamplerHeap);
+   d3d12Release(mNullCbvBuffer);
    d3d12Release(mCmdList);
    for (U32 i = 0; i < FramesInFlight; i++)
       d3d12Release(mAllocators[i]);
@@ -437,12 +505,36 @@ void GFXD3D12Device::_invalidateCommandListState()
    mCurrentRtvCount = 0;
    mRTDirty = true;
    mViewportDirty = true;
+   // Constants live in upload memory recycled with their frame slot: a new
+   // list must not point at an older frame's (the zero buffer until set).
+   dMemset(mCbvAddress, 0, sizeof(mCbvAddress));
    mCbvDirty = 0x7;
    mSrvDirty = true;
+   mHeapsBound = false;
+   mRootSignatureBound = false;
+   mBoundPipeline = NULL;
+   mBoundTopology = U32_MAX;
+   mBoundSamplerTable = U32_MAX;
+   mBoundStencilRef = U32_MAX;
+   mScissorSet = false;
 }
 
 void GFXD3D12Device::_recycleFrame(U32 slot)
 {
+   // The GPU is done with the slot's descriptors: its first view page is
+   // reused, pages a busy frame added go.
+   Vector<ViewPage>& views = mViewPages[slot];
+   while (views.size() > 1)
+   {
+      views.last().heap->Release();
+      views.pop_back();
+   }
+   if (views.size())
+      views[0].used = 0;
+   if (slot == mFrameSlot)
+      mViewPage = 0;
+   mSlotEpoch[slot]++;
+
    for (U32 i = 0; i < mDeferredRelease[slot].size(); i++)
       mDeferredRelease[slot][i]->Release();
    mDeferredRelease[slot].clear();
@@ -638,10 +730,12 @@ U32 GFXD3D12Device::getFormatSupport(U32 dxgiFormat) const
    return (U32)support.Support1;
 }
 
-void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, U32 count)
+void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count)
 {
    mCurrentRtvCount = getMin(count, 8U);
    D3D12_CPU_DESCRIPTOR_HANDLE handles[8];
+   for (U32 i = 0; i < 8; i++)
+      mCurrentRtvFormats[i] = i < mCurrentRtvCount ? formats[i] : DXGI_FORMAT_UNKNOWN;
    for (U32 i = 0; i < mCurrentRtvCount; i++)
    {
       mCurrentRtvs[i] = rtvs[i];
@@ -888,7 +982,8 @@ GFXVertexDecl* GFXD3D12Device::allocVertexDecl(const GFXVertexFormat* vertexForm
 
 void GFXD3D12Device::setStateBlockInternal(GFXStateBlock* block, bool force)
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   // Pipeline states and sampler tables are picked from it at draw time.
+   mStateBlock = static_cast<GFXD3D12StateBlock*>(block);
 }
 
 void GFXD3D12Device::setShaderConstBufferInternal(GFXShaderConstBuffer* buffer)
@@ -907,6 +1002,7 @@ void GFXD3D12Device::setTextureInternal(U32 textureUnit, const GFXTextureObject*
 
 void GFXD3D12Device::setVertexDecl(const GFXVertexDecl* decl)
 {
+   mVertexDecl = static_cast<const GFXD3D12VertexDecl*>(decl);
 }
 
 void GFXD3D12Device::setVertexStream(U32 stream, GFXVertexBuffer* buffer)
@@ -967,6 +1063,14 @@ void GFXD3D12Device::_updateRenderTargets()
       vp.MinDepth = 0.0f;
       vp.MaxDepth = 1.0f;
       mCmdList->RSSetViewports(1, &vp);
+   }
+   if (!mScissorSet && mCmdListOpen)
+   {
+      // D3D12 clips to the scissor rect always; the engine never sets one
+      // (D3D11 runs with the scissor test off): cover any target.
+      const D3D12_RECT all = { 0, 0, D3D12_VIEWPORT_BOUNDS_MAX, D3D12_VIEWPORT_BOUNDS_MAX };
+      mCmdList->RSSetScissorRects(1, &all);
+      mScissorSet = true;
    }
    mViewportDirty = false;
 }
@@ -1055,25 +1159,513 @@ void GFXD3D12Device::clearColorAttachment(const U32 attachment, const LinearColo
 
 void GFXD3D12Device::drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount)
 {
-   if (mStateDirty)
-      updateStates();
-   GFXD3D12_NOT_IMPLEMENTED();
+   if (_prepareDraw(primType, false))
+   {
+      // Stream 0's frequency is the instance count, as on D3D11.
+      const U32 instances = mVBFrequency[0] ? mVBFrequency[0] : 1;
+      mCmdList->DrawInstanced(GFXD3D12IndexCount(primType, primitiveCount), instances, vertexStart, 0);
+   }
 
    mDeviceStatistics.mDrawCalls++;
-   mDeviceStatistics.mPolyCount += primitiveCount;
+   mDeviceStatistics.mPolyCount += primitiveCount * (mVBFrequency[0] > 1 ? mVBFrequency[0] : 1);
 }
 
 void GFXD3D12Device::drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVertex, U32 minIndex, U32 numVerts,
                                           U32 startIndex, U32 primitiveCount)
 {
-   if (mStateDirty)
-      updateStates();
-   GFXD3D12_NOT_IMPLEMENTED();
+   if (_prepareDraw(primType, true))
+   {
+      const U32 instances = mVBFrequency[0] ? mVBFrequency[0] : 1;
+      mCmdList->DrawIndexedInstanced(GFXD3D12IndexCount(primType, primitiveCount), instances, startIndex, startVertex, 0);
+   }
 
    mDeviceStatistics.mDrawCalls++;
-   mDeviceStatistics.mPolyCount += primitiveCount;
+   mDeviceStatistics.mPolyCount += primitiveCount * (mVBFrequency[0] > 1 ? mVBFrequency[0] : 1);
 }
 
+//-----------------------------------------------------------------------------
+// Shaders
+//-----------------------------------------------------------------------------
+
+void GFXD3D12Device::setShader(GFXShader* shader, bool force)
+{
+   if (shader)
+      mCurrentShader = shader;
+   else
+      setupGenericShaders();
+}
+
+void GFXD3D12Device::setupGenericShaders(GenericShaderType type)
+{
+   AssertFatal(type != GSTargetRestore, "");
+
+   // The same fixed-function shaders as the D3D11 and Vulkan devices.
+   if (mGenericShader[GSColor] == NULL)
+   {
+      static const char* files[][2] = {
+         { "/fixedFunction/colorV.hlsl", "/fixedFunction/colorP.hlsl" },                     // GSColor
+         { "/fixedFunction/modColorTextureV.hlsl", "/fixedFunction/modColorTextureP.hlsl" }, // GSModColorTexture
+         { "/fixedFunction/addColorTextureV.hlsl", "/fixedFunction/addColorTextureP.hlsl" }, // GSAddColorTexture
+         { "/fixedFunction/textureV.hlsl", "/fixedFunction/textureP.hlsl" },                 // GSTexture
+      };
+      const GenericShaderType types[] = { GSColor, GSModColorTexture, GSAddColorTexture, GSTexture };
+
+      for (U32 i = 0; i < 4; i++)
+      {
+         ShaderData* shaderData = new ShaderData();
+         shaderData->setField("DXVertexShaderFile", ShaderGen::smCommonShaderPath + String(files[i][0]));
+         shaderData->setField("DXPixelShaderFile", ShaderGen::smCommonShaderPath + String(files[i][1]));
+         shaderData->setField("pixVersion", "5.0");
+         shaderData->registerObject();
+         mGenericShader[types[i]] = shaderData->getShader();
+         if (mGenericShader[types[i]])
+         {
+            mGenericShaderBuffer[types[i]] = mGenericShader[types[i]]->allocConstBuffer();
+            mModelViewProjSC[types[i]] = mGenericShader[types[i]]->getShaderConstHandle("$modelView");
+         }
+         Sim::getRootGroup()->addObject(shaderData);
+      }
+
+      mViewportDirty = true;
+      _updateRenderTargets();
+   }
+
+   if (!mGenericShader[type])
+      return;
+
+   MatrixF tempMatrix = mProjectionMatrix * mViewMatrix * mWorldMatrix[mWorldStackSize];
+   mGenericShaderBuffer[type]->setSafe(mModelViewProjSC[type], tempMatrix);
+
+   setShader(mGenericShader[type]);
+   setShaderConstBuffer(mGenericShaderBuffer[type]);
+}
+
+//-----------------------------------------------------------------------------
+// Root signature, descriptor heaps, pipeline states
+//-----------------------------------------------------------------------------
+
+static bool createViewPage(ID3D12Device* device, ID3D12DescriptorHeap** heap)
+{
+   D3D12_DESCRIPTOR_HEAP_DESC desc = {};
+   desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+   desc.NumDescriptors = GFXD3D12Device::ViewPageSize;
+   desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+   if (!D3D12_CHECK(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(heap))))
+      return false;
+   (*heap)->SetName(L"Torque view heap (shader visible)");
+   return true;
+}
+
+static bool createSamplerHeap(ID3D12Device* device, ID3D12DescriptorHeap** heap)
+{
+   D3D12_DESCRIPTOR_HEAP_DESC desc = {};
+   desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+   desc.NumDescriptors = GFXD3D12Device::SamplerHeapSize;
+   desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+   if (!D3D12_CHECK(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(heap))))
+      return false;
+   (*heap)->SetName(L"Torque sampler heap");
+   return true;
+}
+
+bool GFXD3D12Device::_createDrawResources()
+{
+   // One root signature for every graphics shader: b0..b3 per stage as root
+   // constant buffer views (the D3D11 register layout), and tables of 16
+   // textures and 16 samplers that every stage sees.
+   D3D12_ROOT_PARAMETER params[RootParamCount] = {};
+   const D3D12_SHADER_VISIBILITY stages[3] = { D3D12_SHADER_VISIBILITY_VERTEX, D3D12_SHADER_VISIBILITY_PIXEL,
+                                               D3D12_SHADER_VISIBILITY_GEOMETRY };
+   for (U32 stage = 0; stage < 3; stage++)
+      for (U32 slot = 0; slot < 4; slot++)
+      {
+         D3D12_ROOT_PARAMETER& p = params[RootCbvFirst + stage * 4 + slot];
+         p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+         p.Descriptor.ShaderRegister = slot;
+         p.Descriptor.RegisterSpace = 0;
+         p.ShaderVisibility = stages[stage];
+      }
+
+   D3D12_DESCRIPTOR_RANGE srvRange = {};
+   srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+   srvRange.NumDescriptors = TableSize;
+   srvRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+   params[RootSrvTable].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   params[RootSrvTable].DescriptorTable.NumDescriptorRanges = 1;
+   params[RootSrvTable].DescriptorTable.pDescriptorRanges = &srvRange;
+   params[RootSrvTable].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+   D3D12_DESCRIPTOR_RANGE samplerRange = {};
+   samplerRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER;
+   samplerRange.NumDescriptors = TableSize;
+   samplerRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+   params[RootSamplerTable].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+   params[RootSamplerTable].DescriptorTable.NumDescriptorRanges = 1;
+   params[RootSamplerTable].DescriptorTable.pDescriptorRanges = &samplerRange;
+   params[RootSamplerTable].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+   D3D12_ROOT_SIGNATURE_DESC rsDesc = {};
+   rsDesc.NumParameters = RootParamCount;
+   rsDesc.pParameters = params;
+   rsDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+   ID3DBlob* blob = NULL;
+   ID3DBlob* errors = NULL;
+   if (FAILED(D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
+   {
+      Con::errorf("D3D12: the root signature does not serialize: %s",
+                  errors ? (const char*)errors->GetBufferPointer() : "no message");
+      d3d12Release(errors);
+      return false;
+   }
+   d3d12Release(errors);
+   const bool rsOk = D3D12_CHECK(mD3DDevice->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                                                 IID_PPV_ARGS(&mRootSignature)));
+   blob->Release();
+   if (!rsOk)
+      return false;
+   mRootSignature->SetName(L"Torque graphics root signature");
+
+   // Shader-visible heaps: a page of views per frame slot to start with,
+   // and the sampler heap.
+   mViewDescSize = mD3DDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+   for (U32 slot = 0; slot < FramesInFlight; slot++)
+   {
+      ViewPage page = { NULL, 0 };
+      if (!createViewPage(mD3DDevice, &page.heap))
+         return false;
+      mViewPages[slot].push_back(page);
+   }
+   mSamplerDescSize = mD3DDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+   if (!createSamplerHeap(mD3DDevice, &mSamplerHeap))
+      return false;
+
+   // What unbound units and constant buffers read: a null texture view, and
+   // a buffer of zeros as big as a constant buffer can be.
+   mNullSrv = allocSrv();
+   D3D12_SHADER_RESOURCE_VIEW_DESC nullDesc = {};
+   nullDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+   nullDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+   nullDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+   nullDesc.Texture2D.MipLevels = 1;
+   D3D12_CPU_DESCRIPTOR_HANDLE nullHandle;
+   nullHandle.ptr = (SIZE_T)getSrvHandle(mNullSrv);
+   mD3DDevice->CreateShaderResourceView(NULL, &nullDesc, nullHandle);
+
+   D3D12_HEAP_PROPERTIES heap = {};
+   heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+   D3D12_RESOURCE_DESC bufDesc = {};
+   bufDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   bufDesc.Width = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
+   bufDesc.Height = 1;
+   bufDesc.DepthOrArraySize = 1;
+   bufDesc.MipLevels = 1;
+   bufDesc.SampleDesc.Count = 1;
+   bufDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   if (!D3D12_CHECK(mD3DDevice->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufDesc, D3D12_RESOURCE_STATE_COMMON,
+                                                        NULL, IID_PPV_ARGS(&mNullCbvBuffer))))
+      return false;
+   mNullCbvBuffer->SetName(L"Torque zero constants");
+   mNullCbv = mNullCbvBuffer->GetGPUVirtualAddress();
+   return true;
+}
+
+void GFXD3D12Device::_bindHeaps()
+{
+   ID3D12DescriptorHeap* heaps[2] = { mViewPages[mFrameSlot][mViewPage].heap, mSamplerHeap };
+   mCmdList->SetDescriptorHeaps(2, heaps);
+   mHeapsBound = true;
+   // Tables point into the heaps that were bound.
+   mSrvDirty = true;
+   mBoundSamplerTable = U32_MAX;
+}
+
+void GFXD3D12Device::_allocViews(U32 count, U64& cpu, U64& gpu)
+{
+   Vector<ViewPage>& pages = mViewPages[mFrameSlot];
+   if (pages[mViewPage].used + count > ViewPageSize)
+   {
+      // A busy frame: the next page, a new one if the slot has no more.
+      mViewPage++;
+      if (mViewPage >= pages.size())
+      {
+         ViewPage page = { NULL, 0 };
+         if (!createViewPage(mD3DDevice, &page.heap))
+         {
+            // Out of memory: reuse the page; draws may read wrong textures.
+            mViewPage--;
+            pages[mViewPage].used = 0;
+         }
+         else
+            pages.push_back(page);
+      }
+      pages[mViewPage].used = 0;
+      _bindHeaps();
+   }
+   ViewPage& page = pages[mViewPage];
+   cpu = (U64)page.heap->GetCPUDescriptorHandleForHeapStart().ptr + (U64)page.used * mViewDescSize;
+   gpu = (U64)page.heap->GetGPUDescriptorHandleForHeapStart().ptr + (U64)page.used * mViewDescSize;
+   page.used += count;
+}
+
+U32 GFXD3D12Device::_getSamplerTable(GFXD3D12StateBlock* block)
+{
+   if (block->mSamplerGeneration == mSamplerGeneration)
+      return block->mSamplerTable;
+
+   const GFXD3D12StateBlockData& data = block->getData();
+   Map<U64, U32>::Iterator found = mSamplerTables.find(data.samplerKey);
+   if (found == mSamplerTables.end())
+   {
+      if (mSamplerUsed + TableSize > SamplerHeapSize)
+      {
+         // Full: start a new heap. Recorded draws keep the old one until
+         // their frames are done.
+         ID3D12DescriptorHeap* fresh = NULL;
+         if (createSamplerHeap(mD3DDevice, &fresh))
+         {
+            releaseLater(mSamplerHeap);
+            mSamplerHeap = fresh;
+         }
+         mSamplerUsed = 0;
+         mSamplerTables.clear();
+         mSamplerGeneration++;
+         if (mHeapsBound)
+            _bindHeaps();
+      }
+
+      const U32 base = mSamplerUsed;
+      mSamplerUsed += TableSize;
+      for (U32 i = 0; i < TableSize; i++)
+      {
+         D3D12_CPU_DESCRIPTOR_HANDLE h;
+         h.ptr = mSamplerHeap->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)(base + i) * mSamplerDescSize;
+         mD3DDevice->CreateSampler(&data.samplers[i], h);
+      }
+      found = mSamplerTables.insert(data.samplerKey, base);
+   }
+
+   block->mSamplerTable = found->value;
+   block->mSamplerGeneration = mSamplerGeneration;
+   return block->mSamplerTable;
+}
+
+ID3D12PipelineState* GFXD3D12Device::_getPipeline(GFXPrimitiveType primType)
+{
+   GFXD3D12Shader* shader = static_cast<GFXD3D12Shader*>(mCurrentShader.getPointer());
+   const D3D12_PRIMITIVE_TOPOLOGY_TYPE topologyType = GFXD3D12TopologyType(primType);
+
+   struct Key
+   {
+      U32 shader, decl, state, topology, count;
+      U32 formats[8];
+   } key;
+   dMemset(&key, 0, sizeof(key));
+   key.shader = shader->getSerial();
+   key.decl = mVertexDecl->getId();
+   key.state = mStateBlock->getHashValue();
+   key.topology = topologyType;
+   key.count = mCurrentRtvCount;
+   for (U32 i = 0; i < mCurrentRtvCount; i++)
+      key.formats[i] = mCurrentRtvFormats[i];
+   const U64 hash = GFXD3D12Hash(GFXD3D12HashSeed, &key, sizeof(key));
+
+   Map<U64, ID3D12PipelineState*>::Iterator found = mPipelines.find(hash);
+   if (found != mPipelines.end())
+      return found->value;
+
+   const GFXD3D12StateBlockData& state = mStateBlock->getData();
+   const GFXD3D12VertexDeclData& decl = mVertexDecl->getData();
+
+   D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+   desc.pRootSignature = mRootSignature;
+   const Vector<U8>& vs = shader->getCode(GFXD3D12Shader::StageVertex);
+   const Vector<U8>& ps = shader->getCode(GFXD3D12Shader::StagePixel);
+   const Vector<U8>& gs = shader->getCode(GFXD3D12Shader::StageGeometry);
+   desc.VS.pShaderBytecode = vs.address();
+   desc.VS.BytecodeLength = vs.size();
+   if (!ps.empty())
+   {
+      desc.PS.pShaderBytecode = ps.address();
+      desc.PS.BytecodeLength = ps.size();
+   }
+   if (!gs.empty())
+   {
+      desc.GS.pShaderBytecode = gs.address();
+      desc.GS.BytecodeLength = gs.size();
+   }
+
+   // The block's blend for every target, without blending where the format
+   // can't blend (D3D11 ignores it there; D3D12 refuses the pipeline).
+   desc.BlendState = state.blend;
+   desc.BlendState.IndependentBlendEnable = mCurrentRtvCount > 1;
+   for (U32 i = 0; i < mCurrentRtvCount; i++)
+   {
+      desc.BlendState.RenderTarget[i] = state.blend.RenderTarget[0];
+      if (desc.BlendState.RenderTarget[i].BlendEnable &&
+          !(getFormatSupport(mCurrentRtvFormats[i]) & D3D12_FORMAT_SUPPORT1_BLENDABLE))
+         desc.BlendState.RenderTarget[i].BlendEnable = FALSE;
+      desc.RTVFormats[i] = (DXGI_FORMAT)mCurrentRtvFormats[i];
+   }
+   desc.NumRenderTargets = mCurrentRtvCount;
+   desc.SampleMask = UINT_MAX;
+   desc.RasterizerState = state.raster;
+
+   // No depth buffer is bound yet (milestone 3): depth and stencil are off.
+   desc.DepthStencilState = state.depthStencil;
+   desc.DepthStencilState.DepthEnable = FALSE;
+   desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+   desc.DepthStencilState.StencilEnable = FALSE;
+   desc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+
+   desc.InputLayout.pInputElementDescs = decl.elements.address();
+   desc.InputLayout.NumElements = decl.elements.size();
+   desc.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED;
+   desc.PrimitiveTopologyType = topologyType;
+   desc.SampleDesc.Count = 1;
+
+   ID3D12PipelineState* pso = NULL;
+   if (FAILED(mD3DDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso))))
+   {
+      // Kept as NULL so the draws that need it skip without trying again.
+      Con::errorf("D3D12: no pipeline state for %s / %s", shader->getVertexShaderFile().c_str(),
+                  shader->getPixelShaderFile().c_str());
+      pso = NULL;
+   }
+   mPipelines.insert(hash, pso);
+   return pso;
+}
+
+bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
+{
+   if (mStateDirty)
+      updateStates();
+   if (!mCmdListOpen || smDeviceLost)
+      return false;
+   _updateRenderTargets();
+
+   GFXD3D12Shader* shader = static_cast<GFXD3D12Shader*>(mCurrentShader.getPointer());
+   if (!shader || !shader->isValidForDraw() || !mVertexDecl || !mStateBlock || !mCurrentVB[0] ||
+       (indexed && !mCurrentIB))
+      return false;
+   // Volatile data written in an earlier frame moves into this one's memory;
+   // data whose memory was recycled is gone, and the draw with it.
+   if (!mCurrentVB[0]->prepareForDraw() || (indexed && !mCurrentIB->prepareForDraw()))
+      return false;
+   // Texture targets bind nothing until milestone 3: their draws are skipped.
+   if (mCurrentRtvCount == 0)
+      return false;
+
+   // Constants go to upload memory at every draw, as on D3D11.
+   if (mCurrentShaderConstBuffer)
+      setShaderConstBufferInternal(mCurrentShaderConstBuffer);
+
+   ID3D12PipelineState* pso = _getPipeline(primType);
+   if (!pso)
+      return false;
+
+   if (!mRootSignatureBound)
+   {
+      mCmdList->SetGraphicsRootSignature(mRootSignature);
+      mRootSignatureBound = true;
+      mCbvDirty = 0x7;
+      mSrvDirty = true;
+      mBoundSamplerTable = U32_MAX;
+   }
+   if (!mHeapsBound)
+      _bindHeaps();
+
+   // Samplers first: a new sampler heap binds the heaps again, which marks
+   // the texture table to be written again too.
+   const U32 samplerTable = _getSamplerTable(mStateBlock);
+
+   if (mSrvDirty)
+   {
+      U64 cpu, gpu;
+      _allocViews(TableSize, cpu, gpu);
+      D3D12_CPU_DESCRIPTOR_HANDLE srcs[TableSize];
+      UINT ones[TableSize];
+      for (U32 i = 0; i < TableSize; i++)
+      {
+         srcs[i].ptr = (SIZE_T)getSrvHandle(mCurrentSrv[i] != U32_MAX ? mCurrentSrv[i] : mNullSrv);
+         ones[i] = 1;
+      }
+      D3D12_CPU_DESCRIPTOR_HANDLE dst;
+      dst.ptr = (SIZE_T)cpu;
+      const UINT dstCount = TableSize;
+      mD3DDevice->CopyDescriptors(1, &dst, &dstCount, TableSize, srcs, ones, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+      D3D12_GPU_DESCRIPTOR_HANDLE table;
+      table.ptr = gpu;
+      mCmdList->SetGraphicsRootDescriptorTable(RootSrvTable, table);
+      mSrvDirty = false;
+   }
+
+   if (mBoundSamplerTable != samplerTable)
+   {
+      D3D12_GPU_DESCRIPTOR_HANDLE table;
+      table.ptr = mSamplerHeap->GetGPUDescriptorHandleForHeapStart().ptr + (U64)samplerTable * mSamplerDescSize;
+      mCmdList->SetGraphicsRootDescriptorTable(RootSamplerTable, table);
+      mBoundSamplerTable = samplerTable;
+   }
+
+   for (U32 stage = 0; stage < 3; stage++)
+   {
+      if (!(mCbvDirty & BIT(stage)))
+         continue;
+      for (U32 slot = 0; slot < 4; slot++)
+      {
+         const U64 address = mCbvAddress[stage][slot] ? mCbvAddress[stage][slot] : mNullCbv;
+         mCmdList->SetGraphicsRootConstantBufferView(RootCbvFirst + stage * 4 + slot, address);
+      }
+   }
+   mCbvDirty = 0;
+
+   if (pso != mBoundPipeline)
+   {
+      mCmdList->SetPipelineState(pso);
+      mBoundPipeline = pso;
+   }
+   const U32 stencilRef = mStateBlock->getData().stencilRef;
+   if (stencilRef != mBoundStencilRef)
+   {
+      mCmdList->OMSetStencilRef(stencilRef);
+      mBoundStencilRef = stencilRef;
+   }
+   const U32 topology = GFXD3D12Topology(primType);
+   if (topology != mBoundTopology)
+   {
+      mCmdList->IASetPrimitiveTopology((D3D12_PRIMITIVE_TOPOLOGY)topology);
+      mBoundTopology = topology;
+   }
+
+   // Vertex and index buffers, at every draw: a volatile buffer moves with
+   // each lock.
+   D3D12_VERTEX_BUFFER_VIEW views[VERTEX_STREAM_COUNT] = {};
+   U32 streams = 0;
+   for (U32 i = 0; i < VERTEX_STREAM_COUNT; i++)
+   {
+      GFXD3D12VertexBuffer* vb = mCurrentVB[i];
+      if (!vb || (i > 0 && !vb->prepareForDraw()) || !vb->getGpuAddress())
+         continue;
+      views[i].BufferLocation = vb->getGpuAddress();
+      views[i].SizeInBytes = vb->getByteSize();
+      views[i].StrideInBytes = vb->mVertexSize;
+      vb->noteRead();
+      streams = i + 1;
+   }
+   mCmdList->IASetVertexBuffers(0, streams, views);
+
+   if (indexed)
+   {
+      D3D12_INDEX_BUFFER_VIEW ib = {};
+      ib.BufferLocation = mCurrentIB->getGpuAddress();
+      ib.SizeInBytes = mCurrentIB->getByteSize();
+      ib.Format = DXGI_FORMAT_R16_UINT;
+      mCurrentIB->noteRead();
+      mCmdList->IASetIndexBuffer(&ib);
+   }
+   return true;
+}
 //-----------------------------------------------------------------------------
 // Registration with GFXInit
 //-----------------------------------------------------------------------------

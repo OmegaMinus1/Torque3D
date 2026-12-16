@@ -36,6 +36,8 @@ struct ID3D12GraphicsCommandList;
 struct ID3D12Fence;
 struct ID3D12DescriptorHeap;
 struct ID3D12Resource;
+struct ID3D12RootSignature;
+struct ID3D12PipelineState;
 struct IDXGIFactory4;
 struct IUnknown;
 
@@ -59,6 +61,16 @@ public:
       FramesInFlight = 2,  ///< as on Vulkan
       MaxRtvs = 256,       ///< render target views in the CPU-only RTV heap
       MaxSrvs = 65536,     ///< texture views in the CPU-only SRV heap
+      ViewPageSize = 65536, ///< shader-visible CBV/SRV/UAV descriptors per page; a frame slot adds pages as it needs
+      SamplerHeapSize = 2048, ///< shader-visible samplers (the D3D12 limit), shared by all frames
+      TableSize = GFX_TEXTURE_STAGE_COUNT, ///< t0..t15 and s0..s15
+
+      // Root parameters: b0..b3 for the vertex, pixel and geometry stages,
+      // then the texture and sampler tables (visible to every stage).
+      RootCbvFirst = 0,
+      RootSrvTable = 12,
+      RootSamplerTable = 13,
+      RootParamCount = 14,
    };
 
    // Upload memory: pages of 8 MB per frame slot; a slot keeps 64 MB of
@@ -111,6 +123,8 @@ public:
    void copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face) override;
    void clear(U32 flags, const LinearColorF& color, F32 z, U32 stencil) override;
    void clearColorAttachment(const U32 attachment, const LinearColorF& color) override;
+   void setShader(GFXShader* shader, bool force = false) override;
+   void setupGenericShaders(GenericShaderType type = GSColor) override;
    void drawPrimitive(GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount) override;
    void drawIndexedPrimitive(GFXPrimitiveType primType, U32 startVertex, U32 minIndex, U32 numVerts,
                              U32 startIndex, U32 primitiveCount) override;
@@ -129,6 +143,10 @@ public:
    /// COMMON when a submitted list finishes, so a state a buffer recorded
    /// under an older serial is COMMON now.
    U64 getListSerial() const { return mListSerial; }
+   /// The frame slot being recorded, and how many times a slot's upload
+   /// memory has been recycled (data written there is gone once it changes).
+   U32 getFrameSlot() const { return mFrameSlot; }
+   U64 getSlotEpoch(U32 slot) const { return mSlotEpoch[slot]; }
    bool allowsTearing() const { return mAllowTearing; }
    static bool vsyncEnabled() { return smEnableVSync; }
 
@@ -147,8 +165,9 @@ public:
    /// D3D12_FORMAT_SUPPORT1 flags of a DXGI format.
    U32 getFormatSupport(U32 dxgiFormat) const;
 
-   /// The render target views the next clears and draws go to.
-   void setRenderTargetViews(const U64* rtvs, U32 count);
+   /// The render target views the next clears and draws go to, with their
+   /// DXGI formats (pipeline states are built for them).
+   void setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count);
 
    /// Closes the frame's command list and submits it.
    void executeCommandList();
@@ -223,6 +242,18 @@ private:
    /// A new command list holds no state: everything is set again.
    void _invalidateCommandListState();
 
+   // Drawing
+   bool _createDrawResources();
+   /// Everything a draw needs recorded; false when it can't draw.
+   bool _prepareDraw(GFXPrimitiveType primType, bool indexed);
+   ID3D12PipelineState* _getPipeline(GFXPrimitiveType primType);
+   /// count descriptors in the frame slot's shader-visible heap; a full page
+   /// moves to a new one (and the heaps are bound again).
+   void _allocViews(U32 count, U64& cpu, U64& gpu);
+   /// The first slot of the block's 16 samplers in the sampler heap.
+   U32 _getSamplerTable(class GFXD3D12StateBlock* block);
+   void _bindHeaps();
+
    static GFXD3D12Device* smInstance;
    static bool smDeviceLost;
 
@@ -241,6 +272,7 @@ private:
    U64 mFenceValue;                    ///< last value signalled
    U64 mFrameFence[FramesInFlight];    ///< value that ends each slot's last frame
    U32 mFrameSlot;
+   U64 mSlotEpoch[FramesInFlight];
 
    struct UploadPage
    {
@@ -265,6 +297,43 @@ private:
    U32 mVBFrequency[VERTEX_STREAM_COUNT];
    class GFXD3D12PrimitiveBuffer* mCurrentIB;
    U64 mListSerial;
+
+   // Drawing state
+   GFXShaderRef mCurrentShader;
+   GFXShaderRef mGenericShader[GS_COUNT];
+   GFXShaderConstBufferRef mGenericShaderBuffer[GS_COUNT];
+   GFXShaderConstHandle* mModelViewProjSC[GS_COUNT];
+   class GFXD3D12StateBlock* mStateBlock;
+   const class GFXD3D12VertexDecl* mVertexDecl;
+   U32 mCurrentRtvFormats[8];
+
+   ID3D12RootSignature* mRootSignature;
+   struct ViewPage
+   {
+      ID3D12DescriptorHeap* heap;
+      U32 used;
+   };
+   Vector<ViewPage> mViewPages[FramesInFlight];
+   U32 mViewPage;                      ///< page in use in the current slot
+   U32 mViewDescSize;
+   ID3D12DescriptorHeap* mSamplerHeap; ///< shader visible
+   U32 mSamplerUsed;
+   U32 mSamplerDescSize;
+   U32 mSamplerGeneration;             ///< changes when the sampler heap is replaced
+   Map<U64, U32> mSamplerTables;       ///< sampler key -> first slot
+   Map<U64, ID3D12PipelineState*> mPipelines;
+   U32 mNullSrv;                       ///< CPU SRV slot for texture units with nothing bound
+   ID3D12Resource* mNullCbvBuffer;     ///< zeros, for root CBVs nothing was set to
+   U64 mNullCbv;
+
+   // What the open command list has bound
+   bool mHeapsBound;
+   bool mRootSignatureBound;
+   ID3D12PipelineState* mBoundPipeline;
+   U32 mBoundTopology;
+   U32 mBoundSamplerTable;
+   U32 mBoundStencilRef;
+   bool mScissorSet;
 
    ID3D12DescriptorHeap* mRtvHeap;
    U32 mRtvDescSize;

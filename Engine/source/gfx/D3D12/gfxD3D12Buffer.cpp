@@ -43,6 +43,9 @@ GFXD3D12BufferStorage::GFXD3D12BufferStorage(GFXBufferType type, U32 size, U32 r
      mLockStart(0),
      mLockEnd(0),
      mLockUpload(NULL),
+     mVolatileCpu(NULL),
+     mVolatileSlot(0),
+     mVolatileEpoch(0),
      mLockUploadOffset(0)
 {
 }
@@ -113,6 +116,30 @@ void GFXD3D12BufferStorage::_transition(U32 to)
    mState = to;
 }
 
+bool GFXD3D12BufferStorage::prepareForDraw()
+{
+   if (mType != GFXBufferTypeVolatile)
+      return mGpuAddress != 0;
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device || !mVolatileCpu || device->getSlotEpoch(mVolatileSlot) != mVolatileEpoch)
+      return false;
+   const U32 slot = device->getFrameSlot();
+   if (mVolatileSlot == slot)
+      return true;
+
+   // The other slot is recycled once its frame is done, which may be before
+   // this one's is: take a copy here.
+   GFXD3D12Device::UploadAlloc upload;
+   if (!device->allocUpload(mViewSize, 16, upload))
+      return false;
+   dMemcpy(upload.cpu, mVolatileCpu, mViewSize);
+   mVolatileCpu = upload.cpu;
+   mGpuAddress = upload.gpu;
+   mVolatileSlot = slot;
+   mVolatileEpoch = device->getSlotEpoch(slot);
+   return true;
+}
+
 void GFXD3D12BufferStorage::noteRead()
 {
    if (mBuffer && _currentState() == D3D12_RESOURCE_STATE_COMMON)
@@ -131,8 +158,12 @@ void* GFXD3D12BufferStorage::lock(U32 start, U32 end)
    if (mType != GFXBufferTypeVolatile)
       device->maybeFlushUploads();
 
+   // A volatile buffer's draws read the upload memory itself, so it covers
+   // the buffer from its start: a view can't begin before the memory does.
+   const bool isVolatile = mType == GFXBufferTypeVolatile;
+   const U32 allocStart = isVolatile ? 0 : start;
    GFXD3D12Device::UploadAlloc upload;
-   if (!device->allocUpload(end - start, 16, upload))
+   if (!device->allocUpload(end - allocStart, 16, upload))
       return NULL;
 
    mLocked = true;
@@ -141,12 +172,15 @@ void* GFXD3D12BufferStorage::lock(U32 start, U32 end)
    mLockUpload = upload.resource;
    mLockUploadOffset = upload.offset;
 
-   if (mType == GFXBufferTypeVolatile)
+   if (isVolatile)
    {
-      // The draw reads this memory directly; the buffer starts at the lock.
-      mGpuAddress = upload.gpu - start;
+      mGpuAddress = upload.gpu;
       mViewSize = end;
+      mVolatileCpu = upload.cpu;
+      mVolatileSlot = device->getFrameSlot();
+      mVolatileEpoch = device->getSlotEpoch(mVolatileSlot);
       device->noteVolatileUpload();
+      return upload.cpu + start;
    }
    return upload.cpu;
 }
