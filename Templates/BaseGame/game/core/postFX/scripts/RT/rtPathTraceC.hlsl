@@ -386,6 +386,21 @@ float3 skyRadiance(float3 dir)
    return skySpecular.SampleLevel(cubeSampler, float4(dir, skylightIdx), 0).rgb;
 }
 
+// The sky a bounced ray that met nothing sees. The skylight's cubemap was
+// captured in the level, so toward the horizon it holds the land around
+// the probe, which the water's reflections showed as dark smudges over
+// open sea. Low down, the haze the raster's sky fades into (the fog's
+// colour); higher, the cubemap's sky, looked up no lower than where the
+// land ends.
+float3 bounceSky(float3 dir)
+{
+   if (skylightIdx < 0)
+      return ambientColor;
+   const float lo = 0.35;
+   const float3 up = dir.z >= lo ? dir : float3(normalize(dir.xy + 1e-5) * sqrt(1.0 - lo * lo), lo);
+   return lerp(fogColor, skyRadiance(up), smoothstep(0.02, lo, dir.z));
+}
+
 // Leaves and grass: cut-outs (and blended cards) are thin, and let light through.
 bool isFoliageFlags(uint flags)
 {
@@ -1439,7 +1454,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
             rad += thr * skyRadiance(d);
       }
       else
-         rad += thr * clampLight(skyRadiance(d), bounce);
+         rad += thr * clampLight(bounceSky(d), bounce);
       return false;
    }
    else
