@@ -29,6 +29,7 @@ uniform sampler2D lastAdaptedLum;
 
 uniform float adaptRate;
 uniform float deltaTime;
+uniform float adaptReset;   // 1: the eye starts over from the dark (a movie's first frame opens bright and settles)
 
 out vec4 OUT_col;
 
@@ -43,6 +44,8 @@ void main()
    // take longer than half an hour.
    float diff = fCurrentLum - fAdaptedLum;
    float fNewAdaptation = fAdaptedLum + ( diff * ( 1.0 - exp( -deltaTime * adaptRate ) ) );
+   if ( adaptReset > 0.5 )
+      fNewAdaptation = 0.01;   // not 0: exposure divides by it
 
    OUT_col = vec4( fNewAdaptation, 0.0, 0.0, 1.0f );
 }

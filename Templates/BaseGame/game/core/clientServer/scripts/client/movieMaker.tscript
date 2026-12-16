@@ -248,6 +248,9 @@ function movieMakerStartCapture()
    $MovieMaker::frames = mCeil( $MovieMaker::seconds * $pref::MovieMaker::fps );
    $MovieMaker::renderStart = getRealTime();
    createPath( $pref::MovieMaker::encoder $= "PNG" ? $MovieMaker::movie @ "/" : %folder @ "/" );
+   // The eye starts over from the dark, as when the game starts: the movie
+   // opens bright and settles as the player's eyes adjust.
+   $PostFX::HDRPostFX::adaptReset = true;
    startVideoCapture( Canvas, $MovieMaker::movie, $pref::MovieMaker::encoder, $pref::MovieMaker::fps );
    echo( "MovieMaker: rendering about " @ $MovieMaker::frames @ " frames to " @ $MovieMaker::movie );
    movieMakerProgress();

@@ -27,6 +27,7 @@ TORQUE_UNIFORM_SAMPLER2D(lastAdaptedLum, 1);
 
 uniform float adaptRate;
 uniform float deltaTime;
+uniform float adaptReset;   // 1: the eye starts over from the dark (a movie's first frame opens bright and settles)
 
 float4 main( PFXVertToPix IN ) : TORQUE_TARGET0
 {
@@ -39,6 +40,8 @@ float4 main( PFXVertToPix IN ) : TORQUE_TARGET0
    // take longer than half an hour.
    float diff = fCurrentLum - fAdaptedLum;
    float fNewAdaptation = fAdaptedLum + ( diff * ( 1.0 - exp( -deltaTime * adaptRate ) ) );
+   if ( adaptReset > 0.5 )
+      fNewAdaptation = 0.01;   // not 0: exposure divides by it
 
    return float4( fNewAdaptation, 0.0, 0.0, 1.0f );
 }

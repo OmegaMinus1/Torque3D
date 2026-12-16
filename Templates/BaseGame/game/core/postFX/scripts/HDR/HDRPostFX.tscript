@@ -356,6 +356,11 @@ function HDRPostFX::setShaderConsts( %this )
    %this-->adaptLum.setShaderConst( "$g_fMinLuminace", %minLuminace );
         
    %this-->finalLum.setShaderConst( "$adaptRate", $PostFX::HDRPostFX::adaptRate );
+   // Set for a frame (the movie maker does as it starts): the eye starts over
+   // from the dark, as at the game's start, so the first frames open bright
+   // and settle.
+   %this-->finalLum.setShaderConst( "$adaptReset", $PostFX::HDRPostFX::adaptReset ? 1 : 0 );
+   $PostFX::HDRPostFX::adaptReset = false;
    
   
    %combinePass = %this-->combinePass;   
