@@ -65,6 +65,7 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
      mVolatilePending(false),
      mCbvDirty(0),
      mCurrentIB(NULL),
+     mListSerial(1),
      mRtvHeap(NULL),
      mRtvDescSize(0),
      mCurrentRtvCount(0),
@@ -408,6 +409,7 @@ void GFXD3D12Device::flushAndWait()
 
 void GFXD3D12Device::_invalidateCommandListState()
 {
+   mListSerial++;
    mCurrentRtvCount = 0;
    mRTDirty = true;
    mViewportDirty = true;

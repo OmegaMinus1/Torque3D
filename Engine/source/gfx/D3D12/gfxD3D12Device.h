@@ -124,6 +124,10 @@ public:
    ID3D12CommandQueue* getQueue() const { return mQueue; }
    IDXGIFactory4* getFactory() const { return mFactory; }
    ID3D12GraphicsCommandList* getCommandList() const { return mCmdList; }
+   /// Changes each time the command list is reopened. Buffers decay to
+   /// COMMON when a submitted list finishes, so a state a buffer recorded
+   /// under an older serial is COMMON now.
+   U64 getListSerial() const { return mListSerial; }
    bool allowsTearing() const { return mAllowTearing; }
    static bool vsyncEnabled() { return smEnableVSync; }
 
@@ -249,6 +253,7 @@ private:
    class GFXD3D12VertexBuffer* mCurrentVB[VERTEX_STREAM_COUNT];
    U32 mVBFrequency[VERTEX_STREAM_COUNT];
    class GFXD3D12PrimitiveBuffer* mCurrentIB;
+   U64 mListSerial;
 
    ID3D12DescriptorHeap* mRtvHeap;
    U32 mRtvDescSize;

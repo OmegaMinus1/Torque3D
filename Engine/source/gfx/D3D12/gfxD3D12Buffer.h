@@ -52,15 +52,21 @@ public:
    U32 getSize() const { return mSize; }
    /// Bytes a view may cover: the whole buffer, or a volatile buffer's last lock.
    U32 getViewSize() const { return mViewSize; }
+   /// A draw reads the buffer: a buffer in COMMON is promoted to its read
+   /// state, which a later copy in the same command list must leave by a barrier.
+   void noteRead();
 
 private:
    bool _createDefaultBuffer();
    void _transition(U32 to);
+   /// mState as it is in the open command list.
+   U32 _currentState();
 
    GFXBufferType mType;
    U32 mSize;
    U32 mReadState;            ///< D3D12_RESOURCE_STATES draws read it in
    U32 mState;                ///< the state recorded last
+   U64 mStateSerial;          ///< command list mState was recorded in (GFXD3D12Device::getListSerial)
    const wchar_t* mName;
    ID3D12Resource* mBuffer;   ///< default heap; NULL for volatile
    U64 mGpuAddress;
@@ -88,6 +94,7 @@ public:
 
    U64 getGpuAddress() const { return mStorage.getGpuAddress(); }
    U32 getByteSize() const { return mStorage.getViewSize(); }
+   void noteRead() { mStorage.noteRead(); }
 
 private:
    GFXD3D12BufferStorage mStorage;
@@ -109,6 +116,7 @@ public:
 
    U64 getGpuAddress() const { return mStorage.getGpuAddress(); }
    U32 getByteSize() const { return mStorage.getViewSize(); }
+   void noteRead() { mStorage.noteRead(); }
 
 private:
    GFXD3D12BufferStorage mStorage;

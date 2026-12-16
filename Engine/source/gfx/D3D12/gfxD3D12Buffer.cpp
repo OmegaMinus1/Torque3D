@@ -34,6 +34,7 @@ GFXD3D12BufferStorage::GFXD3D12BufferStorage(GFXBufferType type, U32 size, U32 r
      mSize(size),
      mReadState(readState),
      mState(D3D12_RESOURCE_STATE_COMMON),
+     mStateSerial(0),
      mName(name),
      mBuffer(NULL),
      mGpuAddress(0),
@@ -86,13 +87,36 @@ bool GFXD3D12BufferStorage::_createDefaultBuffer()
    return true;
 }
 
+U32 GFXD3D12BufferStorage::_currentState()
+{
+   // Buffers decay to COMMON when the command list that used them finishes.
+   const U64 serial = GFXD3D12Device::getInstance()->getListSerial();
+   if (mStateSerial != serial)
+   {
+      mState = D3D12_RESOURCE_STATE_COMMON;
+      mStateSerial = serial;
+   }
+   return mState;
+}
+
 void GFXD3D12BufferStorage::_transition(U32 to)
 {
-   if (mState == to)
+   const U32 from = _currentState();
+   if (from == to)
       return;
-   D3D12_RESOURCE_BARRIER barrier = d3d12Transition(mBuffer, (D3D12_RESOURCE_STATES)mState, (D3D12_RESOURCE_STATES)to);
-   GFXD3D12Device::getInstance()->getCommandList()->ResourceBarrier(1, &barrier);
+   // COMMON is promoted to a copy destination by the copy itself.
+   if (!(from == D3D12_RESOURCE_STATE_COMMON && to == D3D12_RESOURCE_STATE_COPY_DEST))
+   {
+      D3D12_RESOURCE_BARRIER barrier = d3d12Transition(mBuffer, (D3D12_RESOURCE_STATES)from, (D3D12_RESOURCE_STATES)to);
+      GFXD3D12Device::getInstance()->getCommandList()->ResourceBarrier(1, &barrier);
+   }
    mState = to;
+}
+
+void GFXD3D12BufferStorage::noteRead()
+{
+   if (mBuffer && _currentState() == D3D12_RESOURCE_STATE_COMMON)
+      mState = mReadState;
 }
 
 void* GFXD3D12BufferStorage::lock(U32 start, U32 end)
