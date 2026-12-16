@@ -336,9 +336,8 @@ bool GFXVulkanWindowTarget::acquireImage()
    // longer than the image count, so by the time one comes round again the
    // submit that waited on it has finished.
    mDevice->getCommandBuffer();
-   if (mAcquireSemaphores.empty() || mStalledFrame == mDevice->getFrameNumber())
+   if (mStalledFrame == mDevice->getFrameNumber())
       return false;
-   VkSemaphore acquireSemaphore = mAcquireSemaphores[mAcquireNext];
 
    // A compositor that isn't showing the window (covered, on another workspace) may give no image back
    // until it is shown again: waiting for one without end would stop the game. So the wait is bounded, and
@@ -346,6 +345,12 @@ bool GFXVulkanWindowTarget::acquireImage()
    const U64 timeout = mStalledFrames ? 50000000ULL : 500000000ULL;
    for (U32 attempt = 0; attempt < 2; attempt++)
    {
+      // Taken again each attempt: rebuilding an out of date swapchain
+      // replaces the semaphores, and the retry used one already destroyed
+      // (NVIDIA's driver crashes on it, when the window first goes full screen).
+      if (mAcquireSemaphores.empty())
+         return false;
+      const VkSemaphore acquireSemaphore = mAcquireSemaphores[mAcquireNext];
       U32 index = 0;
       const F64 waitStart = GFXVulkanDevice::_cpuNowMs();
       const VkResult result = vkAcquireNextImageKHR(mDevice->getDevice(), mSwapchain, timeout,
