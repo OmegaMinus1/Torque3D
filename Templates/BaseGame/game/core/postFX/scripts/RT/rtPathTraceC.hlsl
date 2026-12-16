@@ -150,6 +150,8 @@ Texture2D waterFoam2 : register(t13);
 Texture2D waterFoam3 : register(t14);
 uniform float4 foamScale[PT_MAX_WATER];
 uniform float4 foamParams[PT_MAX_WATER];
+uniform float4 waterSpec[PT_MAX_WATER];
+uniform float waterClock;                  // the water's time, seconds (its waves and foam move by it)    // the sun's glint: colour, power (specularColor, specularPower)
 // How far the two foam layers have scrolled (xy, zw), as the raster's water moves them.
 uniform float4 foamShift[PT_MAX_WATER];
 
@@ -776,7 +778,18 @@ float3 waterFoam(int w, float3 p, float depth, float2 rippled, float footprint)
    // the beach is nearly flat, only its first few centimetres faded in
    // so the line isn't hard.
    const float delta = saturate(depth / (0.05 * fp.y));
-   const float amount = (1.0 - delta) * (1.0 - delta) * saturate(depth / 0.04);
+   float amount = (1.0 - delta) * (1.0 - delta) * saturate(depth / 0.04);
+   // The wash: every few seconds the foam breaks thick at the edge, then
+   // is drawn back out into deeper water, spreading thinner as it goes;
+   // its moment drifts along the shore so the beach never pulses as one.
+   const float SWASH_PERIOD = 7.0;     // seconds between washes
+   const float SWASH_REACH = 0.12;     // of foamMaxDepth: how deep it's drawn back to
+   const float drift = 0.5 * sin(p.x * 0.043 + p.y * 0.017) + 0.5 * sin(p.y * 0.051 - p.x * 0.011);
+   const float phase = frac(waterClock / SWASH_PERIOD + 0.35 * drift);
+   const float reachNow = SWASH_REACH * fp.y * phase * (2.0 - phase);       // eases out as it slows
+   const float width = 0.06 + 0.25 * reachNow;
+   const float band = saturate(1.0 - abs(depth - reachNow) / width);
+   amount = max(amount * (0.6 + 0.4 * (1.0 - phase)), band * band * (1.0 - phase) * (1.0 - phase) * 1.2);
    const float k = fp.x * foam.a;
    return foam.rgb * (k * k * amount);
 }
@@ -1473,6 +1486,18 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          // How deep the water is there, straight down to what the ray meets under it.
          const float under = found ? (hitT - tw) * max(-d.z, 0.0) : 1.0e6;
          own += waterFoam(water, sh.P, under, rn.xy - wn.xy, coneStart + tw * spread);
+         // The sun's glint as the raster's water draws it: a broad Blinn
+         // lobe on the rippled normal, added as it is, bright enough to
+         // bloom (the sun's own small disc alone only sparkles here and
+         // there), less in the shallowest water, none in shadow.
+         const float4 spec = waterSpec[water];
+         if (bounce == 0 && spec.w > 0.0 && any(sunColor > 0.0))
+         {
+            const float3 H = normalize(sunDir - d);
+            const float glint = pow(saturate(dot(rn, H)), spec.w) * saturate(under / 0.5);
+            if (glint > 1e-3 && (sunShadows == 0 || ptVisible(sh.P + wn * 0.02, sunDir, PT_FAR, rtLocalShadowMask(sunDir))))
+               own += spec.rgb * glint;
+         }
       }
       if (bounce == 0)
       {

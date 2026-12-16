@@ -533,6 +533,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
    const F32 waterTime = mWaterTime;
    S32 fftSlot = -1;
    AlignedArray<Point4F> foamParams(MaxWater, sizeof(Point4F));
+   AlignedArray<Point4F> waterSpec(MaxWater, sizeof(Point4F));
    GFXTexHandle foamTex[MaxWater];
    U32 waterCount = 0;
    if (smWater)
@@ -580,6 +581,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
          waterOptics[slot].w = rippleTex[slot].isValid() ? w->getOverallRippleMagnitude() : 0.0f;
          foamTex[slot] = w->getFoamTexture();
          foamParams[slot] = w->getFoamParams();
+         waterSpec[slot] = w->getSpecularParams();
          if (!foamTex[slot].isValid())
             foamParams[slot].x = 0.0f;
          {
@@ -739,6 +741,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
             sig.push_back(rippleScale[i * 3 + l][k] + rippleMat[i * 3 + l][k]);
          sig.push_back(foamScale[i][k]);
          sig.push_back(foamParams[i][k]);
+         sig.push_back(waterSpec[i][k]);
          sig.push_back(waterFFT[i][k]);
       }
    const RTSceneManager* rt = RTSceneManager::get();
@@ -990,6 +993,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
                c->setSafe(p.shader->getShaderConstHandle("$waterFFT"), waterFFT);
                c->setSafe(p.shader->getShaderConstHandle("$foamShift"), foamShift);
                c->setSafe(p.shader->getShaderConstHandle("$foamParams"), foamParams);
+               c->setSafe(p.shader->getShaderConstHandle("$waterSpec"), waterSpec);
+               c->setSafe(p.shader->getShaderConstHandle("$waterClock"), waterTime);
                if (riverSlices > 0)
                {
                   c->setSafe(p.shader->getShaderConstHandle("$riverLeft"), riverLeft);

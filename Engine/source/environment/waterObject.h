@@ -298,6 +298,8 @@ public:
    /// lerp, ripple influence) as the water shader's foamParams.
    const Point2F& getFoamTexScale( U32 i ) const { return mFoamTexScale[i]; }
    Point4F getFoamParams() const { return Point4F( mOverallFoamOpacity, mFoamMaxDepth, mFoamAmbientLerp, mFoamRippleInfluence ); }
+   /// The sun's glint, as the water shader's specularParams: colour, power.
+   Point4F getSpecularParams() const { return Point4F( mSpecularColor.red, mSpecularColor.green, mSpecularColor.blue, mSpecularPower ); }
    GFXTexHandle getFoamTexture() { return getFoamTex(); }
    GFXTexHandle getRippleTex() { return mRippleTexAssetRef.notNull() ? mRippleTexAssetRef.assetPtr->getTexture(&GFXStaticTextureProfile) : NULL; }
 protected:
