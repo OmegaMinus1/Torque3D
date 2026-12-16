@@ -351,6 +351,14 @@ function parseArgs()
             $cliDisplayDevice = "D3D";
             $argUsed[%i]++;
 
+         case "-d3d11":
+            $cliDisplayDevice = "D3D11";
+            $argUsed[%i]++;
+
+         case "-d3d12":
+            $cliDisplayDevice = "D3D12";
+            $argUsed[%i]++;
+
          case "-autoVideo":
             $cliDisplayDevice = "auto";
             $argUsed[%i]++;
