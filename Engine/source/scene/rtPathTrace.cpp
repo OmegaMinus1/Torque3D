@@ -234,8 +234,9 @@ void RTPathTrace::_onCaptureReady(bool& ready)
    // Not traced in the last few frames (the effect is off, or the view went away): don't wait on it.
    if (RTSceneManager::get()->getFrame() - pt->mRenderedFrame > 4)
       return;
-   // Still the raster while the scene's acceleration structures settle: wait for the trace.
-   if (!pt->mShowing)
+   // Still the raster while the scene's acceleration structures settle, or structures yet to
+   // build (an object come into range): wait, so nothing pops in on the film.
+   if (!pt->mShowing || !RTSceneManager::get()->isSettled())
    {
       ready = false;
       return;

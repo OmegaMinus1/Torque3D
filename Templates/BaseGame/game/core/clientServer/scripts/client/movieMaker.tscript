@@ -14,6 +14,12 @@
 //
 // movieMakerRenderTake( "take001.rec", seconds ) renders a saved take again, from the console.
 //
+// Nothing changes detail while it renders: terrain is traced at full detail
+// at every distance, and the ray traced scene reaches out as far as the far
+// ring (whose objects are otherwise at their lowest detail), so nothing is
+// rebuilt as the camera moves. A frame waits, game time held, until the
+// scene is built (RTPathTrace's capture hold), so nothing pops in.
+//
 // Rendering time: about (samples x one sample's trace time) a frame, so a
 // minute of film at 24 fps and 16 samples is 1440 frames of 16 samples each.
 //-----------------------------------------------------------------------------
@@ -202,7 +208,8 @@ function movieMakerReplay()
    %view = $MovieMaker::view;
    $MovieMaker::saved = %view.letterbox TAB $RTPathTrace::captureSamples TAB $RTPathTrace::resolution TAB
                         $RTPathTrace::rotate TAB $RTPathTrace::shutterAngle TAB
-                        ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) TAB $pref::Video::RT::enable;
+                        ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) TAB $pref::Video::RT::enable TAB
+                        $pref::Video::RT::radius TAB $pref::Video::RT::terrainLodDistance;
    %view.letterbox = $pref::MovieMaker::aspect;
    // Full speed with the window out of focus too (the default sleeps 200 ms a frame there).
    $MovieMaker::bgSleep = $platform::backgroundSleepTime;
@@ -217,6 +224,11 @@ function movieMakerReplay()
       $RTPathTrace::resolution = "full";
       $RTPathTrace::rotate = false;
       $RTPathTrace::shutterAngle = $pref::MovieMaker::shutterAngle;
+      // No detail by distance: every terrain cell at full detail, every object near enough to
+      // trace at the detail of those close by.
+      $pref::Video::RT::terrainLodDistance = 0;
+      if ( $pref::Video::RT::farRadius > $pref::Video::RT::radius )
+         $pref::Video::RT::radius = $pref::Video::RT::farRadius;
       setRTLighting( true );
       togglePathTrace( true );
    }
@@ -304,6 +316,8 @@ function movieMakerFinish( %stopped, %exiting )
       $RTPathTrace::shutterAngle = getField( %saved, 4 );
       if ( isObject( RTPathTracePostFX ) && !getField( %saved, 5 ) )
          togglePathTrace( false );
+      $pref::Video::RT::radius = getField( %saved, 7 );
+      $pref::Video::RT::terrainLodDistance = getField( %saved, 8 );
       if ( isRayTracingSupported() )
          setRTLighting( getField( %saved, 6 ) );
    }
