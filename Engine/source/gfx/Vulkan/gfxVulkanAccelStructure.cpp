@@ -199,10 +199,25 @@ void GFXVulkanDevice::_createAccel()
    if (!mRayTracingCaps.accelerationStructures)
       return;
 
+   // No compaction on RADV. Its compacted copies of bottom-level structures
+   // are now and then corrupt (Mesa 26.2, RX 7600S): rays traversing them
+   // read wild addresses and the device is lost, in about one RT-mode start
+   // in eight. Proved by elimination: copies kept from use, no crash in 48
+   // starts; with full barriers, padded and 256-aligned copies, and the
+   // originals never freed, it still crashes. Uncompacted structures cost
+   // about a third more memory (some 10 MB in the demo).
+   VkPhysicalDeviceDriverProperties driver = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+   VkPhysicalDeviceProperties2 props = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
+   props.pNext = &driver;
+   vkGetPhysicalDeviceProperties2(mPhysicalDevice, &props);
+   const bool compaction = driver.driverID != VK_DRIVER_ID_MESA_RADV;
+
    VkQueryPoolCreateInfo info = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
    info.queryType = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
    info.queryCount = kCompactionQueries;
-   if (VK_CHECK(vkCreateQueryPool(mDevice, &info, NULL, &mCompactionQueries)))
+   if (!compaction)
+      mCompactionQueries = VK_NULL_HANDLE;
+   else if (VK_CHECK(vkCreateQueryPool(mDevice, &info, NULL, &mCompactionQueries)))
    {
       mCompactionFree.reserve(kCompactionQueries);
       for (S32 i = kCompactionQueries - 1; i >= 0; i--)
