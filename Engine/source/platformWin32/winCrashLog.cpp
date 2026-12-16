@@ -29,6 +29,9 @@
 #include "platform/tmm_off.h"
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <signal.h>
+#include <exception>
 #pragma pack(push, 8)
 #include <DbgHelp.h>
 #pragma pack(pop)
@@ -38,6 +41,38 @@
 
 namespace
 {
+   // The C runtime's own fatal paths (a pure virtual call, an invalid
+   // parameter, abort(), an uncaught C++ exception) end in __fastfail, which
+   // no exception filter sees. Their handlers raise one of these instead, so
+   // the report has the stack where it happened.
+   enum : DWORD
+   {
+      CrashPureCall = 0xE0544301,
+      CrashInvalidParameter = 0xE0544302,
+      CrashAbort = 0xE0544303,
+      CrashTerminate = 0xE0544304,
+   };
+
+   const char* crashKind(DWORD code)
+   {
+      switch (code)
+      {
+      case CrashPureCall: return " (pure virtual function call)";
+      case CrashInvalidParameter: return " (invalid parameter to a C runtime function)";
+      case CrashAbort: return " (abort)";
+      case CrashTerminate: return " (std::terminate: an uncaught C++ exception)";
+      case EXCEPTION_ACCESS_VIOLATION: return " (access violation)";
+      case EXCEPTION_STACK_OVERFLOW: return " (stack overflow)";
+      default: return "";
+      }
+   }
+
+   void raiseCrash(DWORD code) { RaiseException(code, EXCEPTION_NONCONTINUABLE, 0, NULL); }
+   void __cdecl onPureCall() { raiseCrash(CrashPureCall); }
+   void __cdecl onInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) { raiseCrash(CrashInvalidParameter); }
+   void __cdecl onAbort(int) { raiseCrash(CrashAbort); }
+   void onTerminate() { raiseCrash(CrashTerminate); }
+
    LONG WINAPI torqueCrashFilter(EXCEPTION_POINTERS* info)
    {
       // Only the first crash: a fault inside this handler must not recurse.
@@ -50,7 +85,7 @@ namespace
       if (out)
       {
          const EXCEPTION_RECORD* rec = info->ExceptionRecord;
-         fprintf(out, "Torque3D crashed: exception 0x%08lX at %p", rec->ExceptionCode, rec->ExceptionAddress);
+         fprintf(out, "Torque3D crashed: exception 0x%08lX%s at %p", rec->ExceptionCode, crashKind(rec->ExceptionCode), rec->ExceptionAddress);
          if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2)
             fprintf(out, " (%s address %p)", rec->ExceptionInformation[0] == 1 ? "writing" : rec->ExceptionInformation[0] == 8 ? "executing" : "reading",
                     (void*)rec->ExceptionInformation[1]);
@@ -124,7 +159,14 @@ namespace
 
    struct CrashLogInstaller
    {
-      CrashLogInstaller() { SetUnhandledExceptionFilter(torqueCrashFilter); }
+      CrashLogInstaller()
+      {
+         SetUnhandledExceptionFilter(torqueCrashFilter);
+         _set_purecall_handler(onPureCall);
+         _set_invalid_parameter_handler(onInvalidParameter);
+         signal(SIGABRT, onAbort);
+         std::set_terminate(onTerminate);
+      }
    };
    CrashLogInstaller sCrashLogInstaller;
 }
