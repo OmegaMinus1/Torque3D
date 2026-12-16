@@ -4,7 +4,7 @@ Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
 
 **Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
 
-Everything past milestone 1 is still the **skeleton** described below.
+**Milestone 2 is under way**: shaders compile to DXIL with their constants, vertex and index buffers and textures live on the GPU; the root signature, pipeline states and draws are next. The rows below say what is done. What is left is still the **skeleton** described below.
 
 This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
@@ -23,9 +23,9 @@ The plan for DXR, with D3D11 kept as the fallback, is in `WORKLIST.md` next to t
 |---|---|
 | `gfxD3D12Device.h/.cpp` | `GFXD3D12Device`: every `GFXDevice` pure virtual, resource creation, GFXInit registration |
 | `gfxD3D12Adapters.cpp` | `enumerateAdapters`: DXGI adapters that can create a feature level 12_0 device, with their display modes. The only file that includes D3D12 or DXGI headers. |
-| `gfxD3D12Buffer.h/.cpp` | Vertex and primitive (index) buffers. The data stays in system memory, so lock and unlock work. |
-| `gfxD3D12Texture.h/.cpp` | Texture object (lock returns a scratch buffer), texture manager, cubemap, cubemap array, texture array |
-| `gfxD3D12Shader.h/.cpp` | Shader (`_init` succeeds without compiling), constant buffer (values dropped), constant handles (always invalid) |
+| `gfxD3D12Buffer.h/.cpp` | Vertex and primitive (index) buffers: default-heap buffers filled by copies, volatile ones in the frame's upload memory |
+| `gfxD3D12Texture.h/.cpp` | Format table, `GFXD3D12Image` (resource, view, uploads, copies, readback), texture object and manager, cubemap, cubemap array, texture array |
+| `gfxD3D12Shader.h/.cpp` | Shader (HLSL to DXIL with DXC, reflection), constant buffer (D3D11 layout, root CBVs in upload memory), constant handles |
 | `gfxD3D12Target.h/.cpp` | Window target (swap chain placeholder) and texture target (tracks attachments) |
 | `gfxD3D12Resources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (reports "not occluded"), fence (reports "processed") |
 | `gfxD3D12Utils.h` | `GFXD3D12_NOT_IMPLEMENTED()` |
@@ -57,14 +57,14 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Item | Status | Notes |
 |---|---|---|
 | Memory allocator (D3D12MA) | Missing | |
-| Static vertex and index buffers in default heaps | Skeleton | System-memory shadow; `prepare()` warns |
-| Volatile and dynamic data through a per-frame upload ring | Missing | |
-| Textures: 2D, 3D, cube, arrays, mips, BC formats, uploads | Skeleton | The texture manager records size, format and mips. `_loadTexture` and `unlock` warn. |
-| Format support (`CheckFeatureSupport`) | Skeleton | Every format reported supported; `selectSupportedFormat` takes the first |
+| Static vertex and index buffers in default heaps | Done | `GFXD3D12BufferStorage`: a lock hands out upload memory, unlock records the copy between barriers. States follow the decay to COMMON after each command list (`getListSerial`). Committed resources, no D3D12MA yet. |
+| Volatile and dynamic data through a per-frame upload ring | Done | `allocUpload`: 8 MB pages per frame slot. Volatile buffers are read where they were written; dynamic ones are copied like static ones. |
+| Textures: 2D, 3D, cube, arrays, mips, BC formats, uploads | Done | `GFXD3D12Image`: committed resources in the shader-read state, a view in a CPU-only SRV heap (65536 slots), uploads through `GetCopyableFootprints` and `CopyTextureRegion`, readback for `copyToBmp`. RGBA byte order as on Vulkan; 32-bit DDS data has red and blue swapped at load. A bitmap's missing mips are built on the CPU (no `GenerateMips`); `generateMipMaps` waits for compute (milestone 4). |
+| Format support (`CheckFeatureSupport`) | Done | `getFormatSupport`; `selectSupportedFormat` as D3D11; render targets in an unsupported format fall back to RGBA8 |
 | Descriptor heaps: CBV/SRV/UAV, sampler, per-draw tables | Missing | |
 | Root signature for the engine's register layout | Missing | Including the unbounded bindless range in `space2` (`WORKLIST.md` Phase 2) |
-| HLSL to DXIL with DXC, reflection, constant handles | Skeleton | `GFXD3D12Shader::_init` returns true; handles stay invalid |
-| Constant buffers (per-frame ring, D3D11 layout) | Skeleton | Values dropped |
+| HLSL to DXIL with DXC, reflection, constant handles | Done | `vs/ps/gs_6_0`, `TORQUE_D3D12=1`; `ID3D12ShaderReflection` gives the buffers, constants and sampler registers. Compute waits for milestone 4. |
+| Constant buffers (per-frame ring, D3D11 layout) | Done | Each `activate` copies the buffers into upload memory and sets root CBVs b0-b3 per stage |
 | Pipeline state objects from state block, vertex format and shader; cache | Skeleton | `GFXD3D12StateBlock` keeps the description |
 | Vertex declarations to input layouts | Skeleton | `GFXD3D12VertexDecl` keeps the format |
 | `drawPrimitive`, `drawIndexedPrimitive`, instancing | Skeleton | Count draw calls and polygons only |
@@ -79,7 +79,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Texture targets: MRT, depth, cube faces, mips, array slices | Skeleton | `GFXD3D12TextureTarget` tracks attachments and reports size and format |
 | `clear`, `clearColorAttachment` | Skeleton | |
 | Resolve, MSAA, `resolveTo`, mip generation after rendering | Skeleton | |
-| `copyResource` (cube face to 2D) | Skeleton | |
+| `copyResource` (cube face to 2D) | Done | `GFXD3D12Image::copyFrom` |
 | Window target `resolveTo`, screenshots | Skeleton | `gScreenShot` is the base class: captures nothing |
 | Resource state tracking and barriers | Missing | |
 | Multiple windows (the editors) | Missing | |

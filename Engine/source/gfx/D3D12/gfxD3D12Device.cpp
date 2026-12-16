@@ -67,6 +67,9 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
      mCurrentIB(NULL),
      mListSerial(1),
      mRtvHeap(NULL),
+     mSrvHeap(NULL),
+     mSrvDescSize(0),
+     mSrvDirty(true),
      mRtvDescSize(0),
      mCurrentRtvCount(0),
      mDebugLayer(false),
@@ -87,6 +90,8 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    for (U32 i = 0; i < 8; i++)
       mCurrentRtvs[i] = 0;
    dMemset(mCbvAddress, 0, sizeof(mCbvAddress));
+   for (U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
+      mCurrentSrv[i] = U32_MAX;
    for (U32 i = 0; i < VERTEX_STREAM_COUNT; i++)
    {
       mCurrentVB[i] = NULL;
@@ -240,6 +245,17 @@ bool GFXD3D12Device::_createDevice()
    for (S32 i = MaxRtvs - 1; i >= 0; i--)
       mFreeRtvs.push_back((U32)i);
 
+   D3D12_DESCRIPTOR_HEAP_DESC srvDesc = {};
+   srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+   srvDesc.NumDescriptors = MaxSrvs;
+   if (!D3D12_CHECK(mD3DDevice->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&mSrvHeap))))
+      return false;
+   mSrvHeap->SetName(L"Torque SRV heap (CPU)");
+   mSrvDescSize = mD3DDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+   mFreeSrvs.reserve(MaxSrvs);
+   for (S32 i = MaxSrvs - 1; i >= 0; i--)
+      mFreeSrvs.push_back((U32)i);
+
    return true;
 }
 
@@ -298,6 +314,13 @@ void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
    mCardProfiler = new GFXD3D12CardProfiler(getAdapter().getName());
    mCardProfiler->init();
 
+   // Colours are RGBA in memory, as on Vulkan and GL (gfxD3D12Texture.cpp:
+   // GFXD3D12InitFormats), where D3D11 swizzles to BGRA.
+   GFXVertexColor::setSwizzle(&Swizzles::rgba);
+   mDeviceSwizzle32 = &Swizzles::rgba;
+   mDeviceSwizzle24 = &Swizzles::rgb;
+   GFXD3D12InitFormats();
+
    gScreenShot = new ScreenShot();
 
    mInitialized = true;
@@ -333,6 +356,7 @@ void GFXD3D12Device::_releaseAll()
    }
    _releaseUploadPages();
    d3d12Release(mRtvHeap);
+   d3d12Release(mSrvHeap);
    d3d12Release(mCmdList);
    for (U32 i = 0; i < FramesInFlight; i++)
       d3d12Release(mAllocators[i]);
@@ -414,6 +438,7 @@ void GFXD3D12Device::_invalidateCommandListState()
    mRTDirty = true;
    mViewportDirty = true;
    mCbvDirty = 0x7;
+   mSrvDirty = true;
 }
 
 void GFXD3D12Device::_recycleFrame(U32 slot)
@@ -566,6 +591,53 @@ U64 GFXD3D12Device::getRtvHandle(U32 index) const
    return (U64)mRtvHeap->GetCPUDescriptorHandleForHeapStart().ptr + (U64)index * mRtvDescSize;
 }
 
+U32 GFXD3D12Device::allocSrv()
+{
+   if (mFreeSrvs.empty())
+   {
+      Con::errorf("D3D12: the SRV heap is full (%u views)", (U32)MaxSrvs);
+      return U32_MAX;
+   }
+   const U32 index = mFreeSrvs.last();
+   mFreeSrvs.pop_back();
+   return index;
+}
+
+void GFXD3D12Device::freeSrv(U32 index)
+{
+   if (index >= MaxSrvs)
+      return;
+   // Views are copied into the shader-visible heap when a draw is recorded,
+   // so the slot can be reused at once; units still naming it let go.
+   for (U32 i = 0; i < GFX_TEXTURE_STAGE_COUNT; i++)
+      if (mCurrentSrv[i] == index)
+         setTextureSrv(i, U32_MAX);
+   mFreeSrvs.push_back(index);
+}
+
+U64 GFXD3D12Device::getSrvHandle(U32 index) const
+{
+   return (U64)mSrvHeap->GetCPUDescriptorHandleForHeapStart().ptr + (U64)index * mSrvDescSize;
+}
+
+void GFXD3D12Device::setTextureSrv(U32 unit, U32 srv)
+{
+   if (unit >= GFX_TEXTURE_STAGE_COUNT || mCurrentSrv[unit] == srv)
+      return;
+   mCurrentSrv[unit] = srv;
+   mSrvDirty = true;
+}
+
+U32 GFXD3D12Device::getFormatSupport(U32 dxgiFormat) const
+{
+   D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+   support.Format = (DXGI_FORMAT)dxgiFormat;
+   if (!mD3DDevice || dxgiFormat == DXGI_FORMAT_UNKNOWN ||
+       FAILED(mD3DDevice->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))))
+      return 0;
+   return (U32)support.Support1;
+}
+
 void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, U32 count)
 {
    mCurrentRtvCount = getMin(count, 8U);
@@ -693,9 +765,24 @@ void GFXD3D12Device::setDebugMarker(ColorI color, const char* name)
 GFXFormat GFXD3D12Device::selectSupportedFormat(GFXTextureProfile* profile, const Vector<GFXFormat>& formats,
                                                 bool texture, bool mustblend, bool mustfilter)
 {
-   // Milestone 2: CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT) as
-   // D3D11 does with CheckFormatSupport. Until then the first choice wins.
-   return formats.size() ? formats[0] : GFXFormatR8G8B8A8;
+   // As D3D11 does with CheckFormatSupport.
+   U32 features = 0;
+   if (texture)
+      features |= D3D12_FORMAT_SUPPORT1_TEXTURE2D;
+   if (mustblend)
+      features |= D3D12_FORMAT_SUPPORT1_BLENDABLE;
+   if (mustfilter)
+      features |= D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
+
+   for (U32 i = 0; i < formats.size(); i++)
+   {
+      const GFXD3D12FormatInfo& info = GFXD3D12GetFormat(formats[i]);
+      if (info.resource == DXGI_FORMAT_UNKNOWN)
+         continue;
+      if (getFormatSupport(info.isDepth ? info.target : info.srv) & features)
+         return formats[i];
+   }
+   return GFXFormatR8G8B8A8;
 }
 
 //-----------------------------------------------------------------------------
@@ -814,7 +901,8 @@ void GFXD3D12Device::setShaderConstBufferInternal(GFXShaderConstBuffer* buffer)
 
 void GFXD3D12Device::setTextureInternal(U32 textureUnit, const GFXTextureObject* texture)
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   GFXD3D12TextureObject* tex = const_cast<GFXD3D12TextureObject*>(static_cast<const GFXD3D12TextureObject*>(texture));
+   setTextureSrv(textureUnit, tex ? tex->getImage().getSrv() : U32_MAX);
 }
 
 void GFXD3D12Device::setVertexDecl(const GFXVertexDecl* decl)
@@ -924,7 +1012,11 @@ void GFXD3D12Device::setClipRect(const RectI& inRect)
 
 void GFXD3D12Device::copyResource(GFXTextureObject* pDst, GFXCubemap* pSrc, const U32 face)
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   GFXD3D12TextureObject* dst = static_cast<GFXD3D12TextureObject*>(pDst);
+   GFXD3D12Cubemap* src = static_cast<GFXD3D12Cubemap*>(pSrc);
+   if (!dst || !src || face >= 6)
+      return;
+   dst->getImage().copyFrom(src->getImage(), face, 0, 1, dst->getImage().getMipLevels());
 }
 
 void GFXD3D12Device::clear(U32 flags, const LinearColorF& color, F32 z, U32 stencil)

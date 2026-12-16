@@ -58,6 +58,7 @@ public:
    {
       FramesInFlight = 2,  ///< as on Vulkan
       MaxRtvs = 256,       ///< render target views in the CPU-only RTV heap
+      MaxSrvs = 65536,     ///< texture views in the CPU-only SRV heap
    };
 
    // Upload memory: pages of 8 MB per frame slot; a slot keeps 64 MB of
@@ -136,6 +137,16 @@ public:
    void freeRtv(U32 index);
    /// The CPU descriptor handle (D3D12_CPU_DESCRIPTOR_HANDLE::ptr) of a slot.
    U64 getRtvHandle(U32 index) const;
+   /// A slot in the CPU-only SRV heap (textures' views, copied into the
+   /// shader-visible heap at draw time), or U32_MAX when it is full.
+   U32 allocSrv();
+   void freeSrv(U32 index);
+   U64 getSrvHandle(U32 index) const;
+   /// The view a texture unit samples; U32_MAX for none.
+   void setTextureSrv(U32 unit, U32 srv);
+   /// D3D12_FORMAT_SUPPORT1 flags of a DXGI format.
+   U32 getFormatSupport(U32 dxgiFormat) const;
+
    /// The render target views the next clears and draws go to.
    void setRenderTargetViews(const U64* rtvs, U32 count);
 
@@ -260,6 +271,12 @@ private:
    Vector<U32> mFreeRtvs;
    U64 mCurrentRtvs[8];
    U32 mCurrentRtvCount;
+
+   ID3D12DescriptorHeap* mSrvHeap;     ///< CPU only
+   U32 mSrvDescSize;
+   Vector<U32> mFreeSrvs;
+   U32 mCurrentSrv[GFX_TEXTURE_STAGE_COUNT];
+   bool mSrvDirty;
 
    bool mDebugLayer;
    bool mAllowTearing;
