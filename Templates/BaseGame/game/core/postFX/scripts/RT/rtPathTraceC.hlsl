@@ -1185,6 +1185,23 @@ float ptRasterDepth(uint2 id)
    return isSky(depth) ? 1.0e30 : depth * nearFar.y;
 }
 
+// Whether anything but the terrain (the first person weapon and arms, a
+// wall at arm's length) lies on the ray between tMin and tMax: the ground
+// at the player's feet is the world, blurred by the shutter and never
+// stepped over.
+bool ptNearShape(float3 o, float3 d, float tMin, float tMax)
+{
+   RayDesc ray;
+   ray.Origin = o;
+   ray.Direction = d;
+   ray.TMin = tMin;
+   ray.TMax = tMax;
+   RTTraceHit h;
+   rtAcceptTranslucent = true;
+   RT_TRACE_CLOSEST(RAY_FLAG_NONE, 0x0B, ray, h);
+   return h.hit;
+}
+
 PTPath ptCamera(uint2 id, uint pix, uint smp)
 {
    // The moment in the shutter, then the camera at that moment, its basis
@@ -1259,10 +1276,20 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
    // that mix off the weapon as lines and trails.
    if (proj.x == PT_VIEW && lens.z <= 0.0)
    {
-      if (ptRasterDepth(id) > PT_VIEW_REACH)
+      const float reach = PT_VIEW_REACH / max(dot(d, fwd), 1e-4);
+      const float rasterDepth = ptRasterDepth(id);
+      // Within reach only the ground (the terrain at the feet, looking
+      // down): a pixel like any other, its ray moving with the shutter.
+      const bool groundOnly = rasterDepth <= PT_VIEW_REACH && !ptNearShape(camEye, d, tMin, reach);
+      if (groundOnly)
       {
-         // Past reach at the centre: nothing within reach (the weapon's edge).
-         tMin = max(tMin, PT_VIEW_REACH / max(dot(d, fwd), 1e-4));
+      }
+      else if (rasterDepth > PT_VIEW_REACH)
+      {
+         // Past reach at the centre: nothing within reach (the weapon's
+         // edge), but the ground there is still met.
+         if (ptNearShape(o, d, tMin, reach))
+            tMin = max(tMin, reach);
       }
       else
       {
