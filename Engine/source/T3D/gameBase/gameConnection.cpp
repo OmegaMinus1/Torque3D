@@ -908,6 +908,18 @@ void GameConnection::onRemove()
 
    if (mControlObject)
       mControlObject->setControllingClient(0);
+
+   // The datablocks this connection received are its children and go with it (Parent::onRemove).
+   // Client effects such as particle emitters in ClientMissionCleanup still point at them: delete
+   // those first. A normal disconnect already does (clientEndMission), but a demo that plays out
+   // deletes its connection before the script hears of it, and the emitters still alive then read
+   // freed datablocks when the script cleans up.
+   if (isConnectionToServer())
+   {
+      SimGroup* cleanup = dynamic_cast<SimGroup*>(Sim::findObject("ClientMissionCleanup"));
+      if (cleanup)
+         cleanup->deleteAllObjects();
+   }
    Parent::onRemove();
 }
 
