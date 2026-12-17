@@ -29,6 +29,9 @@
 #include "gfx/gfxFence.h"
 #include "gfx/gfxVertexFormat.h"
 
+struct ID3D12QueryHeap;
+struct ID3D12Resource;
+
 /// Card profiler. Milestone 1 (STATUS.md) fills the strings and memory size
 /// from DXGI_ADAPTER_DESC1 and answers _queryFormat with
 /// CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT).
@@ -97,20 +100,38 @@ private:
    U32 mId;
 };
 
-/// Occlusion query. Reports "not occluded" so nothing is culled by it;
-/// milestone 2 backs it with a D3D12_QUERY_HEAP_TYPE_OCCLUSION heap.
+/// Occlusion query, as on Vulkan: a few slots in its own occlusion query
+/// heap, each resolved into a readback buffer as it ends and tagged with the
+/// fence value of the command list it is in. getStatus() reads the newest
+/// slot the GPU has finished, so the CPU never waits on the frame in flight.
 class GFXD3D12OcclusionQuery : public GFXOcclusionQuery
 {
 public:
    GFXD3D12OcclusionQuery(GFXDevice* device);
+   virtual ~GFXD3D12OcclusionQuery();
 
    bool begin() override;
    void end() override;
    OcclusionQueryStatus getStatus(bool block, U32* data = NULL) override;
 
+   /// Ends the query running in the command list, if any: one runs at a
+   /// time, and none may stay open when the list is closed.
+   static void endActive();
+
    const String describeSelf() const override;
    void zombify() override {}
    void resurrect() override {}
+
+private:
+   enum { SlotCount = 4 };
+   bool _create();
+
+   ID3D12QueryHeap* mHeap;
+   ID3D12Resource* mReadback;    ///< a U64 sample count per slot
+   U64 mSlotFence[SlotCount];    ///< fence value the slot's list signals; 0 for never used
+   S32 mLatest;                  ///< slot of the last ended query, or -1
+   S32 mActive;                  ///< slot running now, or -1
+   static GFXD3D12OcclusionQuery* smActive;
 };
 
 /// Fence. Always reports "processed"; milestone 1 backs it with an

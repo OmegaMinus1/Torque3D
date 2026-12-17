@@ -624,6 +624,11 @@ void GFXD3D12Device::_releaseAll()
 // Frames, fences and descriptors
 //-----------------------------------------------------------------------------
 
+U64 GFXD3D12Device::getCompletedFenceValue() const
+{
+   return mFence ? mFence->GetCompletedValue() : mFenceValue;
+}
+
 void GFXD3D12Device::_waitForFence(U64 value)
 {
    if (!mFence || mFence->GetCompletedValue() >= value)
@@ -642,6 +647,8 @@ void GFXD3D12Device::executeCommandList()
    // next list starts with nothing bound (the target is activated again).
    _releaseTargetImages();
    _flushAccelReadback();
+   // No query may stay open past the list's end.
+   GFXD3D12OcclusionQuery::endActive();
    mCmdListOpen = false;
    if (!D3D12_CHECK(mCmdList->Close()))
       return;

@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "gfx/D3D12/gfxD3D12Resources.h"
+#include "gfx/D3D12/gfxD3D12Device.h"
 #include "gfx/D3D12/gfxD3D12Pipeline.h"
 #include "gfx/D3D12/gfxD3D12Utils.h"
 #include "gfx/gfxTextureProfile.h"
@@ -406,33 +407,182 @@ GFXD3D12VertexDecl::~GFXD3D12VertexDecl()
 // GFXD3D12OcclusionQuery
 //-----------------------------------------------------------------------------
 
+GFXD3D12OcclusionQuery* GFXD3D12OcclusionQuery::smActive = NULL;
+
 GFXD3D12OcclusionQuery::GFXD3D12OcclusionQuery(GFXDevice* device)
-   : GFXOcclusionQuery(device)
+   : GFXOcclusionQuery(device),
+     mHeap(NULL),
+     mReadback(NULL),
+     mLatest(-1),
+     mActive(-1)
 {
+   for (U32 i = 0; i < SlotCount; i++)
+      mSlotFence[i] = 0;
+}
+
+GFXD3D12OcclusionQuery::~GFXD3D12OcclusionQuery()
+{
+   if (smActive == this)
+      endActive();
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (device)
+   {
+      // The GPU may still be writing them.
+      if (mHeap)
+         device->releaseLater(mHeap);
+      if (mReadback)
+         device->releaseLater(mReadback);
+   }
+   else
+   {
+      if (mHeap)
+         mHeap->Release();
+      if (mReadback)
+         mReadback->Release();
+   }
+}
+
+bool GFXD3D12OcclusionQuery::_create()
+{
+   if (mHeap)
+      return true;
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device || !device->getD3DDevice())
+      return false;
+
+   D3D12_QUERY_HEAP_DESC heapDesc = {};
+   heapDesc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+   heapDesc.Count = SlotCount;
+   if (!D3D12_CHECK(device->getD3DDevice()->CreateQueryHeap(&heapDesc, IID_PPV_ARGS(&mHeap))))
+   {
+      mHeap = NULL;
+      return false;
+   }
+
+   D3D12_HEAP_PROPERTIES heap = {};
+   heap.Type = D3D12_HEAP_TYPE_READBACK;
+   D3D12_RESOURCE_DESC desc = {};
+   desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   desc.Width = SlotCount * sizeof(U64);
+   desc.Height = 1;
+   desc.DepthOrArraySize = 1;
+   desc.MipLevels = 1;
+   desc.SampleDesc.Count = 1;
+   desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   if (!D3D12_CHECK(device->getD3DDevice()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                    D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+                                                                    IID_PPV_ARGS(&mReadback))))
+   {
+      mReadback = NULL;
+      mHeap->Release();
+      mHeap = NULL;
+      return false;
+   }
+   return true;
 }
 
 bool GFXD3D12OcclusionQuery::begin()
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   if (GFXDevice::getDisableOcclusionQuery())
+      return true;
+   if (mActive >= 0)
+      return true;
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device || !device->isCommandListOpen() || !_create())
+      return true;
+
+   endActive();
+
+   // The oldest slot that isn't the newest result.
+   S32 slot = -1;
+   for (S32 i = 0; i < SlotCount; i++)
+   {
+      if (i == mLatest)
+         continue;
+      if (slot < 0 || mSlotFence[i] < mSlotFence[slot])
+         slot = i;
+   }
+
+   device->getCommandList()->BeginQuery(mHeap, D3D12_QUERY_TYPE_OCCLUSION, slot);
+   mSlotFence[slot] = device->getRecordingFenceValue();
+   mActive = slot;
+   smActive = this;
    return true;
 }
 
 void GFXD3D12OcclusionQuery::end()
 {
+   if (smActive == this)
+      endActive();
+}
+
+void GFXD3D12OcclusionQuery::endActive()
+{
+   GFXD3D12OcclusionQuery* query = smActive;
+   smActive = NULL;
+   if (!query || query->mActive < 0)
+      return;
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   const U32 slot = (U32)query->mActive;
+   query->mActive = -1;
+   if (!device || !device->isCommandListOpen())
+   {
+      query->mSlotFence[slot] = 0;
+      return;
+   }
+   ID3D12GraphicsCommandList* list = device->getCommandList();
+   list->EndQuery(query->mHeap, D3D12_QUERY_TYPE_OCCLUSION, slot);
+   list->ResolveQueryData(query->mHeap, D3D12_QUERY_TYPE_OCCLUSION, slot, 1, query->mReadback,
+                          slot * sizeof(U64));
+   // The list that holds the end is the one that signals this value.
+   query->mSlotFence[slot] = device->getRecordingFenceValue();
+   query->mLatest = (S32)slot;
 }
 
 GFXOcclusionQuery::OcclusionQueryStatus GFXD3D12OcclusionQuery::getStatus(bool block, U32* data)
 {
+   if (GFXDevice::getDisableOcclusionQuery())
+      return NotOccluded;
+   if (!mHeap || mLatest < 0)
+      return Unset;
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device)
+      return Error;
+   const U64 completed = device->getCompletedFenceValue();
+
+   S32 slot = mLatest;
+   if (block)
+   {
+      // As on Vulkan: the newest result the GPU has finished rather than a
+      // wait for the frame in flight (the shadow pass asks every frame).
+      slot = -1;
+      for (S32 i = 0; i < SlotCount; i++)
+         if (i != mActive && mSlotFence[i] != 0 && mSlotFence[i] <= completed &&
+             (slot < 0 || mSlotFence[i] > mSlotFence[slot]))
+            slot = i;
+      if (slot < 0)
+         return NotOccluded;
+   }
+   else if (mSlotFence[slot] > completed)
+      return Waiting;
+
+   U64* samples = NULL;
+   D3D12_RANGE read = { slot * sizeof(U64), (slot + 1) * sizeof(U64) };
+   if (FAILED(mReadback->Map(0, &read, (void**)&samples)) || !samples)
+      return Error;
+   const U64 count = samples[slot];
+   D3D12_RANGE written = { 0, 0 };
+   mReadback->Unmap(0, &written);
+
    if (data)
-      *data = 1;
-   return NotOccluded;
+      *data = (U32)std::min<U64>(count, 0xFFFFFFFFull);
+   return count > 0 ? NotOccluded : Occluded;
 }
 
 const String GFXD3D12OcclusionQuery::describeSelf() const
 {
-   return String("D3D12 occlusion query (skeleton)");
+   return String::ToString("D3D12 occlusion query, latest slot %d", mLatest);
 }
-
 //-----------------------------------------------------------------------------
 // GFXD3D12Fence
 //-----------------------------------------------------------------------------

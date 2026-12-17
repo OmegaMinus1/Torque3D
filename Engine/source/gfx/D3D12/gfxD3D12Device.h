@@ -174,6 +174,11 @@ public:
    U64 getSlotEpoch(U32 slot) const { return mSlotEpoch[slot]; }
    bool allowsTearing() const { return mAllowTearing; }
    static bool vsyncEnabled() { return smEnableVSync; }
+   /// The fence value the command list being recorded signals once it is
+   /// submitted, and the last value the GPU has reached.
+   U64 getRecordingFenceValue() const { return mFenceValue + 1; }
+   U64 getCompletedFenceValue() const;
+   bool isCommandListOpen() const { return mCmdListOpen; }
 
    /// A slot in the RTV heap, or U32_MAX when it is full.
    U32 allocRtv();

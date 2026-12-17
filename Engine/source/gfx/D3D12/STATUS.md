@@ -4,7 +4,7 @@ Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
 
 **Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
 
-**Milestones 2 and 3 are mostly done** (2026-12-16): Pacific loads and draws on D3D12 (terrain, water, foliage, deferred lighting, post effects, HUD) with the debug layer silent. Still open: occlusion queries, PIX markers, mip generation after rendering (milestone 4, compute) and multiple windows. The rows below say what is done. What is left is still the **skeleton** described below.
+**Milestones 2 and 3 are mostly done** (2026-12-16): Pacific loads and draws on D3D12 (terrain, water, foliage, deferred lighting, post effects, HUD) with the debug layer silent. Still open: PIX markers, mip generation after rendering (milestone 4, compute) and multiple windows. The rows below say what is done. What is left is still the **skeleton** described below.
 
 This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
@@ -27,7 +27,7 @@ The plan for DXR, with D3D11 kept as the fallback, is in `WORKLIST.md` next to t
 | `gfxD3D12Texture.h/.cpp` | Format table, `GFXD3D12Image` (resource, view, uploads, copies, readback), texture object and manager, cubemap, cubemap array, texture array |
 | `gfxD3D12Shader.h/.cpp` | Shader (HLSL to DXIL with DXC, reflection), constant buffer (D3D11 layout, root CBVs in upload memory), constant handles |
 | `gfxD3D12Target.h/.cpp` | Window target (swap chain placeholder) and texture target (tracks attachments) |
-| `gfxD3D12Resources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (reports "not occluded"), fence (reports "processed") |
+| `gfxD3D12Resources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (occlusion query heap, read back without stalling), fence (reports "processed") |
 | `gfxD3D12Utils.h` | `GFXD3D12_NOT_IMPLEMENTED()` |
 
 The ray tracing and compute virtuals on `GFXDevice` (`supportsCompute`, `dispatch`, `createBottomAccel`, `getRayTracingCaps`, ...) are not overridden yet. Their base defaults report "not supported", so the RT scene code stays off on this device.
@@ -69,7 +69,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Vertex declarations to input layouts | Done | D3D11's semantics; stream 1 is per-instance when instancing |
 | `drawPrimitive`, `drawIndexedPrimitive`, instancing | Done | Volatile vertex data written in the other frame slot is copied forward, as D3D11 keeps it until the next lock |
 | Timestamp queries (GPU timers, `getFrameTiming`) | Done | `gfxD3D12GpuTimer.cpp`: a timestamp query heap and a readback buffer per frame slot, as on Vulkan. Sections, the whole frame and each acceleration structure build; `present` resolves the frame's queries before its last submit, and they are read after the slot's fence wait |
-| Occlusion queries | Skeleton | Always "not occluded" |
+| Occlusion queries | Done | `GFXD3D12OcclusionQuery`: 4 slots in a `D3D12_QUERY_HEAP_TYPE_OCCLUSION` heap, each resolved into a readback buffer as it ends and tagged with the fence value of its command list. As on Vulkan, a blocking `getStatus` returns the newest result the GPU has finished instead of waiting on the frame in flight. One query runs at a time; the device ends it before closing the list. Pacific: real sample counts, about a quarter of reads occluded, debug layer silent. |
 | Debug events (PIX markers) | Skeleton | No-ops |
 | *Done when:* the menus and a demo level draw, matching D3D11 within the tolerance the Vulkan renderer meets against GL. | | |
 
