@@ -258,7 +258,10 @@ public:
       MatTerrain = BIT(6),         ///< A terrain's base texture; maskAddress is its TerrainDetail.
       MatGroundCover = BIT(7),     ///< GroundCover's grass: its up-facing normals are kept from either side.
       MatDoubleSided = BIT(8),     ///< Drawn from both sides: its back faces are surfaces too (RTGI's inside test).
-      MatHair = BIT(9),            ///< Hair strands (KindCurve).
+      /// Hair strands (KindCurve): roughness is the fibre's longitudinal
+      /// roughness (beta_m), metalness its azimuthal roughness (beta_n), the
+      /// base colour its colour (the path tracer's hair BSDF absorbs by it).
+      MatHair = BIT(9),
    };
 
    struct HitTables
@@ -554,7 +557,7 @@ private:
    bool _initMaskShader();
    U32 _addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDetail = 0);
    /// A material of a colour and roughness alone (no textures), not shared.
-   U32 _addPlainMaterial(const LinearColorF& color, F32 roughness, U32 flags);
+   U32 _addPlainMaterial(const LinearColorF& color, F32 roughness, F32 metalness, U32 flags);
    void _addHair(HairStrands* hair, U32 objectIndex);
    void _uploadHitTables();
    bool _canBuild();

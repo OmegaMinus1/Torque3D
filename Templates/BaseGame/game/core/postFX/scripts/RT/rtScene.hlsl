@@ -211,6 +211,7 @@ struct RTSurface
    float metalness;
    float ao;
    float3 emission;       ///< Light it gives off, as the deferred glow features add it.
+   float3 T;              ///< Hair (RT_MAT_HAIR): the fibre's direction, world; 0 for other surfaces.
    uint flags;
    bool valid;
 };
@@ -563,6 +564,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.metalness = 0.0;
    s.ao = 1.0;
    s.emission = 0;
+   s.T = 0;
    s.flags = 0;
    if (rtTablesValid == 0 || hit.instanceIndex >= (uint)rtInstanceCount)
       return s;
@@ -636,6 +638,8 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.N = normalize(n);
    s.Ng = s.N;
    t.xyz = mul(t.xyz, (float3x3)hit.worldToObject);
+   if (inst.kind == RT_KIND_CURVE && dot(t.xyz, t.xyz) > 1e-12)
+      s.T = normalize(t.xyz);
 
    RTMaterial mat = rtDefaultMaterial();
    if (slot != 0xFFFFFFFFu && inst.materialBase + slot < (uint)rtSlotCount)

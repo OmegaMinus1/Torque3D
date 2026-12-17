@@ -2549,7 +2549,8 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
    const U32 materialBase = mSlots.size();
    if (hitData)
-      mSlots.push_back(_addPlainMaterial(hair->getHairColor(), hair->getRoughness(), MatHair));
+      mSlots.push_back(_addPlainMaterial(hair->getHairColor(), hair->getRoughness(),
+                                           hair->getAzimuthalRoughness(), MatHair));
    _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindCurve);
 }
 
@@ -2999,7 +3000,7 @@ U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDe
    return index;
 }
 
-U32 RTSceneManager::_addPlainMaterial(const LinearColorF& color, F32 roughness, U32 flags)
+U32 RTSceneManager::_addPlainMaterial(const LinearColorF& color, F32 roughness, F32 metalness, U32 flags)
 {
    GPUMaterial m;
    initGpuMaterial(m);
@@ -3008,6 +3009,7 @@ U32 RTSceneManager::_addPlainMaterial(const LinearColorF& color, F32 roughness, 
    m.baseColor[2] = color.blue;
    m.baseColor[3] = 1.0f;
    m.roughness = mClampF(roughness, 0.0f, 1.0f);
+   m.metalness = mClampF(metalness, 0.0f, 1.0f);
    m.flags = flags;
    const U32 index = mGpuMaterials.size();
    mGpuMaterials.push_back(m);

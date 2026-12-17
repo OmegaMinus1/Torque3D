@@ -76,6 +76,7 @@ public:
 
    const LinearColorF& getHairColor() const { return mHairColor; }
    F32 getRoughness() const { return mRoughness; }
+   F32 getAzimuthalRoughness() const { return mAzimuthalRoughness; }
 
 protected:
    enum MaskBits
@@ -102,7 +103,8 @@ protected:
    F32 mCurl;             ///< Random turn per segment (radians).
    S32 mSeed;
    LinearColorF mHairColor;
-   F32 mRoughness;
+   F32 mRoughness;           ///< Longitudinal roughness (beta_m): how far highlights spread along the strand.
+   F32 mAzimuthalRoughness;  ///< Azimuthal roughness (beta_n): how far light spreads around it.
 
    Curves mCurves;
    bool mDirty;

@@ -60,7 +60,8 @@ HairStrands::HairStrands()
    mCurl = 0.15f;
    mSeed = 1;
    mHairColor.set(0.30f, 0.17f, 0.08f, 1.0f);
-   mRoughness = 0.35f;
+   mRoughness = 0.3f;
+   mAzimuthalRoughness = 0.3f;
    mDirty = true;
    mMaterial = NULL;
    mMatInst = NULL;
@@ -87,7 +88,10 @@ void HairStrands::initPersistFields()
    endGroup("Strands");
    addGroup("Look");
    addField("hairColor", TypeColorF, Offset(mHairColor, HairStrands), "Colour of the strands.");
-   addField("roughness", TypeF32, Offset(mRoughness, HairStrands), "0-1: how blurred their highlights are.");
+   addField("roughness", TypeF32, Offset(mRoughness, HairStrands),
+            "0-1: longitudinal roughness, how far highlights spread along the strands.");
+   addField("azimuthalRoughness", TypeF32, Offset(mAzimuthalRoughness, HairStrands),
+            "0-1: azimuthal roughness, how far light spreads around each strand (low: sharp glints, high: soft).");
    endGroup("Look");
    Parent::initPersistFields();
 }
@@ -157,6 +161,7 @@ U32 HairStrands::packUpdate(NetConnection* conn, U32 mask, BitStream* stream)
       stream->write(mHairColor.green);
       stream->write(mHairColor.blue);
       stream->write(mRoughness);
+      stream->write(mAzimuthalRoughness);
    }
    return retMask;
 }
@@ -189,6 +194,7 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
       stream->read(&mHairColor.green);
       stream->read(&mHairColor.blue);
       stream->read(&mRoughness);
+      stream->read(&mAzimuthalRoughness);
       mDirty = true;
       _updateBox();
       if (isProperlyAdded())

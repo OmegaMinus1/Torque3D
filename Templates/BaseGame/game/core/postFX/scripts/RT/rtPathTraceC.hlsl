@@ -69,6 +69,7 @@ uniform int rasterScale;                       // traced pixels to the view's (1
 
 #define RT_LOCAL_SHADOW_ALL
 #include "rtLocalLights.hlsl"
+#include "rtHair.hlsl"
 
 uniform float3 sunDir;          // toward the sun
 uniform float3 sunColor;        // colour times brightness; 0 without a sun
@@ -420,6 +421,14 @@ bool isFoliage(RTSurface s)
 // with the water below.
 float3 lightThroughWater(float3 o, float3 L, float dist);
 
+// Hair: rays leave a strand this far along their way (metres), past its
+// own round body (strands are a few millimetres across at most).
+#define PT_HAIR_OFFSET 0.005
+// Direct light on hair, in the scale the sun's and lights' colours have for
+// other surfaces' diffuse light (rtDirectLight's Lambert term is
+// colour * pi / 2 where the physical one is colour / pi).
+#define PT_HAIR_LIGHT (RT_PI * RT_PI * 0.5)
+
 // The light reaching s from the sun and the local lights, leaving toward V:
 // the sun first (i -1), then each light, all through one shadow ray site.
 // which: 0 all; one part alone, for $RTPathTrace::debug: 1 the sun, 2 the
@@ -428,6 +437,11 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int whic
 {
    float3 light = 0;
    const bool leaf = foliage > 0.0 && isFoliage(s);
+   // Hair takes light from every side, by its fibre's scattering.
+   const bool hair = (s.flags & RT_MAT_HAIR) != 0;
+   RTHair H = (RTHair)0;
+   if (hair)
+      H = rtHairParams(s.baseColor, s.roughness, s.metalness);
    const int first = which == 3 || dot(sunColor, sunColor) <= 0.0 ? 0 : -1;
    const int count = which == 1 || which == 2 ? 0 : rtLightCount;
    for (int i = first; i < count; i++)
@@ -457,7 +471,12 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int whic
             const float phi = 2.0 * RT_PI * u2;
             L = normalize(sunDir * ct + t * (st * cos(phi)) + b * (st * sin(phi)));
             const bool front = dot(s.N, L) > 0.0 && dot(s.Ng, L) > 0.0;
-            if (front)
+            if (hair)
+            {
+               l = rtHairEval(H, s.N, s.T, V, L) * sunColor * PT_HAIR_LIGHT;
+               origin = s.P + L * PT_HAIR_OFFSET;
+            }
+            else if (front)
             {
                l = rtDirectLight(s, V, L, sunColor, 1.0, 1.0);
                origin = s.P + s.Ng * 0.02;
@@ -475,6 +494,16 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int whic
          shadowed = sunShadows != 0;
          dist = PT_FAR;
          mask = ptSunMask(L);
+      }
+      else if (hair)
+      {
+         float3 radiance;
+         if (!rtLocalLightRadiance(i, s.P, radiance, shadowed, L, dist))
+            continue;
+         l = radiance * rtHairEval(H, s.N, s.T, V, L) * PT_HAIR_LIGHT;
+         origin = s.P + L * PT_HAIR_OFFSET;
+         dist = max(dist - PT_HAIR_OFFSET - 0.05, 0.0);
+         mask = rtTerrainMask(L);
       }
       else
       {
@@ -1150,9 +1179,12 @@ float4 ptUnpack4b(float v)
 // first) is passed over.
 void ptSaveLight(uint pix, uint bounce, uint mode, int which, RTSurface s, float3 V, float3 thr, float3 own)
 {
-   const uint bits = mode | (uint(which) << 2) | (isFoliageFlags(s.flags) ? 32u : 0u) | ((bounce + 1u) << 8);
+   // Hair (bit 64) keeps its fibre's direction where others keep Ng (its own Ng is N).
+   const bool hair = (s.flags & RT_MAT_HAIR) != 0;
+   const uint bits = mode | (uint(which) << 2) | (isFoliageFlags(s.flags) ? 32u : 0u) | (hair ? 64u : 0u) |
+                     ((bounce + 1u) << 8);
    ptSave(pix, 5, float4(s.P, asfloat(bits)));
-   ptSave(pix, 6, float4(ptPackDir(s.N), ptPackDir(s.Ng), ptPackDir(V), ptPack2(s.roughness, s.metalness)));
+   ptSave(pix, 6, float4(ptPackDir(s.N), ptPackDir(hair ? s.T : s.Ng), ptPackDir(V), ptPack2(s.roughness, s.metalness)));
    ptSave(pix, 7, float4(ptPack4h(thr, own.r), ptPack2(own.g, own.b), ptPack4b(s.baseColor, s.ao)));
 }
 #if PT_STAGE == 2
@@ -1666,7 +1698,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    // bounces) already averaged; leaves add what they let through from
    // behind. Where the volume covers the point only partly, as often.
    bool cached = false;
-   if (giEnabled != 0 && cacheBounce > 0 && bounce >= (uint)cacheBounce && inWater < 0)
+   if (giEnabled != 0 && cacheBounce > 0 && bounce >= (uint)cacheBounce && inWater < 0 && (s.flags & RT_MAT_HAIR) == 0)
    {
       const float4 vol = giSampleVolume(s.P, s.N, V);
       if (vol.a > 0.0 && rnd(pix, smp, dim + 5) < vol.a)
@@ -1678,6 +1710,35 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          rad += thr * clampLight(s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e, bounce);
          cached = true;
       }
+   }
+
+   // Hair: the next direction by the fibre's scattering (any side of it).
+   // Its bounces count as neither diffuse nor glossy: light finds its way
+   // through fur over many of them, which those limits would cut short.
+   if (s.flags & RT_MAT_HAIR)
+   {
+      const RTHair H = rtHairParams(s.baseColor, s.roughness, s.metalness);
+      float3 L;
+      float pdf;
+      const float4 u = float4(rnd(pix, smp, dim), rnd(pix, smp, dim + 1), rnd(pix, smp, dim + 2), rnd(pix, smp, dim + 4));
+      const float3 f = rtHairSample(H, s.N, s.T, V, u, L, pdf);
+      if (!(pdf > 1e-6) || all(f <= 0.0))
+         return false;
+      thr *= f / pdf;
+      if (bounce >= 2)
+      {
+         const float q = clamp(max(thr.x, max(thr.y, thr.z)), 0.05, 0.95);
+         if (rnd(pix, smp, dim + 3) > q)
+            return false;
+         thr /= q;
+      }
+      coneStart = hit.coneWidth;
+      spread += 0.3;
+      diffuseRay = false;
+      o = s.P + L * PT_HAIR_OFFSET;
+      d = normalize(L);
+      tMin = 0.0;
+      return true;
    }
 
    // The next direction: the specular lobe (GGX, its half-vector) or the
@@ -2042,6 +2103,12 @@ void main(uint3 id : SV_DispatchThreadID)
    s.baseColor = base.rgb;
    s.ao = base.w;
    s.flags = (bits & 32u) != 0 ? RT_MAT_ALPHA_TEST : 0u;
+   if (bits & 64u)
+   {
+      s.flags = RT_MAT_HAIR;
+      s.T = s.Ng;
+      s.Ng = s.N;
+   }
    s.alpha = 1.0;
    s.valid = true;
    const float4 thrOwn = ptUnpack4h(r2.xy);
