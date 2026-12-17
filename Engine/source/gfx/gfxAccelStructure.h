@@ -96,9 +96,25 @@ public:
 typedef StrongRefPtr<GFXStorageBuffer> GFXStorageBufferRef;
 
 /// One geometry of a bottom-level structure: an indexed triangle list in
-/// object space. The data is copied; the arrays may be freed after the call.
+/// object space, or curves. The data is copied; the arrays may be freed
+/// after the call.
 struct GFXAccelGeometryDesc
 {
+   enum Type
+   {
+      Triangles,
+      /// Strands (hair, fur): round segments, each swept between two
+      /// neighbouring points (@a positions) whose radii (@a radii) it
+      /// blends, capped round where a strand ends. Each index names a
+      /// segment's first point; the second is the one after it. Only on
+      /// devices with getRayTracingCaps().curves; ray queries report hits on
+      /// them as triangle hits whose primitive index is the segment's.
+      Curves,
+   };
+   Type type = Triangles;
+   /// Curves: one radius a point, object space.
+   const F32* radii = NULL;
+
    const Point3F* positions = NULL;
    U32 positionStride = sizeof(Point3F); ///< Bytes between positions.
    /// Instead of @a positions: the device address of positions a compute
@@ -107,7 +123,7 @@ struct GFXAccelGeometryDesc
    /// first.
    U64 positionAddress = 0;
    U32 vertexCount = 0;
-   const U32* indices = NULL;            ///< Three per triangle.
+   const U32* indices = NULL;            ///< Three per triangle; curves, one per segment.
    U32 indexCount = 0;
 
    /// False for alpha-tested geometry, which ray queries report as

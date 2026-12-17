@@ -426,19 +426,25 @@ struct BottomInput
    Vector<VkAccelerationStructureGeometryKHR> geoms;
    Vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
    Vector<U32> maxPrims;
-   U32 triangles = 0;
+   /// Curves' data, which their geometry records chain (one a geometry).
+   Vector<VkAccelerationStructureGeometryLinearSweptSpheresDataNV> curves;
+   U32 triangles = 0; ///< Primitives: triangles and curve segments.
 };
 
 static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count, BottomInput& out)
 {
    // Positions (tightly packed) and indices of every geometry in one buffer.
    VkDeviceSize total = 0;
-   Vector<VkDeviceSize> positionOffsets, indexOffsets;
+   Vector<VkDeviceSize> positionOffsets, radiusOffsets, indexOffsets;
    for (U32 i = 0; i < count; i++)
    {
       positionOffsets.push_back(total);
       if (!geometries[i].positionAddress)
          total += (VkDeviceSize)geometries[i].vertexCount * sizeof(Point3F);
+      total = (total + 15) & ~VkDeviceSize(15);
+      radiusOffsets.push_back(total);
+      if (geometries[i].type == GFXAccelGeometryDesc::Curves)
+         total += (VkDeviceSize)geometries[i].vertexCount * sizeof(F32);
       total = (total + 15) & ~VkDeviceSize(15);
       indexOffsets.push_back(total);
       total += (VkDeviceSize)geometries[i].indexCount * sizeof(U32);
@@ -451,11 +457,16 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
    if (!createInputBuffer(total, out.buffer, out.allocation, mapped))
       return false;
    const VkDeviceAddress inputAddress = bufferAddress(out.buffer);
+   // Geometry records point at these: no reallocation past here.
+   out.curves.reserve(count);
 
    for (U32 i = 0; i < count; i++)
    {
       const GFXAccelGeometryDesc& desc = geometries[i];
-      const U32 prims = desc.indexCount / 3;
+      const bool curves = desc.type == GFXAccelGeometryDesc::Curves;
+      if (curves && (!VKDEVICE->getRayTracingCaps().curves || !desc.radii))
+         continue;
+      const U32 prims = curves ? desc.indexCount : desc.indexCount / 3;
       if (!prims || !desc.vertexCount || (!desc.positions && !desc.positionAddress) || !desc.indices)
          continue;
 
@@ -466,7 +477,40 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
          for (U32 v = 0; v < desc.vertexCount; v++)
             dMemcpy(dst + positionOffsets[i] + v * sizeof(Point3F), src + (dsize_t)v * desc.positionStride, sizeof(Point3F));
       }
-      dMemcpy(dst + indexOffsets[i], desc.indices, (dsize_t)prims * 3 * sizeof(U32));
+      dMemcpy(dst + indexOffsets[i], desc.indices, (dsize_t)prims * (curves ? 1 : 3) * sizeof(U32));
+
+      if (curves)
+      {
+         dMemcpy(dst + radiusOffsets[i], desc.radii, (dsize_t)desc.vertexCount * sizeof(F32));
+         VkAccelerationStructureGeometryLinearSweptSpheresDataNV lss = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_LINEAR_SWEPT_SPHERES_DATA_NV };
+         lss.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+         lss.vertexData.deviceAddress = desc.positionAddress ? desc.positionAddress : inputAddress + positionOffsets[i];
+         lss.vertexStride = desc.positionAddress ? desc.positionStride : sizeof(Point3F);
+         lss.radiusFormat = VK_FORMAT_R32_SFLOAT;
+         lss.radiusData.deviceAddress = inputAddress + radiusOffsets[i];
+         lss.radiusStride = sizeof(F32);
+         lss.indexType = VK_INDEX_TYPE_UINT32;
+         lss.indexData.deviceAddress = inputAddress + indexOffsets[i];
+         lss.indexStride = sizeof(U32);
+         // Each index a segment's first point, the next point its second;
+         // a strand's inner joints are capped once, between its segments.
+         lss.indexingMode = VK_RAY_TRACING_LSS_INDEXING_MODE_SUCCESSIVE_NV;
+         lss.endCapsMode = VK_RAY_TRACING_LSS_PRIMITIVE_END_CAPS_MODE_CHAINED_NV;
+         out.curves.push_back(lss);
+
+         VkAccelerationStructureGeometryKHR geom = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
+         geom.pNext = &out.curves.last();
+         geom.geometryType = VK_GEOMETRY_TYPE_LINEAR_SWEPT_SPHERES_NV;
+         geom.flags = desc.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
+         out.geoms.push_back(geom);
+
+         VkAccelerationStructureBuildRangeInfoKHR range = {};
+         range.primitiveCount = prims;
+         out.ranges.push_back(range);
+         out.maxPrims.push_back(prims);
+         out.triangles += prims;
+         continue;
+      }
 
       VkAccelerationStructureGeometryKHR geom = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
       geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;

@@ -889,6 +889,29 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    if (accel)
       f13.pNext = &fAccel;
 
+   // Hair and fur as linear swept spheres (round segments between points of
+   // varying radius), traced by the hardware. The extension needs the ray
+   // tracing pipeline extension enabled, though not its feature: ray
+   // queries trace them. $pref::Video::RT::curves false leaves both off.
+   const bool hasLssExt = rayQuery && hasRtPipelineExt &&
+                          hasDeviceExtension(mPhysicalDevice, VK_NV_RAY_TRACING_LINEAR_SWEPT_SPHERES_EXTENSION_NAME);
+   VkPhysicalDeviceRayTracingLinearSweptSpheresFeaturesNV supportedLss = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_LINEAR_SWEPT_SPHERES_FEATURES_NV };
+   if (hasLssExt)
+   {
+      VkPhysicalDeviceFeatures2 query = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+      query.pNext = &supportedLss;
+      vkGetPhysicalDeviceFeatures2(mPhysicalDevice, &query);
+   }
+   const bool curves = hasLssExt && supportedLss.linearSweptSpheres &&
+                       Con::getBoolVariable("$pref::Video::RT::curves", true);
+   VkPhysicalDeviceRayTracingLinearSweptSpheresFeaturesNV fLss = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_LINEAR_SWEPT_SPHERES_FEATURES_NV };
+   fLss.linearSweptSpheres = VK_TRUE;
+   if (curves)
+   {
+      fLss.pNext = fAccel.pNext;
+      fAccel.pNext = &fLss;
+   }
+
    // Constant depth bias in depth units. Without it the bias scales with
    // the depth format: on D32F (AMD's stand-in for D24S8) it shrinks with
    // the primitive's exponent, eight times smaller at depth 0.1 than D24's.
@@ -1016,6 +1039,7 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mRayTracingCaps.rayQuery = rayQuery;
    mRayTracingCaps.rayTracingPipeline = false; // not enabled until an effect needs it
    mRayTracingCaps.int64 = supported.features.shaderInt64;
+   mRayTracingCaps.curves = curves;
    if (accel)
    {
       VkPhysicalDeviceAccelerationStructurePropertiesKHR accelProps = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR };
@@ -1036,6 +1060,11 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    }
    if (rayQuery)
       extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+   if (curves)
+   {
+      extensions.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+      extensions.push_back(VK_NV_RAY_TRACING_LINEAR_SWEPT_SPHERES_EXTENSION_NAME);
+   }
    if (depthBiasFloat)
       extensions.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
    if (customBorder)
@@ -1047,9 +1076,10 @@ bool GFXVulkanDevice::_createDevice(VkSurfaceKHR surface)
    mFeatures.pointSizeOne = maintenance5;
    if (!maintenance5)
       Con::warnf("Vulkan: VK_KHR_maintenance5 is missing; point-list draws (editor grid dots, debug points) may not appear");
-   Con::printf("Vulkan: compute %s, bindless %s, device addresses %s, acceleration structures %s, ray query %s%s",
+   Con::printf("Vulkan: compute %s, bindless %s, device addresses %s, acceleration structures %s, ray query %s%s, curves %s",
                mComputeSupported ? "yes" : "no", bindless ? "yes" : "no", supported12.bufferDeviceAddress ? "yes" : "no",
-               accel ? "yes" : "no", rayQuery ? "yes" : "no", hasRtPipelineExt ? " (RT pipelines available, not enabled)" : "");
+               accel ? "yes" : "no", rayQuery ? "yes" : "no", hasRtPipelineExt ? " (RT pipelines available, not enabled)" : "",
+               curves ? "yes (linear swept spheres)" : (hasLssExt ? "off" : "no"));
 
    VkDeviceCreateInfo createInfo = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
    createInfo.pNext = &features;

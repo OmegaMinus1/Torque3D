@@ -850,6 +850,9 @@ public:
       bool rayQuery = false;            ///< RayQuery<> in any shader stage.
       bool rayTracingPipeline = false;
       bool int64 = false;               ///< 64-bit integers in shaders (to build addresses).
+      /// Bottom-level structures take GFXAccelGeometryDesc::Curves (hair):
+      /// round segments the hardware traces (Vulkan's linear swept spheres).
+      bool curves = false;
       U32 maxBindlessTextures = 0;
       U64 maxInstances = 0;             ///< Per top-level structure.
       U64 maxPrimitives = 0;            ///< Per bottom-level geometry.
