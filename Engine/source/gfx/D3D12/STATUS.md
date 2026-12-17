@@ -87,7 +87,17 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 ### 4. Compute and bindless
 
-`WORKLIST.md` Phase 3: `supportsCompute`, `dispatch`, storage textures and buffers, UAV barriers, the bindless texture table, GPU skinning. All **Missing**.
+`WORKLIST.md` Phase 3.
+
+| Item | Status | Notes |
+|---|---|---|
+| `supportsCompute`, compute shaders (`cs_6_0`), compute pipeline states, `dispatch` | Done | A compute root signature: b0-b3, the t0-t15 and s0-s15 tables, and u0-u7. Dispatches without a state block use default samplers. |
+| `setStorageTexture` (u0-u7), per-mip UAVs | Done | Storage textures go to the unordered access state for the dispatch and back to shader read after it, which also orders their writes before later work. Bound targets return to shader read before a dispatch (the next draw binds them again). Textures without typed UAV support for their format can't be storage textures. |
+| Storage buffers, `allocFrameStorage`, `storageBufferBarrier` | Missing | Need buffer addresses (`getRayTracingCaps().bufferDeviceAddress`) |
+| Bindless texture table, `getBindlessIndex` | Missing | |
+| GPU compute skinning | Missing | Waits for storage buffers |
+| Mip generation after rendering (`genMips` targets, `generateMipMaps`) | Missing | |
+| *Done when:* the FFT ocean matches Vulkan (it does: 1.5-1.7 mean difference over four views), and skinned meshes skin in compute and match Vulkan. | | |
 
 ### 5. Ray tracing (DXR)
 

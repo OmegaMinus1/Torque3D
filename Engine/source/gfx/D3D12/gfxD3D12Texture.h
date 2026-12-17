@@ -95,6 +95,9 @@ public:
    U64 getRtv(U32 mip, U32 layer);
    /// The same for a depth-stencil view.
    U64 getDsv(U32 mip, U32 layer);
+   /// An unordered access view of one mip (all layers), as a slot in the
+   /// device's CPU-only SRV heap; U32_MAX when the image can't be one.
+   U32 getUav(U32 mip);
    bool isDepth() const;
 
    ID3D12Resource* getResource() const { return mResource; }
@@ -125,7 +128,7 @@ private:
 
    struct TargetView
    {
-      U32 key;     ///< mip | layer << 16 | depth view << 31
+      U32 key;     ///< mip | layer << 16 | UAV << 30 | depth view << 31
       U32 index;   ///< slot in the device's RTV or DSV heap
    };
    Vector<TargetView> mTargetViews;

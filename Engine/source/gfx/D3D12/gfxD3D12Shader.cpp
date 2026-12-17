@@ -30,9 +30,9 @@
 #include <d3d12shader.h>
 #include "platform/tmm_on.h"
 
-static const char* const kProfiles[GFXD3D12Shader::StageCount] = { "vs_6_0", "ps_6_0", "gs_6_0" };
-static const char* const kStageNames[GFXD3D12Shader::StageCount] = { "vertex", "pixel", "geometry" };
-static const GFXShaderStage kGfxStages[GFXD3D12Shader::StageCount] = { VERTEX_SHADER, PIXEL_SHADER, GEOMETRY_SHADER };
+static const char* const kProfiles[GFXD3D12Shader::StageCount] = { "vs_6_0", "ps_6_0", "gs_6_0", "cs_6_0" };
+static const char* const kStageNames[GFXD3D12Shader::StageCount] = { "vertex", "pixel", "geometry", "compute" };
+static const GFXShaderStage kGfxStages[GFXD3D12Shader::StageCount] = { VERTEX_SHADER, PIXEL_SHADER, GEOMETRY_SHADER, COMPUTE_SHADER };
 
 static U32 sNextSerial = 1;
 
@@ -322,14 +322,6 @@ bool GFXD3D12Shader::_init()
    mShaderConsts.clear();
    mSamplerDescriptions.clear();
 
-   // Compute shaders wait for milestone 4 (STATUS.md): the device reports no
-   // compute support, so nothing dispatches them.
-   if (!mComputeFile.isEmpty())
-   {
-      mSerial = sNextSerial++;
-      return true;
-   }
-
    // As on Vulkan: the system-wide macros, the shader's own, what D3D11
    // adds, and TORQUE_D3D12 for code that needs to know.
    Vector<GFXShaderMacro> macros;
@@ -347,6 +339,8 @@ bool GFXD3D12Shader::_init()
    if (!mPixelFile.isEmpty() && !_compileStage(mPixelFile, StagePixel, macros))
       return false;
    if (!mGeometryFile.isEmpty() && !_compileStage(mGeometryFile, StageGeometry, macros))
+      return false;
+   if (!mComputeFile.isEmpty() && !_compileStage(mComputeFile, StageCompute, macros))
       return false;
 
    for (HandleMap::Iterator i = mHandles.begin(); i != mHandles.end(); ++i)

@@ -72,6 +72,12 @@ public:
       RootSrvTable = 12,
       RootSamplerTable = 13,
       RootParamCount = 14,
+      // The compute root signature: b0-b3, then the t, s and u tables.
+      ComputeSrvTable = 4,
+      ComputeSamplerTable = 5,
+      ComputeUavTable = 6,
+      ComputeParamCount = 7,
+      StorageUnits = 8,    ///< u0-u7
    };
 
    // Upload memory: pages of 8 MB per frame slot; a slot keeps 64 MB of
@@ -216,6 +222,11 @@ public:
 
    /// The root constant buffer view for a shader stage's b# (GFXD3D12Shader::Stage).
    void setConstantBuffer(U32 stage, U32 slot, U64 gpuAddress);
+
+   // Compute
+   bool supportsCompute() const override { return true; }
+   void setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip = 0) override;
+   void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
    /// The index buffer the next indexed draws use (GFXPrimitiveBuffer::prepare).
    void setIndexBuffer(class GFXD3D12PrimitiveBuffer* buffer) { mCurrentIB = buffer; }
 
@@ -268,6 +279,17 @@ private:
    void _allocViews(U32 count, U64& cpu, U64& gpu);
    /// The first slot of the block's 16 samplers in the sampler heap.
    U32 _getSamplerTable(class GFXD3D12StateBlock* block);
+   /// The source of each texture unit's view for a draw or dispatch: the
+   /// unit's view, or the null view when it has none or names an image
+   /// being written (a bound target or storage texture).
+   U32 _unitSrv(U32 unit) const;
+   ID3D12PipelineState* _getComputePipeline(class GFXD3D12Shader* shader);
+
+   ID3D12RootSignature* mComputeRootSignature;
+   U32 mNullUav;                       ///< CPU SRV-heap slot: a null RWTexture2D
+   class GFXD3D12Image* mStorageImages[StorageUnits];
+   U32 mStorageUavs[StorageUnits];
+   GFXStateBlockRef mDefaultStateBlock; ///< samplers for dispatches with no state block set
    void _bindHeaps();
 
    static GFXD3D12Device* smInstance;
@@ -304,7 +326,7 @@ private:
    bool mVolatilePending;
    Vector<IUnknown*> mDeferredRelease[FramesInFlight];
 
-   U64 mCbvAddress[3][4];              ///< [GFXD3D12Shader::Stage][b#]
+   U64 mCbvAddress[4][4];              ///< [GFXD3D12Shader::Stage][b#]
    U32 mCbvDirty;                      ///< bit per stage
 
    /// Bound buffers: GFXDevice holds the references; their GPU addresses are

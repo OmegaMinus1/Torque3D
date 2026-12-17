@@ -190,6 +190,8 @@ void GFXD3D12Image::release()
       {
          if (mTargetViews[i].key & BIT(31))
             device->freeDsv(mTargetViews[i].index);
+         else if (mTargetViews[i].key & BIT(30))
+            device->freeSrv(mTargetViews[i].index);
          else
             device->freeRtv(mTargetViews[i].index);
       }
@@ -395,6 +397,46 @@ U64 GFXD3D12Image::getDsv(U32 mip, U32 layer)
    TargetView view = { key, index };
    mTargetViews.push_back(view);
    return (U64)h.ptr;
+}
+
+U32 GFXD3D12Image::getUav(U32 mip)
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!mResource || !device || !(mUsage & UsageUnordered) || mip >= mMipLevels)
+      return U32_MAX;
+   const U32 key = mip | BIT(30);
+   for (U32 i = 0; i < mTargetViews.size(); i++)
+      if (mTargetViews[i].key == key)
+         return mTargetViews[i].index;
+
+   const U32 index = device->allocSrv();
+   if (index == U32_MAX)
+      return U32_MAX;
+   D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
+   desc.Format = (DXGI_FORMAT)GFXD3D12GetFormat(mFormat).srv;
+   if (mViewType == View3D)
+   {
+      desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+      desc.Texture3D.MipSlice = mip;
+      desc.Texture3D.WSize = UINT_MAX;
+   }
+   else if (mLayers > 1 || isCube())
+   {
+      desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+      desc.Texture2DArray.MipSlice = mip;
+      desc.Texture2DArray.ArraySize = mLayers;
+   }
+   else
+   {
+      desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+      desc.Texture2D.MipSlice = mip;
+   }
+   D3D12_CPU_DESCRIPTOR_HANDLE h;
+   h.ptr = (SIZE_T)device->getSrvHandle(index);
+   device->getD3DDevice()->CreateUnorderedAccessView(mResource, NULL, &desc, h);
+   TargetView view = { key, index };
+   mTargetViews.push_back(view);
+   return index;
 }
 
 void GFXD3D12Image::beginUpload()

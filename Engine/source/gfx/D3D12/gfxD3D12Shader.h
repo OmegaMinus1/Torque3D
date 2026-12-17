@@ -53,7 +53,7 @@ public:
 
 private:
    GFXShaderConstDesc mDesc;
-   GFXShaderConstDesc mStageDesc[3];   ///< by GFXD3D12Shader::Stage
+   GFXShaderConstDesc mStageDesc[4];   ///< by GFXD3D12Shader::Stage
    U32 mStageMask;                     ///< bit per GFXD3D12Shader::Stage
    GFXD3D12Shader* mShader;
    bool mInstancingConstant;
@@ -136,6 +136,7 @@ public:
       StageVertex,
       StagePixel,
       StageGeometry,
+      StageCompute,
       StageCount,
    };
 
@@ -162,6 +163,7 @@ public:
    /// build are not reused.
    U32 getSerial() const { return mSerial; }
    bool isValidForDraw() const { return !mCode[StageVertex].empty(); }
+   bool isValidForDispatch() const { return !mCode[StageCompute].empty(); }
 
 protected:
    bool _init() override;

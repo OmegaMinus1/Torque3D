@@ -109,6 +109,13 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
       mCurrentRtvFormats[i] = DXGI_FORMAT_UNKNOWN;
    mStateBlock = NULL;
    mVertexDecl = NULL;
+   mComputeRootSignature = NULL;
+   mNullUav = U32_MAX;
+   for (U32 i = 0; i < StorageUnits; i++)
+   {
+      mStorageImages[i] = NULL;
+      mStorageUavs[i] = U32_MAX;
+   }
    for (U32 i = 0; i < FramesInFlight; i++)
       mSlotEpoch[i] = 0;
    mRootSignature = NULL;
@@ -411,6 +418,7 @@ void GFXD3D12Device::preDestroy()
       mGenericShader[i] = NULL;
    }
    mCurrentShader = NULL;
+   mDefaultStateBlock = NULL;
    Parent::preDestroy();
 }
 
@@ -441,6 +449,7 @@ void GFXD3D12Device::_releaseAll()
       d3d12Release(i->value);
    mPipelines.clear();
    d3d12Release(mRootSignature);
+   d3d12Release(mComputeRootSignature);
    for (U32 slot = 0; slot < FramesInFlight; slot++)
    {
       for (U32 i = 0; i < mViewPages[slot].size(); i++)
@@ -680,7 +689,7 @@ void GFXD3D12Device::releaseLater(IUnknown* object)
 
 void GFXD3D12Device::setConstantBuffer(U32 stage, U32 slot, U64 gpuAddress)
 {
-   if (stage >= 3 || slot >= 4)
+   if (stage >= 4 || slot >= 4)
       return;
    if (mCbvAddress[stage][slot] != gpuAddress)
    {
@@ -802,6 +811,12 @@ void GFXD3D12Device::forgetTargetImage(GFXD3D12Image* image)
    }
    if (mDefaultDepth == image)
       mDefaultDepth = NULL;
+   for (U32 i = 0; i < StorageUnits; i++)
+      if (mStorageImages[i] == image)
+      {
+         mStorageImages[i] = NULL;
+         mStorageUavs[i] = U32_MAX;
+      }
 }
 
 void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count, U64 dsv, U32 dsvFormat,
@@ -1489,6 +1504,55 @@ bool GFXD3D12Device::_createDrawResources()
       return false;
    mNullCbvBuffer->SetName(L"Torque zero constants");
    mNullCbv = mNullCbvBuffer->GetGPUVirtualAddress();
+
+   // Compute: b0-b3, the same texture and sampler tables, and u0-u7.
+   D3D12_ROOT_PARAMETER cparams[ComputeParamCount] = {};
+   for (U32 slot = 0; slot < 4; slot++)
+   {
+      cparams[slot].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+      cparams[slot].Descriptor.ShaderRegister = slot;
+      cparams[slot].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
+   D3D12_DESCRIPTOR_RANGE uavRange = {};
+   uavRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
+   uavRange.NumDescriptors = StorageUnits;
+   uavRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+   const D3D12_DESCRIPTOR_RANGE* ranges[3] = { &srvRange, &samplerRange, &uavRange };
+   for (U32 i = 0; i < 3; i++)
+   {
+      D3D12_ROOT_PARAMETER& p = cparams[ComputeSrvTable + i];
+      p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      p.DescriptorTable.NumDescriptorRanges = 1;
+      p.DescriptorTable.pDescriptorRanges = ranges[i];
+      p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
+   D3D12_ROOT_SIGNATURE_DESC crsDesc = {};
+   crsDesc.NumParameters = ComputeParamCount;
+   crsDesc.pParameters = cparams;
+   blob = NULL;
+   errors = NULL;
+   if (FAILED(D3D12SerializeRootSignature(&crsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
+   {
+      Con::errorf("D3D12: the compute root signature does not serialize: %s",
+                  errors ? (const char*)errors->GetBufferPointer() : "no message");
+      d3d12Release(errors);
+      return false;
+   }
+   d3d12Release(errors);
+   const bool crsOk = D3D12_CHECK(mD3DDevice->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                                                  IID_PPV_ARGS(&mComputeRootSignature)));
+   blob->Release();
+   if (!crsOk)
+      return false;
+   mComputeRootSignature->SetName(L"Torque compute root signature");
+
+   mNullUav = allocSrv();
+   D3D12_UNORDERED_ACCESS_VIEW_DESC nullUav = {};
+   nullUav.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+   nullUav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+   D3D12_CPU_DESCRIPTOR_HANDLE nullUavHandle;
+   nullUavHandle.ptr = (SIZE_T)getSrvHandle(mNullUav);
+   mD3DDevice->CreateUnorderedAccessView(NULL, NULL, &nullUav, nullUavHandle);
    return true;
 }
 
@@ -1665,6 +1729,145 @@ ID3D12PipelineState* GFXD3D12Device::_getPipeline(GFXPrimitiveType primType)
    return pso;
 }
 
+U32 GFXD3D12Device::_unitSrv(U32 unit) const
+{
+   // A unit sampling an image being written reads nothing, as D3D11 unbinds
+   // it: a bound target, or a storage texture of the next dispatch.
+   U32 srv = mCurrentSrv[unit];
+   for (U32 t = 0; t < mTargetImageCount && srv != U32_MAX; t++)
+      if (mTargetImages[t]->getSrv() == srv)
+         srv = U32_MAX;
+   for (U32 s = 0; s < StorageUnits && srv != U32_MAX; s++)
+      if (mStorageImages[s] && mStorageImages[s]->getSrv() == srv)
+         srv = U32_MAX;
+   return srv != U32_MAX ? srv : mNullSrv;
+}
+
+void GFXD3D12Device::setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip)
+{
+   if (unit >= StorageUnits)
+      return;
+   GFXD3D12Image* image = texture ? &static_cast<GFXD3D12TextureObject*>(texture)->getImage() : NULL;
+   const U32 uav = image ? image->getUav(mip) : U32_MAX;
+   if (image && uav == U32_MAX)
+      Con::errorf("D3D12: setStorageTexture - texture '%s' (format %d) has no unordered access view",
+                  texture->mProfile ? texture->mProfile->getName().c_str() : "", (S32)texture->getFormat());
+   mStorageImages[unit] = uav != U32_MAX ? image : NULL;
+   mStorageUavs[unit] = uav;
+}
+
+ID3D12PipelineState* GFXD3D12Device::_getComputePipeline(GFXD3D12Shader* shader)
+{
+   struct Key
+   {
+      U32 kind;
+      U32 shader;
+   } key = { 0xC0DEC0DE, shader->getSerial() };
+   const U64 hash = GFXD3D12Hash(GFXD3D12HashSeed, &key, sizeof(key));
+   Map<U64, ID3D12PipelineState*>::Iterator found = mPipelines.find(hash);
+   if (found != mPipelines.end())
+      return found->value;
+
+   const Vector<U8>& cs = shader->getCode(GFXD3D12Shader::StageCompute);
+   D3D12_COMPUTE_PIPELINE_STATE_DESC desc = {};
+   desc.pRootSignature = mComputeRootSignature;
+   desc.CS.pShaderBytecode = cs.address();
+   desc.CS.BytecodeLength = cs.size();
+   ID3D12PipelineState* pso = NULL;
+   if (FAILED(mD3DDevice->CreateComputePipelineState(&desc, IID_PPV_ARGS(&pso))))
+   {
+      Con::errorf("D3D12: no compute pipeline state for %s", shader->getComputeShaderFile().c_str());
+      pso = NULL;
+   }
+   mPipelines.insert(hash, pso);
+   return pso;
+}
+
+void GFXD3D12Device::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
+{
+   if (mStateDirty)
+      updateStates();
+   if (!mCmdListOpen || smDeviceLost || !groupsX || !groupsY || !groupsZ)
+      return;
+   GFXD3D12Shader* shader = static_cast<GFXD3D12Shader*>(mCurrentShader.getPointer());
+   if (!shader || !shader->isValidForDispatch())
+      return;
+   ID3D12PipelineState* pso = _getComputePipeline(shader);
+   if (!pso)
+      return;
+
+   // The bound targets become textures again (a dispatch may read them);
+   // the next draw binds them once more.
+   _releaseTargetImages();
+   mRTDirty = true;
+
+   if (mCurrentShaderConstBuffer)
+      setShaderConstBufferInternal(mCurrentShaderConstBuffer);
+
+   // Samplers: the state block's, or the defaults when none was set.
+   GFXD3D12StateBlock* block = mStateBlock;
+   if (!block)
+   {
+      if (mDefaultStateBlock.isNull())
+         mDefaultStateBlock = createStateBlock(GFXStateBlockDesc());
+      block = static_cast<GFXD3D12StateBlock*>(mDefaultStateBlock.getPointer());
+   }
+
+   if (!mHeapsBound)
+      _bindHeaps();
+   const U32 samplerTable = _getSamplerTable(block);
+   // Graphics tables are written again for the next draw (heaps may move).
+   mSrvDirty = true;
+
+   // Storage textures move to the unordered access state for the dispatch.
+   for (U32 i = 0; i < StorageUnits; i++)
+      if (mStorageImages[i])
+         mStorageImages[i]->transition(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+   U64 cpu, gpu;
+   _allocViews(TableSize + StorageUnits, cpu, gpu);
+   D3D12_CPU_DESCRIPTOR_HANDLE srcs[TableSize + StorageUnits];
+   UINT ones[TableSize + StorageUnits];
+   for (U32 i = 0; i < TableSize; i++)
+   {
+      srcs[i].ptr = (SIZE_T)getSrvHandle(_unitSrv(i));
+      ones[i] = 1;
+   }
+   for (U32 i = 0; i < StorageUnits; i++)
+   {
+      srcs[TableSize + i].ptr = (SIZE_T)getSrvHandle(mStorageUavs[i] != U32_MAX ? mStorageUavs[i] : mNullUav);
+      ones[TableSize + i] = 1;
+   }
+   D3D12_CPU_DESCRIPTOR_HANDLE dst;
+   dst.ptr = (SIZE_T)cpu;
+   const UINT dstCount = TableSize + StorageUnits;
+   mD3DDevice->CopyDescriptors(1, &dst, &dstCount, TableSize + StorageUnits, srcs, ones,
+                               D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+   mCmdList->SetComputeRootSignature(mComputeRootSignature);
+   for (U32 slot = 0; slot < 4; slot++)
+   {
+      const U64 address = mCbvAddress[GFXD3D12Shader::StageCompute][slot];
+      mCmdList->SetComputeRootConstantBufferView(slot, address ? address : mNullCbv);
+   }
+   D3D12_GPU_DESCRIPTOR_HANDLE table;
+   table.ptr = gpu;
+   mCmdList->SetComputeRootDescriptorTable(ComputeSrvTable, table);
+   table.ptr = gpu + (U64)TableSize * mViewDescSize;
+   mCmdList->SetComputeRootDescriptorTable(ComputeUavTable, table);
+   table.ptr = mSamplerHeap->GetGPUDescriptorHandleForHeapStart().ptr + (U64)samplerTable * mSamplerDescSize;
+   mCmdList->SetComputeRootDescriptorTable(ComputeSamplerTable, table);
+   mCmdList->SetPipelineState(pso);
+   mBoundPipeline = NULL;   // the graphics pipeline is set again at the next draw
+
+   mCmdList->Dispatch(groupsX, groupsY, groupsZ);
+
+   // Back to the read state: the barrier makes the writes visible to all
+   // later work, the next dispatch on the same texture included.
+   for (U32 i = 0; i < StorageUnits; i++)
+      if (mStorageImages[i])
+         mStorageImages[i]->transition(mStorageImages[i]->getReadState());
+}
 bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
 {
    if (mStateDirty)
@@ -1715,12 +1918,7 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
       UINT ones[TableSize];
       for (U32 i = 0; i < TableSize; i++)
       {
-         // A unit sampling a bound target reads nothing, as D3D11 unbinds it.
-         U32 srv = mCurrentSrv[i];
-         for (U32 t = 0; t < mTargetImageCount && srv != U32_MAX; t++)
-            if (mTargetImages[t]->getSrv() == srv)
-               srv = U32_MAX;
-         srcs[i].ptr = (SIZE_T)getSrvHandle(srv != U32_MAX ? srv : mNullSrv);
+         srcs[i].ptr = (SIZE_T)getSrvHandle(_unitSrv(i));
          ones[i] = 1;
       }
       D3D12_CPU_DESCRIPTOR_HANDLE dst;
