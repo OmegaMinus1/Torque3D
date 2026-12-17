@@ -45,6 +45,12 @@
 #include "sim/connectionStringTable.h"
 #endif
 
+#ifdef TORQUE_ANTICHEAT
+#ifndef _TORQUE_CRYPTO_ANTICHEATSESSION_H_
+#include "core/crypto/anticheatSession.h"
+#endif
+#endif
+
 class NetConnection;
 class NetObject;
 class BitStream;
@@ -466,6 +472,41 @@ public:
    virtual bool  readConnectAccept(BitStream *stream, const char **errorString);
 
    void connect(const NetAddress *address);
+
+#ifdef TORQUE_ANTICHEAT
+   //----------------------------------------------------------------
+   /// @name Encrypted transport (ANTICHEAT_TRANSPORT_SPEC.md)
+   ///
+   /// Key material and per-connection crypto state. The ephemeral keypair and
+   /// derived session keys are set up during the handshake (the writeConnect*/
+   /// readConnect* hooks above); once both sides have agreed, mCryptoReady is
+   /// set and every established DATA packet is wrapped. Handshake/info packets
+   /// and the isLocalConnection() short-circuit are never wrapped.
+   /// @{
+protected:
+   /// Opaque per-connection crypto state (keys, counters, replay window, ...).
+   /// Lives behind the public AntiCheat::Session interface so this header, and
+   /// the engine, never see any crypto type or implementation detail.
+   AntiCheat::Session *mCrypto;
+   bool                mCryptoReady;                         ///< keys agreed; wrap/unwrap data packets
+   U32                 mCryptoDropCount;                     ///< data packets dropped on a crypto failure
+
+   /// Wrap an outgoing established DATA packet in place: @a io holds the plain
+   /// [notify header + payload]; on return it holds the on-wire datagram. The
+   /// first byte keeps bit0 = 1 so processPacketReceiveEvent still routes it.
+   /// @return false if the packet cannot be wrapped (e.g. would exceed the MTU).
+   bool encryptPacket(BitStream &io);
+
+   /// Unwrap an incoming established DATA packet in place: @a io holds the
+   /// on-wire datagram; on return it holds the plaintext [notify header +
+   /// payload]. Fails closed on any tamper/decrypt error, leaving @a io alone.
+   /// @return false if the datagram must be dropped.
+   bool decryptPacket(BitStream &io);
+public:
+   bool isCryptoReady() const { return mCryptoReady; }
+   U32  getCryptoDropCount() const { return mCryptoDropCount; }
+   /// @}
+#endif // TORQUE_ANTICHEAT
 
    //----------------------------------------------------------------
    /// @name Global Connection List

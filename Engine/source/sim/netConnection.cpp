@@ -34,6 +34,13 @@
 #include "console/engineAPI.h"
 #include <stdarg.h>
 
+#ifdef TORQUE_ANTICHEAT
+// The anti-cheat transport is reached only through the public AntiCheat::Session
+// interface (included via netConnection.h); the engine pulls in no crypto
+// internals. <string.h> is for the in-place packet buffer copies below.
+#include <string.h>
+#endif
+
 
 IMPLEMENT_SCOPE( NetAPI, Net,, "Networking functionality." );
 
@@ -378,6 +385,12 @@ NetConnection::NetConnection()
    mSendDelayCredit = 0;
    mConnectionState = NotConnected;
 
+#ifdef TORQUE_ANTICHEAT
+   mCrypto          = AntiCheat::Session::create();
+   mCryptoReady     = false;
+   mCryptoDropCount = 0;
+#endif
+
    mCurrentDownloadingFile = NULL;
    mCurrentFileBuffer = NULL;
 
@@ -460,6 +473,14 @@ NetConnection::~NetConnection()
       delete mDemoWriteStream;
    if(mDemoReadStream)
       delete mDemoReadStream;
+
+#ifdef TORQUE_ANTICHEAT
+   if(mCrypto)
+   {
+      mCrypto->destroy();
+      mCrypto = NULL;
+   }
+#endif
 }
 
 NetConnection::PacketNotify::PacketNotify()
@@ -723,6 +744,17 @@ void NetConnection::handleNotify(bool recvd)
 
 void NetConnection::processRawPacket(BitStream *bstream)
 {
+#ifdef TORQUE_ANTICHEAT
+   // Unwrap established data packets. On any failure, count and drop silently
+   // (fail closed): do not pass ciphertext up the protocol stack.
+   if(mCryptoReady && !decryptPacket(*bstream))
+   {
+      mCryptoDropCount++;
+      return;
+   }
+#endif
+
+   // Record the plaintext (post-decrypt) bytes so demos stay playable.
    if(mDemoWriteStream)
       recordBlock(BlockTypePacket, bstream->getReadByteSize(), bstream->getBuffer());
 
@@ -816,7 +848,18 @@ void NetConnection::checkPacketSend(bool force)
    if(windowFull())
       return;
 
-   BitStream *stream = BitStream::getPacketStream(mCurRate.packetSize);
+   U32 writeSize = mCurRate.packetSize;
+#ifdef TORQUE_ANTICHEAT
+   // Reserve the crypto overhead so the wrapped datagram still fits the MTU and
+   // never fragments: cap the logical packet at MaxPacketDataSize - overhead.
+   if(mCryptoReady)
+   {
+      const U32 usable = (U32)Net::MaxPacketDataSize - AntiCheat::PacketOverheadBytes;
+      if(writeSize > usable)
+         writeSize = usable;
+   }
+#endif
+   BitStream *stream = BitStream::getPacketStream(writeSize);
    buildSendPacketHeader(stream);
 
    mLastUpdateTime = curTime;
@@ -885,6 +928,14 @@ Net::Error NetConnection::sendPacket(BitStream *stream)
    }
    else
    {
+#ifdef TORQUE_ANTICHEAT
+      // Wrap established data packets once the handshake has agreed keys. The
+      // local-connection short-circuit above stays plaintext (same process, no
+      // wire). Handshake/info packets go out before mCryptoReady, so they are
+      // never wrapped.
+      if(mCryptoReady && !encryptPacket(*stream))
+         return Net::NoError;   // could not wrap (over budget): drop, don't leak
+#endif
       return Net::sendto(getNetAddress(), stream->getBuffer(), stream->getPosition());
    }
 }
@@ -1298,10 +1349,55 @@ void NetConnection::handleStartupError(const char *errorString)
 
 }
 
+#ifdef TORQUE_ANTICHEAT
+bool NetConnection::encryptPacket(BitStream &io)
+{
+   // The session owns the direction, counter, keys and padding policy; here we
+   // only adapt the BitStream buffer to the seal() byte interface.
+   U8 out[Net::MaxPacketDataSize];
+   const U32 total = mCrypto->seal(io.getBuffer(), io.getPosition(),
+                                   out, (U32)Net::MaxPacketDataSize);
+   if(total == 0)
+      return false;   // over the MTU budget, or AEAD failure: don't leak
+
+   memcpy(io.getBuffer(), out, total);
+   io.setPosition(total);
+   return true;
+}
+
+bool NetConnection::decryptPacket(BitStream &io)
+{
+   // open() fails closed on tamper/replay/wrong key and writes nothing on
+   // failure, so a dropped datagram never leaks plaintext.
+   U8 pt[Net::MaxPacketDataSize];
+   const U32 ptLen = mCrypto->open(io.getBuffer(), io.getReadByteSize(),
+                                   pt, (U32)Net::MaxPacketDataSize);
+   if(ptLen == 0)
+      return false;
+
+   // Hand the plaintext [notify header + payload] back as if nothing happened.
+   memcpy(io.getBuffer(), pt, ptLen);
+   io.setBuffer(io.getBuffer(), ptLen, ptLen);
+   io.setPosition(0);
+   return true;
+}
+#endif // TORQUE_ANTICHEAT
+
 void NetConnection::writeConnectRequest(BitStream *stream)
 {
    stream->write(mNetClassGroup);
    stream->write(U32(AbstractClassRep::getClassCRC(mNetClassGroup)));
+
+#ifdef TORQUE_ANTICHEAT
+   // Client -> server: our ephemeral X25519 public key and our build id. The
+   // server picks its own ephemeral key when it reads this (see below), so the
+   // server public key rides back in ConnectAccept rather than the challenge
+   // (T3D's challenge is stateless, with no per-connection server state yet).
+   U8 ephPub[AntiCheat::EphemeralPublicBytes];
+   mCrypto->beginClient(ephPub);
+   stream->writeBits(AntiCheat::EphemeralPublicBytes * 8, ephPub);
+   stream->write(U32(mCrypto->buildId()));
+#endif
 }
 
 bool NetConnection::readConnectRequest(BitStream *stream, const char **errorString)
@@ -1310,22 +1406,97 @@ bool NetConnection::readConnectRequest(BitStream *stream, const char **errorStri
    stream->read(&classGroup);
    stream->read(&classCRC);
 
-   if(classGroup == mNetClassGroup && classCRC == AbstractClassRep::getClassCRC(mNetClassGroup))
-      return true;
+   if(classGroup != mNetClassGroup || classCRC != AbstractClassRep::getClassCRC(mNetClassGroup))
+   {
+      *errorString = "CHR_INVALID";
+      return false;
+   }
 
-   *errorString = "CHR_INVALID";
-   return false;
+#ifdef TORQUE_ANTICHEAT
+   // Server side of the above: read the client's ephemeral public key and build
+   // id, then let the session derive keys from our own fresh ephemeral key.
+   U8 clientEphPub[AntiCheat::EphemeralPublicBytes];
+   stream->readBits(AntiCheat::EphemeralPublicBytes * 8, clientEphPub);
+   U32 buildId;
+   stream->read(&buildId);
+
+   const AntiCheat::HandshakeResult r = mCrypto->readClientRequest(clientEphPub, buildId, getSequence());
+   if(r == AntiCheat::Handshake_BadBuild)
+   {
+      // Unknown or stale build -> refuse (feeds version enforcement).
+      *errorString = "CHR_BUILD";
+      return false;
+   }
+   if(r != AntiCheat::Handshake_OK)
+   {
+      *errorString = "CHR_CRYPTO";
+      return false;
+   }
+   mCryptoReady = true;
+#endif
+
+   return true;
 }
 
 void NetConnection::writeConnectAccept(BitStream *stream)
 {
    TORQUE_UNUSED(stream);
+
+#ifdef TORQUE_ANTICHEAT
+   // Server -> client: our ephemeral public key, the build id echo, and an
+   // Ed25519 signature over the transcript using the server identity key. The
+   // client verifies the signature against the build-pinned public key; a relay
+   // cannot forge it. Keys were already derived in readConnectRequest.
+   U8 ephPub[AntiCheat::EphemeralPublicBytes];
+   U32 buildId;
+   U8 sig[AntiCheat::SignatureBytes];
+   mCrypto->writeServerAccept(ephPub, &buildId, sig);
+
+   stream->writeBits(AntiCheat::EphemeralPublicBytes * 8, ephPub);
+   stream->write(U32(buildId));
+   stream->writeBits(AntiCheat::SignatureBytes * 8, sig);
+#endif
 }
 
 bool NetConnection::readConnectAccept(BitStream *stream, const char **errorString)
 {
    TORQUE_UNUSED(stream);
    TORQUE_UNUSED(errorString);
+
+#ifdef TORQUE_ANTICHEAT
+   // Client side of the above: read the server's ephemeral key, build id echo
+   // and signature, in the order writeConnectAccept wrote them. The session
+   // verifies the signature over the transcript against the pinned server
+   // identity key before deriving any keys.
+   U8 serverEphPub[AntiCheat::EphemeralPublicBytes];
+   stream->readBits(AntiCheat::EphemeralPublicBytes * 8, serverEphPub);
+   U32 buildId;
+   stream->read(&buildId);
+   U8 sig[AntiCheat::SignatureBytes];
+   stream->readBits(AntiCheat::SignatureBytes * 8, sig);
+
+   const AntiCheat::HandshakeResult r = mCrypto->readServerAccept(serverEphPub, buildId,
+                                                                  getSequence(), sig,
+                                                                  AntiCheat::SignatureBytes);
+   if(r == AntiCheat::Handshake_BadBuild)
+   {
+      *errorString = "CHR_BUILD";
+      return false;
+   }
+   if(r == AntiCheat::Handshake_BadSignature)
+   {
+      // Forged/absent signature -> MITM or wrong server. Refuse.
+      *errorString = "CHR_SIG";
+      return false;
+   }
+   if(r != AntiCheat::Handshake_OK)
+   {
+      *errorString = "CHR_CRYPTO";
+      return false;
+   }
+   mCryptoReady = true;
+#endif
+
    return true;
 }
 
