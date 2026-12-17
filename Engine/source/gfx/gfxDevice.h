@@ -874,9 +874,10 @@ public:
 
    /// A static vertex buffer that compute shaders can also write, through its
    /// device address (GFXVertexBuffer::getDeviceAddress), filled with data at
-   /// first. NULL where the device can't (only Vulkan, with buffer device
-   /// addresses, can). A dispatch that writes it is followed by
-   /// storageBufferBarrier() before draws read it.
+   /// first. NULL where the device can't. With buffer device addresses a
+   /// dispatch that writes it is followed by storageBufferBarrier() before
+   /// draws read it; on devices with supportsBufferCompute() it has no
+   /// address and is bound with setComputeOutput() instead.
    virtual GFXVertexBuffer *allocComputeVertexBuffer( U32 numVerts,
                                                       const GFXVertexFormat *vertexFormat,
                                                       U32 vertSize,
@@ -895,6 +896,39 @@ public:
    /// completes, and returns its device address (16-byte aligned), or 0.
    /// For tables rebuilt every frame.
    virtual U64 allocFrameStorage( const void *data, U32 size ) { return 0; }
+   /// @}
+
+   /// @name Compute over bound buffers
+   /// For devices without buffer device addresses (D3D11): a compute shader
+   /// reads ByteAddressBuffers bound at t slots and writes
+   /// RWByteAddressBuffers bound at u slots. setShader() binds the compute
+   /// shader without touching the draw stages, setShaderConstBuffer() its
+   /// constants, and dispatch() runs it, even where supportsCompute() is
+   /// false (which stays the switch for storage textures and the compute
+   /// effects).
+   /// @{
+
+   /// True if the calls below and dispatch() work.
+   virtual bool supportsBufferCompute() const { return false; }
+
+   /// A buffer compute shaders read, bound with setComputeInput(), filled
+   /// with @a size bytes of @a data. @a dynamic: rewritten often with
+   /// updateComputeInput().
+   virtual GFXStorageBuffer* createComputeInput( const void *data, U32 size, bool dynamic ) { return NULL; }
+
+   /// Rewrites a dynamic input from its start. Dispatches already recorded
+   /// keep reading what it held before. False if it is too small or not
+   /// dynamic.
+   virtual bool updateComputeInput( GFXStorageBuffer *buffer, const void *data, U32 size ) { return false; }
+
+   /// Binds @a buffer as ByteAddressBuffer t@a slot of the compute stage;
+   /// NULL unbinds.
+   virtual void setComputeInput( U32 slot, GFXStorageBuffer *buffer ) {}
+
+   /// Binds a vertex buffer made by allocComputeVertexBuffer() as
+   /// RWByteAddressBuffer u@a slot for the next dispatch() only. Draws that
+   /// read it after the dispatch see what it wrote.
+   virtual void setComputeOutput( U32 slot, GFXVertexBuffer *buffer ) {}
    /// @}
 
    /// @name Acceleration structures

@@ -106,6 +106,8 @@ GFXD3D11Device::GFXD3D11Device(U32 index)
    mLastVertShader = NULL;
    mLastPixShader = NULL;
    mLastGeoShader = NULL;
+   mLastCompShader = NULL;
+   mComputeOutputMask = 0;
 
    mCanCurrentlyRender = false;
    mTextureManager = NULL;
@@ -530,6 +532,7 @@ void GFXD3D11Device::init(const GFXVideoMode &mode, PlatformWindow *window)
       mVertexShaderTarget     = "vs_5_0";
       mPixelShaderTarget      = "ps_5_0";
       mGeometryShaderTarget   = "gs_5_0";
+      mComputeShaderTarget    = "cs_5_0";
       mPixVersion = 5.0f;
       mShaderModel = "50";
       break;
@@ -537,6 +540,7 @@ void GFXD3D11Device::init(const GFXVideoMode &mode, PlatformWindow *window)
       mVertexShaderTarget     = "vs_4_1";
       mPixelShaderTarget      = "ps_4_1";
       mGeometryShaderTarget   = "gs_4_1";
+      mComputeShaderTarget    = "";   // no buffer compute below 11_0
       mPixVersion = 4.1f;
       mShaderModel = "41";
       break;
@@ -1244,6 +1248,17 @@ void GFXD3D11Device::setShader(GFXShader *shader, bool force)
    if(shader)
    {
       GFXD3D11Shader *d3dShader = static_cast<GFXD3D11Shader*>(shader);
+
+      // A compute shader binds the compute stage only: the draw stages keep their shaders.
+      if (d3dShader->mCompShader)
+      {
+         if (d3dShader->mCompShader != mLastCompShader || force)
+         {
+            mD3DDeviceContext->CSSetShader(d3dShader->mCompShader, NULL, 0);
+            mLastCompShader = d3dShader->mCompShader;
+         }
+         return;
+      }
 
       if (d3dShader->mPixShader != mLastPixShader || force)
       {

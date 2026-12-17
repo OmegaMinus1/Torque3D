@@ -563,6 +563,15 @@ void GFXD3D11ShaderConstBuffer::activate( GFXD3D11ShaderConstBuffer *prevShaderB
       D3D11DEVICECONTEXT->GSSetConstantBuffers(bufStartSlot, numBufs, psBuffers);
    }
 
+   if (mShader->mCompShader && bufRanges[5].isValid())
+   {
+      const U32 bufStartSlot = bufRanges[5].mBufMin;
+      const U32 numBufs = bufRanges[5].mBufMax - bufRanges[5].mBufMin + 1;
+      ID3D11Buffer** csBuffers = mBoundBuffers[5] + bufStartSlot;
+
+      D3D11DEVICECONTEXT->CSSetConstantBuffers(bufStartSlot, numBufs, csBuffers);
+   }
+
    mWasLost = false;
 
 }
@@ -596,6 +605,7 @@ GFXD3D11Shader::GFXD3D11Shader()
    mVertShader = NULL;
    mPixShader = NULL;
    mGeoShader = NULL;
+   mCompShader = NULL;
 
    if( smD3DInclude == NULL )
       smD3DInclude = new gfxD3D11Include;
@@ -617,6 +627,7 @@ GFXD3D11Shader::~GFXD3D11Shader()
    SAFE_RELEASE(mVertShader);
    SAFE_RELEASE(mPixShader);
    SAFE_RELEASE(mGeoShader);
+   SAFE_RELEASE(mCompShader);
    //maybe add SAFE_RELEASE(mVertexCode) ?
 }
 
@@ -627,6 +638,7 @@ bool GFXD3D11Shader::_init()
    SAFE_RELEASE(mVertShader);
    SAFE_RELEASE(mPixShader);
    SAFE_RELEASE(mGeoShader);
+   SAFE_RELEASE(mCompShader);
 
    // Create the macro array including the system wide macros.
    const U32 macroCount = smGlobalMacros.size() + mMacros.size() + 2;
@@ -661,6 +673,19 @@ bool GFXD3D11Shader::_init()
    if (!mGeometryFile.isEmpty())
    {
       if (!_compileShader(mGeometryFile, GFXShaderStage::GEOMETRY_SHADER, d3dMacros))
+         return false;
+   }
+
+   // Compute shaders (cs_5_0) for buffer compute (GFXDevice::supportsBufferCompute).
+   if (!mComputeFile.isEmpty())
+   {
+      if (D3D11->getComputeShaderTarget().isEmpty())
+      {
+         Con::errorf("GFXD3D11Shader::_init - no compute shaders below feature level 11_0 ('%s')",
+                     mComputeFile.getFullPath().c_str());
+         return false;
+      }
+      if (!_compileShader(mComputeFile, GFXShaderStage::COMPUTE_SHADER, d3dMacros))
          return false;
    }
 
@@ -807,6 +832,7 @@ bool GFXD3D11Shader::_compileShader( const Torque::Path &filePath,
       case HULL_SHADER:
          break;
       case COMPUTE_SHADER:
+         target = D3D11->getComputeShaderTarget();
          break;
       default:
          break;
@@ -836,7 +862,14 @@ bool GFXD3D11Shader::_compileShader( const Torque::Path &filePath,
    else if (code == NULL && smLogErrors)
       Con::errorf( "GFXD3D11Shader::_compileShader - no compiled code produced; possibly missing file '%s'.", filePath.getFullPath().c_str() );
 
-   AssertISV(SUCCEEDED(res), "Unable to compile shader!");
+   // A compute shader that fails is reported and its caller falls back (TSComputeSkin skins on the CPU).
+   AssertISV(SUCCEEDED(res) || shaderStage == COMPUTE_SHADER, "Unable to compile shader!");
+   if (FAILED(res) && shaderStage == COMPUTE_SHADER)
+   {
+      SAFE_RELEASE(code);
+      SAFE_RELEASE(errorBuff);
+      return false;
+   }
 
    // succeeded write out a cache
    if (!loadedFromCache)
@@ -870,6 +903,7 @@ bool GFXD3D11Shader::_compileShader( const Torque::Path &filePath,
       case HULL_SHADER:
          break;
       case COMPUTE_SHADER:
+         res = D3D11DEVICE->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), NULL, &mCompShader);
          break;
       default:
          break;
@@ -918,6 +952,9 @@ bool GFXD3D11Shader::_compileShader( const Torque::Path &filePath,
    case HULL_SHADER:
       break;
    case COMPUTE_SHADER:
+      shader = mComputeFile.getFileName();
+      if (mCompShader)
+         mCompShader->SetPrivateData(WKPDID_D3DDebugObjectName, shader.size(), shader.c_str());
       break;
    default:
       break;
@@ -979,6 +1016,7 @@ void GFXD3D11Shader::_getShaderConstants( ID3D11ShaderReflection* refTable,
             case HULL_SHADER:
                break;
             case COMPUTE_SHADER:
+               desc.name = desc.name + "_" + mComputeFile.getFileName();
                break;
             default:
                break;

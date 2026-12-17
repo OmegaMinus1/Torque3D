@@ -47,8 +47,30 @@ namespace
       U32 vertCount = 0;
    };
 
+   /// How dispatches reach their buffers on this device.
+   enum Mode
+   {
+      ModeNone,      ///< no compute skinning
+      ModeAddress,   ///< by device address (skinC.hlsl)
+      ModeBuffer,    ///< bound by slot (skinBufC.hlsl; D3D11)
+   };
+
+   Mode getMode()
+   {
+      if (!GFXDevice::devicePresent())
+         return ModeNone;
+      if (GFX->supportsCompute() && GFX->getRayTracingCaps().bufferDeviceAddress)
+         return ModeAddress;
+      if (GFX->supportsBufferCompute())
+         return ModeBuffer;
+      return ModeNone;
+   }
+
    S32 sActive = -1;
    bool sShaderFailed = false;
+   /// ModeBuffer: this dispatch's bones and morphed rest pose, rewritten for every dispatch.
+   GFXStorageBufferRef sBones;
+   GFXStorageBufferRef sRest;
    bool sHooked = false;
    GFXShaderRef sShader;
    GFXShaderConstBufferRef sConsts;
@@ -145,7 +167,8 @@ namespace
       dMemcpy(data.address() + input.headerOffset, header.address(), header.memSize());
       if (!influences.empty())
          dMemcpy(data.address() + input.influenceOffset, influences.address(), influences.memSize());
-      input.buffer = GFX->createStorageBuffer(data.address(), data.size());
+      input.buffer = getMode() == ModeBuffer ? GFX->createComputeInput(data.address(), data.size(), false)
+                                             : GFX->createStorageBuffer(data.address(), data.size());
       input.vertCount = vertCount;
       return input.buffer ? &input : NULL;
    }
@@ -157,11 +180,22 @@ bool TSComputeSkin::isActive()
    {
       if (!GFXDevice::devicePresent())
          return false;
-      sActive = smEnabled && GFX->supportsCompute() && GFX->getRayTracingCaps().bufferDeviceAddress ? 1 : 0;
+      const Mode mode = getMode();
+      sActive = smEnabled && mode != ModeNone ? 1 : 0;
+      // Bound by slot, the shader is compiled here: if it can't be, shapes keep hardware skinning (their
+      // materials are compiled for whatever this decides).
+      if (sActive && mode == ModeBuffer && !initShader())
+         sActive = 0;
       if (sActive)
-         Con::printf("TSComputeSkin - shape instances skin in a compute shader ($pref::TS::computeSkinning)");
+         Con::printf("TSComputeSkin - shape instances skin in a compute shader ($pref::TS::computeSkinning)%s",
+                     mode == ModeBuffer ? ", DirectCompute with bound buffers" : "");
    }
    return sActive > 0;
+}
+
+bool TSComputeSkin::usesAddresses()
+{
+   return isActive() && getMode() == ModeAddress;
 }
 
 bool TSComputeSkin::initShader()
@@ -171,8 +205,30 @@ bool TSComputeSkin::initShader()
    if (sShaderFailed || !GFXDevice::devicePresent())
       return false;
    sShaderFailed = true;
-   if (!GFX->supportsCompute() || !GFX->getRayTracingCaps().bufferDeviceAddress)
+   const Mode mode = getMode();
+   if (mode == ModeNone)
       return false;
+   if (mode == ModeBuffer)
+   {
+      // Not a ShaderData: those build compute shaders only where supportsCompute(), and this one is for
+      // devices without it.
+      const String file = String(Con::getVariable("$Core::CommonShaderPath", "core/rendering/shaders")) + "/skinBufC.hlsl";
+      GFXShader* shader = GFX->createShader();
+      shader->setShaderStageFile(GFXShaderStage::COMPUTE_SHADER, file);
+      const Vector<GFXShaderMacro> macros;
+      const Vector<String> samplers;
+      sShader = shader;
+      if (!shader->init(0.0f, macros, samplers) || !shader->isComputeShader())
+      {
+         Con::errorf("TSComputeSkin - %s didn't compile as a compute shader; meshes skin on the CPU", file.c_str());
+         sShader = NULL;
+         return false;
+      }
+      sConsts = sShader->allocConstBuffer();
+      sShaderFailed = false;
+      hook();
+      return true;
+   }
    ShaderData* data = NULL;
    if (Sim::findObject("SkinComputeShader", data))
       sShader = data->getShader();
@@ -191,6 +247,8 @@ bool TSComputeSkin::initShader()
 void TSComputeSkin::clear()
 {
    sInputs.clear();
+   sBones = NULL;
+   sRest = NULL;
    sConsts = NULL;
    sShader = NULL;
    sShaderFailed = false;
@@ -214,7 +272,11 @@ bool TSComputeSkin::dispatch(TSSkinMesh* mesh, const Vector<MatrixF>& bones, con
                              const Vector<Point3F>* restNorms, const Output& out)
 {
    PROFILE_SCOPE(TSComputeSkin_dispatch);
-   if ((!out.raster && !out.rt) || !initShader())
+   // Bound by slot there is only the drawing output, in a vertex buffer.
+   const bool bound = getMode() == ModeBuffer;
+   if (bound ? (!out.rasterBuffer || out.rt) : (!out.raster && !out.rt))
+      return false;
+   if (!initShader())
       return false;
    const Input* input = getInput(mesh);
    if (!input)
@@ -237,14 +299,12 @@ bool TSComputeSkin::dispatch(TSSkinMesh* mesh, const Vector<MatrixF>& bones, con
       }
       dMemcpy(boneData.address() + b * 12, (const F32*)m, 12 * sizeof(F32));
    }
-   const U64 boneAddress = GFX->allocFrameStorage(boneData.address(), boneData.memSize());
-   if (!boneAddress)
-      return false;
 
-   U64 restAddress = 0;
-   if (restVerts && restNorms && restVerts->size() == vertCount && restNorms->size() == vertCount)
+   // The morphed rest pose, if there is one: position and normal a vertex.
+   static Vector<F32> rest;
+   const bool hasRest = restVerts && restNorms && restVerts->size() == vertCount && restNorms->size() == vertCount;
+   if (hasRest)
    {
-      static Vector<F32> rest;
       rest.setSize(vertCount * 6);
       for (U32 v = 0; v < vertCount; v++)
       {
@@ -253,6 +313,49 @@ bool TSComputeSkin::dispatch(TSSkinMesh* mesh, const Vector<MatrixF>& bones, con
          F32* r = rest.address() + v * 6;
          r[0] = p.x; r[1] = p.y; r[2] = p.z; r[3] = n.x; r[4] = n.y; r[5] = n.z;
       }
+   }
+
+   if (bound)
+   {
+      // skinBufC.hlsl: one bones buffer and one rest pose buffer, rewritten for each dispatch (the device
+      // keeps each dispatch's copy), grown as meshes need.
+      const auto fill = [](GFXStorageBufferRef& buffer, const Vector<F32>& values) -> bool
+      {
+         const U32 size = values.memSize();
+         if (!buffer || buffer->getSize() < size)
+         {
+            buffer = GFX->createComputeInput(NULL, getMax(getNextPow2(size), 4096u), true);
+            if (!buffer)
+               return false;
+         }
+         return GFX->updateComputeInput(buffer, values.address(), size);
+      };
+      if (!fill(sBones, boneData) || (hasRest && !fill(sRest, rest)))
+         return false;
+
+      GFX->setShader(sShader);
+      sConsts->setSafe(sShader->getShaderConstHandle("$skinLayout"),
+                       Point4I(vertCount, input->headerOffset, input->influenceOffset, out.rasterOffset));
+      sConsts->setSafe(sShader->getShaderConstHandle("$skinDualQuat"), dualQuat ? 1 : 0);
+      sConsts->setSafe(sShader->getShaderConstHandle("$skinHasRest"), hasRest ? 1 : 0);
+      sConsts->setSafe(sShader->getShaderConstHandle("$skinRasterStride"), (S32)out.rasterStride);
+      GFX->setShaderConstBuffer(sConsts);
+      GFX->setComputeInput(0, input->buffer);
+      GFX->setComputeInput(1, sBones);
+      GFX->setComputeInput(2, hasRest ? sRest.getPointer() : NULL);
+      GFX->setComputeOutput(0, out.rasterBuffer);
+      GFX->dispatch((vertCount + 63) / 64, 1, 1);
+      smDispatches++;
+      return true;
+   }
+
+   const U64 boneAddress = GFX->allocFrameStorage(boneData.address(), boneData.memSize());
+   if (!boneAddress)
+      return false;
+
+   U64 restAddress = 0;
+   if (hasRest)
+   {
       restAddress = GFX->allocFrameStorage(rest.address(), rest.memSize());
       if (!restAddress)
          return false;

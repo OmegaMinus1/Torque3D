@@ -30,6 +30,8 @@ class GFXD3D11VertexBuffer : public GFXVertexBuffer
 {
 public:
    ID3D11Buffer *vb;
+   /// Raw view compute shaders write through (GFXDevice::allocComputeVertexBuffer); NULL otherwise.
+   ID3D11UnorderedAccessView *uav = NULL;
    StrongRefPtr<GFXD3D11VertexBuffer> mVolatileBuffer;
    void *mLockedBuffer;
 #ifdef TORQUE_DEBUG
