@@ -1191,14 +1191,26 @@ function VideoSettingsGroup::populateDisplaySettings(%this)
    DisplayResSettingsGroup.clear();
    DisplayRefreshSettingsGroup.clear();
    
-   %apiList = "";
+   // "Auto" lets the engine pick: Vulkan, then D3D12 on a GPU with DirectX
+   // Raytracing, then D3D11, then OpenGL (GFXInit::pickAutomatically).
+   %entry = new ArrayObject()
+   {
+      class = "OptionsQualityLevel";
+      displayName = "Auto";
+      key["$pref::Video::displayDevice"] = "";
+   };
+   VideoAPISettingsGroup.add(%entry);
+
+   // Then each renderer once: every GPU lists its own adapter per renderer.
+   %apiList = " ";
    %apiCount = GFXInit::getAdapterCount();
    for(%i=0; %i < %apiCount; %i++)
    {
       %api = GFXInit::getAdapterType(%i);
       
-      if(%api !$= "NullDevice")
+      if(%api !$= "NullDevice" && strstr(%apiList, " " @ %api @ " ") == -1)
       {
+         %apiList = %apiList @ %api @ " ";
          %entry = new ArrayObject()
          {
             class = "OptionsQualityLevel";
