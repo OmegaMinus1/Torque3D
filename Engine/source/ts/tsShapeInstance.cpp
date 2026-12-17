@@ -652,6 +652,8 @@ void TSShapeInstance::_updateComputeBuffer(S32 od, S32 start, S32 end)
    const U32 morphVersion = mMorphVersion;
    TSVertexBufferHandle& vb = mSoftwareVertexBuffer;
    const U64 address = mComputeBufferFailed ? 0 : vb->getDeviceAddress();
+   // Without device addresses (D3D11) the dispatch binds the buffer itself.
+   const bool bound = !mComputeBufferFailed && !address && !TSComputeSkin::usesAddresses();
 
    for (S32 i = start; i < end; i++)
    {
@@ -685,7 +687,7 @@ void TSShapeInstance::_updateComputeBuffer(S32 od, S32 start, S32 end)
 
       const F32* weights = morphed ? obj.mMorphWeights->address() : NULL;
       const U32 numWeights = morphed ? obj.mMorphWeights->size() : 0;
-      if (skinned && address)
+      if (skinned && (address || bound))
       {
          TSSkinMesh* skin = static_cast<TSSkinMesh*>(mesh);
          static Vector<MatrixF> bones;
@@ -694,7 +696,13 @@ void TSShapeInstance::_updateComputeBuffer(S32 od, S32 start, S32 end)
          const bool moved = morphed && mesh->morphRestPose(weights, numWeights, skin->batchData.initialVerts,
                                                            skin->batchData.initialNorms, restVerts, restNorms);
          TSComputeSkin::Output out;
-         out.raster = address + mesh->mVertOffset;
+         if (address)
+            out.raster = address + mesh->mVertOffset;
+         else
+         {
+            out.rasterBuffer = vb.getPointer();
+            out.rasterOffset = mesh->mVertOffset;
+         }
          out.rasterStride = mesh->mVertSize;
          if (TSComputeSkin::dispatch(skin, bones, moved ? &restVerts : NULL, moved ? &restNorms : NULL, out))
             continue;

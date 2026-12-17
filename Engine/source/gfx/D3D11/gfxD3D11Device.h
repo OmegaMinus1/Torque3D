@@ -124,6 +124,9 @@ protected:
    ID3D11VertexShader *mLastVertShader;
    ID3D11PixelShader *mLastPixShader;
    ID3D11GeometryShader *mLastGeoShader;
+   ID3D11ComputeShader *mLastCompShader;
+   /// u slots bound by setComputeOutput(), unbound after the next dispatch().
+   U32 mComputeOutputMask;
 
    S32 mCreateFenceType;
 
@@ -144,9 +147,15 @@ protected:
    String mVertexShaderTarget;
    String mPixelShaderTarget;
    String mGeometryShaderTarget;
+   String mComputeShaderTarget;   ///< empty where the feature level has no cs_5_0
    // String for use with shader macros in the form of shader model version * 10
    String mShaderModel;
    bool mDebugLayers;
+   /// TORQUE_D3D11_DEBUG=1: the debug layer's errors and warnings go to the console after each frame.
+   bool mLogDebugMessages;
+   U32 mDebugMessageCount;
+   Map<S32, U32> mDebugMessageCounts;   ///< by message ID
+   void _logDebugMessages();
 
    DXGI_SAMPLE_DESC mMultisampleDesc;
 
@@ -295,6 +304,18 @@ public:
    void drawPrimitive( GFXPrimitiveType primType, U32 vertexStart, U32 primitiveCount ) override;
    // }
 
+   // Compute over bound buffers (gfxD3D11Compute.cpp)
+   // {
+   bool supportsBufferCompute() const override;
+   void dispatch( U32 groupsX, U32 groupsY, U32 groupsZ ) override;
+   GFXStorageBuffer* createComputeInput( const void *data, U32 size, bool dynamic ) override;
+   bool updateComputeInput( GFXStorageBuffer *buffer, const void *data, U32 size ) override;
+   void setComputeInput( U32 slot, GFXStorageBuffer *buffer ) override;
+   void setComputeOutput( U32 slot, GFXVertexBuffer *buffer ) override;
+   GFXVertexBuffer *allocComputeVertexBuffer( U32 numVerts, const GFXVertexFormat *vertexFormat,
+                                              U32 vertSize, const void *data ) override;
+   // }
+
    ID3D11DeviceContext* getDeviceContext(){ return mD3DDeviceContext; }
    ID3D11Device* getDevice(){ return mD3DDevice; }
    //IDXGISwapChain* getSwapChain() { return mSwapChain; }
@@ -322,6 +343,7 @@ public:
    const String &getVertexShaderTarget() const { return mVertexShaderTarget; }
    const String &getPixelShaderTarget() const { return mPixelShaderTarget; }
    const String &getGeometryShaderTarget() const { return mGeometryShaderTarget; }
+   const String &getComputeShaderTarget() const { return mComputeShaderTarget; }
    const String &getShaderModel() const { return mShaderModel; }
 
    // grab the sampler map

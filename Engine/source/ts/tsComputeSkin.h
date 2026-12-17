@@ -32,17 +32,24 @@
 
 class TSSkinMesh;
 class TSMesh;
+class GFXVertexBuffer;
 
 /// Skinning in a compute shader (SkinComputeShader, skinC.hlsl), one thread a
 /// vertex, shared by drawing and ray tracing.
 ///
-/// With $pref::TS::computeSkinning on a device that can (Vulkan, with buffer
-/// device addresses), each shape instance with skinned meshes draws from its
-/// own vertex buffer, which a dispatch skins once a frame for each skinned
-/// mesh it draws. Every pass (shadows, the G-buffer, reflections) then draws
-/// the skinned vertices as they are, so materials compile without hardware
-/// skinning and there is no bone limit. Elsewhere shapes skin as before, in
-/// the vertex shader ($pref::TS::... hardware skinning) or on the CPU.
+/// With $pref::TS::computeSkinning on a device that can, each shape instance
+/// with skinned meshes draws from its own vertex buffer, which a dispatch
+/// skins once a frame for each skinned mesh it draws. Every pass (shadows,
+/// the G-buffer, reflections) then draws the skinned vertices as they are, so
+/// materials compile without hardware skinning and there is no bone limit.
+/// Elsewhere shapes skin as before, in the vertex shader ($pref::TS::...
+/// hardware skinning) or on the CPU.
+///
+/// The shader reaches its buffers one of two ways, chosen once per device:
+/// - by device address (skinC.hlsl), where getRayTracingCaps().bufferDeviceAddress
+///   (Vulkan, D3D12): for drawing and ray tracing;
+/// - bound by slot (skinBufC.hlsl, DirectCompute cs_5_0), where the device
+///   supportsBufferCompute() instead (D3D11): for drawing only.
 ///
 /// The ray traced copies of skinned meshes are skinned with the same shader
 /// (RTSceneManager, $pref::Video::RT::gpuSkinning).
@@ -57,6 +64,10 @@ public:
    /// the device exists.
    static bool isActive();
 
+   /// True when dispatches reach their buffers by device address (and so can write ray tracing output);
+   /// false when they bind them by slot (D3D11) or the device can't skin in compute.
+   static bool usesAddresses();
+
    /// The shader, compiled the first time it is asked for; false (with the reason in the console) if it
    /// can't be.
    static bool initShader();
@@ -68,6 +79,10 @@ public:
       U32 rasterStride = 0;   ///< Bytes from one vertex to the next there.
       U64 rt = 0;             ///< Ray tracing positions and hit vertices (address), or 0.
       U32 rtAttrOffset = 0;   ///< Where the hit vertices start in it, in bytes.
+      /// Without device addresses: the vertex buffer to write (made by GFXDevice::allocComputeVertexBuffer)
+      /// and the mesh's first vertex in it, in bytes, in place of raster. rt must be 0 then.
+      GFXVertexBuffer* rasterBuffer = NULL;
+      U32 rasterOffset = 0;
    };
 
    /// Skins @a mesh into @a out: with @a bones, one per bone the mesh names (batchData.nodeIndex; the bone

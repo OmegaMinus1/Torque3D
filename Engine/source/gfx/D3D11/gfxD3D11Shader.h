@@ -199,6 +199,7 @@ protected:
    ID3D11VertexShader *mVertShader;
    ID3D11PixelShader *mPixShader;
    ID3D11GeometryShader *mGeoShader;
+   ID3D11ComputeShader *mCompShader;   ///< buffer compute (GFXDevice::supportsBufferCompute)
 
    static gfxD3DIncludeRef smD3DInclude;
 

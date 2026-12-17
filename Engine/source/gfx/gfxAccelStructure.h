@@ -76,7 +76,9 @@ typedef StrongRefPtr<GFXAccelStructure> GFXAccelStructureRef;
 /// Read-only data in device memory that shaders read by address
 /// (vk::RawBufferLoad), such as the vertex attributes and material records
 /// ray hits are shaded from. Made by GFXDevice::createStorageBuffer() on
-/// devices with getRayTracingCaps().bufferDeviceAddress.
+/// devices with getRayTracingCaps().bufferDeviceAddress, or by
+/// GFXDevice::createComputeInput() on devices with supportsBufferCompute(),
+/// where it has no address (0) and is bound by slot.
 class GFXStorageBuffer : public StrongRefBase, public GFXResource
 {
 public:

@@ -30,6 +30,7 @@ GFXD3D11VertexBuffer::~GFXD3D11VertexBuffer()
    {
       if(mBufferType != GFXBufferTypeVolatile)
       {
+         SAFE_RELEASE(uav);
          SAFE_RELEASE(vb);
       }
    }
