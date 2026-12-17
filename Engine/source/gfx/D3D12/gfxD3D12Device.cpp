@@ -34,6 +34,7 @@
 #include "materials/shaderData.h"
 #include "shaderGen/shaderGen.h"
 #include "gfx/screenshot.h"
+#include "gfx/video/videoCapture.h"
 #include "core/util/safeDelete.h"
 #include "windowManager/platformWindow.h"
 #include "windowManager/platformWindowMgr.h"
@@ -43,6 +44,7 @@
 GFXAdapter::CreateDeviceInstanceDelegate GFXD3D12Device::mCreateDeviceInstance(GFXD3D12Device::createInstance);
 GFXD3D12Device* GFXD3D12Device::smInstance = NULL;
 bool GFXD3D12Device::smDeviceLost = false;
+static VideoFrameGrabber* sFrameGrabber = NULL;   ///< movie frames (GFXD3D12FrameGrabber, below)
 
 GFXDevice* GFXD3D12Device::createInstance(U32 adapterIndex)
 {
@@ -181,6 +183,15 @@ GFXD3D12Device::~GFXD3D12Device()
    // through a pure virtual.
    if (mTextureManager)
       mTextureManager->kill();
+
+   if (sFrameGrabber)
+   {
+      // At shutdown the video capture singleton may be gone before the device.
+      if (VideoCapture* vidcap = ManagedSingleton<VideoCapture>::instanceOrNull())
+         vidcap->setFrameGrabber(NULL);
+      delete sFrameGrabber;
+      sFrameGrabber = NULL;
+   }
 
    _releaseAll();
    smInstance = NULL;
@@ -433,8 +444,79 @@ protected:
       return bitmap;
    }
 };
-void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
+/// Video capture (startVideoCapture, the movie maker) frames, as on Vulkan:
+/// the window target copies the back buffer out at present when asked, ready
+/// the next frame; each capture asks for the next one and keeps the one
+/// before, so the video runs a frame behind the screen.
+class GFXD3D12FrameGrabber : public VideoFrameGrabber
 {
+   GBitmap* mLast;
+
+   static GFXD3D12WindowTarget* _target()
+   {
+      GFXD3D12WindowTarget* target = dynamic_cast<GFXD3D12WindowTarget*>(GFX->getActiveRenderTarget());
+      if (!target && WindowManager && WindowManager->getFirstWindow())
+         target = dynamic_cast<GFXD3D12WindowTarget*>(WindowManager->getFirstWindow()->getGFXTarget());
+      return target;
+   }
+
+protected:
+   void captureBackBuffer() override
+   {
+      GFXD3D12WindowTarget* target = _target();
+      if (!target)
+         return;
+      if (GBitmap* bitmap = target->captureBackBuffer())
+      {
+         delete mLast;
+         mLast = bitmap;
+      }
+      target->requestCapture();
+   }
+
+   void makeBitmap() override
+   {
+      if (!mLast)
+         return;
+      // Frames go out at the encoder's size (mResolution), which can be
+      // larger than the back buffer (Theora rounds both sides up to a
+      // multiple of 16): the edge pixels repeat into the extra columns and
+      // rows.
+      const U32 srcW = mLast->getWidth(), srcH = mLast->getHeight();
+      const U32 outW = mResolution.x > 0 ? (U32)mResolution.x : srcW;
+      const U32 outH = mResolution.y > 0 ? (U32)mResolution.y : srcH;
+      if (outW == srcW && outH == srcH)
+      {
+         pushNewBitmap(new GBitmap(*mLast));
+         return;
+      }
+      GBitmap* out = new GBitmap(outW, outH, false, mLast->getFormat());
+      const U32 bpp = mLast->getBytesPerPixel();
+      const U32 copyW = getMin(srcW, outW);
+      for (U32 y = 0; y < outH; y++)
+      {
+         const U8* src = mLast->getAddress(0, getMin(y, srcH - 1));
+         U8* dst = out->getAddress(0, y);
+         dMemcpy(dst, src, copyW * bpp);
+         for (U32 x = copyW; x < outW; x++)
+            dMemcpy(dst + x * bpp, src + (copyW - 1) * bpp, bpp);
+      }
+      pushNewBitmap(out);
+   }
+
+   void releaseTextures() override
+   {
+      delete mLast;
+      mLast = NULL;
+   }
+
+public:
+   GFXD3D12FrameGrabber() : mLast(NULL) {}
+   ~GFXD3D12FrameGrabber() { delete mLast; }
+};
+
+
+void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window){
    if (!_createDevice())
    {
       _releaseAll();
@@ -453,6 +535,11 @@ void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window)
    GFXD3D12InitFormats();
 
    gScreenShot = new GFXD3D12ScreenShot();
+   if (!sFrameGrabber)
+   {
+      sFrameGrabber = new GFXD3D12FrameGrabber();
+      VIDCAP->setFrameGrabber(sFrameGrabber);
+   }
 
    mInitialized = true;
    deviceInited();
