@@ -130,13 +130,30 @@ float3 giProbePosition(int3 cell, float spacing)
    return (float3(cell) + 0.5) * spacing;
 }
 
-// Probes inside geometry (irradiance a = 0) are traced only one frame in
-// this many, to notice when the geometry around them moves.
+// A probe's irradiance a is how sure it is that it's not inside geometry,
+// over the last few frames (rtGIUpdateC.hlsl): each frame keeps this share
+// of the old value and takes the rest from this frame's rays (1 outside, 0
+// inside). From 1, two frames inside take it under GI_VALID_FULL's ramp to
+// half weight; a single noisy frame takes it to 0.7, still full weight.
+#define GI_VALID_KEEP 0.7
+// Under this it counts for nothing when sampled, at GI_VALID_FULL and above
+// fully, smoothly between: a probe fades out and back in, not pops.
+#define GI_VALID_NONE 0.3
+#define GI_VALID_FULL 0.7
+// Under this it is taken for inside and traced only one frame in
+// GI_INVALID_RECHECK, to notice when the geometry around it moves.
+#define GI_VALID_SKIP 0.25
 #define GI_INVALID_RECHECK 8
 
 bool giSkipProbe(float probeValid, uint probe, uint frameIndex)
 {
-   return probeValid < 0.5 && ((probe + frameIndex) % GI_INVALID_RECHECK) != 0;
+   return probeValid < GI_VALID_SKIP && ((probe + frameIndex) % GI_INVALID_RECHECK) != 0;
+}
+
+// How much a probe counts when sampled, from its irradiance a.
+float giValidWeight(float probeValid)
+{
+   return smoothstep(GI_VALID_NONE, GI_VALID_FULL, probeValid);
 }
 
 // Atlas uv of direction dir in a probe's tile, for bilinear sampling.
@@ -221,8 +238,8 @@ float4 giSampleCascade(float3 P, float3 N, float3 V, uint c)
          weight = weight * weight * weight * 25.0;
 
       const float4 irr = giIrradiance.SampleLevel(giSampler, giTileUV(s, c, N), 0);
-      // a is 0 for a probe inside geometry.
-      weight *= irr.a;
+      // Little or nothing for a probe inside geometry.
+      weight *= giValidWeight(irr.a);
       sum += irr.rgb * weight;
       weightSum += weight;
    }

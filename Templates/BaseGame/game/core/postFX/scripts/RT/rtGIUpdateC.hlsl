@@ -243,8 +243,21 @@ void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
       if (!fresh)
       {
          const float h = saturate(giHysteresis);
-         irr = lerp(irr, oldIrr.rgb, gFast != 0 ? h * 0.8 : h);
+         float hIrr = gFast != 0 ? h * 0.8 : h;
+         // Back from being inside (skipped): what it holds is from before it
+         // went in, so it takes this frame's light whole. It counts for
+         // nothing yet (giValidWeight), and its usual hysteresis takes over
+         // from the next frame. A probe hovering near the line keeps its
+         // usual hysteresis throughout, so it isn't noisier for hovering.
+         if (oldIrr.a < GI_VALID_SKIP)
+            hIrr = 0.0;
+         // Inside this frame: the rays saw back faces, not light; keep the old.
+         irr = valid > 0.5 ? lerp(irr, oldIrr.rgb, hIrr) : oldIrr.rgb;
          dist = lerp(dist, oldDist, h);
+         // Whether it's inside, over the last few frames: one frame of
+         // noise either side of the line doesn't drop the probe or bring
+         // it back at full weight.
+         valid = lerp(valid, oldIrr.a, GI_VALID_KEEP);
       }
       gIrr[t.y][t.x] = float4(irr, valid);
       gDist[t.y][t.x] = dist;
