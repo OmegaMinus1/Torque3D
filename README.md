@@ -125,9 +125,9 @@ Besides the renderer switches (`TORQUE_VULKAN`, `TORQUE_D3D11`, `TORQUE_D3D12`, 
 
 | Option | Default | What it does |
 |---|---|---|
-| `TORQUE_ANTICHEAT` | `OFF` | Builds the encrypted `NetConnection` transport (authenticated handshake + double-layer packet encryption). Pulls [libsodium](https://libsodium.org) via vcpkg — the same path the renderer deps use — and compiles the `core/crypto` wrapper and its unit tests. With it off the engine is unchanged (no crypto code is compiled). |
+| `TORQUE_ANTICHEAT` | `OFF` | Builds the encrypted `NetConnection` transport (authenticated handshake + double-layer packet encryption). The implementation is a prebuilt static library from a private repo, fetched and checksum-checked at configure (`Tools/CMake/anticheat.cmake`); it needs a GitHub login with access to that repo (`gh auth login` or `GH_TOKEN`). The engine links it with [libsodium](https://libsodium.org), which vcpkg builds. With it off the engine is unchanged. |
 
-Enable it with `-DTORQUE_ANTICHEAT=ON`; the first configure then adds libsodium to the vcpkg install. It is a cross-platform option (no GPU needed).
+Enable it with `-DTORQUE_ANTICHEAT=ON`. On Linux and macOS, vcpkg builds libsodium with autotools, so install them first: `sudo apt install autoconf autoconf-archive automake libtool` on Debian and Ubuntu, `brew install autoconf autoconf-archive automake libtool` on macOS. Libs are published for Windows x64, Linux x64 and macOS arm64.
 
 **3. Run.** The game, with the libraries it needs next to it, is in `My Projects/Torque3D/game` (`My Projects/<TORQUE_APP_NAME>/game` without presets); the folder can be moved and run from anywhere:
 
