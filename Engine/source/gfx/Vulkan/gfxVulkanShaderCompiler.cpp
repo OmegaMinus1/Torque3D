@@ -338,11 +338,104 @@ static void useUnknownStorageFormats(Vector<U32>& spirv)
    }
 }
 
+/// For DXIL (D3D12): HLSL there can't load from an address, so the
+/// vk::RawBufferLoad<T>/vk::RawBufferStore<T> calls the Vulkan shaders use
+/// become functions that read the D3D12 device's addressable memory through
+/// ResourceDescriptorHeap (shader model 6.6). An address there is a raw
+/// buffer view's index in the shader-visible heap (high word) and a byte
+/// offset (low word); the view is a ByteAddressBuffer, its UAV the next
+/// descriptor, and bit 31 of the index marks memory with no UAV (upload
+/// memory). Compute shaders read through the UAV (the memory is in the
+/// unordered access state while they run), other stages through the view.
+/// Returns true when the text had any such call.
+static bool rewriteRawBufferAccess(std::string& text, bool compute)
+{
+   if (text.find("vk::RawBuffer") == std::string::npos)
+      return false;
+
+   std::string out;
+   out.reserve(text.size() + 4096);
+   size_t pos = 0;
+   for (;;)
+   {
+      const size_t at = text.find("vk::RawBuffer", pos);
+      if (at == std::string::npos)
+      {
+         out.append(text, pos, std::string::npos);
+         break;
+      }
+      out.append(text, pos, at - pos);
+      size_t p = at + 13;   // after "vk::RawBuffer"
+      const bool isStore = text.compare(p, 5, "Store") == 0;
+      const bool isLoad = text.compare(p, 4, "Load") == 0;
+      if (!isStore && !isLoad)
+      {
+         out.append("vk::RawBuffer");
+         pos = p;
+         continue;
+      }
+      p += isStore ? 5 : 4;
+      std::string type = "uint";
+      size_t q = p;
+      while (q < text.size() && (text[q] == ' ' || text[q] == '\t'))
+         q++;
+      if (q < text.size() && text[q] == '<')
+      {
+         const size_t close = text.find('>', q);
+         if (close != std::string::npos)
+         {
+            type.clear();
+            for (size_t i = q + 1; i < close; i++)
+               if (text[i] != ' ' && text[i] != '\t')
+                  type += text[i];
+            p = close + 1;
+         }
+      }
+      out.append(isStore ? "torqueRawStore_" : "torqueRawLoad_");
+      out.append(type);
+      pos = p;
+   }
+
+   std::string prelude =
+      "uint torqueRawView(uint64_t a) { return uint(a >> 32) & 0x7FFFFFFFu; }\n"
+      "bool torqueRawHasUav(uint64_t a) { return (uint(a >> 32) & 0x80000000u) == 0u; }\n";
+   struct Kind { const char* type; const char* load; const char* store; const char* fromU; };
+   static const Kind kinds[] = {
+      { "uint", "Load", "Store", "" }, { "uint2", "Load2", "Store2", "" },
+      { "uint3", "Load3", "Store3", "" }, { "uint4", "Load4", "Store4", "" },
+      { "float", "Load", "Store", "asfloat" }, { "float2", "Load2", "Store2", "asfloat" },
+      { "float3", "Load3", "Store3", "asfloat" }, { "float4", "Load4", "Store4", "asfloat" },
+      { "int", "Load", "Store", "asint" }, { "int2", "Load2", "Store2", "asint" },
+      { "int3", "Load3", "Store3", "asint" }, { "int4", "Load4", "Store4", "asint" },
+   };
+   for (U32 i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+   {
+      const Kind& k = kinds[i];
+      const std::string t = k.type;
+      std::string f = t + " torqueRawLoad_" + t + "(uint64_t a, uint align)\n{\n";
+      if (compute)
+         f += std::string("   if (torqueRawHasUav(a))\n   {\n")
+            + "      RWByteAddressBuffer rw = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a) + 1u)];\n"
+            + "      return " + k.fromU + "(rw." + k.load + "(uint(a)));\n   }\n";
+      f += std::string("   ByteAddressBuffer ro = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a))];\n")
+         + "   return " + k.fromU + "(ro." + k.load + "(uint(a)));\n}\n";
+      f += t + " torqueRawLoad_" + t + "(uint64_t a) { return torqueRawLoad_" + t + "(a, 4u); }\n";
+      f += "void torqueRawStore_" + t + "(uint64_t a, " + t + " v, uint align)\n{\n"
+         + "   RWByteAddressBuffer rw = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a) + 1u)];\n"
+         + "   rw." + k.store + "(uint(a), asuint(v));\n}\n";
+      f += "void torqueRawStore_" + t + "(uint64_t a, " + t + " v) { torqueRawStore_" + t + "(a, v, 4u); }\n";
+      prelude += f;
+   }
+   prelude += "#line 1\n";
+   text = prelude + out;
+   return true;
+}
 /// One DXC run of an HLSL file: the arguments both targets share, then the
 /// target's own. Returns the result (the caller releases it), or NULL with
 /// outLog saying why.
 static IDxcResult* runDxc(const String& path, const char* profile, const Vector<GFXVulkanShaderCompiler::Macro>& macros,
-                          const std::vector<std::wstring>& targetArgs, String& outLog, Vector<String>* outIncludes)
+                          const std::vector<std::wstring>& targetArgs, String& outLog, Vector<String>* outIncludes,
+                          bool dxil = false)
 {
    outLog = String::EmptyString;
    if (!loadDXC())
@@ -359,12 +452,19 @@ static IDxcResult* runDxc(const String& path, const char* profile, const Vector<
       return NULL;
    }
 
+   std::string text = hideMounts((const char*)source, sourceSize);
+   delete[] (U8*)source;
+   // Address loads need shader model 6.6 (ResourceDescriptorHeap) on DXIL.
+   std::string targetProfile = profile;
+   if (dxil && rewriteRawBufferAccess(text, targetProfile.compare(0, 2, "cs") == 0) && targetProfile.size() > 3)
+      targetProfile = targetProfile.substr(0, 3) + "6_6";
+
    // std::vector: Torque's Vector moves elements with memcpy, which breaks
    // std::wstring's small-string buffer.
    std::vector<std::wstring> args;
    args.push_back(toWide(hideMounts(path.c_str(), path.length()).c_str()));
    args.push_back(L"-E"); args.push_back(L"main");
-   args.push_back(L"-T"); args.push_back(toWide(profile));
+   args.push_back(L"-T"); args.push_back(toWide(targetProfile.c_str()));
    args.push_back(L"-HV"); args.push_back(L"2018");
    args.insert(args.end(), targetArgs.begin(), targetArgs.end());
    args.push_back(L"-Wno-ignored-attributes");
@@ -385,8 +485,6 @@ static IDxcResult* runDxc(const String& path, const char* profile, const Vector<
    for (U32 i = 0; i < args.size(); i++)
       argPtrs.push_back(args[i].c_str());
 
-   const std::string text = hideMounts((const char*)source, sourceSize);
-   delete[] (U8*)source;
    DxcBuffer buffer;
    buffer.Ptr = text.data();
    buffer.Size = text.size();
@@ -490,7 +588,7 @@ bool GFXVulkanShaderCompiler::compileDxil(const String& path, const char* profil
    args.push_back(L"-Qembed_debug");
 #endif
 
-   IDxcResult* result = runDxc(path, profile, macros, args, outLog, outIncludes);
+   IDxcResult* result = runDxc(path, profile, macros, args, outLog, outIncludes, true);
    if (!result)
       return false;
    const bool ok = takeOutput(result, DXC_OUT_OBJECT, outDxil) && takeOutput(result, DXC_OUT_REFLECTION, outReflection);

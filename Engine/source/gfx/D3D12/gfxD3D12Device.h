@@ -63,6 +63,8 @@ public:
       MaxDsvs = 1024,      ///< depth-stencil views in the CPU-only DSV heap
       MaxSrvs = 65536,     ///< texture views in the CPU-only SRV heap
       ViewPageSize = 65536, ///< shader-visible CBV/SRV/UAV descriptors per page; a frame slot adds pages as it needs
+      PersistentViews = 2048, ///< at the start of every page: raw views of addressable memory, in pairs (view, UAV)
+      ArenaChunkBytes = 64 << 20,
       SamplerHeapSize = 2048, ///< shader-visible samplers (the D3D12 limit), shared by all frames
       TableSize = GFX_TEXTURE_STAGE_COUNT, ///< t0..t15 and s0..s15
 
@@ -208,6 +210,7 @@ public:
       U64 gpu;                   ///< GPU virtual address
       ID3D12Resource* resource;  ///< the upload buffer it is in
       U64 offset;                ///< from the start of resource
+      U32 view;                  ///< the page's persistent raw view
    };
    bool allocUpload(U64 size, U64 align, UploadAlloc& out);
    /// Before a big upload outside drawing (textures, static buffers while a
@@ -227,6 +230,39 @@ public:
    bool supportsCompute() const override { return true; }
    void setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip = 0) override;
    void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
+
+   // Addressable memory: storage buffers and compute vertex buffers are
+   // parts of a few big buffers (the arena), which shaders read and write by
+   // address through ResourceDescriptorHeap (gfxVulkanShaderCompiler.cpp,
+   // rewriteRawBufferAccess). An address is a persistent raw view's index
+   // (high word; bit 31: no UAV) and a byte offset (low word).
+   const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
+   GFXStorageBuffer* createStorageBuffer(const void* data, U32 size) override;
+   GFXVertexBuffer* allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
+                                             const void* data) override;
+   void storageBufferBarrier() override;
+   void storageBufferWriteBarrier() override;
+   U64 allocFrameStorage(const void* data, U32 size) override;
+
+   struct ArenaAlloc
+   {
+      U32 chunk;
+      U32 offset;
+      U32 size;
+   };
+   bool allocArena(U32 size, ArenaAlloc& out);
+   /// Given back once the frames that may use it are done.
+   void freeArena(const ArenaAlloc& alloc);
+   ID3D12Resource* getArenaResource(U32 chunk) const { return mArena[chunk].resource; }
+   U64 getArenaGpuAddress(const ArenaAlloc& a) const { return mArena[a.chunk].gpu + a.offset; }
+   /// The address shaders use.
+   U64 getArenaShaderAddress(const ArenaAlloc& a) const { return ((U64)mArena[a.chunk].view << 32) | a.offset; }
+   /// Every arena buffer to one state (D3D12_RESOURCE_STATES) in the open
+   /// command list: unordered access for dispatches, ArenaReadState for
+   /// draws, copy destination for uploads.
+   void setArenaState(U32 state);
+   /// VERTEX_AND_CONSTANT_BUFFER | NON_PIXEL_SHADER_RESOURCE | PIXEL_SHADER_RESOURCE
+   static const U32 ArenaReadState = 0x1 | 0x40 | 0x80;
 
    /// Fills mips 1 and on of every layer of a render target image from mip 0,
    /// each drawn from the level above with a linear filter (D3D12 has no
@@ -284,6 +320,42 @@ private:
    void _allocViews(U32 count, U64& cpu, U64& gpu);
    /// The first slot of the block's 16 samplers in the sampler heap.
    U32 _getSamplerTable(class GFXD3D12StateBlock* block);
+   /// A raw view (and its UAV, or a null one) of a buffer in the persistent
+   /// range every view page starts with; returns the view's index.
+   U32 _allocPersistentView(ID3D12Resource* buffer, U64 size, bool withUav);
+   void _freePersistentView(U32 index);
+   void _syncPersistentViews();
+   U32 _arenaCurrentState();
+   void _reclaimArena(U32 slot);
+
+   struct ArenaRange
+   {
+      U32 offset;
+      U32 size;
+   };
+   struct ArenaChunk
+   {
+      ID3D12Resource* resource;
+      U64 gpu;
+      U32 size;
+      U32 view;
+      Vector<ArenaRange> free;   ///< sorted by offset
+   };
+   struct ArenaFree
+   {
+      ArenaAlloc alloc;
+      U32 slot;
+      U64 epoch;
+   };
+   Vector<ArenaChunk> mArena;
+   Vector<ArenaFree> mArenaPending;
+   U32 mArenaState;                    ///< as recorded in mArenaStateSerial's list
+   U64 mArenaStateSerial;
+   ID3D12DescriptorHeap* mPersistentHeap;   ///< CPU-only staging copy of the persistent range
+   U32 mPersistentGen;
+   U32 mPersistentHigh;                ///< views in use are below this
+   Vector<U32> mFreePersistent;
+   RayTracingCaps mRayTracingCaps;
    /// The source of each texture unit's view for a draw or dispatch: the
    /// unit's view, or the null view when it has none or names an image
    /// being written (a bound target or storage texture).
@@ -327,6 +399,7 @@ private:
       U64 gpu;
       U64 size;
       U64 used;
+      U32 view;            ///< its persistent raw view (allocFrameStorage addresses)
    };
    Vector<UploadPage> mUploadPages[FramesInFlight];
    U32 mUploadPage;                    ///< page being filled in the current slot
@@ -358,6 +431,7 @@ private:
    {
       ID3D12DescriptorHeap* heap;
       U32 used;
+      U32 persistentGen;   ///< mPersistentGen when the persistent views were copied in
    };
    Vector<ViewPage> mViewPages[FramesInFlight];
    U32 mViewPage;                      ///< page in use in the current slot

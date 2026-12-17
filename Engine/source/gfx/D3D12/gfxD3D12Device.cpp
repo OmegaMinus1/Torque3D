@@ -30,6 +30,7 @@
 #include "gfx/D3D12/gfxD3D12Resources.h"
 #include "gfx/D3D12/gfxD3D12Api.h"
 #include "gfx/D3D12/gfxD3D12Pipeline.h"
+#include "gfx/gfxAccelStructure.h"
 #include "materials/shaderData.h"
 #include "shaderGen/shaderGen.h"
 #include "gfx/screenshot.h"
@@ -111,6 +112,11 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    mVertexDecl = NULL;
    mComputeRootSignature = NULL;
    mNullUav = U32_MAX;
+   mArenaState = D3D12_RESOURCE_STATE_COMMON;
+   mArenaStateSerial = 0;
+   mPersistentHeap = NULL;
+   mPersistentGen = 1;
+   mPersistentHigh = 2;   // view 0 stays unused: address 0 means none
    mMipShaderFailed = false;
    for (U32 i = 0; i < StorageUnits; i++)
    {
@@ -316,6 +322,13 @@ bool GFXD3D12Device::_createDevice()
    for (S32 i = MaxSrvs - 1; i >= 0; i--)
       mFreeSrvs.push_back((U32)i);
 
+   D3D12_DESCRIPTOR_HEAP_DESC persistentDesc = {};
+   persistentDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+   persistentDesc.NumDescriptors = PersistentViews;
+   if (!D3D12_CHECK(mD3DDevice->CreateDescriptorHeap(&persistentDesc, IID_PPV_ARGS(&mPersistentHeap))))
+      return false;
+   mPersistentHeap->SetName(L"Torque persistent views (CPU)");
+
    return _createDrawResources();
 }
 
@@ -354,6 +367,14 @@ void GFXD3D12Device::_logCapabilities()
                    mRaytracingTier >= (U32)D3D12_RAYTRACING_TIER_1_1 &&
                    mShaderModel >= 0x66 &&
                    mBindingTier >= (U32)D3D12_RESOURCE_BINDING_TIER_3;
+
+   // Addresses in shaders: ResourceDescriptorHeap (6.6) over raw views, and 64-bit integers.
+   D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+   const bool int64 = SUCCEEDED(mD3DDevice->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1))) &&
+                      options1.Int64ShaderOps;
+   mRayTracingCaps = RayTracingCaps();
+   mRayTracingCaps.int64 = int64;
+   mRayTracingCaps.bufferDeviceAddress = int64 && mShaderModel >= 0x66 && mBindingTier >= (U32)D3D12_RESOURCE_BINDING_TIER_3;
 
    Con::printf("D3D12: feature level %u_%u, raytracing tier %u.%u, shader model %u.%u, binding tier %u: %s the ray tracing gate",
                (mFeatureLevel >> 12) & 0xF, (mFeatureLevel >> 8) & 0xF,
@@ -448,6 +469,11 @@ void GFXD3D12Device::_releaseAll()
    d3d12Release(mRtvHeap);
    d3d12Release(mDsvHeap);
    d3d12Release(mSrvHeap);
+   for (U32 i = 0; i < mArena.size(); i++)
+      d3d12Release(mArena[i].resource);
+   mArena.clear();
+   mArenaPending.clear();
+   d3d12Release(mPersistentHeap);
    for (Map<U64, ID3D12PipelineState*>::Iterator i = mPipelines.begin(); i != mPipelines.end(); ++i)
       d3d12Release(i->value);
    mPipelines.clear();
@@ -571,10 +597,11 @@ void GFXD3D12Device::_recycleFrame(U32 slot)
       views.pop_back();
    }
    if (views.size())
-      views[0].used = 0;
+      views[0].used = PersistentViews;
    if (slot == mFrameSlot)
       mViewPage = 0;
    mSlotEpoch[slot]++;
+   _reclaimArena(slot);
 
    for (U32 i = 0; i < mDeferredRelease[slot].size(); i++)
       mDeferredRelease[slot][i]->Release();
@@ -591,6 +618,7 @@ void GFXD3D12Device::_recycleFrame(U32 slot)
       kept += pages[i].size;
       if (kept > UploadKeepBytes && i > 0)
       {
+         _freePersistentView(pages[i].view);
          pages[i].resource->Release();
          pages.erase(i);
          continue;
@@ -610,7 +638,10 @@ void GFXD3D12Device::_releaseUploadPages()
    for (U32 s = 0; s < FramesInFlight; s++)
    {
       for (U32 i = 0; i < mUploadPages[s].size(); i++)
+      {
+         _freePersistentView(mUploadPages[s][i].view);
          mUploadPages[s][i].resource->Release();
+      }
       mUploadPages[s].clear();
    }
    mUploadPage = 0;
@@ -636,6 +667,7 @@ bool GFXD3D12Device::allocUpload(U64 size, U64 align, UploadAlloc& out)
          out.gpu = page.gpu + offset;
          out.resource = page.resource;
          out.offset = offset;
+         out.view = page.view;
          mUploadBytes += size;
          return true;
       }
@@ -648,6 +680,7 @@ bool GFXD3D12Device::allocUpload(U64 size, U64 align, UploadAlloc& out)
       page.size = UploadPageBytes;
    page.used = 0;
    page.resource = NULL;
+   page.view = 0;
 
    D3D12_HEAP_PROPERTIES heap = {};
    heap.Type = D3D12_HEAP_TYPE_UPLOAD;
@@ -672,6 +705,8 @@ bool GFXD3D12Device::allocUpload(U64 size, U64 align, UploadAlloc& out)
    }
    page.cpu = (U8*)cpu;
    page.gpu = page.resource->GetGPUVirtualAddress();
+   if (mRayTracingCaps.bufferDeviceAddress)
+      page.view = _allocPersistentView(page.resource, page.size, false);
    pages.push_back(page);
    mUploadPage = pages.size() - 1;
    return allocUpload(size, align, out);
@@ -690,6 +725,311 @@ void GFXD3D12Device::releaseLater(IUnknown* object)
       mDeferredRelease[mFrameSlot].push_back(object);
 }
 
+//-----------------------------------------------------------------------------
+// Addressable memory
+//-----------------------------------------------------------------------------
+
+U32 GFXD3D12Device::_allocPersistentView(ID3D12Resource* buffer, U64 size, bool withUav)
+{
+   U32 index;
+   if (mFreePersistent.size())
+   {
+      index = mFreePersistent.last();
+      mFreePersistent.pop_back();
+   }
+   else if (mPersistentHigh + 2 <= PersistentViews)
+   {
+      index = mPersistentHigh;
+      mPersistentHigh += 2;
+   }
+   else
+   {
+      Con::errorf("D3D12: no room for more addressable buffers (%u views)", (U32)PersistentViews);
+      return 0;
+   }
+
+   const U64 start = mPersistentHeap->GetCPUDescriptorHandleForHeapStart().ptr;
+   D3D12_CPU_DESCRIPTOR_HANDLE handle;
+   handle.ptr = (SIZE_T)(start + (U64)index * mViewDescSize);
+   D3D12_SHADER_RESOURCE_VIEW_DESC srv = {};
+   srv.Format = DXGI_FORMAT_R32_TYPELESS;
+   srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+   srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+   srv.Buffer.NumElements = (UINT)(size / 4);
+   srv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+   mD3DDevice->CreateShaderResourceView(buffer, &srv, handle);
+
+   handle.ptr += mViewDescSize;
+   D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+   uav.Format = DXGI_FORMAT_R32_TYPELESS;
+   uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+   uav.Buffer.NumElements = withUav ? (UINT)(size / 4) : 0;
+   uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+   mD3DDevice->CreateUnorderedAccessView(withUav ? buffer : NULL, NULL, &uav, handle);
+
+   mPersistentGen++;
+   // The page in use sees it now (nothing recorded reads a new index yet);
+   // the others when they are bound next.
+   if (mHeapsBound)
+      _syncPersistentViews();
+   return withUav ? index : (index | 0x80000000u);
+}
+
+void GFXD3D12Device::_freePersistentView(U32 index)
+{
+   // Upload pages and arena chunks go only when no recorded work uses them.
+   index &= 0x7FFFFFFFu;
+   if (index >= 2)
+      mFreePersistent.push_back(index);
+}
+
+void GFXD3D12Device::_syncPersistentViews()
+{
+   if (!mPersistentHeap || mPersistentHigh <= 2)
+      return;
+   ViewPage& page = mViewPages[mFrameSlot][mViewPage];
+   if (page.persistentGen == mPersistentGen)
+      return;
+   D3D12_CPU_DESCRIPTOR_HANDLE dst = page.heap->GetCPUDescriptorHandleForHeapStart();
+   D3D12_CPU_DESCRIPTOR_HANDLE src = mPersistentHeap->GetCPUDescriptorHandleForHeapStart();
+   mD3DDevice->CopyDescriptorsSimple(mPersistentHigh, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+   page.persistentGen = mPersistentGen;
+}
+
+U32 GFXD3D12Device::_arenaCurrentState()
+{
+   // Buffers decay to COMMON when a submitted list finishes.
+   if (mArenaStateSerial != mListSerial)
+   {
+      mArenaState = D3D12_RESOURCE_STATE_COMMON;
+      mArenaStateSerial = mListSerial;
+   }
+   return mArenaState;
+}
+
+void GFXD3D12Device::setArenaState(U32 state)
+{
+   const U32 from = _arenaCurrentState();
+   if (from == state || !mCmdListOpen)
+      return;
+   Vector<D3D12_RESOURCE_BARRIER> barriers;
+   barriers.setSize(mArena.size());
+   for (U32 i = 0; i < mArena.size(); i++)
+      barriers[i] = d3d12Transition(mArena[i].resource, (D3D12_RESOURCE_STATES)from, (D3D12_RESOURCE_STATES)state);
+   if (barriers.size())
+      mCmdList->ResourceBarrier(barriers.size(), barriers.address());
+   mArenaState = state;
+}
+
+bool GFXD3D12Device::allocArena(U32 size, ArenaAlloc& out)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !size)
+      return false;
+   // 256 bytes apart: vertex buffers and constants may start anywhere in one.
+   size = (size + 255) & ~255u;
+   for (U32 c = 0; c < mArena.size(); c++)
+   {
+      Vector<ArenaRange>& free = mArena[c].free;
+      for (U32 i = 0; i < free.size(); i++)
+      {
+         if (free[i].size < size)
+            continue;
+         out.chunk = c;
+         out.offset = free[i].offset;
+         out.size = size;
+         free[i].offset += size;
+         free[i].size -= size;
+         if (!free[i].size)
+            free.erase(i);
+         return true;
+      }
+   }
+
+   // A new chunk; a big request gets one of its own size.
+   ArenaChunk chunk;
+   chunk.size = getMax((U32)ArenaChunkBytes, (size + 0xFFFF) & ~0xFFFFu);
+   D3D12_HEAP_PROPERTIES heap = {};
+   heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+   D3D12_RESOURCE_DESC desc = {};
+   desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+   desc.Width = chunk.size;
+   desc.Height = 1;
+   desc.DepthOrArraySize = 1;
+   desc.MipLevels = 1;
+   desc.SampleDesc.Count = 1;
+   desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+   desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+   chunk.resource = NULL;
+   if (!D3D12_CHECK(mD3DDevice->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON,
+                                                        NULL, IID_PPV_ARGS(&chunk.resource))))
+      return false;
+   chunk.resource->SetName(L"Torque addressable memory");
+   chunk.gpu = chunk.resource->GetGPUVirtualAddress();
+   chunk.view = _allocPersistentView(chunk.resource, chunk.size, true);
+   if (!chunk.view)
+   {
+      chunk.resource->Release();
+      return false;
+   }
+   // The others may be in another state in this list already.
+   const U32 current = _arenaCurrentState();
+   if (current != D3D12_RESOURCE_STATE_COMMON && mCmdListOpen)
+   {
+      D3D12_RESOURCE_BARRIER b = d3d12Transition(chunk.resource, D3D12_RESOURCE_STATE_COMMON, (D3D12_RESOURCE_STATES)current);
+      mCmdList->ResourceBarrier(1, &b);
+   }
+   if (size < chunk.size)
+   {
+      ArenaRange rest = { size, chunk.size - size };
+      chunk.free.push_back(rest);
+   }
+   mArena.push_back(chunk);
+   out.chunk = mArena.size() - 1;
+   out.offset = 0;
+   out.size = size;
+   return true;
+}
+
+void GFXD3D12Device::freeArena(const ArenaAlloc& alloc)
+{
+   if (!alloc.size || alloc.chunk >= mArena.size())
+      return;
+   ArenaFree f = { alloc, mFrameSlot, mSlotEpoch[mFrameSlot] };
+   mArenaPending.push_back(f);
+}
+
+void GFXD3D12Device::_reclaimArena(U32 slot)
+{
+   // The slot's earlier frame is done, and the other slot's before it.
+   for (U32 p = 0; p < mArenaPending.size(); )
+   {
+      const ArenaFree& f = mArenaPending[p];
+      if (f.slot != slot || mSlotEpoch[slot] <= f.epoch)
+      {
+         p++;
+         continue;
+      }
+      Vector<ArenaRange>& free = mArena[f.alloc.chunk].free;
+      U32 i = 0;
+      while (i < free.size() && free[i].offset < f.alloc.offset)
+         i++;
+      ArenaRange r = { f.alloc.offset, f.alloc.size };
+      free.insert(i, r);
+      if (i + 1 < free.size() && free[i].offset + free[i].size == free[i + 1].offset)
+      {
+         free[i].size += free[i + 1].size;
+         free.erase(i + 1);
+      }
+      if (i > 0 && free[i - 1].offset + free[i - 1].size == free[i].offset)
+      {
+         free[i - 1].size += free[i].size;
+         free.erase(i);
+      }
+      mArenaPending.erase(p);
+   }
+}
+
+/// A part of the arena that shaders read by address.
+class GFXD3D12StorageBuffer : public GFXStorageBuffer
+{
+public:
+   GFXD3D12StorageBuffer() : mAddress(0), mSize(0) { dMemset(&mAlloc, 0, sizeof(mAlloc)); }
+   ~GFXD3D12StorageBuffer()
+   {
+      if (GFXD3D12Device* device = GFXD3D12Device::getInstance())
+         device->freeArena(mAlloc);
+   }
+   U64 getAddress() const override { return mAddress; }
+   U32 getSize() const override { return mSize; }
+   const String describeSelf() const override { return String::ToString("storage buffer, %u bytes", mSize); }
+
+   GFXD3D12Device::ArenaAlloc mAlloc;
+   U64 mAddress;
+   U32 mSize;
+};
+
+GFXStorageBuffer* GFXD3D12Device::createStorageBuffer(const void* data, U32 size)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !size)
+      return NULL;
+   if (data)
+      maybeFlushUploads();
+   GFXD3D12StorageBuffer* buffer = new GFXD3D12StorageBuffer();
+   if (!allocArena(size, buffer->mAlloc))
+   {
+      delete buffer;
+      return NULL;
+   }
+   buffer->mSize = size;
+   buffer->mAddress = getArenaShaderAddress(buffer->mAlloc);
+   if (data && mCmdListOpen)
+   {
+      UploadAlloc upload;
+      if (allocUpload(size, 16, upload))
+      {
+         dMemcpy(upload.cpu, data, size);
+         setArenaState(D3D12_RESOURCE_STATE_COPY_DEST);
+         mCmdList->CopyBufferRegion(mArena[buffer->mAlloc.chunk].resource, buffer->mAlloc.offset, upload.resource,
+                                    upload.offset, size);
+      }
+   }
+   return buffer;
+}
+
+GFXVertexBuffer* GFXD3D12Device::allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
+                                                          const void* data)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !numVerts || !vertSize)
+      return NULL;
+   GFXD3D12VertexBuffer* buffer = new GFXD3D12VertexBuffer(this, numVerts, vertexFormat, vertSize, GFXBufferTypeStatic, NULL);
+   if (!buffer->makeAddressable())
+   {
+      delete buffer;
+      return NULL;
+   }
+   buffer->registerResourceWithDevice(this);
+   if (data)
+   {
+      void* dest = NULL;
+      buffer->lock(0, numVerts, &dest);
+      if (dest)
+         dMemcpy(dest, data, vertSize * numVerts);
+      buffer->unlock();
+   }
+   return buffer;
+}
+
+U64 GFXD3D12Device::allocFrameStorage(const void* data, U32 size)
+{
+   if (!mRayTracingCaps.bufferDeviceAddress || !size)
+      return 0;
+   UploadAlloc upload;
+   if (!allocUpload(size, 16, upload) || !upload.view)
+      return 0;
+   if (data)
+      dMemcpy(upload.cpu, data, size);
+   return ((U64)upload.view << 32) | upload.offset;
+}
+
+void GFXD3D12Device::storageBufferBarrier()
+{
+   // Dispatches leave the arena in the unordered access state: their writes
+   // are done before what follows reads or writes it. (Draws move it to the
+   // read state, which orders them too.)
+   if (!mCmdListOpen || !mArena.size() || _arenaCurrentState() != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+      return;
+   D3D12_RESOURCE_BARRIER b = {};
+   b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+   b.UAV.pResource = NULL;
+   mCmdList->ResourceBarrier(1, &b);
+}
+
+void GFXD3D12Device::storageBufferWriteBarrier()
+{
+   // Nothing to add: earlier lists finish before the next starts using the
+   // arena (it decays to COMMON in between), and within a list the move to
+   // the unordered access state orders the reads before it.
+}
 void GFXD3D12Device::setConstantBuffer(U32 stage, U32 slot, U64 gpuAddress)
 {
    if (stage >= 4 || slot >= 4)
@@ -1448,6 +1788,8 @@ bool GFXD3D12Device::_createDrawResources()
    rsDesc.NumParameters = RootParamCount;
    rsDesc.pParameters = params;
    rsDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+   if (mRayTracingCaps.bufferDeviceAddress)
+      rsDesc.Flags |= D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
 
    ID3DBlob* blob = NULL;
    ID3DBlob* errors = NULL;
@@ -1471,7 +1813,7 @@ bool GFXD3D12Device::_createDrawResources()
    mViewDescSize = mD3DDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
    for (U32 slot = 0; slot < FramesInFlight; slot++)
    {
-      ViewPage page = { NULL, 0 };
+      ViewPage page = { NULL, PersistentViews, 0 };
       if (!createViewPage(mD3DDevice, &page.heap))
          return false;
       mViewPages[slot].push_back(page);
@@ -1532,6 +1874,8 @@ bool GFXD3D12Device::_createDrawResources()
    D3D12_ROOT_SIGNATURE_DESC crsDesc = {};
    crsDesc.NumParameters = ComputeParamCount;
    crsDesc.pParameters = cparams;
+   if (mRayTracingCaps.bufferDeviceAddress)
+      crsDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
    blob = NULL;
    errors = NULL;
    if (FAILED(D3D12SerializeRootSignature(&crsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
@@ -1563,6 +1907,7 @@ void GFXD3D12Device::_bindHeaps()
 {
    ID3D12DescriptorHeap* heaps[2] = { mViewPages[mFrameSlot][mViewPage].heap, mSamplerHeap };
    mCmdList->SetDescriptorHeaps(2, heaps);
+   _syncPersistentViews();
    mHeapsBound = true;
    // Tables point into the heaps that were bound.
    mSrvDirty = true;
@@ -1578,17 +1923,17 @@ void GFXD3D12Device::_allocViews(U32 count, U64& cpu, U64& gpu)
       mViewPage++;
       if (mViewPage >= pages.size())
       {
-         ViewPage page = { NULL, 0 };
+         ViewPage page = { NULL, PersistentViews, 0 };
          if (!createViewPage(mD3DDevice, &page.heap))
          {
             // Out of memory: reuse the page; draws may read wrong textures.
             mViewPage--;
-            pages[mViewPage].used = 0;
+            pages[mViewPage].used = PersistentViews;
          }
          else
             pages.push_back(page);
       }
-      pages[mViewPage].used = 0;
+      pages[mViewPage].used = PersistentViews;
       _bindHeaps();
    }
    ViewPage& page = pages[mViewPage];
@@ -1863,6 +2208,9 @@ void GFXD3D12Device::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
    mCmdList->SetPipelineState(pso);
    mBoundPipeline = NULL;   // the graphics pipeline is set again at the next draw
 
+   // Shaders may write addressable memory (they read it through its UAVs).
+   if (mArena.size())
+      setArenaState(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
    mCmdList->Dispatch(groupsX, groupsY, groupsZ);
 
    // Back to the read state: the barrier makes the writes visible to all
@@ -1951,6 +2299,9 @@ void GFXD3D12Device::generateMips(GFXD3D12Image& image)
    image.transition(image.getReadState());
    mRTDirty = true;
 
+   // A root signature that indexes the heap directly wants the heaps first.
+   if (!mHeapsBound)
+      _bindHeaps();
    if (!mRootSignatureBound)
    {
       mCmdList->SetGraphicsRootSignature(mRootSignature);
@@ -2036,6 +2387,9 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
    if (!mCmdListOpen || smDeviceLost)
       return false;
    _updateRenderTargets();
+   // Draws read addressable memory as vertices or through its views.
+   if (mArena.size())
+      setArenaState(ArenaReadState);
 
    GFXD3D12Shader* shader = static_cast<GFXD3D12Shader*>(mCurrentShader.getPointer());
    if (!shader || !shader->isValidForDraw() || !mVertexDecl || !mStateBlock || !mCurrentVB[0] ||
@@ -2056,6 +2410,9 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
    if (!pso)
       return false;
 
+   // A root signature that indexes the heap directly wants the heaps first.
+   if (!mHeapsBound)
+      _bindHeaps();
    if (!mRootSignatureBound)
    {
       mCmdList->SetGraphicsRootSignature(mRootSignature);

@@ -93,11 +93,11 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 |---|---|---|
 | `supportsCompute`, compute shaders (`cs_6_0`), compute pipeline states, `dispatch` | Done | A compute root signature: b0-b3, the t0-t15 and s0-s15 tables, and u0-u7. Dispatches without a state block use default samplers. |
 | `setStorageTexture` (u0-u7), per-mip UAVs | Done | Storage textures go to the unordered access state for the dispatch and back to shader read after it, which also orders their writes before later work. Bound targets return to shader read before a dispatch (the next draw binds them again). Textures without typed UAV support for their format can't be storage textures. |
-| Storage buffers, `allocFrameStorage`, `storageBufferBarrier` | Missing | Need buffer addresses (`getRayTracingCaps().bufferDeviceAddress`) |
+| Storage buffers, compute vertex buffers, `allocFrameStorage`, the storage barriers; `bufferDeviceAddress` and `int64` caps | Done | HLSL on D3D12 has no loads from an address, so an address is a raw view's index in the shader-visible heap (high word) and a byte offset; the DXIL compile turns the shaders' `vk::RawBufferLoad/Store` into `ResourceDescriptorHeap` reads and writes (SM 6.6, `rewriteRawBufferAccess` in `gfxVulkanShaderCompiler.cpp`). Storage and compute vertex buffers are parts of 64 MB arena buffers in one tracked state (unordered access for dispatches, read for draws, copy destination for uploads); frame storage reads upload pages. Their raw views sit in a persistent range at the start of every view page. |
 | Bindless texture table, `getBindlessIndex` | Missing | |
-| GPU compute skinning | Missing | Waits for storage buffers |
+| GPU compute skinning | Done | `skinC.hlsl` through the rewrite; the third-person player skins in compute (7055 dispatches by the shot) in the same pose as on Vulkan, debug layer 0. |
 | Mip generation after rendering (`genMips` targets, `generateMipMaps`) | Done | Each level is drawn from the one above with a linear filter (`fixedFunction/d3d12MipDownV/P.hlsl`), one layer at a time, so cubemaps and arrays work. Normal rendering uses it (a 960x540 5-mip target); a reflector cubemap test matches Vulkan (1.70 mean difference). |
-| *Done when:* the FFT ocean matches Vulkan (it does: 1.5-1.7 mean difference over four views), and skinned meshes skin in compute and match Vulkan. | | |
+| *Done when:* the FFT ocean matches Vulkan (it does: 1.5-1.7 mean difference over four views), and skinned meshes skin in compute and match Vulkan (they do). | | |
 
 ### 5. Ray tracing (DXR)
 

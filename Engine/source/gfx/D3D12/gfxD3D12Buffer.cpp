@@ -39,6 +39,11 @@ GFXD3D12BufferStorage::GFXD3D12BufferStorage(GFXBufferType type, U32 size, U32 r
      mBuffer(NULL),
      mGpuAddress(0),
      mViewSize(size),
+     mArena(false),
+     mArenaChunk(0),
+     mArenaOffset(0),
+     mArenaSize(0),
+     mShaderAddress(0),
      mLocked(false),
      mLockStart(0),
      mLockEnd(0),
@@ -53,6 +58,15 @@ GFXD3D12BufferStorage::GFXD3D12BufferStorage(GFXBufferType type, U32 size, U32 r
 GFXD3D12BufferStorage::~GFXD3D12BufferStorage()
 {
    GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (mArena)
+   {
+      if (device)
+      {
+         GFXD3D12Device::ArenaAlloc alloc = { mArenaChunk, mArenaOffset, mArenaSize };
+         device->freeArena(alloc);
+      }
+      mBuffer = NULL;
+   }
    if (mBuffer)
    {
       // Draws recorded this frame or the last may still read it.
@@ -62,6 +76,24 @@ GFXD3D12BufferStorage::~GFXD3D12BufferStorage()
          mBuffer->Release();
       mBuffer = NULL;
    }
+}
+
+bool GFXD3D12BufferStorage::makeAddressable()
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (mBuffer || mArena || mType == GFXBufferTypeVolatile || !device)
+      return false;
+   GFXD3D12Device::ArenaAlloc alloc;
+   if (!device->allocArena(mSize, alloc))
+      return false;
+   mArena = true;
+   mArenaChunk = alloc.chunk;
+   mArenaOffset = alloc.offset;
+   mArenaSize = alloc.size;
+   mBuffer = device->getArenaResource(alloc.chunk);
+   mGpuAddress = device->getArenaGpuAddress(alloc);
+   mShaderAddress = device->getArenaShaderAddress(alloc);
+   return true;
 }
 
 bool GFXD3D12BufferStorage::_createDefaultBuffer()
@@ -142,7 +174,8 @@ bool GFXD3D12BufferStorage::prepareForDraw()
 
 void GFXD3D12BufferStorage::noteRead()
 {
-   if (mBuffer && _currentState() == D3D12_RESOURCE_STATE_COMMON)
+   // The arena's state is the device's (draws move it to the read state).
+   if (mBuffer && !mArena && _currentState() == D3D12_RESOURCE_STATE_COMMON)
       mState = mReadState;
 }
 
@@ -198,6 +231,13 @@ void GFXD3D12BufferStorage::unlock()
    if (!mBuffer && !_createDefaultBuffer())
       return;
 
+   if (mArena)
+   {
+      device->setArenaState(D3D12_RESOURCE_STATE_COPY_DEST);
+      device->getCommandList()->CopyBufferRegion(mBuffer, mArenaOffset + mLockStart, mLockUpload, mLockUploadOffset,
+                                                 mLockEnd - mLockStart);
+      return;
+   }
    _transition(D3D12_RESOURCE_STATE_COPY_DEST);
    device->getCommandList()->CopyBufferRegion(mBuffer, mLockStart, mLockUpload, mLockUploadOffset, mLockEnd - mLockStart);
    _transition(mReadState);

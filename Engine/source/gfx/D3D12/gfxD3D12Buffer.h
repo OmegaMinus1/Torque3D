@@ -46,6 +46,11 @@ public:
    void* lock(U32 start, U32 end);
    void unlock();
    bool isLocked() const { return mLocked; }
+   /// Puts the buffer in the device's addressable memory (before any lock),
+   /// for compute shaders to write by address. False when there is none.
+   bool makeAddressable();
+   /// The address shaders use; 0 unless addressable.
+   U64 getShaderAddress() const { return mShaderAddress; }
 
    /// Where draws read the buffer; 0 when it holds nothing yet.
    U64 getGpuAddress() const { return mGpuAddress; }
@@ -75,6 +80,11 @@ private:
    ID3D12Resource* mBuffer;   ///< default heap; NULL for volatile
    U64 mGpuAddress;
    U32 mViewSize;
+   bool mArena;               ///< part of the device's arena (mBuffer is the chunk, not ours)
+   U32 mArenaChunk;
+   U32 mArenaOffset;
+   U32 mArenaSize;
+   U64 mShaderAddress;
 
    bool mLocked;
    U32 mLockStart;
@@ -103,6 +113,8 @@ public:
    U32 getByteSize() const { return mStorage.getViewSize(); }
    void noteRead() { mStorage.noteRead(); }
    bool prepareForDraw() { return mStorage.prepareForDraw(); }
+   bool makeAddressable() { return mStorage.makeAddressable(); }
+   U64 getDeviceAddress() const override { return mStorage.getShaderAddress(); }
 
 private:
    GFXD3D12BufferStorage mStorage;
