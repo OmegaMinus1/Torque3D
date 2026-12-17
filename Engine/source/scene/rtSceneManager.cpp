@@ -97,7 +97,7 @@ MODULE_BEGIN( RTSceneManager )
    MODULE_INIT
    {
       Con::addVariable( "$pref::Video::RT::enable", TypeBool, &RTSceneManager::smEnabled,
-         "Ray tracing master switch (Vulkan devices with acceleration structures only).\n"
+         "Ray tracing master switch (only where isRayTracingSupported() is true: Vulkan, D3D12 or Metal on hardware with ray tracing).\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::radius", TypeF32, &RTSceneManager::smRadius,
          "Objects within this distance of the camera are in the ray tracing scene.\n"
@@ -3015,7 +3015,7 @@ DefineEngineFunction( clearRTScene, void, (), ,
 
 DefineEngineFunction( isRayTracingSupported, bool, (), ,
    "True if the graphics device can build acceleration structures and trace rays "
-   "(Vulkan on hardware with ray tracing).\n"
+   "(Vulkan, D3D12 or Metal on hardware with ray tracing; D3D11 and OpenGL never).\n"
    "@ingroup Rendering" )
 {
    return GFX && GFX->getRayTracingCaps().accelerationStructures && GFX->getRayTracingCaps().rayQuery;

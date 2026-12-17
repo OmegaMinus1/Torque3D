@@ -79,7 +79,7 @@ MODULE_BEGIN( TSShapeInstance )
 
       Con::addVariable("$pref::TS::computeSkinning", TypeBool, &TSComputeSkin::smEnabled,
          "@brief Skin shape instances in a compute shader, once a frame, into a vertex buffer of their own that "
-         "every pass draws from (Vulkan only; elsewhere they skin in the vertex shader). There is no bone limit "
+         "every pass draws from (Vulkan, D3D12, Metal and D3D11; on OpenGL they skin in the vertex shader). There is no bone limit "
          "then. Materials compile for the choice, so a change takes effect when the engine next starts. "
          "Default true.\n"
          "@ingroup Rendering\n");

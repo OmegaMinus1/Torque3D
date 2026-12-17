@@ -107,7 +107,8 @@ void ShaderData::initPersistFields()
    addField("DXComputeShaderFile", TypeStringFilename, Offset(mDXComputeShaderName, ShaderData),
       "@brief %Path to an HLSL compute shader file to use for this ShaderData.\n\n"
       "A ShaderData with a compute shader has no other stages. It runs through "
-      "GFXDevice::dispatch, only on devices that support compute (Vulkan).");
+      "GFXDevice::dispatch, on devices that support compute (Vulkan, D3D12 and Metal; D3D11 runs the "
+      "compute skinning shader too).");
 
    addField("OGLVertexShaderFile", TypeStringFilename, Offset(mOGLVertexShaderName, ShaderData),
       "@brief %Path to an OpenGL vertex shader file to use for this ShaderData.\n\n"
