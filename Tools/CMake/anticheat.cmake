@@ -22,7 +22,7 @@
 # Which release and which per-platform asset to fetch.
 set(TORQUE_ANTICHEAT_RELEASE_REPO "OmegaMinus1/Torque"
     CACHE STRING "owner/name of the PRIVATE repo hosting the anti-cheat lib release.")
-set(TORQUE_ANTICHEAT_RELEASE_TAG "anticheat-lib-v1"
+set(TORQUE_ANTICHEAT_RELEASE_TAG "anticheat-lib-v2"
     CACHE STRING "Release tag that carries the prebuilt anti-cheat library assets.")
 
 # Per-platform asset + pinned checksum. Only the Windows x64 lib is published
@@ -30,7 +30,7 @@ set(TORQUE_ANTICHEAT_RELEASE_TAG "anticheat-lib-v1"
 # their assets/hashes get filled in then.
 if(WIN32)
    set(_ac_asset  "anticheat-windows-x64.lib")
-   set(_ac_sha    "8e659c6a95a6adab8cbc26434725fc13f047aad9a73b61bd54f985b063cfbba3")
+   set(_ac_sha    "13a68b12f089a856cc9bc0b95e3d329e89c77d897c6250be6d4d0aca453b5ec3")
 elseif(APPLE)
    set(_ac_asset  "libanticheat-macos-x64.a")   # TODO: build from a macOS env, then pin
    set(_ac_sha    "")
