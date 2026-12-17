@@ -79,26 +79,65 @@ if(TORQUE_ANTICHEAT_ARTIFACT_URI MATCHES "^https://github\\.com/.+/releases/down
             "${TORQUE_ANTICHEAT_RELEASE_REPO}, or set GH_TOKEN.")
       endif()
    else()
-      # No gh: fall back to a bearer token from the environment.
+      # No gh: use a bearer token (GH_TOKEN/GITHUB_TOKEN) + curl. A private
+      # release's browser download URL does not accept token auth and its
+      # bytes are served via a redirect to a signed URL on another host that
+      # rejects a forwarded Authorization header -- and CMake's file(DOWNLOAD)
+      # cannot drop the header across that hop. So resolve the asset's API URL
+      # from the release metadata (api.github.com, no redirect -> file(DOWNLOAD)
+      # with auth is fine), then fetch the bytes with curl, which strips the
+      # auth header on the cross-host redirect by default.
       set(_ac_token "$ENV{GH_TOKEN}")
       if(_ac_token STREQUAL "")
          set(_ac_token "$ENV{GITHUB_TOKEN}")
       endif()
-      if(_ac_token STREQUAL "")
+      find_program(_ac_curl curl)
+      if(_ac_token STREQUAL "" OR NOT _ac_curl)
          message(FATAL_ERROR
             "Anti-cheat: the library is a PRIVATE release asset and needs auth.\n"
-            "Install the GitHub CLI and run `gh auth login`, or set GH_TOKEN "
-            "(a token with read access to ${TORQUE_ANTICHEAT_RELEASE_REPO}).\n"
-            "  asset: ${TORQUE_ANTICHEAT_ARTIFACT_URI}")
+            "Either install the GitHub CLI and run `gh auth login`, or install "
+            "curl AND set GH_TOKEN (a token with read access to "
+            "${TORQUE_ANTICHEAT_RELEASE_REPO}).\n  asset: ${_ac_asset}")
       endif()
-      message(STATUS "Anti-cheat: downloading ${_ac_asset} via token (GH_TOKEN)")
-      file(DOWNLOAD "${TORQUE_ANTICHEAT_ARTIFACT_URI}" "${_ac_lib}"
+      message(STATUS "Anti-cheat: resolving ${_ac_asset} from release metadata (token)")
+      file(DOWNLOAD
+           "https://api.github.com/repos/${TORQUE_ANTICHEAT_RELEASE_REPO}/releases/tags/${TORQUE_ANTICHEAT_RELEASE_TAG}"
+           "${_ac_dir}/_ac_release.json"
            HTTPHEADER "Authorization: Bearer ${_ac_token}"
-           HTTPHEADER "Accept: application/octet-stream"
+           HTTPHEADER "Accept: application/vnd.github+json"
            STATUS _ac_status)
       list(GET _ac_status 0 _ac_code)
       if(NOT _ac_code EQUAL 0)
-         message(FATAL_ERROR "Anti-cheat: token download failed: ${_ac_status}")
+         message(FATAL_ERROR "Anti-cheat: release metadata fetch failed: ${_ac_status}")
+      endif()
+      file(READ "${_ac_dir}/_ac_release.json" _ac_json)
+      file(REMOVE "${_ac_dir}/_ac_release.json")
+      string(JSON _ac_na ERROR_VARIABLE _ac_je LENGTH "${_ac_json}" assets)
+      set(_ac_asset_url "")
+      if(_ac_na AND _ac_na GREATER 0)
+         math(EXPR _ac_last "${_ac_na} - 1")
+         foreach(_i RANGE 0 ${_ac_last})
+            string(JSON _ac_nm GET "${_ac_json}" assets ${_i} name)
+            if(_ac_nm STREQUAL "${_ac_asset}")
+               string(JSON _ac_asset_url GET "${_ac_json}" assets ${_i} url)
+            endif()
+         endforeach()
+      endif()
+      if(_ac_asset_url STREQUAL "")
+         message(FATAL_ERROR "Anti-cheat: asset ${_ac_asset} not found in release ${TORQUE_ANTICHEAT_RELEASE_TAG}.")
+      endif()
+      # Headers in a transient curl config file so the token never lands in the
+      # process argument list.
+      file(WRITE "${_ac_dir}/_ac_curlrc"
+           "header = \"Authorization: Bearer ${_ac_token}\"\nheader = \"Accept: application/octet-stream\"\n")
+      message(STATUS "Anti-cheat: downloading ${_ac_asset} via curl (token)")
+      execute_process(
+         COMMAND "${_ac_curl}" -sSL --fail -K "${_ac_dir}/_ac_curlrc"
+                 "${_ac_asset_url}" -o "${_ac_lib}"
+         RESULT_VARIABLE _ac_rc ERROR_VARIABLE _ac_err)
+      file(REMOVE "${_ac_dir}/_ac_curlrc")
+      if(NOT _ac_rc EQUAL 0)
+         message(FATAL_ERROR "Anti-cheat: curl token download failed (rc=${_ac_rc}).\n${_ac_err}")
       endif()
    endif()
    # gh/token paths don't enforce the hash during transfer -> verify now.
