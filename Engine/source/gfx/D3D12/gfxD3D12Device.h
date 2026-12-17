@@ -117,7 +117,7 @@ public:
    GFXAdapterType getAdapterType() override { return Direct3D12; }
    void enumerateVideoModes() override;
 
-   // Debug events (PIX markers later)
+   // Debug events: PIX events and markers on the command list (PIX, RenderDoc and Nsight read them)
    void enterDebugEvent(ColorI color, const char* name) override;
    void leaveDebugEvent() override;
    void setDebugMarker(ColorI color, const char* name) override;
@@ -569,6 +569,12 @@ private:
    ID3D12CommandAllocator* mAllocators[FramesInFlight];
    ID3D12GraphicsCommandList* mCmdList;
    bool mCmdListOpen;
+   /// Debug events open now, outermost first. A list closes with all of them
+   /// ended, and the next list begins them again, so every list is balanced.
+   Vector<String> mDebugEvents;
+   void _beginListEvent(const char* name);
+   void _endListEvents();
+   void _restartListEvents();
    ID3D12Fence* mFence;
    void* mFenceEvent;                  ///< HANDLE
    U64 mFenceValue;                    ///< last value signalled

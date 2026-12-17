@@ -649,6 +649,7 @@ void GFXD3D12Device::executeCommandList()
    _flushAccelReadback();
    // No query may stay open past the list's end.
    GFXD3D12OcclusionQuery::endActive();
+   _endListEvents();
    mCmdListOpen = false;
    if (!D3D12_CHECK(mCmdList->Close()))
       return;
@@ -698,6 +699,7 @@ void GFXD3D12Device::flushAndWait()
 
 void GFXD3D12Device::_invalidateCommandListState()
 {
+   _restartListEvents();
    mListSerial++;
    mCurrentRtvCount = 0;
    mCurrentDsv = 0;
@@ -1525,17 +1527,65 @@ void GFXD3D12Device::enumerateVideoModes()
 // Debug events
 //-----------------------------------------------------------------------------
 
+// The command list's BeginEvent/SetMarker take PIX's event data. Metadata 0
+// (WINPIX_EVENT_UNICODE_VERSION) is a null-terminated wide string, which PIX,
+// RenderDoc and Nsight all read without WinPixEventRuntime. That format has no
+// colour, so the colour is dropped.
+static UINT toPixString(const char* name, WCHAR (&out)[128])
+{
+   if (!name || !MultiByteToWideChar(CP_UTF8, 0, name, -1, out, 128))
+      out[0] = 0;
+   out[127] = 0;
+   return (UINT)((wcslen(out) + 1) * sizeof(WCHAR));
+}
+
+void GFXD3D12Device::_beginListEvent(const char* name)
+{
+   WCHAR text[128];
+   const UINT size = toPixString(name, text);
+   mCmdList->BeginEvent(0, text, size);
+}
+
+void GFXD3D12Device::_endListEvents()
+{
+   if (!mCmdList || !mCmdListOpen)
+      return;
+   for (U32 i = 0; i < mDebugEvents.size(); i++)
+      mCmdList->EndEvent();
+}
+
+void GFXD3D12Device::_restartListEvents()
+{
+   for (U32 i = 0; i < mDebugEvents.size(); i++)
+      _beginListEvent(mDebugEvents[i].c_str());
+}
+
 void GFXD3D12Device::enterDebugEvent(ColorI color, const char* name)
 {
-   // PIX markers (PIXBeginEvent on the command list) later.
+   // Guards against a leave that never comes.
+   if (!mCmdList || mDebugEvents.size() >= 64)
+      return;
+   mDebugEvents.push_back(String(name ? name : ""));
+   if (mCmdListOpen)
+      _beginListEvent(name);
 }
 
 void GFXD3D12Device::leaveDebugEvent()
 {
+   if (mDebugEvents.empty())
+      return;
+   mDebugEvents.pop_back();
+   if (mCmdListOpen)
+      mCmdList->EndEvent();
 }
 
 void GFXD3D12Device::setDebugMarker(ColorI color, const char* name)
 {
+   if (!mCmdList || !mCmdListOpen)
+      return;
+   WCHAR text[128];
+   const UINT size = toPixString(name, text);
+   mCmdList->SetMarker(0, text, size);
 }
 
 GFXFormat GFXD3D12Device::selectSupportedFormat(GFXTextureProfile* profile, const Vector<GFXFormat>& formats,
