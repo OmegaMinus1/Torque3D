@@ -2,7 +2,9 @@
 
 Goal: on Windows, machines whose GPU and driver support DirectX Raytracing get a D3D12 renderer with every ray traced effect the Vulkan renderer has; every other Windows machine keeps today's D3D11 renderer, unchanged.
 
-## Where things stand (2026-12-12)
+**Status 2026-12-17:** Phases 1 to 8 are done on Windows 11 with an RTX 5060; the open items are other GPUs (Phase 7) and the few unticked boxes below. STATUS.md has the details.
+
+## Where things stood (2026-12-12)
 
 * **The fallback mostly exists already.** The ray tracing entry points (`supportsCompute`, `dispatch`, `setStorageTexture`, `createStorageBuffer`, `allocFrameStorage`, `getBindlessIndex`, `createBottomAccel`, `buildTopAccel`, `setAccelStructure`, `getRayTracingCaps`, ...) are virtuals on `GFXDevice`. D3D11 inherits do-nothing defaults, so on D3D11 the RT effects report "not supported" and the raster path runs. Nothing in this list changes D3D11.
 * **The RT scene code is backend-neutral.** `scene/rt*.cpp` (about 8,000 lines: scene manager, shadows, AO, reflections, GI, motion, path tracer) talks only to `GFXDevice` and `GFXAccelStructure`. A D3D12 device that implements the same virtuals runs it as is.
@@ -24,63 +26,63 @@ Not recommended: keeping D3D11 for raster and adding a D3D12 device only for the
 
 ## Phase 1: shaders that build for both Vulkan and D3D12
 
-- [ ] **Buffer access without pointers.** Replace `vk::RawBufferLoad<T>(addr, align)` with a macro, `RT_LOAD(T, addr)`, defined per target:
+- [x] **Buffer access without pointers.** Replace `vk::RawBufferLoad<T>(addr, align)` with a macro, `RT_LOAD(T, addr)`, defined per target:
   * Vulkan: `vk::RawBufferLoad`, unchanged code.
   * D3D12: the 64-bit "address" packs a bindless buffer index and a byte offset. The load becomes `ResourceDescriptorHeap[index].Load<T>(offset)` (SM 6.6).
 
   `GFXStorageBuffer::getAddress()` and `allocFrameStorage()` return that packed value on D3D12. `rtScene.hlsl`'s address arithmetic stays valid, because offsets stay in the low bits. *Done when:* the 6 files build for both targets and Vulkan pictures are unchanged (pixdiff).
-- [ ] **A DXIL path in the shader compiler.** Same DXC call without `-spirv` and the `-fvk-*` shifts, target `*_6_6`. Registers and spaces map to a root signature (Phase 2). Add a `TORQUE_D3D12` define next to the existing `TORQUE_VULKAN` one (set in `gfxVulkanShader.cpp`), for the few `vk::` uses that remain. *Done when:* `compileAllShaderData()` builds every ShaderData as DXIL with zero errors.
-- [ ] **Check DXIL signing.** DXC needs `dxil.dll` (or a recent DXC with built-in signing), or D3D12 refuses unsigned shaders. vcpkg's `directx-dxc` port should ship it on Windows. Confirm it does.
-- [ ] Shader cache: key DXIL separately from SPIR-V and FXC output.
+- [x] **A DXIL path in the shader compiler.** Same DXC call without `-spirv` and the `-fvk-*` shifts, target `*_6_6`. Registers and spaces map to a root signature (Phase 2). Add a `TORQUE_D3D12` define next to the existing `TORQUE_VULKAN` one (set in `gfxVulkanShader.cpp`), for the few `vk::` uses that remain. *Done when:* `compileAllShaderData()` builds every ShaderData as DXIL with zero errors.
+- [x] **Check DXIL signing.** DXC needs `dxil.dll` (or a recent DXC with built-in signing), or D3D12 refuses unsigned shaders. vcpkg's `directx-dxc` port should ship it on Windows. Confirm it does.
+- [ ] Shader cache: key DXIL separately from SPIR-V and FXC output. *Not needed so far:* DXIL is compiled in memory at each run and not cached on disk.
 
 ## Phase 2: a D3D12 device at raster parity with D3D11
 
 Model it on the Vulkan backend: both are explicit APIs with the same problems (frames in flight, barriers, descriptor heaps, pipeline objects). Track it in a `STATUS.md` like Vulkan's, row by row against D3D11.
 
-- [ ] Device and adapter enumeration (DXGI), the capability gate from decision 1, the debug layer, DRED for device-removed reports, and object names for PIX.
-- [ ] Swapchain and present (flip model), resize, fullscreen, vsync, frames in flight with fences.
-- [ ] Command lists and allocators per frame; an upload ring for dynamic vertex, index and constant data.
-- [ ] Memory: D3D12MA (MIT) for placed resources.
-- [ ] Textures (2D, 3D, cube, arrays, mips, compressed formats), render targets, depth targets, MSAA and resolve, readback for screenshots.
-- [ ] Descriptor heaps: shader-visible CBV/SRV/UAV and sampler heaps, plus a ring for per-draw tables.
-- [ ] One root signature for the engine's register layout: constant buffers, SRVs, samplers and the unbounded bindless range in `space2`.
-- [ ] Pipeline state objects from `GFXStateBlock`, vertex format and shader, cached (plus a disk cache, as on Vulkan).
-- [ ] Constant buffers from `GFXShaderConstBuffer`, the same layout as D3D11.
-- [ ] Occlusion queries, GPU timers (timestamp queries), fences, debug events (PIX markers).
-- [ ] Device loss: report once and quit cleanly, as the Vulkan renderer does.
-- [ ] Multiple windows (the editors), texture and target zombify and resurrect.
+- [x] Device and adapter enumeration (DXGI), the capability gate from decision 1, the debug layer, DRED for device-removed reports, and object names for PIX.
+- [x] Swapchain and present (flip model), resize, fullscreen, vsync, frames in flight with fences.
+- [x] Command lists and allocators per frame; an upload ring for dynamic vertex, index and constant data.
+- [ ] Memory: D3D12MA (MIT) for placed resources. *Not done:* committed resources plus the device's own pools (`STATUS.md`).
+- [x] Textures (2D, 3D, cube, arrays, mips, compressed formats), render targets, depth targets, resolve, readback for screenshots. *No MSAA yet.*
+- [x] Descriptor heaps: shader-visible CBV/SRV/UAV and sampler heaps, plus a ring for per-draw tables.
+- [x] One root signature for the engine's register layout: constant buffers, SRVs, samplers and the unbounded bindless range in `space2`.
+- [x] Pipeline state objects from `GFXStateBlock`, vertex format and shader, cached. *No disk cache yet* (Vulkan has one).
+- [x] Constant buffers from `GFXShaderConstBuffer`, the same layout as D3D11.
+- [x] Occlusion queries, GPU timers (timestamp queries), fences, debug events (PIX markers).
+- [x] Device loss: report once and quit cleanly, as the Vulkan renderer does.
+- [x] Multiple windows (the editors), texture and target zombify and resurrect.
 - *Done when:* every demo level, the menus and the editors render on D3D12 within the same pixel tolerance the Vulkan renderer meets against GL, with the debug layer reporting nothing.
 
 ## Phase 3: compute and bindless
 
-- [ ] `supportsCompute`, `dispatch`, compute PSOs.
-- [ ] `setStorageTexture` (UAVs u0–u7) and typed UAV loads (check `TypedUAVLoadAdditionalFormats` for each format used).
-- [ ] Storage buffers as raw (ByteAddress) buffers in the bindless heap, with the packed addresses from Phase 1; `allocFrameStorage` from a per-frame ring.
-- [ ] Barriers: `storageBufferBarrier` and `storageBufferWriteBarrier` as UAV barriers, plus resource state tracking for textures that switch between UAV, SRV and render target.
-- [ ] The bindless texture table (2D and cube): `getBindlessIndex`, registration and release with deferred freeing.
-- [ ] GPU compute skinning (`skinC.hlsl`) as the first user of all of the above.
+- [x] `supportsCompute`, `dispatch`, compute PSOs.
+- [x] `setStorageTexture` (UAVs u0–u7) and typed UAV loads (check `TypedUAVLoadAdditionalFormats` for each format used).
+- [x] Storage buffers as raw (ByteAddress) buffers in the bindless heap, with the packed addresses from Phase 1; `allocFrameStorage` from a per-frame ring.
+- [x] Barriers: `storageBufferBarrier` and `storageBufferWriteBarrier` as UAV barriers, plus resource state tracking for textures that switch between UAV, SRV and render target.
+- [x] The bindless texture table (2D and cube): `getBindlessIndex`, registration and release with deferred freeing.
+- [x] GPU compute skinning (`skinC.hlsl`) as the first user of all of the above.
 - *Done when:* skinned meshes skin in compute on D3D12 and match Vulkan.
 
 ## Phase 4: DXR
 
-- [ ] `getRayTracingCaps` from `D3D12_FEATURE_DATA_D3D12_OPTIONS5`.
-- [ ] Bottom-level structures: `createBottomAccel` and `updateBottomAccel`, scratch buffers, opaque and non-opaque geometry, refit for skinned meshes, compaction (post-build info), memory stats for `getAccelStats`.
-- [ ] Top-level structures: instance descriptors from `GFXAccelInstance` (transform, `customIndex` as InstanceID, the 8-bit mask, cull-disable flag), the static TLAS kept across frames and the dynamic one rebuilt each frame.
-- [ ] `setAccelStructure`: the TLAS as a root SRV or in the heap.
-- [ ] A build budget per frame, as on Vulkan (`$pref::Video::RT::*`).
+- [x] `getRayTracingCaps` from `D3D12_FEATURE_DATA_D3D12_OPTIONS5`.
+- [x] Bottom-level structures: `createBottomAccel` and `updateBottomAccel`, scratch buffers, opaque and non-opaque geometry, refit for skinned meshes, compaction (post-build info), memory stats for `getAccelStats`.
+- [x] Top-level structures: instance descriptors from `GFXAccelInstance` (transform, `customIndex` as InstanceID, the 8-bit mask, cull-disable flag), the static TLAS kept across frames and the dynamic one rebuilt each frame.
+- [x] `setAccelStructure`: the TLAS as a root SRV or in the heap.
+- [x] A build budget per frame, as on Vulkan (`$pref::Video::RT::*`).
 - *Done when:* the RT debug view (primary rays) matches Vulkan's on the same camera.
 
 ## Phase 5: the ray traced effects, in order
 
 Each step is done when it matches Vulkan's picture (pixdiff with the denoiser frozen) and fits the same budget on the same GPU.
 
-- [ ] Sun shadows and AO (rtLighting), with the half- and quarter-rate modes.
-- [ ] Spot and point light shadows (rtLocalLights, `rtLocalShadow.hlsl`), with cookies.
-- [ ] Reflections, then water reflections.
-- [ ] GI and its cascades.
-- [ ] Motion vectors (rtMotion) and the denoisers.
-- [ ] The path tracer: all passes (camera, bounce, light, finish), its 128-byte-per-pixel buffer through the Phase 1 loads, and the lens effects.
-- [ ] The options menu's ray tracing presets, against the 8.5 ms budget.
+- [x] Sun shadows and AO (rtLighting), with the half- and quarter-rate modes.
+- [x] Spot and point light shadows (rtLocalLights, `rtLocalShadow.hlsl`), with cookies.
+- [x] Reflections, then water reflections.
+- [x] GI and its cascades.
+- [x] Motion vectors (rtMotion) and the denoisers.
+- [x] The path tracer: all passes (camera, bounce, light, finish), its 128-byte-per-pixel buffer through the Phase 1 loads, and the lens effects.
+- [x] The options menu's ray tracing presets, against the 8.5 ms budget.
 
 ## Phase 6: the fallback itself
 
@@ -99,12 +101,12 @@ Each step is done when it matches Vulkan's picture (pixdiff with the denoiser fr
 
 ## Phase 8: documentation
 
-- [ ] `gfx/D3D12/STATUS.md`, row by row against D3D11 and Vulkan.
-- [ ] README: Windows requirements for the ray traced renderer, and the fallback.
-- [ ] The script reference: rebuild, since the RT functions now work on two backends.
+- [x] `gfx/D3D12/STATUS.md`, row by row against D3D11 and Vulkan, with a comparison table and what is not done.
+- [x] README: Windows requirements for the ray traced renderer, the fallback order, and Windows build steps with the new `windows` CMake presets.
+- [x] The script reference: rebuilt from a Windows export (`Tools/docgen`, 1524 pages, every link resolves). The exporter missed global functions while a package was active; fixed. Doc strings that said "Vulkan only" now name every backend. Publishing it is a separate step.
 
 ## Risks
 
 * **Size.** Phase 2 is a full backend, roughly the size of the Vulkan one, and the largest single item. Phases 3–5 reuse the RT scene code unchanged, and that's what keeps the rest manageable.
 * **The pointer-free buffer loads** (Phase 1) touch the hottest shader code. The path tracer's performance must be re-measured on Vulkan after the macro goes in.
-* **Testing.** Until there is a Windows machine or tester, nothing past Phase 1 can be verified on real D3D12.
+* **Testing.** Verified on one Windows machine (RTX 5060). AMD, Intel and older NVIDIA cards are still untested.

@@ -1,36 +1,36 @@
 # Direct3D 12 GFX device: status
 
-Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
+Date: 2026-12-17. Branch: `vulkan/m0-shader-prep`. Tested on Windows 11 with an RTX 5060 (driver 32.0.16.2147).
 
-**Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
+**A complete renderer.** Every milestone below is done: raster at parity with D3D11, compute and bindless, and DXR 1.1 (inline ray queries) running every ray traced effect and the path tracer, as the Vulkan renderer does. All 11 FPSGameplay levels pass with the debug layer and with GPU-based validation, with no messages; pictures match Vulkan's within noise and frames take 4-5% less time (`WORKLIST.md` Phase 7). What is left is under **Compared with D3D11 and Vulkan** and **Not done** at the end.
 
-**Milestones 2 and 3 are done** (2026-12-16): Pacific loads and draws on D3D12 (terrain, water, foliage, deferred lighting, post effects, HUD) with the debug layer silent. Multiple windows work too. The rows below say what is done. What is left is still the **skeleton** described below.
+The plan behind it, phase by phase, is `WORKLIST.md` next to this file.
 
-This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
+## Building and choosing it
 
-The plan for DXR, with D3D11 kept as the fallback, is in `WORKLIST.md` next to this file. It covers the shader work, the capability gate, the Agility SDK and the decisions still open. This file tracks the device itself, milestone by milestone, like `gfx/Vulkan/STATUS.md`.
-
-## Building
-
-* CMake option `TORQUE_D3D12`, **off** by default. It exists on Windows only. `Engine/source/CMakeLists.txt` forces it off everywhere else, so Linux and macOS builds never compile this folder.
-* It links `d3d12` and `dxgi`.
-* The adapter type is `Direct3D12`, named `"D3D12"` (`$pref::Video::displayDevice = "D3D12"`). Automatic selection (`GFXInit::getBestAdapterChoice`) never picks it, not even as a last resort. It runs only when asked for by name.
-* Builds on Windows with MSVC 2026 (2026-12-16), alongside Vulkan and D3D11 in one executable.
+* CMake option `TORQUE_D3D12`, **off** by default; it exists on Windows only (`Engine/source/CMakeLists.txt` forces it off elsewhere). It links `d3d12` and `dxgi`. Shaders compile to DXIL with the DXC the Vulkan build already uses. No Agility SDK: shader model 6.6 comes from the system's D3D12 (Windows 11 with a current driver).
+* Builds with MSVC 2026 alongside Vulkan and D3D11 in one executable.
+* The adapter type is `Direct3D12`, named `"D3D12"`. Run with `-d3d12`, or choose it in Options → Video (`$pref::Video::displayDevice = "D3D12"`).
+* **The ray tracing gate:** feature level 12_1, raytracing tier 1.1, shader model 6.6 and resource binding tier 3. Adapter enumeration makes a short-lived device per adapter to check it (`GFXAdapter::mRayTracingGate`).
+* **Automatic choice** (an empty `displayDevice`, the default on new installs): Vulkan, then D3D12 if it passes the gate, then D3D11, then OpenGL (`GFXInit::pickAutomatically`). A D3D12 request on a GPU that fails the gate logs the reason and takes the automatic choice instead.
+* Environment: `TORQUE_D3D12_DEBUG=1` turns on the debug layer and DRED, `=2` adds GPU-based validation. `TORQUE_D3D12_PIX=1` loads PIX's GPU capturer so a script can call `pixCaptureFrames(file, frames)`.
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `gfxD3D12Device.h/.cpp` | `GFXD3D12Device`: every `GFXDevice` pure virtual, resource creation, GFXInit registration |
-| `gfxD3D12Adapters.cpp` | `enumerateAdapters`: DXGI adapters that can create a feature level 12_0 device, with their display modes. The only file that includes D3D12 or DXGI headers. |
+| `gfxD3D12Api.h` | The D3D12 and DXGI includes and helpers |
+| `gfxD3D12Device.h/.cpp` | `GFXD3D12Device`: device and queue, frames in flight, upload pages, descriptor heaps, root signatures, pipeline states, draws and dispatches, storage buffers and the bindless tables, debug events, GFXInit registration |
+| `gfxD3D12Adapters.cpp` | `enumerateAdapters`: DXGI adapters, the ray tracing gate, display modes |
 | `gfxD3D12Buffer.h/.cpp` | Vertex and primitive (index) buffers: default-heap buffers filled by copies, volatile ones in the frame's upload memory |
-| `gfxD3D12Texture.h/.cpp` | Format table, `GFXD3D12Image` (resource, view, uploads, copies, readback), texture object and manager, cubemap, cubemap array, texture array |
-| `gfxD3D12Shader.h/.cpp` | Shader (HLSL to DXIL with DXC, reflection), constant buffer (D3D11 layout, root CBVs in upload memory), constant handles |
-| `gfxD3D12Target.h/.cpp` | Window target (swap chain placeholder) and texture target (tracks attachments) |
-| `gfxD3D12Resources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query (occlusion query heap, read back without stalling), fence (reports "processed") |
-| `gfxD3D12Utils.h` | `GFXD3D12_NOT_IMPLEMENTED()` |
-
-The ray tracing and compute virtuals on `GFXDevice` (`supportsCompute`, `dispatch`, `createBottomAccel`, `getRayTracingCaps`, ...) are not overridden yet. Their base defaults report "not supported", so the RT scene code stays off on this device.
+| `gfxD3D12Texture.h/.cpp` | Format table, `GFXD3D12Image` (resource, views, uploads, copies, readback, mip generation), texture object and manager, cubemap, cubemap array, texture array |
+| `gfxD3D12Shader.h/.cpp` | HLSL to DXIL with DXC, reflection (constants, samplers, each texture unit's dimension), constant buffers in upload memory |
+| `gfxD3D12Target.h/.cpp` | Window target (flip-model swap chain) and texture target |
+| `gfxD3D12Pipeline.h` | State block and vertex declaration data that pipeline states are made from |
+| `gfxD3D12Resources.h/.cpp` | Card profiler, state block, vertex declaration, occlusion query, fence |
+| `gfxD3D12AccelStructure.h/.cpp` | Bottom- and top-level acceleration structures, pooled, with compaction and updates |
+| `gfxD3D12GpuTimer.cpp` | Timestamp queries: GPU timers, frame timing, build timing |
+| `gfxD3D12Utils.h` | `GFXD3D12_NOT_IMPLEMENTED()` (no longer used) |
 
 ## Milestones
 
@@ -47,8 +47,8 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Direct queue, per-frame command allocators and lists, fences | Done | 2 frames in flight; `executeCommandList`, `advanceFrame`, `flushAndWait` |
 | Flip-model swap chain, present, resize, vsync | Done | `GFXD3D12WindowTarget`: 3 RGBA8 buffers viewed as sRGB, `FLIP_DISCARD`, tearing allowed without vsync; follows the window's client size after present and in `resetMode`. Exclusive full screen is not handled: the window manager's borderless full screen is used. |
 | Clear the back buffer and present | Done | The main menu shows the clear colour, a resize from 1920x1080 to 1280x720 rebuilds the buffers, the debug layer reports 0 messages (2026-12-16). |
-| Card profiler strings and VRAM from `DXGI_ADAPTER_DESC1` | Partial | VRAM is logged; the profiler still has the adapter name only |
-| Fences on an `ID3D12Fence` | Skeleton | `GFXD3D12Fence` (the device's own frame fence is real) |
+| Card profiler strings and VRAM from `DXGI_ADAPTER_DESC1` | Done | The adapter name, its dedicated memory and the user-mode driver version (`729013ea2`). Its format query still accepts every format; the device answers from `CheckFeatureSupport` instead (`getFormatSupport`). |
+| Fences (`GFXFence`) | Skeleton | `GFXD3D12Fence` reports "processed" at once. Only GuiCanvas makes them, and none by default (`$pref::Video::defaultFenceCount` is 0); the device's own frame fence keeps the CPU within 2 frames of the GPU. |
 | Device removed: report once and quit | Done | `checkResult`: logs the reason and DRED's unfinished command lists and page fault, then quits, as the Vulkan device does |
 | RTV heap | Done | 256 CPU-only RTVs with a free list; the window target takes 3 |
 
@@ -56,21 +56,21 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 | Item | Status | Notes |
 |---|---|---|
-| Memory allocator (D3D12MA) | Missing | |
+| Memory allocator (D3D12MA) | Not used | Committed resources, plus the device's own pools: 64 MB arenas for storage buffers, 16 MB pools for acceleration structures, 8 MB upload pages. Fine on an 8 GB card. |
 | Static vertex and index buffers in default heaps | Done | `GFXD3D12BufferStorage`: a lock hands out upload memory, unlock records the copy between barriers. States follow the decay to COMMON after each command list (`getListSerial`). Committed resources, no D3D12MA yet. |
 | Volatile and dynamic data through a per-frame upload ring | Done | `allocUpload`: 8 MB pages per frame slot. Volatile buffers are read where they were written; dynamic ones are copied like static ones. |
 | Textures: 2D, 3D, cube, arrays, mips, BC formats, uploads | Done | `GFXD3D12Image`: committed resources in the shader-read state, a view in a CPU-only SRV heap (65536 slots), uploads through `GetCopyableFootprints` and `CopyTextureRegion`, readback for `copyToBmp`. RGBA byte order as on Vulkan; 32-bit DDS data has red and blue swapped at load. A bitmap's missing mips are built on the CPU (no `GenerateMips`); `generateMipMaps` draws them on the GPU (row "Mip generation after rendering"). |
 | Format support (`CheckFeatureSupport`) | Done | `getFormatSupport`; `selectSupportedFormat` as D3D11; render targets in an unsupported format fall back to RGBA8 |
-| Descriptor heaps: CBV/SRV/UAV, sampler, per-draw tables | Done | Texture views are copied at draw time into a shader-visible page of 65536 per frame slot; a full page adds another and rebinds the heaps, never a flush. Sampler sets are deduplicated in a 2048-entry heap. Unbound units read a null view, unset constant buffers a zeroed 64 KB buffer. |
+| Descriptor heaps: CBV/SRV/UAV, sampler, per-draw tables | Done | Texture views are copied at draw time into a shader-visible page of 65536 per frame slot; a full page adds another and rebinds the heaps, never a flush. Sampler sets are deduplicated in a 2048-entry heap. Unbound units read a null view of the kind the shader declares (2D, 2D array, 3D, cube, cube array; `63d478700`, found by GPU-based validation), unset constant buffers a zeroed 64 KB buffer. |
 | Root signature for the engine's register layout | Done | One 1.0 signature: root CBVs b0-b3 for VS, PS and GS, and t0-t15 / s0-s15 tables visible to every stage. The bindless tables and addressable memory are read through `ResourceDescriptorHeap` (both signatures index the heap directly), not through ranges in the signature. |
-| HLSL to DXIL with DXC, reflection, constant handles | Done | `vs/ps/gs_6_0`, `TORQUE_D3D12=1`; `ID3D12ShaderReflection` gives the buffers, constants and sampler registers. Compute waits for milestone 4. |
+| HLSL to DXIL with DXC, reflection, constant handles | Done | `vs/ps/gs_6_0`, `TORQUE_D3D12=1`; `ID3D12ShaderReflection` gives the buffers, constants, sampler registers and each texture unit's dimension. Compute shaders: milestone 4. |
 | Constant buffers (per-frame ring, D3D11 layout) | Done | Each `activate` copies the buffers into upload memory and sets root CBVs b0-b3 per stage |
 | Pipeline state objects from state block, vertex format and shader; cache | Done | Cached by shader, input layout, state block, topology type and target formats. Blending is turned off for targets that cannot blend. Depth is off until a depth buffer is bound (milestone 3). |
 | Vertex declarations to input layouts | Done | D3D11's semantics; stream 1 is per-instance when instancing |
 | `drawPrimitive`, `drawIndexedPrimitive`, instancing | Done | Volatile vertex data written in the other frame slot is copied forward, as D3D11 keeps it until the next lock |
 | Timestamp queries (GPU timers, `getFrameTiming`) | Done | `gfxD3D12GpuTimer.cpp`: a timestamp query heap and a readback buffer per frame slot, as on Vulkan. Sections, the whole frame and each acceleration structure build; `present` resolves the frame's queries before its last submit, and they are read after the slot's fence wait |
 | Occlusion queries | Done | `GFXD3D12OcclusionQuery`: 4 slots in a `D3D12_QUERY_HEAP_TYPE_OCCLUSION` heap, each resolved into a readback buffer as it ends and tagged with the fence value of its command list. As on Vulkan, a blocking `getStatus` returns the newest result the GPU has finished instead of waiting on the frame in flight. One query runs at a time; the device ends it before closing the list. Pacific: real sample counts, about a quarter of reads occluded, debug layer silent. |
-| Debug events (PIX markers) | Done | `enterDebugEvent`/`leaveDebugEvent`/`setDebugMarker` call the command list's `BeginEvent`/`EndEvent`/`SetMarker` with the pix3.h event record (`WINPIX_EVENT_PIX3BLOB_VERSION`: header, colour, ANSI name), written without WinPixEventRuntime. Seen in a PIX 2612.02 capture of Pacific RT: 68 named events in the frame, nested as the engine opens them. A list closes with its open events ended and the next list begins them again. Pacific RT: about 67 events a frame, debug layer silent, 132 fps. GPU captures from a script: start with `TORQUE_D3D12_PIX=1` (loads PIX's `WinPixGpuCapturer.dll` before the device is made) and call `pixCaptureFrames(file, frames)`. |
+| Debug events (PIX markers) | Done | `enterDebugEvent`/`leaveDebugEvent`/`setDebugMarker` call the command list's `BeginEvent`/`EndEvent`/`SetMarker` with the pix3.h event record (`WINPIX_EVENT_PIX3BLOB_VERSION`: header, colour, ANSI name), written without WinPixEventRuntime. Seen in a PIX 2612.02 capture of Pacific RT: 68 named events in the frame, nested as the engine opens them. A list closes with its open events ended and the next list begins them again. Pacific RT: about 67 events a frame, debug layer silent, 132 fps. GPU captures from a script: start with `TORQUE_D3D12_PIX=1` (loads PIX's `WinPixGpuCapturer.dll` before the device is made) and call `pixCaptureFrames(file, frames)`. Each GPU timer section is also an event of its name (`83df22851`), so every RT pass shows in PIX. |
 | *Done when:* the menus and a demo level draw, matching D3D11 within the tolerance the Vulkan renderer meets against GL. | | |
 
 ### 3. Render targets
@@ -116,4 +116,25 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 ## Testing
 
-Tested on Windows 11 with the RTX 5060 (`WORKLIST.md` Phase 7): every level passes with the debug layer and with GPU-based validation, with no messages; pixel comparisons and frame times against Vulkan; PIX captures show each RT pass by name. Still to test: the 2080 Ti, AMD and Intel, and a real GPU that fails the ray tracing gate.
+Windows 11, RTX 5060 (`WORKLIST.md` Phase 7, 2026-12-17): all 11 levels pass with the debug layer and with GPU-based validation, with no messages. With time frozen, pixels match Vulkan within a mean difference of 3.8 (out of 255) on every level and view. Frame times: 27.1 against Vulkan's 28.6 ms summed over the levels in raster, 37.6 against 39.1 ms with RT. PIX captures name every RT pass.
+
+## Compared with D3D11 and Vulkan
+
+| Area | D3D11 | Vulkan | D3D12 |
+|---|---|---|---|
+| Ray tracing, path tracer | No | Yes | Yes |
+| Compute skinning | Yes (DirectCompute) | Yes | Yes |
+| Shaders | FXC, SM 5.0 | DXC to SPIR-V | DXC to DXIL, SM 6.6 (`vk::RawBufferLoad` rewritten to `ResourceDescriptorHeap`) |
+| Mip generation after rendering | `GenerateMips` | Yes | Drawn level by level; 3D, depth and non-renderable formats skipped with a warning |
+| MSAA render-target textures | Yes | Yes | No |
+| Exclusive full screen | Yes | No (borderless) | No (borderless) |
+| Pipeline cache on disk | n/a | Yes | No (built at first use each run) |
+| Memory | Driver | VMA | Committed resources and own pools |
+| Fences (`GFXFence`) | Queries | Real | Report "processed" |
+| Debug tools | Debug layer | Validation layers | Debug layer, GPU-based validation, DRED, PIX events and captures |
+
+## Not done
+
+* Other GPUs: the 2080 Ti, AMD RX 6000 or newer, Intel Arc; and a real GPU that fails the gate (tested so far by forcing the gate off).
+* A D3D12 failure after enumeration (in `init`) stops with a message instead of trying D3D11.
+* MSAA, exclusive full screen, a pipeline cache on disk, real `GFXFence`s, D3D12MA.
