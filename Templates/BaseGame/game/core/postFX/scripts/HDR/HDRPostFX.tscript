@@ -345,7 +345,9 @@ function HDRPostFX::setShaderConsts( %this )
    // ray traced and path traced light leaves them as dark as they are, so
    // there the eye adapts further. 0.15 lights a cave lit only by its lamps
    // about as the raster does; 0.05 blows out lava, lamps and waterfalls.
-   if ( $pref::Video::RT::enable || ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) )
+   // Only where rays are traced: a saved RT setting on D3D11 renders raster.
+   %traced = isFunction( "isRayTracingSupported" ) && isRayTracingSupported();
+   if ( %traced && ( $pref::Video::RT::enable || ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) ) )
       %minLuminace = getMin( %minLuminace, $pref::Video::RT::minLuminance $= "" ? 0.15 : $pref::Video::RT::minLuminance );
    if ( %minLuminace <= 0.0 )
    {

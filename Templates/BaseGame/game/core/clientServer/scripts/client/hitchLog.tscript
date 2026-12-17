@@ -54,7 +54,7 @@ function hitchLogWhere()
    %o = isObject(ServerConnection) ? ServerConnection.getControlObject() : 0;
    %pos = isObject(%o) ? %o.getPosition() : "?";
    %rec = isObject(ServerConnection) && ServerConnection.isDemoRecording();
-   return "at " @ %pos @ " rt " @ ($pref::Video::RT::enable ? "on" : "off") @ (%rec ? " recording" : "") @
+   return "at " @ %pos @ " rt " @ ($pref::Video::RT::enable && isFunction("isRayTracingSupported") && isRayTracingSupported() ? "on" : "off") @ (%rec ? " recording" : "") @
           " t " @ mFloatLength((getRealTime() - $HitchLog::start) / 1000, 1) @ " s";
 }
 
