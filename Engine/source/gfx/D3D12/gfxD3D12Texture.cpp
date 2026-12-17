@@ -158,6 +158,7 @@ GFXD3D12Image::GFXD3D12Image()
    : mResource(NULL),
      mState(D3D12_RESOURCE_STATE_COMMON),
      mSrv(U32_MAX),
+     mBindless(U32_MAX),
      mFormat(GFXFormatR8G8B8A8),
      mViewType(View2D),
      mWidth(0),
@@ -197,6 +198,12 @@ void GFXD3D12Image::release()
       }
    }
    mTargetViews.clear();
+   if (mBindless != U32_MAX)
+   {
+      if (device)
+         device->releaseBindless(mBindless);
+      mBindless = U32_MAX;
+   }
    if (mSrv != U32_MAX)
    {
       if (device)
@@ -304,6 +311,10 @@ bool GFXD3D12Image::create(GFXFormat format, ViewType viewType, U32 width, U32 h
    D3D12_CPU_DESCRIPTOR_HANDLE handle;
    handle.ptr = (SIZE_T)device->getSrvHandle(mSrv);
    device->getD3DDevice()->CreateShaderResourceView(mResource, &srv, handle);
+
+   // Ray tracing reads 2D textures and cube maps by index.
+   if ((viewType == View2D || viewType == ViewCube) && !(usage & UsageDepth))
+      mBindless = device->registerBindless(mSrv, viewType == ViewCube);
    return true;
 }
 

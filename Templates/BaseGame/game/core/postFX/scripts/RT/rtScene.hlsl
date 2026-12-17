@@ -406,7 +406,10 @@ struct RTTraceHit
 /// takes shared memory for every thread of the group, so a shader that
 /// traces from many places otherwise holds a stack per place, and fewer of
 /// its groups fit on the GPU at once.
-#ifdef RT_SHARED_QUERIES
+/// Not on D3D12: DXC declares ray tracing tier 1.1 for static query objects
+/// even in a stage that never traces (the path tracer's finish pass), and
+/// validation then rejects the shader; each site declares its own there.
+#if defined(RT_SHARED_QUERIES) && !defined(TORQUE_D3D12)
 #define RT_SHARED_ANY_FLAGS (RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES)
 static RayQuery<RAY_FLAG_NONE> rtSharedClosestQ_;
 static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;

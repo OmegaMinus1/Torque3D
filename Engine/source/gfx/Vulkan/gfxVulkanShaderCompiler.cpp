@@ -42,6 +42,228 @@
 #endif
 #include <directx-dxc/dxcapi.h>
 
+/// For DXIL (D3D12), each file of a compile (the main file and what it
+/// includes) is rewritten where the Vulkan shaders use what DXIL lacks:
+///
+/// - vk::RawBufferLoad<T> / vk::RawBufferStore<T>: HLSL there can't load
+///   from an address, so these become functions that read the D3D12
+///   device's addressable memory through ResourceDescriptorHeap (shader
+///   model 6.6). An address there is a raw buffer view's index in the
+///   shader-visible heap (high word) and a byte offset (low word); the view
+///   is a ByteAddressBuffer, its UAV the next descriptor, and bit 31 of the
+///   index marks memory with no UAV (upload memory). Compute shaders read
+///   through the UAV (the memory is in the unordered access state while they
+///   run), other stages through the view.
+/// - Unbounded arrays in space2 (the bindless tables, Texture2D at t0 and
+///   TextureCube at t1): DXIL allows one unbounded range per space, so each
+///   becomes a function that takes its element from ResourceDescriptorHeap at
+///   TORQUE_BINDLESS_T<n>_BASE (the device's macro) plus the index, and
+///   name[i] becomes torqueBindless_name(i).
+///
+/// The helpers go at the top of the main file, compiled only at shader
+/// model 6.6 and up.
+struct DxilRewrite
+{
+   bool compute;
+   std::vector<std::string> bindless;   ///< array names seen so far
+};
+#ifdef _MSC_VER
+static __declspec(thread) DxilRewrite* sDxilRewrite = NULL;
+#else
+static __thread DxilRewrite* sDxilRewrite = NULL;
+#endif
+
+static bool isIdentChar(char ch)
+{
+   return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+}
+
+static void rewriteRawCalls(std::string& text)
+{
+   if (text.find("vk::RawBuffer") == std::string::npos)
+      return;
+   std::string out;
+   out.reserve(text.size() + 256);
+   size_t pos = 0;
+   for (;;)
+   {
+      const size_t at = text.find("vk::RawBuffer", pos);
+      if (at == std::string::npos)
+      {
+         out.append(text, pos, std::string::npos);
+         break;
+      }
+      out.append(text, pos, at - pos);
+      size_t p = at + 13;   // after "vk::RawBuffer"
+      const bool isStore = text.compare(p, 5, "Store") == 0;
+      const bool isLoad = text.compare(p, 4, "Load") == 0;
+      if (!isStore && !isLoad)
+      {
+         out.append("vk::RawBuffer");
+         pos = p;
+         continue;
+      }
+      p += isStore ? 5 : 4;
+      std::string type = "uint";
+      size_t q = p;
+      while (q < text.size() && (text[q] == ' ' || text[q] == '\t'))
+         q++;
+      if (q < text.size() && text[q] == '<')
+      {
+         const size_t close = text.find('>', q);
+         if (close != std::string::npos)
+         {
+            type.clear();
+            for (size_t i = q + 1; i < close; i++)
+               if (text[i] != ' ' && text[i] != '\t')
+                  type += text[i];
+            p = close + 1;
+         }
+      }
+      out.append(isStore ? "torqueRawStore_" : "torqueRawLoad_");
+      out.append(type);
+      pos = p;
+   }
+   text.swap(out);
+}
+
+/// "Type name[] : register(tN, space2);" becomes the accessor function.
+static void rewriteBindlessDecls(std::string& text, DxilRewrite& state)
+{
+   size_t pos = 0;
+   for (;;)
+   {
+      const size_t at = text.find("space2", pos);
+      if (at == std::string::npos)
+         return;
+      pos = at + 6;
+      const size_t stmtEnd = text.find(';', at);
+      const size_t reg = text.rfind("register", at);
+      const size_t brackets = text.rfind("[]", at);
+      if (stmtEnd == std::string::npos || reg == std::string::npos || brackets == std::string::npos ||
+          brackets > reg)
+         continue;
+      // The register: tN.
+      size_t r = text.find('(', reg);
+      if (r == std::string::npos || r > at)
+         continue;
+      r++;
+      while (r < at && (text[r] == ' ' || text[r] == '\t'))
+         r++;
+      if (text[r] != 't')
+         continue;
+      std::string slot;
+      for (size_t i = r + 1; i < at && text[i] >= '0' && text[i] <= '9'; i++)
+         slot += text[i];
+      // The name and the type before it, on the same line.
+      size_t nameEnd = brackets;
+      while (nameEnd > 0 && (text[nameEnd - 1] == ' ' || text[nameEnd - 1] == '\t'))
+         nameEnd--;
+      size_t nameStart = nameEnd;
+      while (nameStart > 0 && isIdentChar(text[nameStart - 1]))
+         nameStart--;
+      size_t typeEnd = nameStart;
+      while (typeEnd > 0 && (text[typeEnd - 1] == ' ' || text[typeEnd - 1] == '\t'))
+         typeEnd--;
+      size_t lineStart = text.rfind('\n', typeEnd);
+      lineStart = lineStart == std::string::npos ? 0 : lineStart + 1;
+      std::string type = text.substr(lineStart, typeEnd - lineStart);
+      while (!type.empty() && (type[0] == ' ' || type[0] == '\t'))
+         type.erase(0, 1);
+      const std::string name = text.substr(nameStart, nameEnd - nameStart);
+      if (slot.empty() || name.empty() || type.empty())
+         continue;
+
+      const std::string fn = type + " torqueBindless_" + name + "(uint i) { " + type +
+                             " t = ResourceDescriptorHeap[NonUniformResourceIndex(TORQUE_BINDLESS_T" + slot +
+                             "_BASE + i)]; return t; }";
+      text.replace(lineStart, stmtEnd + 1 - lineStart, fn);
+      state.bindless.push_back(name);
+      pos = lineStart + fn.size();
+   }
+}
+
+/// name[i] (for the arrays above) becomes torqueBindless_name(i).
+static void rewriteBindlessUses(std::string& text, const DxilRewrite& state)
+{
+   for (size_t n = 0; n < state.bindless.size(); n++)
+   {
+      const std::string& name = state.bindless[n];
+      size_t pos = 0;
+      for (;;)
+      {
+         const size_t at = text.find(name, pos);
+         if (at == std::string::npos)
+            break;
+         pos = at + name.size();
+         if ((at > 0 && isIdentChar(text[at - 1])) || pos >= text.size())
+            continue;
+         size_t b = pos;
+         while (b < text.size() && (text[b] == ' ' || text[b] == '\t'))
+            b++;
+         if (b >= text.size() || text[b] != '[')
+            continue;
+         int depth = 0;
+         size_t close = b;
+         for (; close < text.size(); close++)
+         {
+            if (text[close] == '[')
+               depth++;
+            else if (text[close] == ']' && --depth == 0)
+               break;
+         }
+         if (close >= text.size())
+            break;
+         text[close] = ')';
+         text.replace(at, b + 1 - at, "torqueBindless_" + name + "(");
+         pos = at;
+      }
+   }
+}
+
+static void rewriteForDxil(std::string& text, DxilRewrite& state)
+{
+   rewriteRawCalls(text);
+   rewriteBindlessDecls(text, state);
+   rewriteBindlessUses(text, state);
+}
+
+static std::string dxilPrelude(bool compute)
+{
+   std::string prelude =
+      "#if __SHADER_TARGET_MAJOR > 6 || (__SHADER_TARGET_MAJOR == 6 && __SHADER_TARGET_MINOR >= 6)\n"
+      "uint torqueRawView(uint64_t a) { return uint(a >> 32) & 0x7FFFFFFFu; }\n"
+      "bool torqueRawHasUav(uint64_t a) { return (uint(a >> 32) & 0x80000000u) == 0u; }\n";
+   struct Kind { const char* type; const char* load; const char* store; const char* fromU; };
+   static const Kind kinds[] = {
+      { "uint", "Load", "Store", "" }, { "uint2", "Load2", "Store2", "" },
+      { "uint3", "Load3", "Store3", "" }, { "uint4", "Load4", "Store4", "" },
+      { "float", "Load", "Store", "asfloat" }, { "float2", "Load2", "Store2", "asfloat" },
+      { "float3", "Load3", "Store3", "asfloat" }, { "float4", "Load4", "Store4", "asfloat" },
+      { "int", "Load", "Store", "asint" }, { "int2", "Load2", "Store2", "asint" },
+      { "int3", "Load3", "Store3", "asint" }, { "int4", "Load4", "Store4", "asint" },
+   };
+   for (U32 i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+   {
+      const Kind& k = kinds[i];
+      const std::string t = k.type;
+      std::string f = t + " torqueRawLoad_" + t + "(uint64_t a, uint align)\n{\n";
+      if (compute)
+         f += std::string("   if (torqueRawHasUav(a))\n   {\n")
+            + "      RWByteAddressBuffer rw = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a) + 1u)];\n"
+            + "      return " + k.fromU + "(rw." + k.load + "(uint(a)));\n   }\n";
+      f += std::string("   ByteAddressBuffer ro = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a))];\n")
+         + "   return " + k.fromU + "(ro." + k.load + "(uint(a)));\n}\n";
+      f += t + " torqueRawLoad_" + t + "(uint64_t a) { return torqueRawLoad_" + t + "(a, 4u); }\n";
+      f += "void torqueRawStore_" + t + "(uint64_t a, " + t + " v, uint align)\n{\n"
+         + "   RWByteAddressBuffer rw = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a) + 1u)];\n"
+         + "   rw." + k.store + "(uint(a), asuint(v));\n}\n";
+      f += "void torqueRawStore_" + t + "(uint64_t a, " + t + " v) { torqueRawStore_" + t + "(a, v, 4u); }\n";
+      prelude += f;
+   }
+   prelude += "#endif\n#line 1\n";
+   return prelude;
+}
 namespace
 {
    /// UTF-8 to wide string. Shader paths and macros are ASCII in practice;
@@ -226,8 +448,10 @@ namespace
          if (mOpened && !mOpened->contains(foundPath))
             mOpened->push_back(foundPath);
 
-         const std::string text = hideMounts((const char*)data, size);
+         std::string text = hideMounts((const char*)data, size);
          delete[] (U8*)data;
+         if (sDxilRewrite)
+            rewriteForDxil(text, *sDxilRewrite);
          IDxcBlobEncoding* blob = NULL;
          const HRESULT hr = mUtils->CreateBlob(text.data(), (UINT32)text.size(), DXC_CP_UTF8, &blob);
          if (FAILED(hr))
@@ -338,98 +562,6 @@ static void useUnknownStorageFormats(Vector<U32>& spirv)
    }
 }
 
-/// For DXIL (D3D12): HLSL there can't load from an address, so the
-/// vk::RawBufferLoad<T>/vk::RawBufferStore<T> calls the Vulkan shaders use
-/// become functions that read the D3D12 device's addressable memory through
-/// ResourceDescriptorHeap (shader model 6.6). An address there is a raw
-/// buffer view's index in the shader-visible heap (high word) and a byte
-/// offset (low word); the view is a ByteAddressBuffer, its UAV the next
-/// descriptor, and bit 31 of the index marks memory with no UAV (upload
-/// memory). Compute shaders read through the UAV (the memory is in the
-/// unordered access state while they run), other stages through the view.
-/// Returns true when the text had any such call.
-static bool rewriteRawBufferAccess(std::string& text, bool compute)
-{
-   if (text.find("vk::RawBuffer") == std::string::npos)
-      return false;
-
-   std::string out;
-   out.reserve(text.size() + 4096);
-   size_t pos = 0;
-   for (;;)
-   {
-      const size_t at = text.find("vk::RawBuffer", pos);
-      if (at == std::string::npos)
-      {
-         out.append(text, pos, std::string::npos);
-         break;
-      }
-      out.append(text, pos, at - pos);
-      size_t p = at + 13;   // after "vk::RawBuffer"
-      const bool isStore = text.compare(p, 5, "Store") == 0;
-      const bool isLoad = text.compare(p, 4, "Load") == 0;
-      if (!isStore && !isLoad)
-      {
-         out.append("vk::RawBuffer");
-         pos = p;
-         continue;
-      }
-      p += isStore ? 5 : 4;
-      std::string type = "uint";
-      size_t q = p;
-      while (q < text.size() && (text[q] == ' ' || text[q] == '\t'))
-         q++;
-      if (q < text.size() && text[q] == '<')
-      {
-         const size_t close = text.find('>', q);
-         if (close != std::string::npos)
-         {
-            type.clear();
-            for (size_t i = q + 1; i < close; i++)
-               if (text[i] != ' ' && text[i] != '\t')
-                  type += text[i];
-            p = close + 1;
-         }
-      }
-      out.append(isStore ? "torqueRawStore_" : "torqueRawLoad_");
-      out.append(type);
-      pos = p;
-   }
-
-   std::string prelude =
-      "uint torqueRawView(uint64_t a) { return uint(a >> 32) & 0x7FFFFFFFu; }\n"
-      "bool torqueRawHasUav(uint64_t a) { return (uint(a >> 32) & 0x80000000u) == 0u; }\n";
-   struct Kind { const char* type; const char* load; const char* store; const char* fromU; };
-   static const Kind kinds[] = {
-      { "uint", "Load", "Store", "" }, { "uint2", "Load2", "Store2", "" },
-      { "uint3", "Load3", "Store3", "" }, { "uint4", "Load4", "Store4", "" },
-      { "float", "Load", "Store", "asfloat" }, { "float2", "Load2", "Store2", "asfloat" },
-      { "float3", "Load3", "Store3", "asfloat" }, { "float4", "Load4", "Store4", "asfloat" },
-      { "int", "Load", "Store", "asint" }, { "int2", "Load2", "Store2", "asint" },
-      { "int3", "Load3", "Store3", "asint" }, { "int4", "Load4", "Store4", "asint" },
-   };
-   for (U32 i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
-   {
-      const Kind& k = kinds[i];
-      const std::string t = k.type;
-      std::string f = t + " torqueRawLoad_" + t + "(uint64_t a, uint align)\n{\n";
-      if (compute)
-         f += std::string("   if (torqueRawHasUav(a))\n   {\n")
-            + "      RWByteAddressBuffer rw = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a) + 1u)];\n"
-            + "      return " + k.fromU + "(rw." + k.load + "(uint(a)));\n   }\n";
-      f += std::string("   ByteAddressBuffer ro = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a))];\n")
-         + "   return " + k.fromU + "(ro." + k.load + "(uint(a)));\n}\n";
-      f += t + " torqueRawLoad_" + t + "(uint64_t a) { return torqueRawLoad_" + t + "(a, 4u); }\n";
-      f += "void torqueRawStore_" + t + "(uint64_t a, " + t + " v, uint align)\n{\n"
-         + "   RWByteAddressBuffer rw = ResourceDescriptorHeap[NonUniformResourceIndex(torqueRawView(a) + 1u)];\n"
-         + "   rw." + k.store + "(uint(a), asuint(v));\n}\n";
-      f += "void torqueRawStore_" + t + "(uint64_t a, " + t + " v) { torqueRawStore_" + t + "(a, v, 4u); }\n";
-      prelude += f;
-   }
-   prelude += "#line 1\n";
-   text = prelude + out;
-   return true;
-}
 /// One DXC run of an HLSL file: the arguments both targets share, then the
 /// target's own. Returns the result (the caller releases it), or NULL with
 /// outLog saying why.
@@ -454,10 +586,14 @@ static IDxcResult* runDxc(const String& path, const char* profile, const Vector<
 
    std::string text = hideMounts((const char*)source, sourceSize);
    delete[] (U8*)source;
-   // Address loads need shader model 6.6 (ResourceDescriptorHeap) on DXIL.
    std::string targetProfile = profile;
-   if (dxil && rewriteRawBufferAccess(text, targetProfile.compare(0, 2, "cs") == 0) && targetProfile.size() > 3)
-      targetProfile = targetProfile.substr(0, 3) + "6_6";
+   DxilRewrite rewrite;
+   rewrite.compute = targetProfile.compare(0, 2, "cs") == 0;
+   if (dxil)
+   {
+      rewriteForDxil(text, rewrite);
+      text = dxilPrelude(rewrite.compute) + text;
+   }
 
    // std::vector: Torque's Vector moves elements with memcpy, which breaks
    // std::wstring's small-string buffer.
@@ -492,7 +628,38 @@ static IDxcResult* runDxc(const String& path, const char* profile, const Vector<
 
    IncludeHandler* includes = new IncludeHandler(sUtils, outIncludes);
    IDxcResult* result = NULL;
+   sDxilRewrite = dxil ? &rewrite : NULL;   // included files too
    HRESULT hr = sCompiler->Compile(&buffer, argPtrs.address(), argPtrs.size(), includes, __uuidof(IDxcResult), (void**)&result);
+   // Debugging the DXIL rewrite: TORQUE_DXIL_DUMP names a folder that gets
+   // each compile's preprocessed source (rewritten includes and all).
+   const char* dumpDir = dxil ? getenv("TORQUE_DXIL_DUMP") : NULL;
+   if (dumpDir && *dumpDir)
+   {
+      std::vector<LPCWSTR> pre(argPtrs.address(), argPtrs.address() + argPtrs.size());
+      pre.push_back(L"-P");
+      IDxcResult* preResult = NULL;
+      if (SUCCEEDED(sCompiler->Compile(&buffer, pre.data(), (UINT32)pre.size(), includes, __uuidof(IDxcResult),
+                                       (void**)&preResult)) && preResult)
+      {
+         IDxcBlobUtf8* hlsl = NULL;
+         if (SUCCEEDED(preResult->GetOutput(DXC_OUT_HLSL, __uuidof(IDxcBlobUtf8), (void**)&hlsl, NULL)) && hlsl)
+         {
+            String name = Torque::Path(path).getFileName();
+            for (U32 i = 0; i < macros.size(); i++)
+               if (macros[i].name.find("TORQUE_") != 0)
+                  name += "_" + macros[i].name + macros[i].value;
+            const String out = String::ToString("%s/%s_%s.hlsl", dumpDir, name.c_str(), targetProfile.c_str());
+            if (FILE* f = fopen(out.c_str(), "wb"))
+            {
+               fwrite(hlsl->GetStringPointer(), 1, hlsl->GetStringLength(), f);
+               fclose(f);
+            }
+            hlsl->Release();
+         }
+         preResult->Release();
+      }
+   }
+   sDxilRewrite = NULL;
    includes->Release();
 
    if (FAILED(hr) || !result)

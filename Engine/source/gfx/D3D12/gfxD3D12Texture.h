@@ -107,6 +107,8 @@ public:
 
    ID3D12Resource* getResource() const { return mResource; }
    U32 getSrv() const { return mSrv; }
+   /// Its slot in the device's bindless tables (GFXD3D12Device::registerBindless), or U32_MAX.
+   U32 getBindless() const { return mBindless; }
    GFXFormat getGFXFormat() const { return mFormat; }
    ViewType getViewType() const { return mViewType; }
    bool isCube() const { return mViewType == ViewCube || mViewType == ViewCubeArray; }
@@ -124,6 +126,7 @@ private:
    ID3D12Resource* mResource;
    U32 mState;
    U32 mSrv;
+   U32 mBindless;
    GFXFormat mFormat;
    ViewType mViewType;
    U32 mWidth, mHeight, mDepth;

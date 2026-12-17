@@ -63,7 +63,14 @@ public:
       MaxDsvs = 1024,      ///< depth-stencil views in the CPU-only DSV heap
       MaxSrvs = 65536,     ///< texture views in the CPU-only SRV heap
       ViewPageSize = 65536, ///< shader-visible CBV/SRV/UAV descriptors per page; a frame slot adds pages as it needs
-      PersistentViews = 2048, ///< at the start of every page: raw views of addressable memory, in pairs (view, UAV)
+      // The persistent range at the start of every view page: raw views of
+      // addressable memory in pairs (view, UAV), then the bindless tables.
+      PersistentRawViews = 4096,
+      Bindless2DBase = 4096,     ///< Texture2D bindless table (HLSL space2 t0)
+      Bindless2DCount = 16384,
+      BindlessCubeBase = 20480,  ///< TextureCube bindless table (space2 t1)
+      BindlessCubeCount = 1024,
+      PersistentViews = 21504,
       ArenaChunkBytes = 64 << 20,
       SamplerHeapSize = 2048, ///< shader-visible samplers (the D3D12 limit), shared by all frames
       TableSize = GFX_TEXTURE_STAGE_COUNT, ///< t0..t15 and s0..s15
@@ -237,6 +244,13 @@ public:
    // rewriteRawBufferAccess). An address is a persistent raw view's index
    // (high word; bit 31: no UAV) and a byte offset (low word).
    const RayTracingCaps& getRayTracingCaps() const override { return mRayTracingCaps; }
+   U32 getBindlessIndex(GFXTextureObject* texture) const override;
+   U32 getBindlessIndex(GFXCubemap* cubemap) const override;
+   /// A slot in a bindless table for an image's view (the CPU SRV heap's
+   /// slot srv); BindlessCubeBit marks the cube table. U32_MAX when full.
+   U32 registerBindless(U32 srv, bool cube);
+   void releaseBindless(U32 index);
+   static const U32 BindlessCubeBit = 0x80000000u;
    GFXStorageBuffer* createStorageBuffer(const void* data, U32 size) override;
    GFXVertexBuffer* allocComputeVertexBuffer(U32 numVerts, const GFXVertexFormat* vertexFormat, U32 vertSize,
                                              const void* data) override;
@@ -355,6 +369,17 @@ private:
    U32 mPersistentGen;
    U32 mPersistentHigh;                ///< views in use are below this
    Vector<U32> mFreePersistent;
+   U32 mBindlessNext;
+   U32 mBindlessCubeNext;
+   Vector<U32> mBindlessFree;
+   Vector<U32> mBindlessCubeFree;
+   struct BindlessFree
+   {
+      U32 index;
+      U32 slot;
+      U64 epoch;
+   };
+   Vector<BindlessFree> mBindlessPending;
    RayTracingCaps mRayTracingCaps;
    /// The source of each texture unit's view for a draw or dispatch: the
    /// unit's view, or the null view when it has none or names an image

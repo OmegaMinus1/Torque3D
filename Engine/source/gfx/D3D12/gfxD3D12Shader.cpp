@@ -333,6 +333,14 @@ bool GFXD3D12Shader::_init()
    macros.increment();
    macros.last().name = "TORQUE_D3D12";
    macros.last().value = "1";
+   // Where the bindless tables start in the shader-visible heap (the
+   // compiler turns the space2 arrays into ResourceDescriptorHeap reads).
+   macros.increment();
+   macros.last().name = "TORQUE_BINDLESS_T0_BASE";
+   macros.last().value = String::ToString("%uu", (U32)GFXD3D12Device::Bindless2DBase);
+   macros.increment();
+   macros.last().name = "TORQUE_BINDLESS_T1_BASE";
+   macros.last().value = String::ToString("%uu", (U32)GFXD3D12Device::BindlessCubeBase);
 
    if (!mVertexFile.isEmpty() && !_compileStage(mVertexFile, StageVertex, macros))
       return false;
@@ -368,7 +376,13 @@ bool GFXD3D12Shader::_compileStage(const Torque::Path& file, Stage stage, const 
 
    Vector<U8> reflection;
    String log;
-   const bool compiled = GFXVulkanShaderCompiler::compileDxil(file.getFullPath(), kProfiles[stage], compileMacros,
+   // Shader model 6.6 where the device has it: addresses, the bindless
+   // tables and ray queries need it.
+   String profile = kProfiles[stage];
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (device && device->getRayTracingCaps().bufferDeviceAddress)
+      profile = profile.substr(0, 3) + "6_6";
+   const bool compiled = GFXVulkanShaderCompiler::compileDxil(file.getFullPath(), profile.c_str(), compileMacros,
                                                               mCode[stage], reflection, log);
    if (log.isNotEmpty())
    {

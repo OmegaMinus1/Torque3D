@@ -117,6 +117,8 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    mPersistentHeap = NULL;
    mPersistentGen = 1;
    mPersistentHigh = 2;   // view 0 stays unused: address 0 means none
+   mBindlessNext = 0;
+   mBindlessCubeNext = 0;
    mMipShaderFailed = false;
    for (U32 i = 0; i < StorageUnits; i++)
    {
@@ -375,6 +377,9 @@ void GFXD3D12Device::_logCapabilities()
    mRayTracingCaps = RayTracingCaps();
    mRayTracingCaps.int64 = int64;
    mRayTracingCaps.bufferDeviceAddress = int64 && mShaderModel >= 0x66 && mBindingTier >= (U32)D3D12_RESOURCE_BINDING_TIER_3;
+   // The bindless tables are read the same way.
+   mRayTracingCaps.bindless = mRayTracingCaps.bufferDeviceAddress;
+   mRayTracingCaps.maxBindlessTextures = mRayTracingCaps.bindless ? (U32)Bindless2DCount : 0;
 
    Con::printf("D3D12: feature level %u_%u, raytracing tier %u.%u, shader model %u.%u, binding tier %u: %s the ray tracing gate",
                (mFeatureLevel >> 12) & 0xF, (mFeatureLevel >> 8) & 0xF,
@@ -737,14 +742,14 @@ U32 GFXD3D12Device::_allocPersistentView(ID3D12Resource* buffer, U64 size, bool 
       index = mFreePersistent.last();
       mFreePersistent.pop_back();
    }
-   else if (mPersistentHigh + 2 <= PersistentViews)
+   else if (mPersistentHigh + 2 <= PersistentRawViews)
    {
       index = mPersistentHigh;
       mPersistentHigh += 2;
    }
    else
    {
-      Con::errorf("D3D12: no room for more addressable buffers (%u views)", (U32)PersistentViews);
+      Con::errorf("D3D12: no room for more addressable buffers (%u views)", (U32)PersistentRawViews);
       return 0;
    }
 
@@ -785,14 +790,19 @@ void GFXD3D12Device::_freePersistentView(U32 index)
 
 void GFXD3D12Device::_syncPersistentViews()
 {
-   if (!mPersistentHeap || mPersistentHigh <= 2)
+   U32 count = mPersistentHigh;
+   if (mBindlessNext)
+      count = Bindless2DBase + mBindlessNext;
+   if (mBindlessCubeNext)
+      count = BindlessCubeBase + mBindlessCubeNext;
+   if (!mPersistentHeap || count <= 2)
       return;
    ViewPage& page = mViewPages[mFrameSlot][mViewPage];
    if (page.persistentGen == mPersistentGen)
       return;
    D3D12_CPU_DESCRIPTOR_HANDLE dst = page.heap->GetCPUDescriptorHandleForHeapStart();
    D3D12_CPU_DESCRIPTOR_HANDLE src = mPersistentHeap->GetCPUDescriptorHandleForHeapStart();
-   mD3DDevice->CopyDescriptorsSimple(mPersistentHigh, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+   mD3DDevice->CopyDescriptorsSimple(count, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
    page.persistentGen = mPersistentGen;
 }
 
@@ -898,8 +908,78 @@ void GFXD3D12Device::freeArena(const ArenaAlloc& alloc)
    mArenaPending.push_back(f);
 }
 
+U32 GFXD3D12Device::registerBindless(U32 srv, bool cube)
+{
+   if (!mRayTracingCaps.bindless || srv == U32_MAX || !mPersistentHeap)
+      return U32_MAX;
+   Vector<U32>& freeSlots = cube ? mBindlessCubeFree : mBindlessFree;
+   U32& next = cube ? mBindlessCubeNext : mBindlessNext;
+   U32 index;
+   if (freeSlots.size())
+   {
+      index = freeSlots.last();
+      freeSlots.pop_back();
+   }
+   else if (next < (cube ? (U32)BindlessCubeCount : (U32)Bindless2DCount))
+      index = next++;
+   else
+      return U32_MAX;   // full: the texture just isn't reachable by index
+
+   D3D12_CPU_DESCRIPTOR_HANDLE dst;
+   dst.ptr = (SIZE_T)(mPersistentHeap->GetCPUDescriptorHandleForHeapStart().ptr +
+                      (U64)((cube ? BindlessCubeBase : Bindless2DBase) + index) * mViewDescSize);
+   D3D12_CPU_DESCRIPTOR_HANDLE src;
+   src.ptr = (SIZE_T)getSrvHandle(srv);
+   mD3DDevice->CopyDescriptorsSimple(1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+   mPersistentGen++;
+   if (mHeapsBound)
+      _syncPersistentViews();
+   return cube ? (index | BindlessCubeBit) : index;
+}
+
+void GFXD3D12Device::releaseBindless(U32 index)
+{
+   // Work recorded this frame may still name the slot: it is reused once
+   // this slot's frame comes round again.
+   if (index == U32_MAX)
+      return;
+   BindlessFree f = { index, mFrameSlot, mSlotEpoch[mFrameSlot] };
+   mBindlessPending.push_back(f);
+}
+
+U32 GFXD3D12Device::getBindlessIndex(GFXTextureObject* texture) const
+{
+   if (!texture)
+      return U32_MAX;
+   const U32 index = static_cast<GFXD3D12TextureObject*>(texture)->getImage().getBindless();
+   return (index & BindlessCubeBit) ? U32_MAX : index;
+}
+
+U32 GFXD3D12Device::getBindlessIndex(GFXCubemap* cubemap) const
+{
+   if (!cubemap)
+      return U32_MAX;
+   const U32 index = static_cast<GFXD3D12Cubemap*>(cubemap)->getImage().getBindless();
+   return (index == U32_MAX || !(index & BindlessCubeBit)) ? U32_MAX : (index & ~BindlessCubeBit);
+}
+
 void GFXD3D12Device::_reclaimArena(U32 slot)
 {
+   for (U32 p = 0; p < mBindlessPending.size(); )
+   {
+      const BindlessFree& f = mBindlessPending[p];
+      if (f.slot != slot || mSlotEpoch[slot] <= f.epoch)
+      {
+         p++;
+         continue;
+      }
+      if (f.index & BindlessCubeBit)
+         mBindlessCubeFree.push_back(f.index & ~BindlessCubeBit);
+      else
+         mBindlessFree.push_back(f.index);
+      mBindlessPending.erase(p);
+   }
+
    // The slot's earlier frame is done, and the other slot's before it.
    for (U32 p = 0; p < mArenaPending.size(); )
    {
