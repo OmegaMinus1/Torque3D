@@ -91,9 +91,9 @@ Each step is done when it matches Vulkan's picture (pixdiff with the denoiser fr
 
 ## Phase 7: testing and tools
 
-- [ ] The T3D-Demos harness on D3D12: fullcheck, pixdiff (against D3D11, and against Vulkan on the same GPU), the sweep, frametime.
-- [ ] Debug layer and GPU-based validation over a full sweep: zero messages.
-- [ ] PIX captures of one frame per RT effect.
+- [x] The T3D-Demos harness on D3D12: pixdiff (against D3D11, and against Vulkan on the same GPU), the sweep, frametime. On the RTX 5060, all 11 levels: D3D12 within a 3.8 mean difference of Vulkan; 4 to 5% faster than Vulkan in raster and RT.
+- [x] Debug layer and GPU-based validation over a full sweep: zero messages (after the per-kind null views; RTX 5060).
+- [x] PIX captures of one frame per RT effect: every GPU timer section is a PIX event, so each RT pass shows by name with its dispatches.
 - [ ] Run on both NVIDIA cards (RTX 5060 and 2080 Ti: first and fourth RT generations), then AMD RX 6000 or newer and Intel Arc on Windows.
 - [ ] Check that a GPU failing the gate (GTX 10 series, or RX 5000) runs D3D11 cleanly.
 

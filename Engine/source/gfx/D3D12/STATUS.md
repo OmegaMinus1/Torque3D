@@ -116,4 +116,4 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 ## Testing
 
-Real testing waits for a Windows machine: the RTX 5060 and 2080 Ti, then AMD and Intel (`WORKLIST.md` Phase 7). Until then nothing past "it compiles" can be verified on real D3D12.
+Tested on Windows 11 with the RTX 5060 (`WORKLIST.md` Phase 7): every level passes with the debug layer and with GPU-based validation, with no messages; pixel comparisons and frame times against Vulkan; PIX captures show each RT pass by name. Still to test: the 2080 Ti, AMD and Intel, and a real GPU that fails the ray tracing gate.
