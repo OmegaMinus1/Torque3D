@@ -46,12 +46,14 @@ SamplerState rtMaterialSampler : register(s0);
 
 #define RT_KIND_MESH 0
 #define RT_KIND_PLANE 1
+#define RT_KIND_CURVE 2   // strands: a uint4 per segment (first point, -, -, slot), a float4 per point (position, radius)
 
 #define RT_MAT_INVERT_ROUGHNESS 1
 #define RT_MAT_ALPHA_TEST 2
 #define RT_MAT_TERRAIN 64
 #define RT_MAT_GROUND_COVER 128   // GroundCover's grass: lit as the ground under it, from either side
 #define RT_MAT_DOUBLE_SIDED 256   // the material is drawn from both sides (Material doubleSided)
+#define RT_MAT_HAIR 512           // hair strands (RT_KIND_CURVE)
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16
@@ -376,7 +378,7 @@ bool rtCandidatePasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
 
 /// A committed hit, from either structure. Hits are tested as anything
 /// committed, not COMMITTED_TRIANGLE_HIT alone: Vulkan's linear swept
-/// spheres (hair strands) commit as a kind of their own.
+/// spheres (hair strands, RT_KIND_CURVE) commit as a kind of their own.
 struct RTTraceHit
 {
    bool hit;
@@ -580,6 +582,30 @@ RTSurface rtGetSurface(RTHitInput hit)
       // u and v run along x and y, each in its scale's direction.
       t = float4(sign(inst.uvScale.x), 0.0, 0.0, -sign(inst.uvScale.x) * sign(inst.uvScale.y));
       slot = 0;
+   }
+   else if (inst.kind == RT_KIND_CURVE)
+   {
+      // A round segment between two points, its radius blended along it
+      // (a linear swept sphere). The hit's place along it, and the normal
+      // out of its axis there, leaning by its taper.
+      const uint4 seg = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(hit.primitiveIndex) * 16, 16);
+      const float4 a = vk::RawBufferLoad<float4>(inst.vertices + uint64_t(seg.x) * 16, 16);
+      const float4 b = vk::RawBufferLoad<float4>(inst.vertices + uint64_t(seg.x + 1) * 16, 16);
+      const float3 p = mul(hit.worldToObject, float4(hit.position, 1.0));
+      const float3 axis = b.xyz - a.xyz;
+      const float len = max(length(axis), 1e-9);
+      const float3 dir = axis / len;
+      const float u = saturate(dot(p - a.xyz, dir) / len);
+      float3 radial = p - (a.xyz + axis * u);
+      radial -= dir * dot(radial, dir);
+      const float rl = length(radial);
+      // At an end cap, or a hit right on the axis: no side to lean from.
+      radial = rl > 1e-9 ? radial / rl : (abs(dir.z) < 0.9 ? normalize(cross(dir, float3(0, 0, 1)))
+                                                           : normalize(cross(dir, float3(1, 0, 0))));
+      n = radial - dir * ((b.w - a.w) / len);
+      t = float4(dir, 1.0);
+      uv = float2(u, 0.0);
+      slot = seg.w;
    }
    else
    {

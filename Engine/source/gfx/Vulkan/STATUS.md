@@ -188,6 +188,18 @@ These implement virtuals added to `gfxDevice.h` on this branch. `git diff develo
 | Bindless texture table (2D + cube) | Done | `_createBindless`, `registerBindless`, `releaseBindless`, `getBindlessIndex`. |
 | Acceleration structures + ray query | Done | `gfxVulkanAccelStructure.cpp` (build, update, compaction, stats). |
 | Ray tracing pipelines | Not enabled | `gfxVulkanDevice.cpp:775`: `rayTracingPipeline = false; // not enabled until an effect needs it`. |
+| Hair curves (linear swept spheres) | Step 1 done | `VK_NV_ray_tracing_linear_swept_spheres` (with the pipeline extension it depends on, not its feature), `RayTracingCaps::curves`, `$pref::Video::RT::curves`. `GFXAccelGeometryDesc::Curves` builds in `prepareBottomInput` (successive indexing, chained end caps). `HairStrands` (a procedural fur ball) is traced as `RTSceneManager::KindCurve`; the raster draws its strands as lines into the G-buffer. See "Hair (RTXCR-style)" below. |
+
+## Hair (RTXCR-style)
+
+Hair and fur traced as NVIDIA's RTX Character Rendering does it: strands as linear swept spheres the hardware intersects, shaded with a fibre BSDF. Written from the papers (Chiang et al. 2016 hair scattering; d'Eon's far-field model), not from the RTXCR SDK, whose code licence doesn't allow it in this repository.
+
+1. Done: curves on Vulkan. The device enables swept spheres where the GPU has them (RTX 50 here); bottom-level structures take curve geometry; `HairStrands` is a test object; the scene manager traces it as `KindCurve`; `rtGetSurface` decodes a hit into a round surface (place along the segment, normal leaning by its taper). Swept sphere hits commit as their own kind, not `COMMITTED_TRIANGLE_HIT`, so every trace site takes any committed hit. Hair shades with the standard surface model for now. Tested on the RTX 5060: 40,000 strands path traced, 0 validation errors; a scene without hair renders byte-identical, raster and path traced.
+2. A hair BSDF in the path tracer and its light pass (R, TT, TRT and the rest; melanin colour, longitudinal and azimuthal roughness, cuticle tilt).
+3. A triangle fallback for GPUs and devices without swept spheres (AMD, D3D12, Metal): each segment as a few triangles, the same hit decode.
+4. Hair from assets (strands loaded from a file, attached and skinned to a character), and raster hair that isn't one-pixel lines.
+
+Close to the camera: the path tracer traces near shapes within `PT_VIEW_REACH` (2 m) only where the raster drew one there, so hair that close must be in the G-buffer (it is, as lines).
 
 ## Other observations (not parity, worth knowing before review)
 

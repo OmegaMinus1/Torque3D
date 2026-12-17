@@ -1,0 +1,124 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#ifndef _HAIRSTRANDS_H_
+#define _HAIRSTRANDS_H_
+
+#ifndef _SCENEOBJECT_H_
+#include "scene/sceneObject.h"
+#endif
+#ifndef _GFXVERTEXBUFFER_H_
+#include "gfx/gfxVertexBuffer.h"
+#endif
+#ifndef _GFXPRIMITIVEBUFFER_H_
+#include "gfx/gfxPrimitiveBuffer.h"
+#endif
+
+class BaseMatInstance;
+class Material;
+
+/// Strands of hair: a ball of fur grown from a seed, for the ray traced
+/// curve path (RTSceneManager traces each strand as round segments, on
+/// devices with GFXDevice::RayTracingCaps::curves). The raster draws the
+/// strands as lines through a material of their colour, into the G-buffer
+/// like any surface: the path tracer's view goes by the raster's depth.
+class HairStrands : public SceneObject
+{
+   typedef SceneObject Parent;
+
+public:
+   DECLARE_CONOBJECT(HairStrands);
+   DECLARE_CATEGORY("Object \t Hair");
+
+   HairStrands();
+   virtual ~HairStrands();
+
+   static void initPersistFields();
+   bool onAdd() override;
+   void onRemove() override;
+   void inspectPostApply() override;
+   void setTransform(const MatrixF& mat) override;
+   void setScale(const VectorF& scale) override;
+   U32 packUpdate(NetConnection* conn, U32 mask, BitStream* stream) override;
+   void unpackUpdate(NetConnection* conn, BitStream* stream) override;
+   void prepRenderImage(SceneRenderState* state) override;
+
+   /// The strands, in object space: points, a radius each, and each
+   /// segment's first point (the next point ends it). @a version changes
+   /// when they do.
+   struct Curves
+   {
+      Vector<Point3F> points;
+      Vector<F32> radii;
+      Vector<U32> segments;
+      U32 version = 0;
+   };
+   const Curves& getCurves();
+
+   const LinearColorF& getHairColor() const { return mHairColor; }
+   F32 getRoughness() const { return mRoughness; }
+
+protected:
+   enum MaskBits
+   {
+      TransformMask = Parent::NextFreeMask << 0,
+      StrandsMask = Parent::NextFreeMask << 1,
+      NextFreeMask = Parent::NextFreeMask << 2,
+   };
+
+   void _generate();
+   void _updateBox();
+   void _updateMaterial();
+   void _buildLines();
+
+   // Fields.
+   S32 mStrandCount;      ///< Strands on the ball.
+   S32 mSegments;         ///< Segments per strand.
+   F32 mBallRadius;       ///< The ball they grow from (metres).
+   F32 mLength;           ///< Each strand's length, before mLengthJitter.
+   F32 mLengthJitter;     ///< 0-1: strands this much shorter at most.
+   F32 mRootRadius;       ///< Strand radius at the root (metres).
+   F32 mTipRadius;        ///< And at the tip.
+   F32 mDroop;            ///< How much gravity bends them, per metre of strand.
+   F32 mCurl;             ///< Random turn per segment (radians).
+   S32 mSeed;
+   LinearColorF mHairColor;
+   F32 mRoughness;
+
+   Curves mCurves;
+   bool mDirty;
+
+   /// The raster's lines: the points, then a pair of indices a segment.
+   GFXVertexBufferHandle<GFXVertexPNT> mLineVerts;
+   GFXPrimitiveBufferHandle mLineIndices;
+   /// Draws of whole strands, each under 65536 points (16-bit indices,
+   /// counted from the batch's first point).
+   struct LineBatch
+   {
+      U32 firstPoint, pointCount, firstIndex, segmentCount;
+   };
+   Vector<LineBatch> mLineBatches;
+   Material* mMaterial;          ///< Made here, of mHairColor and mRoughness.
+   BaseMatInstance* mMatInst;
+};
+
+#endif // _HAIRSTRANDS_H_

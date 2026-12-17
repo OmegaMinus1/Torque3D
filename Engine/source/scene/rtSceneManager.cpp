@@ -46,6 +46,7 @@
 #include "T3D/convexShape.h"
 #include "environment/meshRoad.h"
 #include "T3D/fx/groundCover.h"
+#include "T3D/hairStrands.h"
 #include "scene/rtPathTrace.h"
 #include "forest/forest.h"
 #include "forest/forestDataFile.h"
@@ -245,6 +246,7 @@ void RTSceneManager::clear()
    mDecalsBuilt = U32_MAX;
    mDecalMaterials.clear();
    mBrushes.clear();
+   mHair.clear();
    mCovers.clear();
    mSkins.clear();
    mGroundQuad = NULL;
@@ -413,6 +415,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mDecalsBuilt = U32_MAX;
    mDecalMaterials.clear();
    mBrushes.clear();
+   mHair.clear();
    mCovers.clear();
       mSkins.clear();
       mHitDataSupported = hitData;
@@ -511,6 +514,8 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
          _addConvexShape(brush, objectIndex);
       else if (MeshRoad* meshRoad = dynamic_cast<MeshRoad*>(obj))
          _addMeshRoad(meshRoad, objectIndex);
+      else if (HairStrands* hair = dynamic_cast<HairStrands*>(obj))
+         _addHair(hair, objectIndex);
       else if (GroundCover* cover = dynamic_cast<GroundCover*>(obj))
       {
          if (smGroundCover)
@@ -588,6 +593,14 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       ++next;
       if (mFrame - it->value.lastSeenFrame > 300)
          mBrushes.erase(it);
+      it = next;
+   }
+   for (Map<SimObjectId, RoadEntry>::Iterator it = mHair.begin(); it != mHair.end();)
+   {
+      Map<SimObjectId, RoadEntry>::Iterator next = it;
+      ++next;
+      if (mFrame - it->value.lastSeenFrame > 300)
+         mHair.erase(it);
       it = next;
    }
 
@@ -2461,6 +2474,85 @@ void RTSceneManager::_addMeshRoad(MeshRoad* road, U32 objectIndex)
                      geo.indices, geo.triMaterials, materials, MatrixF::Identity, objectIndex);
 }
 
+void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
+{
+   // Strands are traced as curves only where the device has them; the
+   // triangle fallback comes later.
+   if (!GFX->getRayTracingCaps().curves)
+      return;
+   RoadEntry& entry = mHair[hair->getId()];
+   entry.lastSeenFrame = mFrame;
+   const HairStrands::Curves& curves = hair->getCurves();
+   if (curves.segments.empty())
+      return;
+   const bool hitData = _wantsHitData();
+   if (entry.version != curves.version || !entry.blas)
+   {
+      if (!_canBuild())
+      {
+         mStats.pendingBuilds++;
+         if (!entry.blas)
+            return;
+      }
+      else
+      {
+         entry.version = curves.version;
+         entry.blas = NULL;
+         entry.hit = HitData();
+         mBuildsThisFrame++;
+         GFXAccelGeometryDesc geom;
+         geom.type = GFXAccelGeometryDesc::Curves;
+         geom.positions = curves.points.address();
+         geom.radii = curves.radii.address();
+         geom.vertexCount = curves.points.size();
+         geom.indices = curves.segments.address();
+         geom.indexCount = curves.segments.size();
+         entry.blas = GFX->createBottomAccel(&geom, 1);
+         if (entry.blas && hitData)
+         {
+            // Segments: uint4 (first point, 0, 0, material slot). Points:
+            // float4 (position, radius).
+            const U32 segBytes = curves.segments.size() * 16;
+            Vector<U8> data;
+            data.setSize(segBytes + curves.points.size() * 16);
+            U32* seg = (U32*)data.address();
+            for (U32 i = 0; i < curves.segments.size(); i++)
+            {
+               seg[i * 4 + 0] = curves.segments[i];
+               seg[i * 4 + 1] = 0;
+               seg[i * 4 + 2] = 0;
+               seg[i * 4 + 3] = 0;
+            }
+            F32* pt = (F32*)(data.address() + segBytes);
+            for (U32 i = 0; i < curves.points.size(); i++)
+            {
+               pt[i * 4 + 0] = curves.points[i].x;
+               pt[i * 4 + 1] = curves.points[i].y;
+               pt[i * 4 + 2] = curves.points[i].z;
+               pt[i * 4 + 3] = curves.radii[i];
+            }
+            entry.hit.buffer = GFX->createStorageBuffer(data.address(), data.size());
+            entry.hit.vertexOffset = segBytes;
+            if (!entry.hit.buffer)
+               entry.blas = NULL;
+         }
+         if (!entry.blas)
+            return;
+      }
+   }
+
+   GFXAccelInstance inst;
+   inst.transform = hair->getRenderTransform();
+   inst.transform.scale(hair->getScale());
+   inst.bottom = entry.blas;
+   inst.customIndex = objectIndex;
+   inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+   const U32 materialBase = mSlots.size();
+   if (hitData)
+      mSlots.push_back(_addPlainMaterial(hair->getHairColor(), hair->getRoughness(), MatHair));
+   _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindCurve);
+}
+
 void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
 {
    if (!cover->getMaterialInst())
@@ -2904,6 +2996,23 @@ U32 RTSceneManager::_addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDe
    MaterialKey key;
    key.texture = diffuse;
    mMaterialKeys.push_back(key);
+   return index;
+}
+
+U32 RTSceneManager::_addPlainMaterial(const LinearColorF& color, F32 roughness, U32 flags)
+{
+   GPUMaterial m;
+   initGpuMaterial(m);
+   m.baseColor[0] = color.red;
+   m.baseColor[1] = color.green;
+   m.baseColor[2] = color.blue;
+   m.baseColor[3] = 1.0f;
+   m.roughness = mClampF(roughness, 0.0f, 1.0f);
+   m.flags = flags;
+   const U32 index = mGpuMaterials.size();
+   mGpuMaterials.push_back(m);
+   // Not kept by the static scene, which holds no hair.
+   mMaterialKeys.push_back(MaterialKey());
    return index;
 }
 

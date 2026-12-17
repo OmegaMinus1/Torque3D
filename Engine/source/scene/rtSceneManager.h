@@ -46,6 +46,7 @@ class ShapeBase;
 class ConvexShape;
 class MeshRoad;
 class GroundCover;
+class HairStrands;
 class TSMaterialList;
 class Forest;
 class BaseMatInstance;
@@ -220,6 +221,10 @@ public:
    {
       KindMesh = 0,        ///< Normals and uvs from the vertex attributes.
       KindPlane = 1,       ///< Faces +z; uvs from world position.
+      /// Strands (GFXAccelGeometryDesc::Curves): triangles holds a uint4 per
+      /// segment (its first point, 0, 0, material slot), vertices a float4
+      /// per point (object space position, radius).
+      KindCurve = 2,
    };
 
    /// Indexed by the slot table, which maps instance material slots here.
@@ -253,6 +258,7 @@ public:
       MatTerrain = BIT(6),         ///< A terrain's base texture; maskAddress is its TerrainDetail.
       MatGroundCover = BIT(7),     ///< GroundCover's grass: its up-facing normals are kept from either side.
       MatDoubleSided = BIT(8),     ///< Drawn from both sides: its back faces are surfaces too (RTGI's inside test).
+      MatHair = BIT(9),            ///< Hair strands (KindCurve).
    };
 
    struct HitTables
@@ -547,6 +553,9 @@ private:
    void _bakeAlphaMasks();
    bool _initMaskShader();
    U32 _addTextureMaterial(GFXTextureObject* diffuse, U64 terrainDetail = 0);
+   /// A material of a colour and roughness alone (no textures), not shared.
+   U32 _addPlainMaterial(const LinearColorF& color, F32 roughness, U32 flags);
+   void _addHair(HairStrands* hair, U32 objectIndex);
    void _uploadHitTables();
    bool _canBuild();
 
@@ -554,6 +563,7 @@ private:
    Map<SimObjectId, TerrainEntry> mTerrains;
    Map<SimObjectId, RoadEntry> mRoads;
    Map<SimObjectId, RoadEntry> mBrushes;   ///< ConvexShapes and MeshRoads
+   Map<SimObjectId, RoadEntry> mHair;      ///< HairStrands; version: their curves'
    Map<const void*, CoverEntry> mCovers;  ///< By cell; keys are never dereferenced.
    Map<TSShapeInstance*, SkinMeshes> mSkins;  ///< Dropped when unseen for a while.
    Vector<U32> mTempTriMaterials;
