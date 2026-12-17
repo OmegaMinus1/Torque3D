@@ -80,6 +80,7 @@ F32 RTSceneManager::smFarRadius = 2000.0f;
 bool RTSceneManager::smGroundCover = true;
 bool RTSceneManager::smGroundCoverUnseen = false;
 bool RTSceneManager::smHairCurves = false;
+S32 RTSceneManager::smHairRibbonStep = 1;
 F32 RTSceneManager::smFarMinSize = 0.01f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
@@ -143,6 +144,11 @@ MODULE_BEGIN( RTSceneManager )
          "Trace HairStrands as the device's own curves (linear swept spheres, Vulkan on NVIDIA RTX) where it "
          "has them. Off (the default), hair is traced as two crossed triangle ribbons a segment on every "
          "device; both shade alike.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::hairRibbonStep", TypeS32, &RTSceneManager::smHairRibbonStep,
+         "Hair as triangle ribbons: one traced segment for this many of each strand's (1-8; its ends kept). "
+         "Memory and build time go down about as many times over; the strands bend in coarser steps. Curves "
+         "and the raster's lines keep every segment. Default 1.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::farRadius", TypeF32, &RTSceneManager::smFarRadius,
          "The far ring: still objects (TSStatics, forest items) out to this distance join the static TLAS at "
@@ -2480,6 +2486,35 @@ void RTSceneManager::_addMeshRoad(MeshRoad* road, U32 objectIndex)
                      geo.indices, geo.triMaterials, materials, MatrixF::Identity, objectIndex);
 }
 
+// Strands with one segment for each @a step of theirs: every step'th point
+// and each strand's last, the segments between them.
+static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Curves& out)
+{
+   out.points.clear();
+   out.radii.clear();
+   out.segments.clear();
+   const Vector<U32>& segs = in.segments;
+   for (U32 s = 0; s < segs.size();)
+   {
+      // A strand: the run of segments whose points follow on.
+      U32 e = s + 1;
+      while (e < segs.size() && segs[e] == segs[e - 1] + 1)
+         e++;
+      const U32 first = segs[s], last = segs[e - 1] + 1;
+      for (U32 p = first; ; p = getMin(p + step, last))
+      {
+         if (p != first)
+            out.segments.push_back(out.points.size() - 1);
+         out.points.push_back(in.points[p]);
+         out.radii.push_back(in.radii[p]);
+         if (p == last)
+            break;
+      }
+      s = e;
+   }
+   out.version = in.version;
+}
+
 static void buildHairRibbons(const HairStrands::Curves& curves, Vector<Point3F>& positions, Vector<U32>& indices)
 {
    // Two ribbons a point, through the strand's axis and square to each
@@ -2563,10 +2598,11 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    const bool asCurves = smHairCurves && GFX->getRayTracingCaps().curves;
    RoadEntry& entry = mHair[hair->getId()];
    entry.lastSeenFrame = mFrame;
-   const HairStrands::Curves& curves = hair->getCurves();
-   if (curves.segments.empty())
+   const HairStrands::Curves& full = hair->getCurves();
+   if (full.segments.empty())
       return;
-   const U32 version = curves.version * 2 + (asCurves ? 1 : 0);
+   const U32 step = asCurves ? 1 : (U32)mClamp(smHairRibbonStep, 1, 8);
+   const U32 version = (full.version * 2 + (asCurves ? 1 : 0)) * 8 + (step - 1);
    const bool hitData = _wantsHitData();
    if (entry.version != version || !entry.blas)
    {
@@ -2582,6 +2618,12 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          entry.blas = NULL;
          entry.hit = HitData();
          mBuildsThisFrame++;
+         // Fewer, longer segments for ribbons when asked: every step'th
+         // point of each strand, and its tip.
+         HairStrands::Curves coarse;
+         if (step > 1)
+            coarsenHair(full, step, coarse);
+         const HairStrands::Curves& curves = step > 1 ? coarse : full;
          // Primitives a segment: one curve, or four ribbon triangles.
          const U32 perSeg = asCurves ? 1 : 4;
          Vector<Point3F> ribbon;

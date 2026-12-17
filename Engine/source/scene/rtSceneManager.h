@@ -115,6 +115,7 @@ public:
    static bool smGroundCover;        ///< Trace GroundCover billboards.
    static bool smGroundCoverUnseen;  ///< And their cells out of view (the path tracer always).
    static bool smHairCurves;         ///< Hair as the device's curves where it has them, not triangle ribbons.
+   static S32 smHairRibbonStep;      ///< Ribbons: one segment for this many of the strand's (1 all, up to 8).
    static F32 smFarMinSize;          ///< Far objects whose radius over distance is less are left out.
    /// @}
 
