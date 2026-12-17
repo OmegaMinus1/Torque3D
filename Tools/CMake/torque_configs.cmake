@@ -97,6 +97,9 @@ if (NOT GIT_IN_USE)
     if(TORQUE_METAL)
         list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA spirv-reflect spirv-cross directx-dxc)
     endif()
+    if(TORQUE_ANTICHEAT)
+        list(APPEND TORQUE_VCPKG_CLASSIC_EXTRA libsodium)
+    endif()
     execute_process(
         COMMAND vcpkg install 
         --classic
@@ -189,6 +192,15 @@ if(NOT APPLE)
 	if(TORQUE_VULKAN)
 		list(APPEND VCPKG_MANIFEST_FEATURES "vulkan")
 	endif()
+endif()
+
+# Encrypted NetConnection transport (anti-cheat). Pulls libsodium via vcpkg,
+# same path the renderer deps use (the prebuilt anti-cheat library references
+# it). The anti-cheat source is not in this repo; the library is fetched at
+# configure time, checksum-pinned (see Tools/CMake/anticheat.cmake).
+advanced_option(TORQUE_ANTICHEAT "Build the encrypted NetConnection transport (libsodium)" OFF)
+if(TORQUE_ANTICHEAT)
+	list(APPEND VCPKG_MANIFEST_FEATURES "anticheat")
 endif()
 
 #mode

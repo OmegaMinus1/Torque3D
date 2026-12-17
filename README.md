@@ -119,6 +119,16 @@ The first configure fetches [vcpkg](https://vcpkg.io) into `build/vcpkg` and bui
 
 Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>` to `cmake`; `-DTORQUE_VULKAN=OFF` leaves the Vulkan renderer out.
 
+### Build options
+
+Besides the renderer switches (`TORQUE_VULKAN`, `TORQUE_D3D11`, `TORQUE_D3D12`, `TORQUE_METAL`, `TORQUE_OPENGL`), this fork adds:
+
+| Option | Default | What it does |
+|---|---|---|
+| `TORQUE_ANTICHEAT` | `OFF` | Builds the encrypted `NetConnection` transport (authenticated handshake + double-layer packet encryption). Pulls [libsodium](https://libsodium.org) via vcpkg — the same path the renderer deps use — and compiles the `core/crypto` wrapper and its unit tests. With it off the engine is unchanged (no crypto code is compiled). |
+
+Enable it with `-DTORQUE_ANTICHEAT=ON`; the first configure then adds libsodium to the vcpkg install. It is a cross-platform option (no GPU needed).
+
 **3. Run.** The game, with the libraries it needs next to it, is in `My Projects/Torque3D/game` (`My Projects/<TORQUE_APP_NAME>/game` without presets); the folder can be moved and run from anywhere:
 
 ```bash

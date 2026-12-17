@@ -21,6 +21,10 @@
     "metal": {
       "description": "Dependencies of the Metal render backend: HLSL to SPIR-V (DXC), reflection, SPIR-V to MSL",
       "dependencies": [ "spirv-reflect", "spirv-cross", "directx-dxc" ]
+    },
+    "anticheat": {
+      "description": "Dependencies of the encrypted NetConnection transport: libsodium crypto primitives",
+      "dependencies": [ "libsodium" ]
     }
   },
   "overrides":[
