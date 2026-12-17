@@ -89,7 +89,7 @@ float3 rtPreviousPosition(RaytracingAccelerationStructure scene, float3 position
    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
    query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
    query.Proceed();
-   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+   if (query.CommittedStatus() == COMMITTED_NOTHING)
       return position;
    return rtObjectPreviousPosition(RT_INSTANCE_ID(query, Committed), position);
 }

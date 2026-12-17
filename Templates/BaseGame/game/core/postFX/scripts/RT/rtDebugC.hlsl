@@ -100,7 +100,7 @@ void main(uint3 id : SV_DispatchThreadID)
    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
    query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, 0xFF, ray);
    query.Proceed();
-   bool rtHit = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+   bool rtHit = query.CommittedStatus() != COMMITTED_NOTHING;
    float hitT = rtHit ? query.CommittedRayT() : 0.0;
    uint hitPrimitive = rtHit ? query.CommittedPrimitiveIndex() : 0;
    uint hitObject = rtHit ? RT_INSTANCE_ID(query, Committed) : 0;
@@ -108,7 +108,7 @@ void main(uint3 id : SV_DispatchThreadID)
       ray.TMax = hitT;
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, 0xFF, ray);
    query.Proceed();
-   if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+   if (query.CommittedStatus() != COMMITTED_NOTHING)
    {
       rtHit = true;
       hitT = query.CommittedRayT();

@@ -188,7 +188,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
    }
-   if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+   if (query.CommittedStatus() != COMMITTED_NOTHING)
       return 0.0;
    // The same query object again: a second would double its traversal state.
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), ray);
@@ -199,7 +199,7 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
    }
-   return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+   return query.CommittedStatus() != COMMITTED_NOTHING ? 0.0 : 1.0;
 }
 
 // The first lights' shadows, traced once per 2x2 pixels in a pass of their

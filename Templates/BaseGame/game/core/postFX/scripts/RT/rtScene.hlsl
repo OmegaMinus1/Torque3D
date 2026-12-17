@@ -374,7 +374,9 @@ bool rtCandidatePasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
          q.CommitNonOpaqueTriangleHit(); \
    }
 
-/// A committed hit, from either structure.
+/// A committed hit, from either structure. Hits are tested as anything
+/// committed, not COMMITTED_TRIANGLE_HIT alone: Vulkan's linear swept
+/// spheres (hair strands) commit as a kind of their own.
 struct RTTraceHit
 {
    bool hit;
@@ -452,14 +454,14 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
       RT_DECLARE_CLOSEST_(FLAGS) \
       RT_CLOSEST_Q_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, rtRay_); \
       RT_RESOLVE_ALPHA_TEST(RT_CLOSEST_Q_); \
-      if (RT_CLOSEST_Q_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      if (RT_CLOSEST_Q_.CommittedStatus() != COMMITTED_NOTHING) \
       { \
          RT_TAKE_HIT_(RT_CLOSEST_Q_, h); \
          rtRay_.TMax = h.t; \
       } \
       RT_CLOSEST_Q_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, rtRay_); \
       RT_RESOLVE_ALPHA_TEST(RT_CLOSEST_Q_); \
-      if (RT_CLOSEST_Q_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      if (RT_CLOSEST_Q_.CommittedStatus() != COMMITTED_NOTHING) \
       { \
          RT_TAKE_HIT_(RT_CLOSEST_Q_, h); \
       } \
@@ -494,12 +496,12 @@ static RayQuery<RT_SHARED_ANY_FLAGS> rtSharedAnyQ_;
       RT_DECLARE_ANY_(FLAGS) \
       RT_ANY_Q_.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, mask, ray); \
       RT_RESOLVE_ALPHA_TEST(RT_ANY_Q_); \
-      if (RT_ANY_Q_.CommittedStatus() != COMMITTED_TRIANGLE_HIT) \
+      if (RT_ANY_Q_.CommittedStatus() == COMMITTED_NOTHING) \
       { \
          RT_ANY_Q_.TraceRayInline(rtScene, RAY_FLAG_NONE, mask, ray); \
          RT_RESOLVE_ALPHA_TEST(RT_ANY_Q_); \
       } \
-      if (RT_ANY_Q_.CommittedStatus() == COMMITTED_TRIANGLE_HIT) \
+      if (RT_ANY_Q_.CommittedStatus() != COMMITTED_NOTHING) \
       { \
          RT_TAKE_HIT_(RT_ANY_Q_, h); \
       } \
