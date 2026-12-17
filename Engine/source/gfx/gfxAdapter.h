@@ -73,6 +73,9 @@ public:
    U32            mIndex;
    /// A CPU renderer (e.g. lavapipe): automatic selection takes it last.
    bool           mSoftware;
+   /// D3D12: the GPU passes the ray tracing gate (D3D12/WORKLIST.md decision 1).
+   /// Automatic selection takes a D3D12 adapter only when this is set.
+   bool           mRayTracingGate;
    CreateDeviceInstanceDelegate mCreateDeviceInstanceDelegate;
 
    GFXAdapter()
@@ -84,6 +87,7 @@ public:
       mShaderModel = 0.f;
       mIndex = 0;
       mSoftware = false;
+      mRayTracingGate = false;
 		dMemset(&mLUID, '\0', sizeof(mLUID));
       mType = GFXAdapterType::NullDevice;
    }

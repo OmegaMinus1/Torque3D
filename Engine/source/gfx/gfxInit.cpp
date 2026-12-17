@@ -324,10 +324,11 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
       return adapter;
 
    // Didn't have one. So make it up: a Vulkan GPU first (the backend
-   // lists discrete GPUs before integrated ones), then the highest shader
-   // model of D3D11, then of GL. Software renderers come last.
+   // lists discrete GPUs before integrated ones), then a D3D12 GPU that
+   // passes the ray tracing gate (Windows without a Vulkan driver), then the
+   // highest shader model of D3D11, then of GL. Software renderers come last.
    F32 highestSMDX = 0.f, highestSMGL = 0.f;
-   GFXAdapter *foundAdapterGL = NULL, *foundAdapter11 = NULL, *foundAdapterVK = NULL;
+   GFXAdapter *foundAdapterGL = NULL, *foundAdapter11 = NULL, *foundAdapterVK = NULL, *foundAdapter12 = NULL;
 
    for (S32 i = 0; i<smAdapters.size(); i++)
    {
@@ -339,6 +340,10 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
       case Vulkan:
          if (!foundAdapterVK)
             foundAdapterVK = currAdapter;
+         break;
+      case Direct3D12:
+         if (!foundAdapter12 && currAdapter->mRayTracingGate)
+            foundAdapter12 = currAdapter;
          break;
       case Direct3D11:
          if (currAdapter->mShaderModel > highestSMDX)
@@ -362,9 +367,12 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
 
    if (renderer.equal("NullDevice", String::NoCase) == false)
    {
-      // Return best found in order Vulkan, DX11, GL
+      // Return best found in order Vulkan, D3D12 (passing the gate), DX11, GL
       if (foundAdapterVK)
          return foundAdapterVK;
+
+      if (foundAdapter12)
+         return foundAdapter12;
 
       if (foundAdapter11)
          return foundAdapter11;

@@ -31,10 +31,33 @@
 #include "platform/tmm_off.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
+#include <d3d12.h>
 #include "platform/tmm_on.h"
 
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
+
+/// WORKLIST.md decision 1, as GFXD3D12Device checks it once made: feature level
+/// 12_1, DXR tier 1.1 (inline ray queries), shader model 6.6, binding tier 3.
+static bool passesRayTracingGate(ID3D12Device* device)
+{
+   const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_12_1 };
+   D3D12_FEATURE_DATA_FEATURE_LEVELS fl = { 1, levels, D3D_FEATURE_LEVEL_12_0 };
+   if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &fl, sizeof(fl))) ||
+       fl.MaxSupportedFeatureLevel < D3D_FEATURE_LEVEL_12_1)
+      return false;
+   D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {};
+   if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &o5, sizeof(o5))) ||
+       o5.RaytracingTier < D3D12_RAYTRACING_TIER_1_1)
+      return false;
+   D3D12_FEATURE_DATA_D3D12_OPTIONS o = {};
+   if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &o, sizeof(o))) ||
+       o.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_3)
+      return false;
+   D3D12_FEATURE_DATA_SHADER_MODEL sm = { D3D_SHADER_MODEL_6_6 };
+   return SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm))) &&
+          sm.HighestShaderModel >= D3D_SHADER_MODEL_6_6;
+}
 
 void GFXD3D12Device::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
 {
@@ -55,21 +78,24 @@ void GFXD3D12Device::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
       DXGI_ADAPTER_DESC1 desc;
       adapter->GetDesc1(&desc);
 
-      // Feature level 12_0 is the floor for now. The gate for the ray traced
-      // renderer (DXR 1.1, SM 6.6, binding tier 3) is decided in
-      // WORKLIST.md and checked by the device, not here. With no device
-      // pointer, D3D12CreateDevice only tests that creation would succeed.
-      if (FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), NULL)))
+      // Feature level 12_0 is the floor. A real device is made and dropped
+      // here, so a GPU or driver that can't run D3D12 is never offered, and
+      // automatic selection knows which adapters pass the ray tracing gate.
+      ID3D12Device* probe = NULL;
+      if (FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, __uuidof(ID3D12Device), (void**)&probe)) || !probe)
       {
          adapter->Release();
          continue;
       }
+      const bool gate = passesRayTracingGate(probe);
+      probe->Release();
 
       GFXAdapter* toAdd = new GFXAdapter;
       toAdd->mType = Direct3D12;
       toAdd->mIndex = adapterIndex;
       toAdd->mCreateDeviceInstanceDelegate = mCreateDeviceInstance;
       toAdd->mShaderModel = 6.0f;
+      toAdd->mRayTracingGate = gate;
       // The Microsoft Basic Render Driver (WARP): automatic selection takes it last.
       toAdd->mSoftware = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
       dMemcpy(&toAdd->mLUID, &desc.AdapterLuid, sizeof(toAdd->mLUID));
@@ -106,7 +132,7 @@ void GFXD3D12Device::enumerateAdapters(Vector<GFXAdapter*>& adapterList)
          output->Release();
       }
 
-      Con::printf("D3D12: found %s", toAdd->mName);
+      Con::printf("D3D12: found %s%s", toAdd->mName, gate ? ", passes the ray tracing gate" : "");
       adapterList.push_back(toAdd);
       adapter->Release();
    }
