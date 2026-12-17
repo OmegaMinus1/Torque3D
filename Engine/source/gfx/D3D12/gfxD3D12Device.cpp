@@ -38,6 +38,7 @@
 #include "core/util/safeDelete.h"
 #include "windowManager/platformWindow.h"
 #include "windowManager/platformWindowMgr.h"
+#include "console/engineAPI.h"
 
 #include <stdlib.h>
 
@@ -216,12 +217,90 @@ static void __stdcall d3d12DebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_M
       Con::warnf("D3D12 debug layer: [%d] %s", (S32)id, description);
 }
 
-bool GFXD3D12Device::_createDevice()
+//-----------------------------------------------------------------------------
+// PIX GPU captures from a script. TORQUE_D3D12_PIX=1 loads PIX's capturer
+// (the newest under %ProgramFiles%\Microsoft PIX) before the device is made,
+// as Microsoft's PIXLoadLatestWinPixGpuCapturerLibrary does; a game started
+// from PIX has it already. pixCaptureFrames() then captures the next frames
+// to a .wpix file, so a test can capture a chosen moment.
+//-----------------------------------------------------------------------------
+
+static void loadPixCapturer()
 {
-   // TORQUE_D3D12_DEBUG=1: the debug layer and DRED; 2 adds GPU-based
+   if (GetModuleHandleW(L"WinPixGpuCapturer.dll"))
+      return;
+   WCHAR root[MAX_PATH];
+   if (!GetEnvironmentVariableW(L"ProgramFiles", root, MAX_PATH))
+      return;
+   WCHAR pattern[MAX_PATH];
+   swprintf_s(pattern, L"%s\\Microsoft PIX\\*", root);
+   WIN32_FIND_DATAW found;
+   HANDLE find = FindFirstFileW(pattern, &found);
+   if (find == INVALID_HANDLE_VALUE)
+   {
+      Con::warnf("D3D12: TORQUE_D3D12_PIX is set but PIX is not installed");
+      return;
+   }
+   // Version folders (2612.02) sort by name.
+   WCHAR newest[MAX_PATH] = L"";
+   do
+   {
+      if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && found.cFileName[0] != L'.' &&
+          wcscmp(found.cFileName, newest) > 0)
+         wcscpy_s(newest, found.cFileName);
+   } while (FindNextFileW(find, &found));
+   FindClose(find);
+   WCHAR dll[MAX_PATH];
+   swprintf_s(dll, L"%s\\Microsoft PIX\\%s\\WinPixGpuCapturer.dll", root, newest);
+   if (LoadLibraryW(dll))
+      Con::printf("D3D12: PIX GPU capturer loaded (PIX %ls)", newest);
+   else
+      Con::warnf("D3D12: could not load %ls", dll);
+}
+
+DefineEngineFunction(pixCaptureFrames, bool, (const char* fileName, S32 frames), (1),
+   "Captures the next frames to a PIX .wpix file. Needs the D3D12 device and PIX's capturer: "
+   "start with TORQUE_D3D12_PIX=1 or from PIX.\n"
+   "@param fileName where the capture goes (a relative path is under the game folder)\n"
+   "@param frames how many frames\n"
+   "@return true if the capture was requested")
+{
+   HMODULE capturer = GetModuleHandleW(L"WinPixGpuCapturer.dll");
+   if (!capturer || !GFXD3D12Device::getInstance())
+   {
+      Con::errorf("pixCaptureFrames: needs the D3D12 device with PIX's capturer loaded (TORQUE_D3D12_PIX=1)");
+      return false;
+   }
+   typedef HRESULT(WINAPI* CaptureNextFrameFn)(PCWSTR, UINT32);
+   CaptureNextFrameFn captureNextFrame = (CaptureNextFrameFn)GetProcAddress(capturer, "CaptureNextFrame");
+   if (!captureNextFrame)
+      return false;
+   char full[1024];
+   Platform::makeFullPathName(fileName, full, sizeof(full));
+   WCHAR path[1024];
+   if (!MultiByteToWideChar(CP_UTF8, 0, full, -1, path, 1024))
+      return false;
+   for (WCHAR* p = path; *p; p++)
+      if (*p == L'/')
+         *p = L'\\';
+   const HRESULT hr = captureNextFrame(path, (UINT32)getMax(frames, 1));
+   if (FAILED(hr))
+   {
+      Con::errorf("pixCaptureFrames: CaptureNextFrame failed (0x%08x)", (U32)hr);
+      return false;
+   }
+   Con::printf("pixCaptureFrames: capturing %d frame(s) to %s", getMax(frames, 1), full);
+   return true;
+}
+
+bool GFXD3D12Device::_createDevice()
+{   // TORQUE_D3D12_DEBUG=1: the debug layer and DRED; 2 adds GPU-based
    // validation (slow; for hunting bugs).
    const char* debugEnv = getenv("TORQUE_D3D12_DEBUG");
    const S32 debugLevel = debugEnv ? dAtoi(debugEnv) : 0;
+   const char* pixEnv = getenv("TORQUE_D3D12_PIX");
+   if (pixEnv && dAtoi(pixEnv) > 0)
+      loadPixCapturer();
    if (debugLevel > 0)
    {
       ID3D12Debug1* debug = NULL;
