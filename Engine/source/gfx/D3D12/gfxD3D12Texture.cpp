@@ -1002,7 +1002,8 @@ bool GFXD3D12TextureManager::_loadTexture(GFXTextureObject* aTexture, GBitmap* b
    const GFXD3D12FormatInfo& info = GFXD3D12GetFormat(image.getGFXFormat());
 
    // Levels the bitmap doesn't have are built here on the CPU from the top
-   // level: D3D12 has no GenerateMips (a compute shader will, milestone 4).
+   // level: D3D12 has no GenerateMips. (Render targets draw theirs on the GPU,
+   // GFXD3D12Device::generateMips.)
    GBitmap* extruded = NULL;
    const GBitmap* src = bmp;
    if (bmp->getNumMipLevels() < image.getMipLevels() && !info.blockBytes)

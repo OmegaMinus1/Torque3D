@@ -53,7 +53,8 @@ void GFXD3D12CardProfiler::setupCardCapabilities()
    setCapability("maxTextureWidth", 16384);
    setCapability("maxTextureHeight", 16384);
    setCapability("maxTextureSize", 16384);
-   // Mips will come from a compute pass: D3D12 has no GenerateMips.
+   // D3D12 has no GenerateMips: a bitmap's missing mips are built on the CPU at
+   // upload, and a render target's are drawn level by level (generateMips).
    setCapability("autoMipMapLevel", 0);
 }
 

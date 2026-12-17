@@ -2617,10 +2617,24 @@ void GFXD3D12Device::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
 }
 void GFXD3D12Device::generateMips(GFXD3D12Image& image)
 {
-   if (!mCmdListOpen || smDeviceLost || !image.isValid() || image.getMipLevels() < 2 || image.isDepth() ||
-       image.getViewType() == GFXD3D12Image::View3D || !image.getRtv(1, 0))
+   if (!mCmdListOpen || smDeviceLost || !image.isValid() || image.getMipLevels() < 2)
       return;
-
+   // Levels are drawn, so 3D textures, depth and formats without render
+   // target views keep their mips as they are. No level in the demo asks for
+   // one (every FPSGameplay level checked); say so once per format if one does.
+   if (image.isDepth() || image.getViewType() == GFXD3D12Image::View3D || !image.getRtv(1, 0))
+   {
+      static U64 sWarned[4] = { 0, 0, 0, 0 };
+      const U32 fmt = (U32)image.getGFXFormat();
+      if (fmt < 256 && !(sWarned[fmt / 64] & (1ull << (fmt % 64))))
+      {
+         sWarned[fmt / 64] |= 1ull << (fmt % 64);
+         Con::warnf("D3D12: mips of a %s texture (GFX format %u, %ux%u) are not generated",
+                    image.isDepth() ? "depth" : image.getViewType() == GFXD3D12Image::View3D ? "3D" : "non-renderable",
+                    fmt, image.getLevelWidth(0), image.getLevelHeight(0));
+      }
+      return;
+   }
    if (mMipShader.isNull())
    {
       if (mMipShaderFailed)
