@@ -210,20 +210,31 @@ GFXAdapter* GFXInit::getAdapterOfType(GFXAdapterType type, S32 outputDeviceIndex
 GFXAdapter* GFXInit::chooseAdapter( GFXAdapterType type, const char* outputDevice)
 {
    GFXAdapter* adapter = GFXInit::getAdapterOfType(type, outputDevice);
-   
-   if(!adapter && type != OpenGL)
+
+   // D3D12 is only offered past the ray tracing gate (WORKLIST.md decision 1):
+   // a saved D3D12 choice on a GPU that no longer passes it falls back.
+   if (adapter && type == Direct3D12 && !adapter->mRayTracingGate)
    {
-      Con::errorf("The requested renderer, %s, doesn't seem to be available."
-                  " Trying the default, OpenGL.", getAdapterNameFromType(type));
-      adapter = GFXInit::getAdapterOfType(OpenGL, outputDevice);
+      Con::warnf("The requested renderer, D3D12, needs a GPU with DirectX Raytracing 1.1, shader model 6.6 "
+                 "and binding tier 3; %s doesn't have them.", adapter->getName());
+      adapter = NULL;
    }
-   
-   if(!adapter)
+
+   // A renderer that isn't available here (not built, no driver) gives way
+   // to the one automatic selection would take.
+   if (!adapter && type != NullDevice)
    {
-      Con::errorf("The OpenGL renderer doesn't seem to be available. Trying the GFXNulDevice.");
+      adapter = pickAutomatically();
+      Con::errorf("The requested renderer, %s, isn't available. Using %s instead.",
+                  getAdapterNameFromType(type), adapter ? adapter->getName() : "nothing");
+   }
+
+   if (!adapter)
+   {
+      Con::errorf("No renderer is available. Trying the GFXNulDevice.");
       adapter = GFXInit::getAdapterOfType(NullDevice, "");
    }
-   
+
    AssertFatal( adapter, "There is no rendering device available whatsoever.");
    return adapter;
 }
@@ -232,16 +243,27 @@ GFXAdapter* GFXInit::chooseAdapter(GFXAdapterType type, S32 outputDeviceIndex)
 {
    GFXAdapter* adapter = GFXInit::getAdapterOfType(type, outputDeviceIndex);
 
-   if (!adapter && type != OpenGL)
+   // D3D12 is only offered past the ray tracing gate (WORKLIST.md decision 1):
+   // a saved D3D12 choice on a GPU that no longer passes it falls back.
+   if (adapter && type == Direct3D12 && !adapter->mRayTracingGate)
    {
-      Con::errorf("The requested renderer, %s, doesn't seem to be available."
-         " Trying the default, OpenGL.", getAdapterNameFromType(type));
-      adapter = GFXInit::getAdapterOfType(OpenGL, outputDeviceIndex);
+      Con::warnf("The requested renderer, D3D12, needs a GPU with DirectX Raytracing 1.1, shader model 6.6 "
+                 "and binding tier 3; %s doesn't have them.", adapter->getName());
+      adapter = NULL;
+   }
+
+   // A renderer that isn't available here (not built, no driver) gives way
+   // to the one automatic selection would take.
+   if (!adapter && type != NullDevice)
+   {
+      adapter = pickAutomatically();
+      Con::errorf("The requested renderer, %s, isn't available. Using %s instead.",
+                  getAdapterNameFromType(type), adapter ? adapter->getName() : "nothing");
    }
 
    if (!adapter)
    {
-      Con::errorf("The OpenGL renderer doesn't seem to be available. Trying the GFXNulDevice.");
+      Con::errorf("No renderer is available. Trying the GFXNulDevice.");
       adapter = GFXInit::getAdapterOfType(NullDevice, 0);
    }
 
@@ -323,6 +345,18 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
    if(adapter)
       return adapter;
 
+   if (renderer.equal("NullDevice", String::NoCase))
+   {
+      for (S32 i = 0; i < smAdapters.size(); i++)
+         if (smAdapters[i]->mType == NullDevice)
+            return smAdapters[i];
+      return NULL;
+   }
+   return pickAutomatically();
+}
+
+GFXAdapter* GFXInit::pickAutomatically()
+{
    // Didn't have one. So make it up: a Vulkan GPU first (the backend
    // lists discrete GPUs before integrated ones), then a D3D12 GPU that
    // passes the ray tracing gate (Windows without a Vulkan driver), then the
@@ -365,35 +399,26 @@ GFXAdapter *GFXInit::getBestAdapterChoice()
       }
    }
 
-   if (renderer.equal("NullDevice", String::NoCase) == false)
-   {
-      // Return best found in order Vulkan, D3D12 (passing the gate), DX11, GL
-      if (foundAdapterVK)
-         return foundAdapterVK;
+   // Return best found in order Vulkan, D3D12 (passing the gate), DX11, GL
+   if (foundAdapterVK)
+      return foundAdapterVK;
 
-      if (foundAdapter12)
-         return foundAdapter12;
+   if (foundAdapter12)
+      return foundAdapter12;
 
-      if (foundAdapter11)
-         return foundAdapter11;
+   if (foundAdapter11)
+      return foundAdapter11;
 
-      if (foundAdapterGL)
-         return foundAdapterGL;
+   if (foundAdapterGL)
+      return foundAdapterGL;
 
-      // Uh oh - we didn't find anything. Grab whatever we can that's not Null,
-      // nor a skeleton device, which draws nothing and is used only when
-      // asked for by name.
-      for (S32 i = 0; i < smAdapters.size(); i++)
-         if (smAdapters[i]->mType != NullDevice && smAdapters[i]->mType != Direct3D12 &&
-             smAdapters[i]->mType != Metal)
-            return smAdapters[i];
-   }
-   else
-   {
-      for (S32 i = 0; i < smAdapters.size(); i++)
-         if (smAdapters[i]->mType == NullDevice)
-            return smAdapters[i];
-   }
+   // Uh oh - we didn't find anything. Grab whatever we can that's not Null,
+   // nor a skeleton device, which draws nothing and is used only when
+   // asked for by name.
+   for (S32 i = 0; i < smAdapters.size(); i++)
+      if (smAdapters[i]->mType != NullDevice && smAdapters[i]->mType != Direct3D12 &&
+          smAdapters[i]->mType != Metal)
+         return smAdapters[i];
 
    // Dare we return a null device? No. Just return NULL.
    return NULL;

@@ -101,6 +101,10 @@ public:
 
    /// Get the initial video mode based on user preferences (or a heuristic).
    static GFXVideoMode getInitialVideoMode();
+
+   /// The best adapter with nothing asked for: Vulkan, D3D12 past the ray
+   /// tracing gate, D3D11, then GL, software last. NULL if there is none.
+   static GFXAdapter *pickAutomatically();
 private:
    /// List of known adapters.
    static Vector<GFXAdapter*> smAdapters;
