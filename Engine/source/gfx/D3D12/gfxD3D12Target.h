@@ -98,6 +98,8 @@ public:
    GFXFormat getFormat() override;
    void attachTexture(RenderSlot slot, GFXTextureObject* tex, U32 mipLevel = 0, U32 zOffset = 0, U32 faceIndex = 0) override;
    void attachTexture(RenderSlot slot, GFXCubemap* tex, U32 face, U32 mipLevel = 0) override;
+   /// Targets made with genMips fill their textures' mips, as D3D11 does.
+   void deactivate() override;
    void resolve() override;
    void resolveTo(GFXTextureObject* tex) override;
    void activate() override;

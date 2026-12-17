@@ -98,6 +98,11 @@ public:
    /// An unordered access view of one mip (all layers), as a slot in the
    /// device's CPU-only SRV heap; U32_MAX when the image can't be one.
    U32 getUav(U32 mip);
+   /// A view of one mip of one layer for sampling (mip generation reads
+   /// each level through one), as a slot in the CPU-only SRV heap.
+   U32 getMipSrv(U32 mip, U32 layer);
+   /// Fills mips 1 and on of every layer from mip 0 (render target images).
+   void generateMips();
    bool isDepth() const;
 
    ID3D12Resource* getResource() const { return mResource; }
@@ -128,7 +133,7 @@ private:
 
    struct TargetView
    {
-      U32 key;     ///< mip | layer << 16 | UAV << 30 | depth view << 31
+      U32 key;     ///< mip | layer << 16 | mip SRV << 29 | UAV << 30 | depth view << 31
       U32 index;   ///< slot in the device's RTV or DSV heap
    };
    Vector<TargetView> mTargetViews;

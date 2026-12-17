@@ -227,6 +227,11 @@ public:
    bool supportsCompute() const override { return true; }
    void setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip = 0) override;
    void dispatch(U32 groupsX, U32 groupsY, U32 groupsZ) override;
+
+   /// Fills mips 1 and on of every layer of a render target image from mip 0,
+   /// each drawn from the level above with a linear filter (D3D12 has no
+   /// GenerateMips).
+   void generateMips(class GFXD3D12Image& image);
    /// The index buffer the next indexed draws use (GFXPrimitiveBuffer::prepare).
    void setIndexBuffer(class GFXD3D12PrimitiveBuffer* buffer) { mCurrentIB = buffer; }
 
@@ -290,6 +295,9 @@ private:
    class GFXD3D12Image* mStorageImages[StorageUnits];
    U32 mStorageUavs[StorageUnits];
    GFXStateBlockRef mDefaultStateBlock; ///< samplers for dispatches with no state block set
+   GFXShaderRef mMipShader;            ///< d3d12MipDown V/P
+   GFXStateBlockRef mMipStateBlock;    ///< its linear clamp sampler
+   bool mMipShaderFailed;
    void _bindHeaps();
 
    static GFXD3D12Device* smInstance;

@@ -111,6 +111,7 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    mVertexDecl = NULL;
    mComputeRootSignature = NULL;
    mNullUav = U32_MAX;
+   mMipShaderFailed = false;
    for (U32 i = 0; i < StorageUnits; i++)
    {
       mStorageImages[i] = NULL;
@@ -419,6 +420,8 @@ void GFXD3D12Device::preDestroy()
    }
    mCurrentShader = NULL;
    mDefaultStateBlock = NULL;
+   mMipShader = NULL;
+   mMipStateBlock = NULL;
    Parent::preDestroy();
 }
 
@@ -1867,6 +1870,164 @@ void GFXD3D12Device::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
    for (U32 i = 0; i < StorageUnits; i++)
       if (mStorageImages[i])
          mStorageImages[i]->transition(mStorageImages[i]->getReadState());
+}
+void GFXD3D12Device::generateMips(GFXD3D12Image& image)
+{
+   if (!mCmdListOpen || smDeviceLost || !image.isValid() || image.getMipLevels() < 2 || image.isDepth() ||
+       image.getViewType() == GFXD3D12Image::View3D || !image.getRtv(1, 0))
+      return;
+
+   if (mMipShader.isNull())
+   {
+      if (mMipShaderFailed)
+         return;
+      ShaderData* shaderData = new ShaderData();
+      shaderData->setField("DXVertexShaderFile", ShaderGen::smCommonShaderPath + String("/fixedFunction/d3d12MipDownV.hlsl"));
+      shaderData->setField("DXPixelShaderFile", ShaderGen::smCommonShaderPath + String("/fixedFunction/d3d12MipDownP.hlsl"));
+      shaderData->setField("pixVersion", "5.0");
+      shaderData->registerObject();
+      Sim::getRootGroup()->addObject(shaderData);
+      mMipShader = shaderData->getShader();
+      GFXD3D12Shader* compiled = static_cast<GFXD3D12Shader*>(mMipShader.getPointer());
+      if (!compiled || !compiled->isValidForDraw() || compiled->getCode(GFXD3D12Shader::StagePixel).empty())
+      {
+         Con::errorf("D3D12: the mip generation shaders did not compile: textures keep their mips empty");
+         mMipShader = NULL;
+         mMipShaderFailed = true;
+         return;
+      }
+      GFXStateBlockDesc desc;
+      desc.samplersDefined = true;
+      desc.samplers[0] = GFXSamplerStateDesc::getClampLinear();
+      mMipStateBlock = createStateBlock(desc);
+      Con::printf("D3D12: mip generation shaders ready (first use: %ux%u, %u mips, %u layers)",
+                  image.getLevelWidth(0), image.getLevelHeight(0), image.getMipLevels(), image.getLayers());
+   }
+   GFXD3D12Shader* shader = static_cast<GFXD3D12Shader*>(mMipShader.getPointer());
+
+   // A pipeline state per target format.
+   const U32 format = GFXD3D12GetFormat(image.getGFXFormat()).target;
+   struct Key
+   {
+      U32 kind;
+      U32 shader;
+      U32 format;
+   } key = { 0x3195D0E1, shader->getSerial(), format };
+   const U64 hash = GFXD3D12Hash(GFXD3D12HashSeed, &key, sizeof(key));
+   Map<U64, ID3D12PipelineState*>::Iterator found = mPipelines.find(hash);
+   ID3D12PipelineState* pso = found != mPipelines.end() ? found->value : NULL;
+   if (found == mPipelines.end())
+   {
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+      desc.pRootSignature = mRootSignature;
+      const Vector<U8>& vs = shader->getCode(GFXD3D12Shader::StageVertex);
+      const Vector<U8>& ps = shader->getCode(GFXD3D12Shader::StagePixel);
+      desc.VS.pShaderBytecode = vs.address();
+      desc.VS.BytecodeLength = vs.size();
+      desc.PS.pShaderBytecode = ps.address();
+      desc.PS.BytecodeLength = ps.size();
+      desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+      desc.SampleMask = UINT_MAX;
+      desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+      desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+      desc.RasterizerState.DepthClipEnable = TRUE;
+      desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      desc.NumRenderTargets = 1;
+      desc.RTVFormats[0] = (DXGI_FORMAT)format;
+      desc.SampleDesc.Count = 1;
+      if (FAILED(mD3DDevice->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pso))))
+      {
+         Con::errorf("D3D12: no mip generation pipeline for DXGI format %u", format);
+         pso = NULL;
+      }
+      mPipelines.insert(hash, pso);
+   }
+   if (!pso)
+      return;
+
+   // The image may be the bound target: every bound image goes back to
+   // shader read, and the next draw binds the target again.
+   _releaseTargetImages();
+   image.transition(image.getReadState());
+   mRTDirty = true;
+
+   if (!mRootSignatureBound)
+   {
+      mCmdList->SetGraphicsRootSignature(mRootSignature);
+      mRootSignatureBound = true;
+      mCbvDirty = 0x7;
+   }
+   if (!mHeapsBound)
+      _bindHeaps();
+   const U32 samplerTable = _getSamplerTable(static_cast<GFXD3D12StateBlock*>(mMipStateBlock.getPointer()));
+   D3D12_GPU_DESCRIPTOR_HANDLE samplers;
+   samplers.ptr = mSamplerHeap->GetGPUDescriptorHandleForHeapStart().ptr + (U64)samplerTable * mSamplerDescSize;
+   mCmdList->SetGraphicsRootDescriptorTable(RootSamplerTable, samplers);
+   mBoundSamplerTable = samplerTable;
+   mCmdList->SetPipelineState(pso);
+   mBoundPipeline = pso;
+   mCmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+   mBoundTopology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+
+   // Each level goes render target -> back to shader read on its own, so the
+   // level being drawn and the one it reads are never in the same state.
+   ID3D12Resource* resource = image.getResource();
+   const U32 readState = image.getReadState();
+   for (U32 layer = 0; layer < image.getLayers(); layer++)
+   {
+      for (U32 mip = 1; mip < image.getMipLevels(); mip++)
+      {
+         const U32 srcView = image.getMipSrv(mip - 1, layer);
+         const U64 rtv = image.getRtv(mip, layer);
+         if (srcView == U32_MAX || !rtv)
+            break;
+
+         D3D12_RESOURCE_BARRIER b = d3d12Transition(resource, (D3D12_RESOURCE_STATES)readState,
+                                                    D3D12_RESOURCE_STATE_RENDER_TARGET);
+         b.Transition.Subresource = image.subresource(mip, layer);
+         mCmdList->ResourceBarrier(1, &b);
+
+         U64 cpu, gpu;
+         _allocViews(TableSize, cpu, gpu);
+         D3D12_CPU_DESCRIPTOR_HANDLE srcs[TableSize];
+         UINT ones[TableSize];
+         for (U32 i = 0; i < TableSize; i++)
+         {
+            srcs[i].ptr = (SIZE_T)getSrvHandle(i == 0 ? srcView : mNullSrv);
+            ones[i] = 1;
+         }
+         D3D12_CPU_DESCRIPTOR_HANDLE dst;
+         dst.ptr = (SIZE_T)cpu;
+         const UINT dstCount = TableSize;
+         mD3DDevice->CopyDescriptors(1, &dst, &dstCount, TableSize, srcs, ones, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+         D3D12_GPU_DESCRIPTOR_HANDLE table;
+         table.ptr = gpu;
+         mCmdList->SetGraphicsRootDescriptorTable(RootSrvTable, table);
+
+         D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle;
+         rtvHandle.ptr = (SIZE_T)rtv;
+         mCmdList->OMSetRenderTargets(1, &rtvHandle, FALSE, NULL);
+         const U32 w = image.getLevelWidth(mip);
+         const U32 h = image.getLevelHeight(mip);
+         D3D12_VIEWPORT vp = { 0.0f, 0.0f, (F32)w, (F32)h, 0.0f, 1.0f };
+         mCmdList->RSSetViewports(1, &vp);
+         const D3D12_RECT rect = { 0, 0, (LONG)w, (LONG)h };
+         mCmdList->RSSetScissorRects(1, &rect);
+         mCmdList->DrawInstanced(3, 1, 0, 0);
+
+         b = d3d12Transition(resource, D3D12_RESOURCE_STATE_RENDER_TARGET, (D3D12_RESOURCE_STATES)readState);
+         b.Transition.Subresource = image.subresource(mip, layer);
+         mCmdList->ResourceBarrier(1, &b);
+      }
+   }
+
+   // The engine's targets, viewport, scissor and texture table come back at
+   // the next draw.
+   mCurrentRtvCount = 0;
+   mCurrentDsv = 0;
+   mViewportDirty = true;
+   mScissorSet = false;
+   mSrvDirty = true;
 }
 bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
 {

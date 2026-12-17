@@ -547,10 +547,23 @@ void GFXD3D12TextureTarget::activate()
                                 images, dsv ? depth : NULL);
 }
 
+void GFXD3D12TextureTarget::deactivate()
+{
+   if (!mGenMips)
+      return;
+   for (U32 slot = Color0; slot <= Color5; slot++)
+   {
+      if (mMipLevels[slot] != 0 || !mTextures[slot].isValid())
+         continue;
+      GFXD3D12Image& image = static_cast<GFXD3D12TextureObject*>(mTextures[slot].getPointer())->getImage();
+      if (image.getMipLevels() > 1)
+         image.generateMips();
+   }
+}
+
 void GFXD3D12TextureTarget::resolve()
 {
-   // Nothing to do: there are no multisampled targets to resolve. Mips of
-   // targets made with genMips wait for compute mip generation (milestone 4).
+   // Nothing to do: there are no multisampled targets to resolve.
 }
 
 void GFXD3D12TextureTarget::resolveTo(GFXTextureObject* tex)

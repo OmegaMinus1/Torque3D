@@ -190,7 +190,7 @@ void GFXD3D12Image::release()
       {
          if (mTargetViews[i].key & BIT(31))
             device->freeDsv(mTargetViews[i].index);
-         else if (mTargetViews[i].key & BIT(30))
+         else if (mTargetViews[i].key & (BIT(30) | BIT(29)))
             device->freeSrv(mTargetViews[i].index);
          else
             device->freeRtv(mTargetViews[i].index);
@@ -437,6 +437,52 @@ U32 GFXD3D12Image::getUav(U32 mip)
    TargetView view = { key, index };
    mTargetViews.push_back(view);
    return index;
+}
+
+U32 GFXD3D12Image::getMipSrv(U32 mip, U32 layer)
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!mResource || !device || mip >= mMipLevels || mViewType == View3D)
+      return U32_MAX;
+   const U32 key = mip | (layer << 16) | BIT(29);
+   for (U32 i = 0; i < mTargetViews.size(); i++)
+      if (mTargetViews[i].key == key)
+         return mTargetViews[i].index;
+
+   const U32 index = device->allocSrv();
+   if (index == U32_MAX)
+      return U32_MAX;
+   const GFXD3D12FormatInfo& info = GFXD3D12GetFormat(mFormat);
+   D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
+   desc.Format = (DXGI_FORMAT)info.srv;
+   desc.Shader4ComponentMapping = info.mapping;
+   // A plain 2D view of the one layer: the mip shader reads a Texture2D.
+   if (mLayers > 1 || isCube())
+   {
+      desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+      desc.Texture2DArray.MostDetailedMip = mip;
+      desc.Texture2DArray.MipLevels = 1;
+      desc.Texture2DArray.FirstArraySlice = layer;
+      desc.Texture2DArray.ArraySize = 1;
+   }
+   else
+   {
+      desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+      desc.Texture2D.MostDetailedMip = mip;
+      desc.Texture2D.MipLevels = 1;
+   }
+   D3D12_CPU_DESCRIPTOR_HANDLE h;
+   h.ptr = (SIZE_T)device->getSrvHandle(index);
+   device->getD3DDevice()->CreateShaderResourceView(mResource, &desc, h);
+   TargetView view = { key, index };
+   mTargetViews.push_back(view);
+   return index;
+}
+
+void GFXD3D12Image::generateMips()
+{
+   if (GFXD3D12Device* device = GFXD3D12Device::getInstance())
+      device->generateMips(*this);
 }
 
 void GFXD3D12Image::beginUpload()
@@ -843,8 +889,7 @@ void GFXD3D12TextureObject::copyTo(GFXTextureObject* dstTex)
 
 void GFXD3D12TextureObject::generateMipMaps()
 {
-   // D3D12 has no GenerateMips: a compute shader builds them (milestone 4).
-   GFXD3D12_NOT_IMPLEMENTED();
+   mImage.generateMips();
 }
 
 //-----------------------------------------------------------------------------
@@ -1135,8 +1180,7 @@ void GFXD3D12Cubemap::initDynamic(U32 texSize, GFXFormat faceFormat, U32 mipLeve
 
 void GFXD3D12Cubemap::generateMipMaps()
 {
-   // A compute shader builds them (milestone 4).
-   GFXD3D12_NOT_IMPLEMENTED();
+   mImage.generateMips();
 }
 
 void GFXD3D12Cubemap::setToTexUnit(U32 tuNum)

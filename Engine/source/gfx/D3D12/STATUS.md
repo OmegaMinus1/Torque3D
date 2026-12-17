@@ -96,7 +96,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Storage buffers, `allocFrameStorage`, `storageBufferBarrier` | Missing | Need buffer addresses (`getRayTracingCaps().bufferDeviceAddress`) |
 | Bindless texture table, `getBindlessIndex` | Missing | |
 | GPU compute skinning | Missing | Waits for storage buffers |
-| Mip generation after rendering (`genMips` targets, `generateMipMaps`) | Missing | |
+| Mip generation after rendering (`genMips` targets, `generateMipMaps`) | Done | Each level is drawn from the one above with a linear filter (`fixedFunction/d3d12MipDownV/P.hlsl`), one layer at a time, so cubemaps and arrays work. Normal rendering uses it (a 960x540 5-mip target); a reflector cubemap test matches Vulkan (1.70 mean difference). |
 | *Done when:* the FFT ocean matches Vulkan (it does: 1.5-1.7 mean difference over four views), and skinned meshes skin in compute and match Vulkan. | | |
 
 ### 5. Ray tracing (DXR)
