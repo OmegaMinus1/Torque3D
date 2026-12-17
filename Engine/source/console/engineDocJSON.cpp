@@ -381,18 +381,29 @@ static void getScriptArgCounts( const Namespace* ns, const Namespace::Entry* ent
 /// functions and group markers are left out, as in engineDoc.cpp.
 static void getEngineEntries( Namespace* ns, bool callbacks, Vector< Namespace::Entry* >& outEntries )
 {
-   for( Namespace::Entry* walk = ns->mEntryList; walk; walk = walk->mNext )
+   // An active package that defines functions in this namespace swaps entry
+   // lists with it (Namespace::activatePackage): the engine's entries then sit
+   // in the package's namespace of the same name, chained behind this one as
+   // its parent. Walk that chain too, or a game with a package active exports
+   // no global functions.
+   for( Namespace* n = ns; n; n = n->mParent )
    {
-      const S32 type = walk->mType;
+      if( n != ns && n->mName != ns->mName )
+         break;
 
-      if( type == Namespace::Entry::ConsoleFunctionType ||
-          type == Namespace::Entry::GroupMarker )
-         continue;
+      for( Namespace::Entry* walk = n->mEntryList; walk; walk = walk->mNext )
+      {
+         const S32 type = walk->mType;
 
-      if( ( type == Namespace::Entry::ScriptCallbackType ) != callbacks )
-         continue;
+         if( type == Namespace::Entry::ConsoleFunctionType ||
+             type == Namespace::Entry::GroupMarker )
+            continue;
 
-      outEntries.push_back( walk );
+         if( ( type == Namespace::Entry::ScriptCallbackType ) != callbacks )
+            continue;
+
+         outEntries.push_back( walk );
+      }
    }
 
    std::sort( outEntries.begin(), outEntries.end(), entryLess );
