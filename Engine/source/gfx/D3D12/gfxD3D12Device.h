@@ -196,6 +196,9 @@ public:
    U64 getSrvHandle(U32 index) const;
    /// The view a texture unit samples; U32_MAX for none.
    void setTextureSrv(U32 unit, U32 srv);
+   /// Records the dimension (D3D12_SRV_DIMENSION) of the view in an SRV
+   /// slot, so no unit gets a view of another kind than its shader reads.
+   void noteSrvDimension(U32 index, U32 dim) { if (index < MaxSrvs) mSrvDims[index] = (U8)dim; }
    /// D3D12_FORMAT_SUPPORT1 flags of a DXGI format.
    U32 getFormatSupport(U32 dxgiFormat) const;
 
@@ -541,9 +544,11 @@ private:
    void _accelTimestamp(bool start);
    /// @}
    /// The source of each texture unit's view for a draw or dispatch: the
-   /// unit's view, or the null view when it has none or names an image
-   /// being written (a bound target or storage texture).
-   U32 _unitSrv(U32 unit) const;
+   /// unit's view, or the null view of the kind the shader declares (dim,
+   /// a D3D12_SRV_DIMENSION; 0 for unknown) when it has none, names an
+   /// image being written (a bound target or storage texture) or is a view
+   /// of another kind.
+   U32 _unitSrv(U32 unit, U32 dim) const;
    ID3D12PipelineState* _getComputePipeline(class GFXD3D12Shader* shader);
 
    ID3D12RootSignature* mComputeRootSignature;
@@ -633,7 +638,10 @@ private:
    U32 mSamplerGeneration;             ///< changes when the sampler heap is replaced
    Map<U64, U32> mSamplerTables;       ///< sampler key -> first slot
    Map<U64, ID3D12PipelineState*> mPipelines;
-   U32 mNullSrv;                       ///< CPU SRV slot for texture units with nothing bound
+   U32 mNullSrv;                       ///< CPU SRV slot for texture units with nothing bound (2D)
+   U32 mNullSrvs[11];                  ///< null views by D3D12_SRV_DIMENSION (TEXTURECUBEARRAY is 10)
+   U8 mSrvDims[MaxSrvs];               ///< each SRV slot's view dimension
+   U64 mTableDimKey;                   ///< texture kinds of the shader the table was written for
    ID3D12Resource* mNullCbvBuffer;     ///< zeros, for root CBVs nothing was set to
    U64 mNullCbv;
 

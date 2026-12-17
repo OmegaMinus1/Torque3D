@@ -301,8 +301,10 @@ const String GFXD3D12ShaderConstBuffer::describeSelf() const
 //-----------------------------------------------------------------------------
 
 GFXD3D12Shader::GFXD3D12Shader()
-   : mSerial(0)
+   : mSerial(0),
+     mTextureDimKey(0)
 {
+   dMemset(mTextureDims, 0, sizeof(mTextureDims));
 }
 
 GFXD3D12Shader::~GFXD3D12Shader()
@@ -321,6 +323,8 @@ bool GFXD3D12Shader::_init()
    mCBuffers.clear();
    mShaderConsts.clear();
    mSamplerDescriptions.clear();
+   dMemset(mTextureDims, 0, sizeof(mTextureDims));
+   mTextureDimKey = 0;
 
    // As on Vulkan: the system-wide macros, the shader's own, what D3D11
    // adds, and TORQUE_D3D12 for code that needs to know.
@@ -495,6 +499,18 @@ void GFXD3D12Shader::_reflect(void* reflection, Stage stage)
    {
       D3D12_SHADER_INPUT_BIND_DESC bind;
       refl->GetResourceBindingDesc(i, &bind);
+      // The kind of texture each unit reads: the device binds a null view of
+      // that kind where the unit has none (a cube where a 2D view sits is
+      // undefined, and GPU-based validation reports it).
+      if (bind.Type == D3D_SIT_TEXTURE && bind.Space == 0)
+      {
+         for (U32 k = 0; k < bind.BindCount && bind.BindPoint + k < GFX_TEXTURE_STAGE_COUNT; k++)
+         {
+            const U32 unit = bind.BindPoint + k;
+            mTextureDims[unit] = (U8)bind.Dimension;
+            mTextureDimKey = (mTextureDimKey & ~(0xFull << (unit * 4))) | ((U64)(bind.Dimension & 0xF) << (unit * 4));
+         }
+      }
       if (bind.Type != D3D_SIT_SAMPLER)
          continue;
 

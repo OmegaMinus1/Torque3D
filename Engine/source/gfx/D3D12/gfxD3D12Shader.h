@@ -164,6 +164,12 @@ public:
    U32 getSerial() const { return mSerial; }
    bool isValidForDraw() const { return !mCode[StageVertex].empty(); }
    bool isValidForDispatch() const { return !mCode[StageCompute].empty(); }
+   /// The view dimension (D3D_SRV_DIMENSION) texture unit t# is declared
+   /// with; 0 where no stage reads it.
+   U32 getTextureDim(U32 unit) const { return unit < GFX_TEXTURE_STAGE_COUNT ? mTextureDims[unit] : 0; }
+   /// Every unit's dimension, four bits each: the texture table is written
+   /// again when a draw's shader declares other kinds.
+   U64 getTextureDimKey() const { return mTextureDimKey; }
 
 protected:
    bool _init() override;
@@ -186,6 +192,8 @@ private:
    Vector<CBufferDesc> mCBuffers;
    Vector<GFXShaderConstDesc> mShaderConsts;
    Vector<GFXShaderConstDesc> mSamplerDescriptions;
+   U8 mTextureDims[GFX_TEXTURE_STAGE_COUNT];
+   U64 mTextureDimKey;
    typedef Map<String, GFXD3D12ShaderConstHandle*> HandleMap;
    HandleMap mHandles;
 };

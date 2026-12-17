@@ -149,6 +149,10 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    mSamplerDescSize = 0;
    mSamplerGeneration = 0;
    mNullSrv = U32_MAX;
+   for (U32 i = 0; i <= D3D12_SRV_DIMENSION_TEXTURECUBEARRAY; i++)
+      mNullSrvs[i] = U32_MAX;
+   dMemset(mSrvDims, 0, sizeof(mSrvDims));
+   mTableDimKey = 0;
    mNullCbvBuffer = NULL;
    mNullCbv = 0;
    mHeapsBound = false;
@@ -2204,17 +2208,46 @@ bool GFXD3D12Device::_createDrawResources()
    if (!createSamplerHeap(mD3DDevice, &mSamplerHeap))
       return false;
 
-   // What unbound units and constant buffers read: a null texture view, and
-   // a buffer of zeros as big as a constant buffer can be.
-   mNullSrv = allocSrv();
-   D3D12_SHADER_RESOURCE_VIEW_DESC nullDesc = {};
-   nullDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-   nullDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-   nullDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-   nullDesc.Texture2D.MipLevels = 1;
-   D3D12_CPU_DESCRIPTOR_HANDLE nullHandle;
-   nullHandle.ptr = (SIZE_T)getSrvHandle(mNullSrv);
-   mD3DDevice->CreateShaderResourceView(NULL, &nullDesc, nullHandle);
+   // What unbound units and constant buffers read: a null texture view of
+   // each kind a shader may declare, and a buffer of zeros as big as a
+   // constant buffer can be.
+   static const D3D12_SRV_DIMENSION nullDims[] = {
+      D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SRV_DIMENSION_TEXTURE2DARRAY, D3D12_SRV_DIMENSION_TEXTURE3D,
+      D3D12_SRV_DIMENSION_TEXTURECUBE, D3D12_SRV_DIMENSION_TEXTURECUBEARRAY };
+   for (U32 i = 0; i < sizeof(nullDims) / sizeof(nullDims[0]); i++)
+   {
+      const U32 slot = allocSrv();
+      D3D12_SHADER_RESOURCE_VIEW_DESC nullDesc = {};
+      nullDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      nullDesc.ViewDimension = nullDims[i];
+      nullDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+      switch (nullDims[i])
+      {
+      case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
+         nullDesc.Texture2DArray.MipLevels = 1;
+         nullDesc.Texture2DArray.ArraySize = 1;
+         break;
+      case D3D12_SRV_DIMENSION_TEXTURE3D:
+         nullDesc.Texture3D.MipLevels = 1;
+         break;
+      case D3D12_SRV_DIMENSION_TEXTURECUBE:
+         nullDesc.TextureCube.MipLevels = 1;
+         break;
+      case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY:
+         nullDesc.TextureCubeArray.MipLevels = 1;
+         nullDesc.TextureCubeArray.NumCubes = 1;
+         break;
+      default:
+         nullDesc.Texture2D.MipLevels = 1;
+         break;
+      }
+      D3D12_CPU_DESCRIPTOR_HANDLE nullHandle;
+      nullHandle.ptr = (SIZE_T)getSrvHandle(slot);
+      mD3DDevice->CreateShaderResourceView(NULL, &nullDesc, nullHandle);
+      noteSrvDimension(slot, nullDims[i]);
+      mNullSrvs[nullDims[i]] = slot;
+   }
+   mNullSrv = mNullSrvs[D3D12_SRV_DIMENSION_TEXTURE2D];
 
    D3D12_HEAP_PROPERTIES heap = {};
    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -2470,7 +2503,7 @@ ID3D12PipelineState* GFXD3D12Device::_getPipeline(GFXPrimitiveType primType)
    return pso;
 }
 
-U32 GFXD3D12Device::_unitSrv(U32 unit) const
+U32 GFXD3D12Device::_unitSrv(U32 unit, U32 dim) const
 {
    // A unit sampling an image being written reads nothing, as D3D11 unbinds
    // it: a bound target, or a storage texture of the next dispatch.
@@ -2481,7 +2514,25 @@ U32 GFXD3D12Device::_unitSrv(U32 unit) const
    for (U32 s = 0; s < StorageUnits && srv != U32_MAX; s++)
       if (mStorageImages[s] && mStorageImages[s]->getSrv() == srv)
          srv = U32_MAX;
-   return srv != U32_MAX ? srv : mNullSrv;
+
+   // Nothing, or a view of another kind than the shader reads (a 2D view for
+   // a TextureCube is undefined), reads the null view of the shader's kind.
+   const U32 nullSrv = dim <= D3D12_SRV_DIMENSION_TEXTURECUBEARRAY && mNullSrvs[dim] != U32_MAX ? mNullSrvs[dim] : mNullSrv;
+   if (srv == U32_MAX)
+      return nullSrv;
+   if (dim && mSrvDims[srv] && mSrvDims[srv] != dim && nullSrv != mNullSrv)
+   {
+      static U32 sReported[D3D12_SRV_DIMENSION_TEXTURECUBEARRAY + 1] = {};
+      const U32 bit = 1u << getMin((U32)mSrvDims[srv], 31u);
+      if (!(sReported[dim] & bit))
+      {
+         sReported[dim] |= bit;
+         Con::warnf("D3D12: texture unit %u of %s has a view of dimension %u where the shader reads %u; it reads nothing",
+                    unit, mCurrentShader ? mCurrentShader->getPixelShaderFile().c_str() : "", (U32)mSrvDims[srv], dim);
+      }
+      return nullSrv;
+   }
+   return srv;
 }
 
 void GFXD3D12Device::setStorageTexture(U32 unit, GFXTextureObject* texture, U32 mip)
@@ -2571,7 +2622,7 @@ void GFXD3D12Device::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
    UINT ones[TableSize + StorageUnits];
    for (U32 i = 0; i < TableSize; i++)
    {
-      srcs[i].ptr = (SIZE_T)getSrvHandle(_unitSrv(i));
+      srcs[i].ptr = (SIZE_T)getSrvHandle(_unitSrv(i, shader->getTextureDim(i)));
       ones[i] = 1;
    }
    for (U32 i = 0; i < StorageUnits; i++)
@@ -2842,6 +2893,12 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
    // the texture table to be written again too.
    const U32 samplerTable = _getSamplerTable(mStateBlock);
 
+   // A shader that reads other kinds of textures may need other null views.
+   if (shader->getTextureDimKey() != mTableDimKey)
+   {
+      mTableDimKey = shader->getTextureDimKey();
+      mSrvDirty = true;
+   }
    if (mSrvDirty)
    {
       U64 cpu, gpu;
@@ -2850,7 +2907,7 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
       UINT ones[TableSize];
       for (U32 i = 0; i < TableSize; i++)
       {
-         srcs[i].ptr = (SIZE_T)getSrvHandle(_unitSrv(i));
+         srcs[i].ptr = (SIZE_T)getSrvHandle(_unitSrv(i, shader->getTextureDim(i)));
          ones[i] = 1;
       }
       D3D12_CPU_DESCRIPTOR_HANDLE dst;

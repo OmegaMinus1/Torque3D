@@ -311,6 +311,7 @@ bool GFXD3D12Image::create(GFXFormat format, ViewType viewType, U32 width, U32 h
    D3D12_CPU_DESCRIPTOR_HANDLE handle;
    handle.ptr = (SIZE_T)device->getSrvHandle(mSrv);
    device->getD3DDevice()->CreateShaderResourceView(mResource, &srv, handle);
+   device->noteSrvDimension(mSrv, srv.ViewDimension);
 
    // Ray tracing reads 2D textures and cube maps by index.
    if ((viewType == View2D || viewType == ViewCube) && !(usage & UsageDepth))
@@ -485,6 +486,7 @@ U32 GFXD3D12Image::getMipSrv(U32 mip, U32 layer)
    D3D12_CPU_DESCRIPTOR_HANDLE h;
    h.ptr = (SIZE_T)device->getSrvHandle(index);
    device->getD3DDevice()->CreateShaderResourceView(mResource, &desc, h);
+   device->noteSrvDimension(index, desc.ViewDimension);
    TargetView view = { key, index };
    mTargetViews.push_back(view);
    return index;
