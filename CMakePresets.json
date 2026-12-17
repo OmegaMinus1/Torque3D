@@ -38,12 +38,30 @@
       "displayName": "Linux debug (OpenGL and experimental Vulkan)",
       "inherits": "linux-vulkan",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "windows",
+      "displayName": "Windows (Vulkan, D3D12, D3D11 and OpenGL)",
+      "description": "Visual Studio 2026, x64. The game picks Vulkan, then D3D12 on GPUs that pass the ray tracing gate, then D3D11; the game goes to My Projects/Torque3D/game.",
+      "generator": "Visual Studio 18 2026",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "TORQUE_APP_NAME": "Torque3D",
+        "TORQUE_VULKAN": "ON",
+        "TORQUE_D3D12": "ON",
+        "VCPKG_ROOT": "${sourceDir}/build/vcpkg"
+      }
     }
   ],
   "buildPresets": [
     { "name": "linux", "configurePreset": "linux" },
     { "name": "linux-debug", "configurePreset": "linux-debug" },
     { "name": "linux-vulkan", "configurePreset": "linux-vulkan" },
-    { "name": "linux-vulkan-debug", "configurePreset": "linux-vulkan-debug" }
+    { "name": "linux-vulkan-debug", "configurePreset": "linux-vulkan-debug" },
+    { "name": "windows", "configurePreset": "windows", "configuration": "RelWithDebInfo" },
+    { "name": "windows-release", "configurePreset": "windows", "configuration": "Release" },
+    { "name": "windows-debug", "configurePreset": "windows", "configuration": "Debug" }
   ]
 }

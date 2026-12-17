@@ -5,9 +5,10 @@
 This is [OmegaMinus1/Torque3D](https://github.com/OmegaMinus1/Torque3D), a fork of [TorqueGameEngines/Torque3D](https://github.com/TorqueGameEngines/Torque3D). The branch [`vulkan/m0-shader-prep`](https://github.com/OmegaMinus1/Torque3D/tree/vulkan/m0-shader-prep) adds a Vulkan renderer, which on Linux is built and used by default. OpenGL is still built alongside it, and the engine falls back to OpenGL on machines without a Vulkan driver.
 
 * **What works, and what doesn't yet:** [`Engine/source/gfx/Vulkan/STATUS.md`](Engine/source/gfx/Vulkan/STATUS.md) compares the backend with D3D11 and GL, call by call, and records what has been measured.
-* **Tested on:** AMD on Linux (RADV). NVIDIA and Intel runs come next; Windows builds of the Vulkan renderer are not verified yet, so it stays off there.
+* **Tested on:** AMD on Linux (RADV), and an NVIDIA RTX 5060 on Windows 11 (Vulkan and D3D12). Intel and the other NVIDIA and AMD cards come next.
+* **Windows:** Vulkan and a Direct3D 12 renderer with DXR, with D3D11 kept as the fallback. [`Engine/source/gfx/D3D12/STATUS.md`](Engine/source/gfx/D3D12/STATUS.md) says what the D3D12 renderer does and how it compares with D3D11 and Vulkan.
 * **Script documentation (unofficial):** [basv.dev/Torque3D/Docs/Unofficial](https://basv.dev/Torque3D/Docs/Unofficial/), a reference for every class, function and global the scripts can reach, generated from this fork with `exportScriptAPI()` and `Tools/docgen`.
-* **Build it on Linux:** see [Building on Linux](#building-on-linux) below; check the [requirements](#requirements-for-this-fork) first.
+* **Build it:** see [Building on Linux](#building-on-linux), [Building on Windows](#building-on-windows) or [Building on macOS](#building-on-macos-apple-silicon) below; check the [requirements](#requirements-for-this-fork) first.
 * **Demo levels and test harness:** a separate repository, private, by invitation only. Ask the fork's owner for access.
 
 This fork follows upstream Torque3D's roadmap and doesn't open pull requests against it unless the maintainers ask.
@@ -28,7 +29,12 @@ This fork follows upstream Torque3D's roadmap and doesn't open pull requests aga
 
 **macOS (Apple silicon):** a native Metal renderer with ray tracing, built and tested on an M5 with macOS 26.6 and Xcode 26.6; OpenGL is still built alongside. Build steps are under [Building on macOS](#building-on-macos-apple-silicon) below.
 
-**Windows:** builds as upstream does, on D3D11 or OpenGL. The Vulkan renderer stays off on Windows until its build is verified.
+**Windows:** Windows 10 or 11, 64-bit; Visual Studio 2026 to build. Build steps are under [Building on Windows](#building-on-windows) below. The game picks its renderer at start:
+* **Vulkan** where there is a Vulkan 1.3 driver (current NVIDIA, AMD and Intel drivers have one), with ray tracing on GPUs that support it, as on Linux.
+* Otherwise **Direct3D 12 with ray tracing (DXR)**, on GPUs that pass the ray tracing gate: feature level 12_1, DXR tier 1.1, shader model 6.6 and resource binding tier 3. That means NVIDIA RTX 20 series or newer, AMD RX 6000 or newer, Intel Arc, on Windows 11 or a recent Windows 10 with current drivers.
+* Otherwise **Direct3D 11**, unchanged from upstream, without ray tracing; then OpenGL.
+
+Pick a renderer in Options → Video ("Auto" is the default) or with `-vulkan`, `-d3d12`, `-d3d11` or `-opengl`. A renderer that can't run on the machine (a D3D12 choice on a GPU that fails the gate, say) logs why and falls back to the automatic choice.
 
 ---
 
@@ -126,6 +132,21 @@ Each builds in `build/<preset>`. Without presets, pass `-DTORQUE_APP_NAME=<name>
 ```
 
 It starts on Vulkan, which needs a Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu, or your GPU vendor's); without one it falls back to OpenGL. Pick the renderer in Options → Video, or on the command line with `-vulkan` or `-opengl`.
+
+## Building on Windows
+
+**1. Install the tools:** Visual Studio 2026 with the "Desktop development with C++" workload, CMake 3.21 or newer (Visual Studio's own works) and Git.
+
+**2. Configure and build** from the repository's root, in a Developer PowerShell:
+
+```powershell
+cmake --preset windows
+cmake --build --preset windows
+```
+
+The first configure fetches vcpkg into `build/vcpkg` and builds the libraries, including the DXC shader compiler, which takes a while. The configure preset `windows` builds Vulkan, D3D12, D3D11 and OpenGL into one executable in `build/windows`. The build presets are `windows` (optimised with debug info), `windows-release` and `windows-debug`.
+
+**3. Run** the game in `My Projects/Torque3D/game`: `Torque3D.exe` from `windows-release`, `Torque3D_OPTIMIZEDDEBUG.exe` from `windows`, `Torque3D_DEBUG.exe` from `windows-debug`. For debugging D3D12, set `TORQUE_D3D12_DEBUG=1` for the debug layer and DRED, or `=2` to add GPU-based validation; messages go to the console log.
 
 ## Building on macOS (Apple silicon)
 
