@@ -161,6 +161,46 @@ bool rtLocalLight(int i, RTSurface s, float3 V, float through, out float3 light,
    return true;
 }
 
+/// Light i's radiance arriving at P (its colour, cookie, falloff and spot
+/// cone; no shadow), for surfaces lit from every side (hair), which weigh it
+/// by their own scattering. False when none arrives. As rtLocalLight, less
+/// the surface: Ln toward the light, dist to it, shadowed when it casts.
+bool rtLocalLightRadiance(int i, float3 P, out float3 radiance, out bool shadowed, out float3 Ln, out float dist)
+{
+   radiance = 0;
+   shadowed = false;
+   Ln = float3(0, 0, 1);
+   dist = 0.0;
+   const float4 pos = rtLightPos[i];
+   const float3 L = pos.xyz - P;
+   const float sqrDist = dot(L, L);
+   const float sqrRadius = pos.w * pos.w;
+   if (sqrDist >= sqrRadius)
+      return false;
+   dist = sqrt(sqrDist);
+   Ln = L / max(dist, 1e-4);
+   const float f = saturate(1.0 - (sqrDist / sqrRadius) * (sqrDist / sqrRadius));
+   float attenuation = f * f / max(sqrDist, 1e-4);
+   if (rtLightDir[i].w > 0.5)
+   {
+      const float cd = max(dot(rtLightDir[i].xyz, -Ln), 0.0);
+      const float a = saturate((cd - rtLightSpot[i].x / (cd * 1.001)) / rtLightSpot[i].y);
+      attenuation *= a * a;
+   }
+   if (attenuation <= 0.0)
+      return false;
+   float4 color = rtLightColor[i];
+   if (rtLightSpot[i].z >= 0.0)
+   {
+      color.rgb *= rtLightDir[i].w > 0.5 ? rtSpotCookie(i, P) : rtPointCookie(i, P);
+      if (all(color.rgb <= 0.0))
+         return false;
+   }
+   shadowed = color.w > 0.5;
+   radiance = color.rgb * attenuation;
+   return true;
+}
+
 // All the lights' light leaving surface s toward V. One shadow ray site for
 // them all: each place a shader traces from is inlined whole.
 float3 rtLocalLights(RTSurface s, float3 V, float through = 0.0)
