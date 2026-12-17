@@ -266,9 +266,10 @@ void GFXD3D11ShaderConstBuffer::internalSet(GFXShaderConstHandle* handle, const 
          case GFXSCT_Float3x3:
          case GFXSCT_Float4x3:
          case GFXSCT_Float4x4:
+            // On to the next stage: a matrix both stages read (a water shader's
+            // modelMat) must reach the pixel shader's buffer too.
             setMatrix(constDesc, size, data, basePointer);
-            return;
-            break;
+            continue;
             // TODO add other AlignedVector here
          case GFXSCT_Float2:
             if (size > sizeof(Point2F))
