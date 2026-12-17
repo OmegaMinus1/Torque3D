@@ -84,10 +84,10 @@ Each step is done when it matches Vulkan's picture (pixdiff with the denoiser fr
 
 ## Phase 6: the fallback itself
 
-- [ ] Adapter choice on Windows: D3D12 when the gate passes, else D3D11. Today the order is Vulkan, then D3D11, then GL, in `gfxInit.cpp`. Decide where D3D12 and Vulkan sit relative to each other on Windows.
-- [ ] Command line `-d3d12` and `-d3d11`, a renderer choice in Options → Video, saved in prefs. A saved D3D12 choice on a machine that no longer passes the gate falls back with a message.
-- [ ] If D3D12 creation fails at start (driver, missing Agility SDK), retry on D3D11 in the same run.
-- [ ] Scripts already ask `isRayTracingSupported()`, so the RT options grey out on D3D11 with no further work. Check that every RT menu and editor item does.
+- [x] Adapter choice on Windows (2026-12-16, `70cae40b2`): Vulkan, then D3D12 past the gate, then D3D11, then GL (`GFXInit::pickAutomatically`). Vulkan first by choice: the same renderer as Linux and macOS, and faster at rendering take003 here (22:26 against 25:27).
+- [x] (`cc3366f56`, `86044394a`) Command line `-d3d12` and `-d3d11`, a renderer choice in Options → Video, saved in prefs. A saved D3D12 choice on a machine that no longer passes the gate falls back with a message.
+- [x] If D3D12 creation fails at start, fall back in the same run (`70cae40b2`, `cc3366f56`): adapter enumeration makes a real D3D12 device, so a driver that can't leaves no D3D12 adapter and the request falls back to the automatic choice before any window exists. A failure after that (in `init`) still stops with a message. No Agility SDK is used.
+- [x] Checked (`0f2122e64`): the Options ray tracing sub-group, the movie maker, the RT post effects and the world editor's path trace item ask `isRayTracingSupported()`. HDRPostFX and the hitch log didn't; fixed.
 
 ## Phase 7: testing and tools
 
