@@ -24,6 +24,7 @@
 #include "core/stream/fileStream.h"
 #include "core/strings/unicode.h"
 #include "core/util/journal/process.h"
+#include "core/frameAllocator.h"
 #include "gfx/D3D11/gfxD3D11Device.h"
 #include "gfx/D3D11/gfxD3D11CardProfiler.h"
 #include "gfx/D3D11/gfxD3D11VertexBuffer.h"
@@ -108,6 +109,8 @@ GFXD3D11Device::GFXD3D11Device(U32 index)
    mLastGeoShader = NULL;
    mLastCompShader = NULL;
    mComputeOutputMask = 0;
+   mLogDebugMessages = false;
+   mDebugMessageCount = 0;
 
    mCanCurrentlyRender = false;
    mTextureManager = NULL;
@@ -149,6 +152,15 @@ GFXD3D11Device::GFXD3D11Device(U32 index)
 
 GFXD3D11Device::~GFXD3D11Device()
 {
+   if (mLogDebugMessages)
+   {
+      _logDebugMessages();
+      String counts;
+      for (Map<S32, U32>::Iterator it = mDebugMessageCounts.begin(); it != mDebugMessageCounts.end(); ++it)
+         counts += String::ToString(" #%d x%u", it->key, it->value);
+      Con::printf("D3D11 debug layer total, errors and warnings: %u%s", mDebugMessageCount, counts.c_str());
+   }
+
    // Release our refcount on the current stateblock object
    mCurrentStateBlock = NULL;
 
@@ -464,6 +476,15 @@ void GFXD3D11Device::init(const GFXVideoMode &mode, PlatformWindow *window)
    createDeviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
    mDebugLayers = true;
 #endif
+   // TORQUE_D3D11_DEBUG=1: the debug layer in any build, with its messages in the console
+   // ("D3D11 debug layer: ", after each frame).
+   const char* debugEnv = getenv("TORQUE_D3D11_DEBUG");
+   if (debugEnv && debugEnv[0] == '1')
+   {
+      createDeviceFlags |= D3D11_CREATE_DEVICE_DEBUG;
+      mDebugLayers = true;
+      mLogDebugMessages = true;
+   }
 
    // TODO support at least feature level 10 to match GL
    D3D_FEATURE_LEVEL pFeatureLevels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1 };
@@ -481,9 +502,8 @@ void GFXD3D11Device::init(const GFXVideoMode &mode, PlatformWindow *window)
       &mFeatureLevel,
       &mD3DDeviceContext);
 
-   if(FAILED(hres))
+   if(FAILED(hres) && (createDeviceFlags & D3D11_CREATE_DEVICE_DEBUG))
    {
-      #ifdef TORQUE_DEBUG
       //try again without debug device layer enabled
       createDeviceFlags &= ~D3D11_CREATE_DEVICE_DEBUG;
       hres = D3D11CreateDevice(NULL,
@@ -502,10 +522,10 @@ void GFXD3D11Device::init(const GFXVideoMode &mode, PlatformWindow *window)
 
       Con::warnf("GFXD3D11Device::init - Debug layers not detected!");
       mDebugLayers = false;
-      #else
-         AssertFatal(false, "GFXD3D11Device::init - D3D11CreateDeviceAndSwapChain failed!");
-      #endif
+      mLogDebugMessages = false;
    }
+   else if (FAILED(hres))
+      AssertFatal(false, "GFXD3D11Device::init - D3D11CreateDeviceAndSwapChain failed!");
 
    //set the fullscreen state here if we need to
    if(mode.fullScreen)
@@ -516,9 +536,7 @@ void GFXD3D11Device::init(const GFXVideoMode &mode, PlatformWindow *window)
          AssertFatal(false, "GFXD3D11Device::init- Failed to set fullscreen state!");
       }
    }
-#ifdef TORQUE_DEBUG
-   _suppressDebugMessages();
-#endif
+   _suppressDebugMessages();   // (does nothing without the debug layer)
 
    mTextureManager = new GFXD3D11TextureManager();
 
@@ -880,6 +898,37 @@ void GFXD3D11Device::clearColorAttachment(const U32 attachment, const LinearColo
 void GFXD3D11Device::endSceneInternal()
 {
    mCanCurrentlyRender = false;
+   if (mLogDebugMessages)
+      _logDebugMessages();
+}
+
+void GFXD3D11Device::_logDebugMessages()
+{
+   // The first few of each kind, so a message that repeats every frame can't hide the others; the counts of
+   // each kind at exit.
+   static const U32 MaxLoggedPerId = 3;
+   ID3D11InfoQueue* queue = NULL;
+   if (!mD3DDevice || FAILED(mD3DDevice->QueryInterface(__uuidof(ID3D11InfoQueue), (void**)&queue)))
+      return;
+   const UINT64 count = queue->GetNumStoredMessages();
+   for (UINT64 i = 0; i < count; i++)
+   {
+      SIZE_T size = 0;
+      if (FAILED(queue->GetMessage(i, NULL, &size)) || !size)
+         continue;
+      FrameAllocatorMarker mem;
+      D3D11_MESSAGE* msg = (D3D11_MESSAGE*)mem.alloc(size);
+      if (FAILED(queue->GetMessage(i, msg, &size)) || msg->Severity > D3D11_MESSAGE_SEVERITY_WARNING)
+         continue;
+      mDebugMessageCount++;
+      const U32 seen = ++mDebugMessageCounts[(S32)msg->ID];
+      if (seen <= MaxLoggedPerId)
+         Con::errorf("D3D11 debug layer: %s #%d: %s%s",
+                     msg->Severity == D3D11_MESSAGE_SEVERITY_WARNING ? "warning" : "error", (S32)msg->ID,
+                     msg->pDescription, seen == MaxLoggedPerId ? " (more of these are only counted)" : "");
+   }
+   queue->ClearStoredMessages();
+   SAFE_RELEASE(queue);
 }
 
 void GFXD3D11Device::_updateRenderTargets()

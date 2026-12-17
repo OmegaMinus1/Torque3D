@@ -151,6 +151,11 @@ protected:
    // String for use with shader macros in the form of shader model version * 10
    String mShaderModel;
    bool mDebugLayers;
+   /// TORQUE_D3D11_DEBUG=1: the debug layer's errors and warnings go to the console after each frame.
+   bool mLogDebugMessages;
+   U32 mDebugMessageCount;
+   Map<S32, U32> mDebugMessageCounts;   ///< by message ID
+   void _logDebugMessages();
 
    DXGI_SAMPLE_DESC mMultisampleDesc;
 
