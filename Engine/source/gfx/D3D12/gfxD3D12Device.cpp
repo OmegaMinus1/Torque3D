@@ -91,6 +91,7 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
      mAllowTearing(false),
      mDebugCallbackCookie(0),
      mDebugMessages(0),
+     mVideoMemoryMB(0),
      mFeatureLevel(0),
      mRaytracingTier(0),
      mShaderModel(0),
@@ -341,12 +342,18 @@ bool GFXD3D12Device::_createDevice()
 
    DXGI_ADAPTER_DESC1 desc;
    adapter->GetDesc1(&desc);
+   mVideoMemoryMB = (U32)(desc.DedicatedVideoMemory >> 20);
+   // The driver's version, as DXGI reports it for the user-mode driver.
+   LARGE_INTEGER umd;
+   if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+      mDriverVersion = String::ToString("%u.%u.%u.%u", (U32)HIWORD(umd.HighPart), (U32)LOWORD(umd.HighPart),
+                                        (U32)HIWORD(umd.LowPart), (U32)LOWORD(umd.LowPart));
    const bool created = D3D12_CHECK(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&mD3DDevice)));
    adapter->Release();
    if (!created)
       return false;
    mD3DDevice->SetName(L"Torque D3D12 device");
-   Con::printf("D3D12: %s, %u MB dedicated video memory", getAdapter().getName(), (U32)(desc.DedicatedVideoMemory >> 20));
+   Con::printf("D3D12: %s, %u MB dedicated video memory, driver %s", getAdapter().getName(), mVideoMemoryMB, mDriverVersion.c_str());
 
    if (mDebugLayer)
    {
@@ -607,7 +614,7 @@ void GFXD3D12Device::init(const GFXVideoMode& mode, PlatformWindow* window){
       return;
    }
 
-   mCardProfiler = new GFXD3D12CardProfiler(getAdapter().getName());
+   mCardProfiler = new GFXD3D12CardProfiler(getAdapter().getName(), mDriverVersion, mVideoMemoryMB);
    mCardProfiler->init();
 
    // Colours are RGBA in memory, as on Vulkan and GL (gfxD3D12Texture.cpp:

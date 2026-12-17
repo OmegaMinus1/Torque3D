@@ -40,7 +40,7 @@ class GFXD3D12CardProfiler : public GFXCardProfiler
    typedef GFXCardProfiler Parent;
 
 public:
-   GFXD3D12CardProfiler(const String& adapterName);
+   GFXD3D12CardProfiler(const String& adapterName, const String& driverVersion, U32 videoMemoryMB);
 
    const String& getRendererString() const override { return mRendererString; }
    void init() override;
@@ -53,6 +53,8 @@ protected:
 private:
    String mRendererString;
    String mAdapterName;
+   String mDriverVersion;
+   U32 mVideoMemoryMB;
 };
 
 struct GFXD3D12StateBlockData;   // gfxD3D12Pipeline.h

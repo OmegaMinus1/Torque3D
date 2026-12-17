@@ -684,6 +684,8 @@ private:
    bool mAllowTearing;
    U32 mDebugCallbackCookie;
    U32 mDebugMessages;                 ///< errors and warnings the debug layer sent
+   U32 mVideoMemoryMB;                 ///< the adapter's dedicated video memory, for the card profiler
+   String mDriverVersion;              ///< the user-mode driver's version, a.b.c.d
 
    // The capability gate (WORKLIST.md, decision 1), logged at start.
    U32 mFeatureLevel;

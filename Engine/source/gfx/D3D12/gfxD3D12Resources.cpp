@@ -31,9 +31,11 @@
 // GFXD3D12CardProfiler
 //-----------------------------------------------------------------------------
 
-GFXD3D12CardProfiler::GFXD3D12CardProfiler(const String& adapterName)
+GFXD3D12CardProfiler::GFXD3D12CardProfiler(const String& adapterName, const String& driverVersion, U32 videoMemoryMB)
    : mRendererString("D3D12"),
-     mAdapterName(adapterName)
+     mAdapterName(adapterName),
+     mDriverVersion(driverVersion),
+     mVideoMemoryMB(videoMemoryMB)
 {
 }
 
@@ -41,8 +43,8 @@ void GFXD3D12CardProfiler::init()
 {
    mCardDescription = mAdapterName;
    mChipSet = mAdapterName;
-   mVersionString = "Direct3D 12 (skeleton)";
-   mVideoMemory = 0;
+   mVersionString = mDriverVersion.isNotEmpty() ? mDriverVersion : String("unknown");
+   mVideoMemory = mVideoMemoryMB;
 
    Parent::init();
 }
