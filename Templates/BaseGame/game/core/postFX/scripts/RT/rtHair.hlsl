@@ -182,6 +182,25 @@ bool rtHairFrame(float3 N, float3 T, float3 wo, out float3 x, out float3 y, out 
    return true;
 }
 
+/// A strand hit's normal as the round strand has it where the ray crossed:
+/// facing the viewer (toward V), its offset across the strand (Chiang's h)
+/// the hit's. N points out of the axis toward the hit; offset is the hit's
+/// distance from the axis over the radius there (rtGetSurface's
+/// fibreOffset): 1 on a curve's round surface, less inside the strand,
+/// where triangle ribbons are hit. Seen across the strand, every point of
+/// the ray inside it lies the same way off the axis, so a ribbon's hit
+/// gives h exactly.
+float3 rtHairViewNormal(float3 N, float3 T, float3 V, float offset)
+{
+   float3 x, y, z;
+   float h;
+   if (!rtHairFrame(N, T, V, x, y, z, h))
+      return N;
+   const float3 n = N - x * dot(N, x);
+   h = dot(n, n) > 1e-10 ? clamp(-dot(normalize(n), z) * offset, -0.999, 0.999) : 0.0;
+   return normalize(y * sqrt(1.0 - h * h) - z * h);
+}
+
 /// What the cuticle's tilt does to the view's angle for path p.
 void rtHairTilt(RTHair H, int p, float sinO, float cosO, out float sinOp, out float cosOp)
 {

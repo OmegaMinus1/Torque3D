@@ -212,6 +212,7 @@ struct RTSurface
    float ao;
    float3 emission;       ///< Light it gives off, as the deferred glow features add it.
    float3 T;              ///< Hair (RT_MAT_HAIR): the fibre's direction, world; 0 for other surfaces.
+   float fibreOffset;     ///< Hair: the hit's distance from the fibre's axis over its radius there (rtHairViewNormal).
    uint flags;
    bool valid;
 };
@@ -565,6 +566,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.ao = 1.0;
    s.emission = 0;
    s.T = 0;
+   s.fibreOffset = 1.0;
    s.flags = 0;
    if (rtTablesValid == 0 || hit.instanceIndex >= (uint)rtInstanceCount)
       return s;
@@ -588,8 +590,11 @@ RTSurface rtGetSurface(RTHitInput hit)
    else if (inst.kind == RT_KIND_CURVE)
    {
       // A round segment between two points, its radius blended along it
-      // (a linear swept sphere). The hit's place along it, and the normal
-      // out of its axis there, leaning by its taper.
+      // (a linear swept sphere), hit as that or as two crossed triangle
+      // ribbons through its axis (four triangles a segment, each with
+      // the segment's record). The hit's place along it, and the normal
+      // out of its axis there, leaning by its taper; a ribbon's hit lies
+      // inside the strand, as far out as fibreOffset says.
       const uint4 seg = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(hit.primitiveIndex) * 16, 16);
       const float4 a = vk::RawBufferLoad<float4>(inst.vertices + uint64_t(seg.x) * 16, 16);
       const float4 b = vk::RawBufferLoad<float4>(inst.vertices + uint64_t(seg.x + 1) * 16, 16);
@@ -601,6 +606,7 @@ RTSurface rtGetSurface(RTHitInput hit)
       float3 radial = p - (a.xyz + axis * u);
       radial -= dir * dot(radial, dir);
       const float rl = length(radial);
+      s.fibreOffset = rl / max(lerp(a.w, b.w, u), 1e-9);
       // At an end cap, or a hit right on the axis: no side to lean from.
       radial = rl > 1e-9 ? radial / rl : (abs(dir.z) < 0.9 ? normalize(cross(dir, float3(0, 0, 1)))
                                                            : normalize(cross(dir, float3(1, 0, 0))));

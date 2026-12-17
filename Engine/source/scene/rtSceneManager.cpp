@@ -79,6 +79,7 @@ F32 RTSceneManager::smStaticRecenter = 0.25f;
 F32 RTSceneManager::smFarRadius = 2000.0f;
 bool RTSceneManager::smGroundCover = true;
 bool RTSceneManager::smGroundCoverUnseen = false;
+bool RTSceneManager::smHairCurves = false;
 F32 RTSceneManager::smFarMinSize = 0.01f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
@@ -137,6 +138,11 @@ MODULE_BEGIN( RTSceneManager )
          "Fill and trace GroundCover cells out of view too (behind the camera), for their shadows, reflections "
          "and bounced light, at some cost to every ray near the ground (about 1.5 ms of local light shadows "
          "on Pacific). The path tracer does this whatever this says. Default off.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::hairCurves", TypeBool, &RTSceneManager::smHairCurves,
+         "Trace HairStrands as the device's own curves (linear swept spheres, Vulkan on NVIDIA RTX) where it "
+         "has them. Off (the default), hair is traced as two crossed triangle ribbons a segment on every "
+         "device; both shade alike.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::farRadius", TypeF32, &RTSceneManager::smFarRadius,
          "The far ring: still objects (TSStatics, forest items) out to this distance join the static TLAS at "
@@ -2474,19 +2480,95 @@ void RTSceneManager::_addMeshRoad(MeshRoad* road, U32 objectIndex)
                      geo.indices, geo.triMaterials, materials, MatrixF::Identity, objectIndex);
 }
 
+static void buildHairRibbons(const HairStrands::Curves& curves, Vector<Point3F>& positions, Vector<U32>& indices)
+{
+   // Two ribbons a point, through the strand's axis and square to each
+   // other: four corners a point, the ribbons' sides. Their frame is
+   // carried along each strand (turned only as much as the strand turns),
+   // so neighbouring segments meet edge to edge. Seen from the side, two
+   // ribbons of half width w show between 0.71 w and w (0.90 w on average):
+   // a little wider than the strand, they show its width on average.
+   const F32 widen = 1.1f;
+   const Vector<Point3F>& pts = curves.points;
+   const Vector<U32>& segs = curves.segments;
+   positions.setSize(pts.size() * 4);
+   for (U32 i = 0; i < pts.size(); i++)
+      for (U32 k = 0; k < 4; k++)
+         positions[i * 4 + k] = pts[i];
+   indices.setSize(segs.size() * 12);
+   Point3F ref(0, 0, 1);
+   for (U32 s = 0; s < segs.size(); s++)
+   {
+      const U32 p = segs[s];
+      const bool start = s == 0 || segs[s - 1] + 1 != p;
+      const bool goesOn = s + 1 < segs.size() && segs[s + 1] == p + 1;
+      Point3F dir = pts[p + 1] - pts[p];
+      if (dir.lenSquared() < 1e-20f)
+         dir.set(0, 0, 1);
+      dir.normalize();
+      // The point's own direction: between its segments.
+      for (U32 end = start ? 0 : 1; end < 2; end++)
+      {
+         const U32 q = p + end;
+         Point3F t = dir;
+         if (end == 1 && goesOn)
+         {
+            Point3F next = pts[q + 1] - pts[q];
+            if (next.lenSquared() > 1e-20f)
+            {
+               next.normalize();
+               t += next;
+               if (t.lenSquared() < 1e-12f)
+                  t = dir;
+               t.normalize();
+            }
+         }
+         if (end == 0)
+            ref = mFabs(t.z) < 0.9f ? Point3F(0, 0, 1) : Point3F(1, 0, 0);
+         Point3F e1 = ref - t * mDot(ref, t);
+         if (e1.lenSquared() < 1e-12f)
+            e1 = mFabs(t.z) < 0.9f ? mCross(t, Point3F(0, 0, 1)) : mCross(t, Point3F(1, 0, 0));
+         e1.normalize();
+         ref = e1;
+         Point3F e2 = mCross(t, e1);
+         const F32 w = curves.radii[q] * widen;
+         positions[q * 4 + 0] = pts[q] + e1 * w;
+         positions[q * 4 + 1] = pts[q] - e1 * w;
+         positions[q * 4 + 2] = pts[q] + e2 * w;
+         positions[q * 4 + 3] = pts[q] - e2 * w;
+      }
+      const U32 a = p * 4, b = (p + 1) * 4;
+      U32* idx = indices.address() + s * 12;
+      for (U32 r = 0; r < 2; r++)
+      {
+         const U32 o = r * 2;
+         idx[r * 6 + 0] = a + o;
+         idx[r * 6 + 1] = a + o + 1;
+         idx[r * 6 + 2] = b + o;
+         idx[r * 6 + 3] = a + o + 1;
+         idx[r * 6 + 4] = b + o + 1;
+         idx[r * 6 + 5] = b + o;
+      }
+   }
+}
+
 void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
 {
-   // Strands are traced as curves only where the device has them; the
-   // triangle fallback comes later.
-   if (!GFX->getRayTracingCaps().curves)
-      return;
+   // As the device's curves where it has them and they're wanted; on every
+   // device else as triangles: each segment two ribbons through its axis,
+   // square to each other. Both keep the same hit data (a record a
+   // primitive naming its segment's first point; the points with their
+   // radii), and the shaders find where a ray crossed the round strand
+   // from it, whichever it hit.
+   const bool asCurves = smHairCurves && GFX->getRayTracingCaps().curves;
    RoadEntry& entry = mHair[hair->getId()];
    entry.lastSeenFrame = mFrame;
    const HairStrands::Curves& curves = hair->getCurves();
    if (curves.segments.empty())
       return;
+   const U32 version = curves.version * 2 + (asCurves ? 1 : 0);
    const bool hitData = _wantsHitData();
-   if (entry.version != curves.version || !entry.blas)
+   if (entry.version != version || !entry.blas)
    {
       if (!_canBuild())
       {
@@ -2496,29 +2578,45 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
       }
       else
       {
-         entry.version = curves.version;
+         entry.version = version;
          entry.blas = NULL;
          entry.hit = HitData();
          mBuildsThisFrame++;
+         // Primitives a segment: one curve, or four ribbon triangles.
+         const U32 perSeg = asCurves ? 1 : 4;
+         Vector<Point3F> ribbon;
+         Vector<U32> tris;
          GFXAccelGeometryDesc geom;
-         geom.type = GFXAccelGeometryDesc::Curves;
-         geom.positions = curves.points.address();
-         geom.radii = curves.radii.address();
-         geom.vertexCount = curves.points.size();
-         geom.indices = curves.segments.address();
-         geom.indexCount = curves.segments.size();
+         if (asCurves)
+         {
+            geom.type = GFXAccelGeometryDesc::Curves;
+            geom.positions = curves.points.address();
+            geom.radii = curves.radii.address();
+            geom.vertexCount = curves.points.size();
+            geom.indices = curves.segments.address();
+            geom.indexCount = curves.segments.size();
+         }
+         else
+         {
+            buildHairRibbons(curves, ribbon, tris);
+            geom.positions = ribbon.address();
+            geom.vertexCount = ribbon.size();
+            geom.indices = tris.address();
+            geom.indexCount = tris.size();
+         }
          entry.blas = GFX->createBottomAccel(&geom, 1);
          if (entry.blas && hitData)
          {
-            // Segments: uint4 (first point, 0, 0, material slot). Points:
-            // float4 (position, radius).
-            const U32 segBytes = curves.segments.size() * 16;
+            // Primitives: uint4 (segment's first point, 0, 0, material
+            // slot). Points: float4 (position, radius).
+            const U32 prims = curves.segments.size() * perSeg;
+            const U32 segBytes = prims * 16;
             Vector<U8> data;
             data.setSize(segBytes + curves.points.size() * 16);
             U32* seg = (U32*)data.address();
-            for (U32 i = 0; i < curves.segments.size(); i++)
+            for (U32 i = 0; i < prims; i++)
             {
-               seg[i * 4 + 0] = curves.segments[i];
+               seg[i * 4 + 0] = curves.segments[i / perSeg];
                seg[i * 4 + 1] = 0;
                seg[i * 4 + 2] = 0;
                seg[i * 4 + 3] = 0;
@@ -2547,6 +2645,8 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    inst.bottom = entry.blas;
    inst.customIndex = objectIndex;
    inst.mask = GFXAccelInstance::MaskOpaque | GFXAccelInstance::MaskShadow | GFXAccelInstance::MaskReflection;
+   // Ribbons have no outside: every ray meets them from either face.
+   inst.cullDisable = true;
    const U32 materialBase = mSlots.size();
    if (hitData)
       mSlots.push_back(_addPlainMaterial(hair->getHairColor(), hair->getRoughness(),

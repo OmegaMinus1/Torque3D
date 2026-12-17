@@ -114,6 +114,7 @@ public:
    static F32 smFarRadius;           ///< Static objects out to here, at their lowest detail (the far ring).
    static bool smGroundCover;        ///< Trace GroundCover billboards.
    static bool smGroundCoverUnseen;  ///< And their cells out of view (the path tracer always).
+   static bool smHairCurves;         ///< Hair as the device's curves where it has them, not triangle ribbons.
    static F32 smFarMinSize;          ///< Far objects whose radius over distance is less are left out.
    /// @}
 

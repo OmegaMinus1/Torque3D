@@ -1445,6 +1445,13 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       }
       hitT += travelled;
    }
+   // Hair: the round strand's normal where this ray crossed it (a triangle
+   // ribbon's hit lies inside it).
+   if (found && (s.flags & RT_MAT_HAIR) != 0)
+   {
+      s.N = rtHairViewNormal(s.N, s.T, V, s.fibreOffset);
+      s.Ng = s.N;
+   }
 
    // Water on the way: its surface, met before what the ray hit. From the
    // eye itself: the near range a camera ray skips is the weapon's, and the
