@@ -1606,25 +1606,54 @@ void GFXD3D12Device::enumerateVideoModes()
 // Debug events
 //-----------------------------------------------------------------------------
 
-// The command list's BeginEvent/SetMarker take PIX's event data. Metadata 0
-// (WINPIX_EVENT_UNICODE_VERSION) is a null-terminated wide string, which PIX,
-// RenderDoc and Nsight all read without WinPixEventRuntime. That format has no
-// colour, so the colour is dropped.
-static UINT toPixString(const char* name, WCHAR (&out)[128])
+// The command list's BeginEvent/SetMarker take PIX's event data. This writes
+// the pix3.h record (WINPIX_EVENT_PIX3BLOB_VERSION) that PIXBeginEvent(list,
+// colour, name) makes, without WinPixEventRuntime: an event header, the colour
+// and the name as an ANSI string in 8-byte chunks. PIX, RenderDoc and Nsight
+// read it; the older wide-string data shows in PIX as deprecated.
+namespace
 {
-   if (!name || !MultiByteToWideChar(CP_UTF8, 0, name, -1, out, 128))
-      out[0] = 0;
-   out[127] = 0;
-   return (UINT)((wcslen(out) + 1) * sizeof(WCHAR));
+   enum { PixBlobVersion = 2, PixBeginEventNoArgs = 0x002, PixSetMarkerNoArgs = 0x008, PixRecordQwords = 64 };
+
+   UINT buildPixRecord(UINT64 (&out)[PixRecordQwords], U32 type, ColorI color, const char* name)
+   {
+      UINT64* dst = out;
+      UINT64* const limit = out + PixRecordQwords - 2;
+      *dst++ = ((UINT64)type & 0x3FF) << 10;   // timestamp 0: the GPU times it
+      *dst++ = 0xFF000000ull | ((UINT64)color.red << 16) | ((UINT64)color.green << 8) | (UINT64)color.blue;
+      // String info: alignment 0, copied in 8-byte chunks, ANSI, not a shortcut.
+      *dst++ = (8ull << 55) | (1ull << 54);
+      const char* s = name ? name : "";
+      bool ended = false;
+      while (dst < limit && !ended)
+      {
+         UINT64 chunk = 0;
+         for (U32 k = 0; k < 8; k++)
+         {
+            const UINT64 ch = (U8)s[k];
+            if (!ch)
+            {
+               ended = true;
+               break;
+            }
+            chunk |= ch << (8 * k);
+         }
+         *dst++ = chunk;
+         s += 8;
+      }
+      if (!ended)
+         *dst++ = 0;   // too long: cut, still terminated
+      *dst = 0;
+      return (UINT)((U8*)dst - (U8*)out);
+   }
 }
 
-void GFXD3D12Device::_beginListEvent(const char* name)
+void GFXD3D12Device::_beginListEvent(const char* name, ColorI color)
 {
-   WCHAR text[128];
-   const UINT size = toPixString(name, text);
-   mCmdList->BeginEvent(0, text, size);
+   UINT64 record[PixRecordQwords];
+   const UINT size = buildPixRecord(record, PixBeginEventNoArgs, color, name);
+   mCmdList->BeginEvent(PixBlobVersion, record, size);
 }
-
 void GFXD3D12Device::_endListEvents()
 {
    if (!mCmdList || !mCmdListOpen)
@@ -1636,7 +1665,7 @@ void GFXD3D12Device::_endListEvents()
 void GFXD3D12Device::_restartListEvents()
 {
    for (U32 i = 0; i < mDebugEvents.size(); i++)
-      _beginListEvent(mDebugEvents[i].c_str());
+      _beginListEvent(mDebugEvents[i].name.c_str(), mDebugEvents[i].color);
 }
 
 void GFXD3D12Device::enterDebugEvent(ColorI color, const char* name)
@@ -1644,9 +1673,12 @@ void GFXD3D12Device::enterDebugEvent(ColorI color, const char* name)
    // Guards against a leave that never comes.
    if (!mCmdList || mDebugEvents.size() >= 64)
       return;
-   mDebugEvents.push_back(String(name ? name : ""));
+   DebugEvent ev;
+   ev.name = name ? name : "";
+   ev.color = color;
+   mDebugEvents.push_back(ev);
    if (mCmdListOpen)
-      _beginListEvent(name);
+      _beginListEvent(name, color);
 }
 
 void GFXD3D12Device::leaveDebugEvent()
@@ -1662,9 +1694,9 @@ void GFXD3D12Device::setDebugMarker(ColorI color, const char* name)
 {
    if (!mCmdList || !mCmdListOpen)
       return;
-   WCHAR text[128];
-   const UINT size = toPixString(name, text);
-   mCmdList->SetMarker(0, text, size);
+   UINT64 record[PixRecordQwords];
+   const UINT size = buildPixRecord(record, PixSetMarkerNoArgs, color, name);
+   mCmdList->SetMarker(PixBlobVersion, record, size);
 }
 
 GFXFormat GFXD3D12Device::selectSupportedFormat(GFXTextureProfile* profile, const Vector<GFXFormat>& formats,

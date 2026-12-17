@@ -571,8 +571,9 @@ private:
    bool mCmdListOpen;
    /// Debug events open now, outermost first. A list closes with all of them
    /// ended, and the next list begins them again, so every list is balanced.
-   Vector<String> mDebugEvents;
-   void _beginListEvent(const char* name);
+   struct DebugEvent { String name; ColorI color; };
+   Vector<DebugEvent> mDebugEvents;
+   void _beginListEvent(const char* name, ColorI color);
    void _endListEvents();
    void _restartListEvents();
    ID3D12Fence* mFence;
