@@ -32,16 +32,22 @@
 #ifndef _GFXPRIMITIVEBUFFER_H_
 #include "gfx/gfxPrimitiveBuffer.h"
 #endif
+#ifndef _ITICKABLE_H_
+#include "core/iTickable.h"
+#endif
 
 class BaseMatInstance;
 class Material;
 
-/// Strands of hair: a ball of fur grown from a seed, for the ray traced
-/// curve path (RTSceneManager traces each strand as round segments, on
-/// devices with GFXDevice::RayTracingCaps::curves). The raster draws the
-/// strands as lines through a material of their colour, into the G-buffer
-/// like any surface: the path tracer's view goes by the raster's depth.
-class HairStrands : public SceneObject
+/// Strands of hair: a ball of fur grown from a seed, or strands read from a
+/// .hair file (Cem Yuksel's format), for the ray traced views
+/// (RTSceneManager traces each strand as round segments: triangle ribbons,
+/// or the device's curves). The raster draws the strands as lines through a
+/// material of their colour, into the G-buffer like any surface: the path
+/// tracer's view goes by the raster's depth. Mounted on a shape, with
+/// attachNode naming one of its nodes (a head bone), it follows that node
+/// as the shape animates.
+class HairStrands : public SceneObject, public virtual ITickable
 {
    typedef SceneObject Parent;
 
@@ -61,6 +67,15 @@ public:
    U32 packUpdate(NetConnection* conn, U32 mask, BitStream* stream) override;
    void unpackUpdate(NetConnection* conn, BitStream* stream) override;
    void prepRenderImage(SceneRenderState* state) override;
+
+   // ITickable: the client follows its mount every frame.
+   void interpolateTick(F32 delta) override {}
+   void processTick() override {}
+   void advanceTime(F32 timeDelta) override;
+
+   /// Write the strands to a .hair file (Cem Yuksel's format; thickness as
+   /// diameters, z up).
+   bool writeHairFile(const char* path);
 
    /// The strands, in object space: points, a radius each, and each
    /// segment's first point (the next point ends it). @a version changes
@@ -87,6 +102,9 @@ protected:
    };
 
    void _generate();
+   bool _loadFile();
+   /// Mounted: place the strands on the mount's node as it is posed now.
+   void _followMount();
    void _updateBox();
    void _updateMaterial();
    void _buildLines();
@@ -102,6 +120,10 @@ protected:
    F32 mDroop;            ///< How much gravity bends them, per metre of strand.
    F32 mCurl;             ///< Random turn per segment (radians).
    S32 mSeed;
+   StringTableEntry mHairFile;   ///< Strands read from this .hair file in place of the ball.
+   F32 mFileScale;               ///< Its units to metres.
+   bool mFileYUp;                ///< Its y axis up (turned to z up).
+   StringTableEntry mAttachNode; ///< Mounted: the mount's node to follow (none: the mount point).
    LinearColorF mHairColor;
    F32 mRoughness;           ///< Longitudinal roughness (beta_m): how far highlights spread along the strand.
    F32 mAzimuthalRoughness;  ///< Azimuthal roughness (beta_n): how far light spreads around it.

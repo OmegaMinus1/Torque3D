@@ -24,6 +24,10 @@
 #include "T3D/hairStrands.h"
 
 #include "console/consoleTypes.h"
+#include "core/stream/fileStream.h"
+#include "T3D/shapeBase.h"
+#include "T3D/tsStatic.h"
+#include "ts/tsShapeInstance.h"
 #include "console/engineAPI.h"
 #include "core/stream/bitStream.h"
 #include "gfx/gfxDevice.h"
@@ -38,10 +42,12 @@
 IMPLEMENT_CO_NETOBJECT_V1(HairStrands);
 
 ConsoleDocClass(HairStrands,
-   "@brief A ball of fur: strands grown from a seed.\n\n"
-   "On devices that trace curves (Vulkan with linear swept spheres) the ray traced views and the path "
-   "tracer see each strand as round segments that taper from root to tip. Raster views draw the strands "
-   "as lines.\n\n"
+   "@brief Strands of hair: a ball of fur grown from a seed, or strands read from a .hair file.\n\n"
+   "The ray traced views and the path tracer see each strand as round segments that taper from root to "
+   "tip (triangle ribbons on every device; the device's curves where it has them and "
+   "$pref::Video::RT::hairCurves asks). Raster views draw the strands as lines.\n\n"
+   "Mount it on a shape (%shape.mountObject(%hair, 0)) and set attachNode to one of the shape's nodes to "
+   "have it follow that node as the shape animates; mountPos and mountRot place it in the node's space.\n\n"
    "@ingroup enviroMisc\n");
 
 HairStrands::HairStrands()
@@ -59,6 +65,10 @@ HairStrands::HairStrands()
    mDroop = 1.5f;
    mCurl = 0.15f;
    mSeed = 1;
+   mHairFile = StringTable->EmptyString();
+   mFileScale = 1.0f;
+   mFileYUp = false;
+   mAttachNode = StringTable->EmptyString();
    mHairColor.set(0.30f, 0.17f, 0.08f, 1.0f);
    mRoughness = 0.3f;
    mAzimuthalRoughness = 0.3f;
@@ -85,7 +95,17 @@ void HairStrands::initPersistFields()
    addField("droop", TypeF32, Offset(mDroop, HairStrands), "How far gravity bends the strands.");
    addField("curl", TypeF32, Offset(mCurl, HairStrands), "Random turn per segment (radians).");
    addField("seed", TypeS32, Offset(mSeed, HairStrands), "Seed of the random layout.");
+   addField("hairFile", TypeFilename, Offset(mHairFile, HairStrands),
+            "A .hair file (Cem Yuksel's format) to read the strands from in place of the ball. Its thickness "
+            "is taken as each point's diameter; points with none take its default, or rootRadius.");
+   addField("fileScale", TypeF32, Offset(mFileScale, HairStrands), "The file's units in metres (0.01: centimetres).");
+   addField("fileYUp", TypeBool, Offset(mFileYUp, HairStrands), "The file's y axis is up (most are z up or y up).");
    endGroup("Strands");
+   addGroup("Attach");
+   addField("attachNode", TypeString, Offset(mAttachNode, HairStrands),
+            "Mounted on a shape: the shape's node (bone) to follow as it animates, e.g. \"Head\". Empty: the "
+            "mount point the mount node names.");
+   endGroup("Attach");
    addGroup("Look");
    addField("hairColor", TypeColorF, Offset(mHairColor, HairStrands), "Colour of the strands.");
    addField("roughness", TypeF32, Offset(mRoughness, HairStrands),
@@ -157,6 +177,10 @@ U32 HairStrands::packUpdate(NetConnection* conn, U32 mask, BitStream* stream)
       stream->write(mDroop);
       stream->write(mCurl);
       stream->write(mSeed);
+      stream->writeString(mHairFile);
+      stream->write(mFileScale);
+      stream->writeFlag(mFileYUp);
+      stream->writeString(mAttachNode);
       stream->write(mHairColor.red);
       stream->write(mHairColor.green);
       stream->write(mHairColor.blue);
@@ -190,6 +214,10 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
       stream->read(&mDroop);
       stream->read(&mCurl);
       stream->read(&mSeed);
+      mHairFile = stream->readSTString();
+      stream->read(&mFileScale);
+      mFileYUp = stream->readFlag();
+      mAttachNode = stream->readSTString();
       stream->read(&mHairColor.red);
       stream->read(&mHairColor.green);
       stream->read(&mHairColor.blue);
@@ -204,6 +232,27 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
 
 void HairStrands::_updateBox()
 {
+   if (mHairFile && mHairFile[0])
+   {
+      // The file's own extent, read now.
+      const Curves& curves = getCurves();
+      Box3F box(Point3F::Zero, Point3F::Zero);
+      if (!curves.points.empty())
+      {
+         box.minExtents = box.maxExtents = curves.points[0];
+         for (U32 i = 1; i < curves.points.size(); i++)
+            box.extend(curves.points[i]);
+         F32 r = 0.0f;
+         for (U32 i = 0; i < curves.radii.size(); i++)
+            r = getMax(r, curves.radii[i]);
+         box.minExtents -= Point3F(r, r, r);
+         box.maxExtents += Point3F(r, r, r);
+      }
+      mObjBox = box;
+      resetWorldBox();
+      resetRenderWorldBox();
+      return;
+   }
    const F32 r = getMax(mBallRadius, 0.0f) + getMax(mLength, 0.0f) + getMax(mRootRadius, mTipRadius);
    mObjBox.set(Point3F(-r, -r, -r), Point3F(r, r, r));
    resetWorldBox();
@@ -219,6 +268,17 @@ void HairStrands::_generate()
    mCurves.version++;
    mLineVerts = NULL;
    mLineIndices = NULL;
+
+   if (mHairFile && mHairFile[0])
+   {
+      if (!_loadFile())
+      {
+         mCurves.points.clear();
+         mCurves.radii.clear();
+         mCurves.segments.clear();
+      }
+      return;
+   }
 
    const S32 strands = mClamp(mStrandCount, 0, 1000000);
    const S32 segments = mClamp(mSegments, 1, 64);
@@ -255,6 +315,199 @@ void HairStrands::_generate()
          p += dir * step;
       }
    }
+}
+
+// Cem Yuksel's .hair format: a 128-byte header, then the arrays its bits
+// name, each in this order: segments a strand (U16), points (3 F32),
+// thickness, transparency (F32 a point), colours (3 F32 a point).
+namespace
+{
+   enum
+   {
+      HairHasSegments = BIT(0),
+      HairHasPoints = BIT(1),
+      HairHasThickness = BIT(2),
+      HairHasTransparency = BIT(3),
+      HairHasColors = BIT(4),
+   };
+   struct HairFileHeader
+   {
+      char signature[4];
+      U32 strands;
+      U32 points;
+      U32 arrays;
+      U32 defaultSegments;
+      F32 defaultThickness;
+      F32 defaultTransparency;
+      F32 defaultColor[3];
+      char info[88];
+   };
+}
+
+bool HairStrands::_loadFile()
+{
+   FileStream* stream = FileStream::createAndOpen(mHairFile, Torque::FS::File::Read);
+   if (!stream)
+   {
+      Con::errorf("HairStrands: can't open %s", mHairFile);
+      return false;
+   }
+   HairFileHeader header;
+   bool ok = stream->read(sizeof(header), &header) && dStrncmp(header.signature, "HAIR", 4) == 0 &&
+             (header.arrays & HairHasPoints) && header.points > 0 && header.strands > 0 &&
+             header.points <= 64000000 && header.strands <= 16000000;
+   Vector<U16> segs;
+   Vector<F32> pts, thick;
+   if (ok && (header.arrays & HairHasSegments))
+   {
+      segs.setSize(header.strands);
+      ok = stream->read(header.strands * sizeof(U16), segs.address());
+   }
+   if (ok)
+   {
+      pts.setSize(header.points * 3);
+      ok = stream->read(header.points * 3 * sizeof(F32), pts.address());
+   }
+   if (ok && (header.arrays & HairHasThickness))
+   {
+      thick.setSize(header.points);
+      ok = stream->read(header.points * sizeof(F32), thick.address());
+   }
+   delete stream;
+   if (!ok)
+   {
+      Con::errorf("HairStrands: %s isn't a .hair file this can read", mHairFile);
+      return false;
+   }
+
+   // Each strand's points follow on: segments + 1 of them.
+   U32 total = 0;
+   for (U32 s = 0; s < header.strands; s++)
+      total += (segs.empty() ? header.defaultSegments : segs[s]) + 1;
+   if (total != header.points)
+   {
+      Con::errorf("HairStrands: %s: its strands have %u points, it holds %u", mHairFile, total, header.points);
+      return false;
+   }
+   const F32 scale = mFileScale > 0.0f ? mFileScale : 1.0f;
+   const F32 defaultRadius = header.defaultThickness > 0.0f ? header.defaultThickness * 0.5f * scale : mRootRadius;
+   mCurves.points.setSize(header.points);
+   mCurves.radii.setSize(header.points);
+   for (U32 i = 0; i < header.points; i++)
+   {
+      const Point3F p(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]);
+      // Y up turns to z up (and y forward), keeping its handedness.
+      mCurves.points[i] = (mFileYUp ? Point3F(p.x, -p.z, p.y) : p) * scale;
+      mCurves.radii[i] = thick.empty() ? defaultRadius : getMax(thick[i] * 0.5f * scale, 1e-6f);
+   }
+   mCurves.segments.reserve(header.points - header.strands);
+   U32 first = 0;
+   for (U32 s = 0; s < header.strands; s++)
+   {
+      const U32 n = segs.empty() ? header.defaultSegments : segs[s];
+      for (U32 k = 0; k < n; k++)
+         mCurves.segments.push_back(first + k);
+      first += n + 1;
+   }
+   return true;
+}
+
+bool HairStrands::writeHairFile(const char* path)
+{
+   const Curves& curves = getCurves();
+   if (curves.segments.empty())
+      return false;
+   // Strands: runs of segments whose points follow on.
+   Vector<U16> segs;
+   Vector<U32> firsts;
+   for (U32 i = 0; i < curves.segments.size(); i++)
+   {
+      if (i == 0 || curves.segments[i] != curves.segments[i - 1] + 1)
+      {
+         segs.push_back(0);
+         firsts.push_back(curves.segments[i]);
+      }
+      segs.last()++;
+   }
+   Vector<F32> pts, thick;
+   for (U32 s = 0; s < segs.size(); s++)
+      for (U32 k = 0; k <= segs[s]; k++)
+      {
+         const U32 i = firsts[s] + k;
+         pts.push_back(curves.points[i].x);
+         pts.push_back(curves.points[i].y);
+         pts.push_back(curves.points[i].z);
+         thick.push_back(curves.radii[i] * 2.0f);
+      }
+   HairFileHeader header;
+   dMemset(&header, 0, sizeof(header));
+   dMemcpy(header.signature, "HAIR", 4);
+   header.strands = segs.size();
+   header.points = thick.size();
+   header.arrays = HairHasSegments | HairHasPoints | HairHasThickness;
+   header.defaultThickness = mRootRadius * 2.0f;
+   header.defaultTransparency = 0.0f;
+   header.defaultColor[0] = mHairColor.red;
+   header.defaultColor[1] = mHairColor.green;
+   header.defaultColor[2] = mHairColor.blue;
+   dStrncpy(header.info, "Torque3D HairStrands", sizeof(header.info) - 1);
+   FileStream* stream = FileStream::createAndOpen(path, Torque::FS::File::Write);
+   if (!stream)
+      return false;
+   bool ok = stream->write(sizeof(header), &header) && stream->write(segs.size() * sizeof(U16), segs.address()) &&
+             stream->write(pts.size() * sizeof(F32), pts.address()) &&
+             stream->write(thick.size() * sizeof(F32), thick.address());
+   delete stream;
+   return ok;
+}
+
+void HairStrands::advanceTime(F32 timeDelta)
+{
+   if (isClientObject() && isMounted())
+      _followMount();
+}
+
+void HairStrands::_followMount()
+{
+   SceneObject* mount = getObjectMount();
+   if (!mount)
+      return;
+   TSShapeInstance* shape = NULL;
+   if (ShapeBase* sb = dynamic_cast<ShapeBase*>(mount))
+      shape = sb->getShapeInstance();
+   else if (TSStatic* ts = dynamic_cast<TSStatic*>(mount))
+      shape = ts->getShapeInstance();
+   MatrixF world;
+   S32 node = -1;
+   if (shape && mAttachNode && mAttachNode[0])
+   {
+      node = shape->getShape()->findNode(mAttachNode);
+      if (node >= shape->mNodeTransforms.size())
+         node = -1;
+   }
+   if (node >= 0)
+   {
+      // The node as the shape was last posed (as the ray traced copy of its
+      // skin is too), in the shape's scaled space, then the mount's offset.
+      MatrixF nodeMat = shape->mNodeTransforms[node];
+      Point3F pos = nodeMat.getPosition();
+      pos.convolve(mount->getScale());
+      nodeMat.setPosition(pos);
+      world.mul(mount->getRenderTransform(), nodeMat);
+      world.mul(mMount.xfm);
+   }
+   else
+      mount->getRenderMountTransform(0.0f, getMountNode(), mMount.xfm, &world);
+   Parent::setTransform(world);
+   setRenderTransform(world);
+}
+
+DefineEngineMethod(HairStrands, writeHairFile, bool, (const char* path), ,
+   "Write the strands to a .hair file (Cem Yuksel's format): thickness as each point's diameter, in "
+   "metres, z up.\n"
+   "@return True if it wrote them.")
+{
+   return object->writeHairFile(path);
 }
 
 const HairStrands::Curves& HairStrands::getCurves()
@@ -335,6 +588,8 @@ void HairStrands::_buildLines()
 
 void HairStrands::prepRenderImage(SceneRenderState* state)
 {
+   if (isMounted())
+      _followMount();
    const Curves& curves = getCurves();
    if (curves.segments.empty())
       return;
