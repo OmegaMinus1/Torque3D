@@ -62,6 +62,22 @@ groupshared float2 gDist[GI_TILE][GI_TILE];
 groupshared uint gClosestBack;
 groupshared uint gClosestFront;
 groupshared uint gBackFaces;
+// Each interior texel's luminance this frame and before, and whether the
+// probe as a whole changed enough to take this frame's light in faster.
+groupshared float2 gLum[GI_TILE][GI_TILE];
+groupshared uint gFast;
+
+// How much a probe's mean luminance must change in one frame, as a ratio,
+// to count as a real change in the light (a light switched, the sun moved)
+// and not noise; and the luminance under which changes count as no
+// brighter than that, so noise in the dark doesn't pass for a change.
+#define GI_FAST_RATIO 1.8
+#define GI_FAST_FLOOR 0.05
+
+float giLuminance(float3 c)
+{
+   return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
 
 uint giHitKey(float d, uint r)
 {
@@ -162,15 +178,19 @@ void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
 
    const int2 tileOrigin = giTileOrigin(s, c);
    const bool interior = local.x >= 1 && local.y >= 1 && local.x <= GI_TILE && local.y <= GI_TILE;
+   const int2 t = int2(local.xy) - 1;
+   const int2 at = tileOrigin + int2(local.xy);
+   float3 irr = 0;
+   float2 dist = 0;
+   float valid = 0;
+   float4 oldIrr = 0;
+   float2 oldDist = 0;
    if (interior)
    {
-      const int2 t = int2(local.xy) - 1;
       const float3 texelDir = giOctDecode((float2(t) + 0.5) / GI_TILE * 2.0 - 1.0);
       const float maxDistance = giCascades[c].w * 1.5;
 
-      float3 irr = 0;
       float irrWeight = 0;
-      float2 dist = 0;
       float distWeight = 0;
       uint backFaces = 0;
       for (uint r = 0; r < rayCount; r++)
@@ -192,19 +212,38 @@ void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
       irr = irrWeight > 0.0 ? irr / irrWeight : 0;
       dist = distWeight > 0.0 ? dist / distWeight : float2(maxDistance, maxDistance * maxDistance);
       // Inside geometry: too many rays saw the back of something.
-      const float valid = backFaces * 4 > rayCount ? 0.0 : 1.0;
+      valid = backFaces * 4 > rayCount ? 0.0 : 1.0;
+      if (!fresh)
+      {
+         oldIrr = irradianceAtlas[at];
+         oldDist = distanceAtlas[at].rg;
+      }
+      gLum[t.y][t.x] = float2(giLuminance(irr), giLuminance(oldIrr.rgb));
+   }
+   GroupMemoryBarrierWithGroupSync();
 
+   // Big changes (a light switched, the sun moved) are let in faster. That's
+   // judged on the whole probe's mean: a texel's light from 32 rays is too
+   // noisy to tell a change from noise, above all in shade, where its light
+   // is faint and comes from a few rays that found something lit.
+   if (lane == 0)
+   {
+      float2 sum = 0;
+      for (uint y = 0; y < GI_TILE; y++)
+         for (uint x = 0; x < GI_TILE; x++)
+            sum += gLum[y][x];
+      const float2 mean = sum / (GI_TILE * GI_TILE) + GI_FAST_FLOOR;
+      gFast = max(mean.x / mean.y, mean.y / mean.x) > GI_FAST_RATIO ? 1u : 0u;
+   }
+   GroupMemoryBarrierWithGroupSync();
+
+   if (interior)
+   {
       // A probe that just scrolled into the volume starts afresh.
-      const int2 at = tileOrigin + int2(local.xy);
       if (!fresh)
       {
          const float h = saturate(giHysteresis);
-         const float4 oldIrr = irradianceAtlas[at];
-         const float2 oldDist = distanceAtlas[at].rg;
-         // Big changes (a light switched, the sun moved) are let in faster.
-         const float change = max(max(abs(irr.r - oldIrr.r), abs(irr.g - oldIrr.g)), abs(irr.b - oldIrr.b));
-         const float hIrr = change > 0.25 * max(max(oldIrr.r, oldIrr.g), max(oldIrr.b, 0.05)) ? h * 0.8 : h;
-         irr = lerp(irr, oldIrr.rgb, hIrr);
+         irr = lerp(irr, oldIrr.rgb, gFast != 0 ? h * 0.8 : h);
          dist = lerp(dist, oldDist, h);
       }
       gIrr[t.y][t.x] = float4(irr, valid);
@@ -212,8 +251,7 @@ void main(uint3 local : SV_GroupThreadID, uint3 group : SV_GroupID)
    }
    GroupMemoryBarrierWithGroupSync();
 
-   const int2 src = interior ? int2(local.xy) - 1 : giBorderSource(int2(local.xy));
-   const int2 at = tileOrigin + int2(local.xy);
+   const int2 src = interior ? t : giBorderSource(int2(local.xy));
    irradianceAtlas[at] = gIrr[src.y][src.x];
    distanceAtlas[at] = float4(gDist[src.y][src.x], 0.0, 0.0);
 }
