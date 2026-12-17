@@ -30,6 +30,7 @@ set(TORQUE_SHARED_IMPORTS SndFile::sndfile)
 forwardDef(TORQUE_OPENGL)
 forwardDef(TORQUE_D3D11)
 forwardDef(TORQUE_VULKAN)
+forwardDef(TORQUE_ANTICHEAT)
 # The skeleton devices are never built where their API doesn't exist.
 if (NOT WIN32)
   set(TORQUE_D3D12 OFF)
@@ -199,6 +200,17 @@ if (TORQUE_VULKAN)
     set(TORQUE_ADDITIONAL_LIBRARY_BINARIES ${TORQUE_ADDITIONAL_LIBRARY_BINARIES} "$<TARGET_FILE:Microsoft::DXIL>")
   endif()
 endif (TORQUE_VULKAN)
+
+# Encrypted NetConnection transport (anti-cheat). The implementation source is
+# NOT in this repo: it lives in a separate private tree and is fetched here as a
+# checksum-pinned prebuilt static library (see Tools/CMake/anticheat.cmake). The
+# engine includes only the opaque public header core/crypto/anticheatSession.h.
+# We still link libsodium, which the prebuilt library references.
+if (TORQUE_ANTICHEAT)
+  include(${CMAKE_SOURCE_DIR}/Tools/CMake/anticheat.cmake)
+  find_package(unofficial-sodium CONFIG REQUIRED)
+  set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY} anticheat::anticheat unofficial-sodium::sodium)
+endif (TORQUE_ANTICHEAT)
 
 # Handle core
 torqueAddSourceDirectories("core" "core/stream" "core/strings" "core/util"
