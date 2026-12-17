@@ -108,9 +108,17 @@ void GFXD3D11TextureManager::_innerCreateTexture( GFXD3D11TextureObject *retTex,
       retTex->isManaged = false;
    }
 
+   // Automatic mips need a format that can be a render target and generate
+   // them: block-compressed textures (a DDS cubemap's faces) can't, and asking
+   // for it makes CreateTexture2D fail. Their mips come with the data.
+   U32 mipSupport = 0;
+   D3D11DEVICE->CheckFormatSupport(d3dTextureFormat, &mipSupport);
+   const bool canAutoGenMips = (mipSupport & D3D11_FORMAT_SUPPORT_MIP_AUTOGEN) &&
+                               (mipSupport & D3D11_FORMAT_SUPPORT_RENDER_TARGET);
+
    if( !forceMips && !retTex->mProfile->isSystemMemory() &&
        (numMipLevels == 0 || numMipLevels > 1)&&
-       !(depth > 0) )
+       !(depth > 0) && canAutoGenMips )
    {
       miscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
       bindFlags |= D3D11_BIND_RENDER_TARGET; // in order to automatically generate mips. Resource needs to be a rendertarget and shader resource
@@ -218,6 +226,8 @@ void GFXD3D11TextureManager::_innerCreateTexture( GFXD3D11TextureObject *retTex,
 
 			if(FAILED(hr)) 
 			{
+				Con::errorf("GFXD3D11TextureManager::_createTexture - CreateTexture2D failed (0x%08x): %ux%u, %u mips, array %u, DXGI format %d, bind 0x%x, misc 0x%x, usage %d, profile '%s'",
+					(U32)hr, desc.Width, desc.Height, desc.MipLevels, desc.ArraySize, (S32)desc.Format, desc.BindFlags, desc.MiscFlags, (S32)desc.Usage, retTex->mProfile->getName().c_str());
 				AssertFatal(false, "GFXD3D11TextureManager::_createTexture - failed to create texture!");
 			}
 
