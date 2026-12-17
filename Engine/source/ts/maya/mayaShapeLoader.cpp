@@ -45,6 +45,8 @@
 #endif
 #endif
 #include "ts/maya/mayaAscii.h"
+#include <cctype>
+#include <set>
 #include <string>
 #if !defined(TORQUE_DISABLE_MEMORY_MANAGER)
 #  define _new new(__FILE__, __LINE__)
@@ -64,6 +66,44 @@ static struct _privateRegisterMaya
       TSShape::sRegisterFormat(reg);
    }
 } sStaticRegisterMaya;
+
+/// Torque's node names don't tell case apart, and the first node of a name keeps it while the later ones get a
+/// letter on the end. A rig built with a template skeleton (Advanced Skeleton's FitSkeleton has "Root", "Head" ...)
+/// would leave the skinning joints as "rootB", "headB": an animation or a mount naming "head" would move the
+/// template, and the meshes on the real joint would never follow. The joints a mesh is skinned to keep their
+/// names, and so does the skeleton above them: another transform of the same name, case aside, takes a number.
+static void sKeepJointNames(MayaAscii::Scene& scene)
+{
+   auto lower = [](std::string s)
+   {
+      for (char& c : s)
+         c = (char)std::tolower((unsigned char)c);
+      return s;
+   };
+   std::set<int> joints;                     // the skinning joints and the skeleton above them
+   for (const MayaAscii::Mesh& m : scene.meshes)
+      for (int j : m.joints)
+         for (int k = j, guard = 0; k >= 0 && k < (int)scene.transforms.size() && guard < 1024; k = scene.transforms[k].parent, guard++)
+            joints.insert(k);
+   std::set<std::string> kept, used;
+   for (int j : joints)
+      if (j >= 0 && j < (int)scene.transforms.size())
+         kept.insert(lower(scene.transforms[j].name));
+   for (const MayaAscii::Transform& x : scene.transforms)
+      used.insert(lower(x.name));
+   for (int i = 0; i < (int)scene.transforms.size(); i++)
+   {
+      std::string& name = scene.transforms[i].name;
+      if (joints.count(i) || !kept.count(lower(name)))
+         continue;
+      std::string renamed;
+      for (int n = 1; renamed.empty() || used.count(lower(renamed)); n++)
+         renamed = name + "_" + std::to_string(n);
+      Con::printf("[MAYA] %s is renamed %s: a skinning joint has its name", name.c_str(), renamed.c_str());
+      used.insert(lower(renamed));
+      name = renamed;
+   }
+}
 
 //-----------------------------------------------------------------------------
 
@@ -155,6 +195,7 @@ void MayaShapeLoader::enumerateScene()
       return;
    }
    text.clear();
+   sKeepJointNames(*mScene);
 
    // the scene's frame: Maya's Y up (unless a TSShapeConstructor says otherwise) turned to Torque's Z up,
    // Maya's front (+Z) to Torque's -Y; the unit from the constructor, or centimetres
