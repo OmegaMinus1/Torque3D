@@ -19,25 +19,27 @@
 # Included from Engine/source/CMakeLists.txt only when TORQUE_ANTICHEAT is ON.
 #-----------------------------------------------------------------------------
 
-# Which release and which per-platform asset to fetch.
+# Which release and which per-platform asset to fetch. Each platform is pinned
+# to the release its lib was last built for; a release's libs share one set of
+# secrets, so clients and servers can only connect within one release.
 set(TORQUE_ANTICHEAT_RELEASE_REPO "OmegaMinus1/Torque"
     CACHE STRING "owner/name of the PRIVATE repo hosting the anti-cheat lib release.")
-set(TORQUE_ANTICHEAT_RELEASE_TAG "anticheat-lib-v2"
-    CACHE STRING "Release tag that carries the prebuilt anti-cheat library assets.")
 
-# Per-platform asset + pinned checksum. Only the Windows x64 lib is published
-# today; Linux/macOS are built from their own toolchains later (see TODO) and
-# their assets/hashes get filled in then.
 if(WIN32)
+   set(_ac_tag    "anticheat-lib-v2")
    set(_ac_asset  "anticheat-windows-x64.lib")
    set(_ac_sha    "13a68b12f089a856cc9bc0b95e3d329e89c77d897c6250be6d4d0aca453b5ec3")
 elseif(APPLE)
-   set(_ac_asset  "libanticheat-macos-x64.a")   # TODO: build from a macOS env, then pin
-   set(_ac_sha    "")
-else() # Linux / other UNIX
-   set(_ac_asset  "libanticheat-linux-x64.a")    # TODO: build from a Linux env, then pin
-   set(_ac_sha    "")
+   set(_ac_tag    "anticheat-lib-v3")
+   set(_ac_asset  "libanticheat-macos-arm64.a")
+   set(_ac_sha    "39b7d52063747db7cd7ba0a5d18c15de3e0b483b1e4f4a8339ed0be8553186e0")
+else() # Linux x64
+   set(_ac_tag    "anticheat-lib-v3")
+   set(_ac_asset  "libanticheat-linux-x64.a")
+   set(_ac_sha    "906ae129ff692316535b8fa6b671eb315f798c1fd628ad2bd57272edb967ca73")
 endif()
+set(TORQUE_ANTICHEAT_RELEASE_TAG "${_ac_tag}"
+    CACHE STRING "Release tag that carries the prebuilt anti-cheat library assets.")
 
 set(TORQUE_ANTICHEAT_ARTIFACT_URI
     "https://github.com/${TORQUE_ANTICHEAT_RELEASE_REPO}/releases/download/${TORQUE_ANTICHEAT_RELEASE_TAG}/${_ac_asset}"
