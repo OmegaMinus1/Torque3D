@@ -173,7 +173,7 @@ void ShaderGen::initShaderGen()
       if (GFX && GFX->getAdapterType() == Vulkan)
          shaderPath += "/vulkan";
       else if (GFX && GFX->getAdapterType() == Direct3D12)
-         shaderPath += "/d3d12";
+         shaderPath += "/d3d12_v2";   // v2: pixel inputs start with SV_Position
       else if (GFX && GFX->getAdapterType() == Metal)
          shaderPath += "/metal";
       // The folder may not exist yet (a fresh game folder, or the first

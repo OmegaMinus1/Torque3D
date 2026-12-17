@@ -71,6 +71,13 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
      mCurrentIB(NULL),
      mListSerial(1),
      mRtvHeap(NULL),
+     mDsvHeap(NULL),
+     mDsvDescSize(0),
+     mCurrentDsv(0),
+     mCurrentDsvFormat(0),
+     mCurrentDsvStencil(false),
+     mTargetImageCount(0),
+     mDefaultDepth(NULL),
      mSrvHeap(NULL),
      mSrvDescSize(0),
      mSrvDirty(true),
@@ -155,6 +162,11 @@ static void __stdcall d3d12DebugMessage(D3D12_MESSAGE_CATEGORY category, D3D12_M
                                         D3D12_MESSAGE_ID id, LPCSTR description, void* context)
 {
    if (severity == D3D12_MESSAGE_SEVERITY_INFO || severity == D3D12_MESSAGE_SEVERITY_MESSAGE)
+      return;
+   // Clears without an optimized clear value given at creation: only slower,
+   // and the engine clears targets to many colours.
+   if (id == D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE ||
+       id == D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE)
       return;
    static_cast<GFXD3D12Device*>(context)->noteDebugMessage();
    const bool error = severity == D3D12_MESSAGE_SEVERITY_CORRUPTION || severity == D3D12_MESSAGE_SEVERITY_ERROR;
@@ -273,6 +285,17 @@ bool GFXD3D12Device::_createDevice()
    mFreeRtvs.reserve(MaxRtvs);
    for (S32 i = MaxRtvs - 1; i >= 0; i--)
       mFreeRtvs.push_back((U32)i);
+
+   D3D12_DESCRIPTOR_HEAP_DESC dsvDesc = {};
+   dsvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+   dsvDesc.NumDescriptors = MaxDsvs;
+   if (!D3D12_CHECK(mD3DDevice->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&mDsvHeap))))
+      return false;
+   mDsvHeap->SetName(L"Torque DSV heap");
+   mDsvDescSize = mD3DDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+   mFreeDsvs.reserve(MaxDsvs);
+   for (S32 i = MaxDsvs - 1; i >= 0; i--)
+      mFreeDsvs.push_back((U32)i);
 
    D3D12_DESCRIPTOR_HEAP_DESC srvDesc = {};
    srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -412,6 +435,7 @@ void GFXD3D12Device::_releaseAll()
    }
    _releaseUploadPages();
    d3d12Release(mRtvHeap);
+   d3d12Release(mDsvHeap);
    d3d12Release(mSrvHeap);
    for (Map<U64, ID3D12PipelineState*>::Iterator i = mPipelines.begin(); i != mPipelines.end(); ++i)
       d3d12Release(i->value);
@@ -455,6 +479,9 @@ void GFXD3D12Device::executeCommandList()
 {
    if (!mCmdListOpen)
       return;
+   // Every list ends with the targets' images back in the read state: the
+   // next list starts with nothing bound (the target is activated again).
+   _releaseTargetImages();
    mCmdListOpen = false;
    if (!D3D12_CHECK(mCmdList->Close()))
       return;
@@ -503,6 +530,8 @@ void GFXD3D12Device::_invalidateCommandListState()
 {
    mListSerial++;
    mCurrentRtvCount = 0;
+   mCurrentDsv = 0;
+   mCurrentDsvFormat = 0;
    mRTDirty = true;
    mViewportDirty = true;
    // Constants live in upload memory recycled with their frame slot: a new
@@ -683,6 +712,29 @@ U64 GFXD3D12Device::getRtvHandle(U32 index) const
    return (U64)mRtvHeap->GetCPUDescriptorHandleForHeapStart().ptr + (U64)index * mRtvDescSize;
 }
 
+U32 GFXD3D12Device::allocDsv()
+{
+   if (mFreeDsvs.empty())
+   {
+      Con::errorf("D3D12: the DSV heap is full (%u views)", (U32)MaxDsvs);
+      return U32_MAX;
+   }
+   const U32 index = mFreeDsvs.last();
+   mFreeDsvs.pop_back();
+   return index;
+}
+
+void GFXD3D12Device::freeDsv(U32 index)
+{
+   if (index < MaxDsvs)
+      mFreeDsvs.push_back(index);
+}
+
+U64 GFXD3D12Device::getDsvHandle(U32 index) const
+{
+   return (U64)mDsvHeap->GetCPUDescriptorHandleForHeapStart().ptr + (U64)index * mDsvDescSize;
+}
+
 U32 GFXD3D12Device::allocSrv()
 {
    if (mFreeSrvs.empty())
@@ -730,8 +782,65 @@ U32 GFXD3D12Device::getFormatSupport(U32 dxgiFormat) const
    return (U32)support.Support1;
 }
 
-void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count)
+void GFXD3D12Device::_releaseTargetImages()
 {
+   for (U32 i = 0; i < mTargetImageCount; i++)
+      mTargetImages[i]->transition(mTargetImages[i]->getReadState());
+   mTargetImageCount = 0;
+   // The units that sampled nothing while they were bound may read them now.
+   mSrvDirty = true;
+}
+
+void GFXD3D12Device::forgetTargetImage(GFXD3D12Image* image)
+{
+   for (U32 i = 0; i < mTargetImageCount; i++)
+   {
+      if (mTargetImages[i] != image)
+         continue;
+      mTargetImages[i] = mTargetImages[--mTargetImageCount];
+      i--;
+   }
+   if (mDefaultDepth == image)
+      mDefaultDepth = NULL;
+}
+
+void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count, U64 dsv, U32 dsvFormat,
+                                          GFXD3D12Image* const* images, GFXD3D12Image* depthImage)
+{
+   if (!mCmdListOpen)
+      return;
+
+   // The last target's images go back to being textures, unless this one
+   // binds them again (then they stay as they are: no barrier pair).
+   GFXD3D12Image* keep[9];
+   U32 keepCount = 0;
+   for (U32 i = 0; images && i < count; i++)
+      if (images[i])
+         keep[keepCount++] = images[i];
+   if (depthImage)
+      keep[keepCount++] = depthImage;
+   for (U32 i = 0; i < mTargetImageCount; i++)
+   {
+      bool kept = false;
+      for (U32 j = 0; j < keepCount; j++)
+         kept |= keep[j] == mTargetImages[i];
+      if (!kept)
+         mTargetImages[i]->transition(mTargetImages[i]->getReadState());
+   }
+   mTargetImageCount = 0;
+   for (U32 i = 0; images && i < count; i++)
+      if (images[i])
+      {
+         images[i]->transition(D3D12_RESOURCE_STATE_RENDER_TARGET);
+         mTargetImages[mTargetImageCount++] = images[i];
+      }
+   if (depthImage)
+   {
+      depthImage->transition(D3D12_RESOURCE_STATE_DEPTH_WRITE);
+      mTargetImages[mTargetImageCount++] = depthImage;
+   }
+   mSrvDirty = true;
+
    mCurrentRtvCount = getMin(count, 8U);
    D3D12_CPU_DESCRIPTOR_HANDLE handles[8];
    for (U32 i = 0; i < 8; i++)
@@ -741,7 +850,12 @@ void GFXD3D12Device::setRenderTargetViews(const U64* rtvs, const U32* formats, U
       mCurrentRtvs[i] = rtvs[i];
       handles[i].ptr = (SIZE_T)rtvs[i];
    }
-   mCmdList->OMSetRenderTargets(mCurrentRtvCount, mCurrentRtvCount ? handles : NULL, FALSE, NULL);
+   mCurrentDsv = dsv;
+   mCurrentDsvFormat = dsv ? dsvFormat : DXGI_FORMAT_UNKNOWN;
+   mCurrentDsvStencil = dsvFormat == DXGI_FORMAT_D24_UNORM_S8_UINT || dsvFormat == DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+   D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle;
+   dsvHandle.ptr = (SIZE_T)dsv;
+   mCmdList->OMSetRenderTargets(mCurrentRtvCount, mCurrentRtvCount ? handles : NULL, FALSE, dsv ? &dsvHandle : NULL);
 }
 
 //-----------------------------------------------------------------------------
@@ -1141,9 +1255,17 @@ void GFXD3D12Device::clear(U32 flags, const LinearColorF& color, F32 z, U32 sten
       }
    }
 
-   // Milestone 3: depth and stencil targets.
-   if (flags & (GFXClearZBuffer | GFXClearStencil))
-      GFXD3D12_NOT_IMPLEMENTED();
+   D3D12_CLEAR_FLAGS dsFlags = (D3D12_CLEAR_FLAGS)0;
+   if (flags & GFXClearZBuffer)
+      dsFlags |= D3D12_CLEAR_FLAG_DEPTH;
+   if ((flags & GFXClearStencil) && mCurrentDsvStencil)
+      dsFlags |= D3D12_CLEAR_FLAG_STENCIL;
+   if (dsFlags && mCurrentDsv)
+   {
+      D3D12_CPU_DESCRIPTOR_HANDLE h;
+      h.ptr = (SIZE_T)mCurrentDsv;
+      mCmdList->ClearDepthStencilView(h, dsFlags, z, (UINT8)stencil, 0, NULL);
+   }
 }
 
 void GFXD3D12Device::clearColorAttachment(const U32 attachment, const LinearColorF& color)
@@ -1457,7 +1579,7 @@ ID3D12PipelineState* GFXD3D12Device::_getPipeline(GFXPrimitiveType primType)
 
    struct Key
    {
-      U32 shader, decl, state, topology, count;
+      U32 shader, decl, state, topology, count, depth;
       U32 formats[8];
    } key;
    dMemset(&key, 0, sizeof(key));
@@ -1466,6 +1588,7 @@ ID3D12PipelineState* GFXD3D12Device::_getPipeline(GFXPrimitiveType primType)
    key.state = mStateBlock->getHashValue();
    key.topology = topologyType;
    key.count = mCurrentRtvCount;
+   key.depth = mCurrentDsvFormat;
    for (U32 i = 0; i < mCurrentRtvCount; i++)
       key.formats[i] = mCurrentRtvFormats[i];
    const U64 hash = GFXD3D12Hash(GFXD3D12HashSeed, &key, sizeof(key));
@@ -1511,12 +1634,18 @@ ID3D12PipelineState* GFXD3D12Device::_getPipeline(GFXPrimitiveType primType)
    desc.SampleMask = UINT_MAX;
    desc.RasterizerState = state.raster;
 
-   // No depth buffer is bound yet (milestone 3): depth and stencil are off.
+   // Without a depth buffer depth and stencil are off (D3D11 ignores them
+   // there; D3D12 refuses the pipeline), and stencil without stencil bits.
    desc.DepthStencilState = state.depthStencil;
-   desc.DepthStencilState.DepthEnable = FALSE;
-   desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-   desc.DepthStencilState.StencilEnable = FALSE;
-   desc.DSVFormat = DXGI_FORMAT_UNKNOWN;
+   desc.DSVFormat = (DXGI_FORMAT)mCurrentDsvFormat;
+   if (!mCurrentDsvFormat)
+   {
+      desc.DepthStencilState.DepthEnable = FALSE;
+      desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+      desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+   }
+   if (!mCurrentDsvStencil)
+      desc.DepthStencilState.StencilEnable = FALSE;
 
    desc.InputLayout.pInputElementDescs = decl.elements.address();
    desc.InputLayout.NumElements = decl.elements.size();
@@ -1552,8 +1681,7 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
    // data whose memory was recycled is gone, and the draw with it.
    if (!mCurrentVB[0]->prepareForDraw() || (indexed && !mCurrentIB->prepareForDraw()))
       return false;
-   // Texture targets bind nothing until milestone 3: their draws are skipped.
-   if (mCurrentRtvCount == 0)
+   if (mCurrentRtvCount == 0 && !mCurrentDsv)
       return false;
 
    // Constants go to upload memory at every draw, as on D3D11.
@@ -1587,7 +1715,12 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
       UINT ones[TableSize];
       for (U32 i = 0; i < TableSize; i++)
       {
-         srcs[i].ptr = (SIZE_T)getSrvHandle(mCurrentSrv[i] != U32_MAX ? mCurrentSrv[i] : mNullSrv);
+         // A unit sampling a bound target reads nothing, as D3D11 unbinds it.
+         U32 srv = mCurrentSrv[i];
+         for (U32 t = 0; t < mTargetImageCount && srv != U32_MAX; t++)
+            if (mTargetImages[t]->getSrv() == srv)
+               srv = U32_MAX;
+         srcs[i].ptr = (SIZE_T)getSrvHandle(srv != U32_MAX ? srv : mNullSrv);
          ones[i] = 1;
       }
       D3D12_CPU_DESCRIPTOR_HANDLE dst;

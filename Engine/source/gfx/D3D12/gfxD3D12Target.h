@@ -26,6 +26,7 @@
 #include "gfx/gfxTarget.h"
 #include "gfx/gfxTextureHandle.h"
 #include "gfx/gfxCubemap.h"
+#include "gfx/D3D12/gfxD3D12Texture.h"
 
 struct IDXGISwapChain3;
 struct ID3D12Resource;
@@ -74,6 +75,10 @@ private:
    U32 mCurrent;           ///< the back buffer being drawn
    bool mCurrentIsTarget;  ///< it is in the render target state (else present)
 
+   /// Depth-stencil buffer the size of the back buffers (D24S8, as D3D11);
+   /// the first window's is the default depth texture targets attach.
+   GFXD3D12Image mDepth;
+
    ID3D12Resource* mCaptureBuffer;   ///< readback
    U64 mCaptureBytes;
    U32 mCaptureWidth, mCaptureHeight, mCaptureRowPitch;
@@ -104,6 +109,11 @@ private:
    GFXTexHandle mTextures[MaxRenderSlotId];
    GFXCubemapHandle mCubemaps[MaxRenderSlotId];
    U32 mMipLevels[MaxRenderSlotId];
+   U32 mLayers[MaxRenderSlotId];        ///< cube face, array slice or 3D slice
+   bool mDefaultDepth[MaxRenderSlotId]; ///< the window's depth buffer is attached
+
+   /// The image attached to a slot, NULL for none.
+   GFXD3D12Image* _getImage(U32 slot);
 };
 
 #endif // _GFXD3D12TARGET_H_

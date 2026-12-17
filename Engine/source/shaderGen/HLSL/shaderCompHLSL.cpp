@@ -259,6 +259,22 @@ void ShaderConnectorHLSL::print( Stream &stream, bool isVertexShader )
    stream.write( dStrlen(header2), header2 );
 
 
+   // DXIL links stages by register, not by name: a pixel shader without the
+   // vertex shader's SV_Position (always first, rank 0) has every other input
+   // one register off, and D3D12 refuses the pipeline. FXC (D3D11) allowed
+   // it, and the Vulkan device links by semantic.
+   if (!isVertexShader && GFX && GFX->getAdapterType() == Direct3D12)
+   {
+      bool hasPosition = false;
+      for (U32 i = 0; i < mElementList.size(); i++)
+         hasPosition |= dStricmp((const char*)mElementList[i]->connectName, "SV_Position") == 0;
+      if (!hasPosition)
+      {
+         const char* position = "   float4 linkPosition    : SV_Position;\r\n";
+         stream.write(dStrlen(position), position);
+      }
+   }
+
    // print out elements
    for( U32 i=0; i<mElementList.size(); i++ )
    {

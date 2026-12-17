@@ -4,7 +4,7 @@ Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
 
 **Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
 
-**Milestone 2 is under way**: shaders compile to DXIL with their constants, vertex and index buffers and textures live on the GPU, and the window draws: the loading screen and menus render to the back buffer with the debug layer silent. Texture targets and depth (milestone 3) are next; until then draws into texture targets are skipped. The rows below say what is done. What is left is still the **skeleton** described below.
+**Milestones 2 and 3 are mostly done** (2026-12-16): Pacific loads and draws on D3D12 (terrain, water, foliage, deferred lighting, post effects, HUD) with the debug layer silent. Still open: occlusion queries, timestamp queries, PIX markers, mip generation after rendering (milestone 4, compute) and multiple windows. The rows below say what is done. What is left is still the **skeleton** described below.
 
 This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
@@ -76,12 +76,12 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 | Item | Status | Notes |
 |---|---|---|
-| Texture targets: MRT, depth, cube faces, mips, array slices | Skeleton | `GFXD3D12TextureTarget` tracks attachments and reports size and format |
-| `clear`, `clearColorAttachment` | Skeleton | |
-| Resolve, MSAA, `resolveTo`, mip generation after rendering | Skeleton | |
+| Texture targets: MRT, depth, cube faces, mips, array slices | Done | Images make RTVs and DSVs per mip and layer on demand (4096 RTV, 1024 DSV slots). The default depth stencil is the first window's D24S8 buffer. A depth buffer smaller than the colour target is left off, with a warning. |
+| `clear`, `clearColorAttachment` | Done | Depth and stencil through `ClearDepthStencilView`; the debug layer's hint about missing optimized clear values is filtered |
+| Resolve, MSAA, `resolveTo`, mip generation after rendering | Partly | `resolveTo` copies the target's subresource (RGBA8 family or the same format). No MSAA, so `resolve` has nothing to do; mips of `genMips` targets wait for compute (milestone 4). |
 | `copyResource` (cube face to 2D) | Done | `GFXD3D12Image::copyFrom` |
-| Window target `resolveTo`, screenshots | Partly | Screenshots copy the back buffer out at present into a readback buffer, as on Vulkan. `resolveTo` is still missing. |
-| Resource state tracking and barriers | Missing | |
+| Window target `resolveTo`, screenshots | Done | Screenshots copy the back buffer out at present into a readback buffer, as on Vulkan; `resolveTo` copies the back buffer |
+| Resource state tracking and barriers | Done | One state per image. Bound targets are in the render target or depth write state and go back to shader read when another target is bound and at the end of each command list. A unit sampling a bound target reads a null view, as D3D11 unbinds it. |
 | Multiple windows (the editors) | Missing | |
 | *Done when:* every demo level, the editors and screenshots match D3D11. | | |
 

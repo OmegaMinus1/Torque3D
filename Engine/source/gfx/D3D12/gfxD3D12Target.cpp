@@ -29,6 +29,38 @@
 #include "windowManager/platformWindow.h"
 #include "gfx/bitmap/gBitmap.h"
 #include "gfx/screenshot.h"
+#include "gfx/D3D12/gfxD3D12Texture.h"
+
+/// Copies one subresource into another, the overlapping area, when their
+/// formats can be copied between (the same, or the same RGBA8 family).
+/// Both must be in the copy states already.
+static bool copySubresource(ID3D12Resource* dst, U32 dstSub, ID3D12Resource* src, U32 srcSub, U32 w, U32 h)
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   const DXGI_FORMAT a = dst->GetDesc().Format;
+   const DXGI_FORMAT b = src->GetDesc().Format;
+   const bool rgba8a = a == DXGI_FORMAT_R8G8B8A8_UNORM || a == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || a == DXGI_FORMAT_R8G8B8A8_TYPELESS;
+   const bool rgba8b = b == DXGI_FORMAT_R8G8B8A8_UNORM || b == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || b == DXGI_FORMAT_R8G8B8A8_TYPELESS;
+   if (a != b && !(rgba8a && rgba8b))
+   {
+      static bool warned = false;
+      if (!warned)
+         Con::warnf("D3D12: resolveTo between formats %d and %d is not done", (S32)b, (S32)a);
+      warned = true;
+      return false;
+   }
+   D3D12_TEXTURE_COPY_LOCATION to = {};
+   to.pResource = dst;
+   to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+   to.SubresourceIndex = dstSub;
+   D3D12_TEXTURE_COPY_LOCATION from = {};
+   from.pResource = src;
+   from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+   from.SubresourceIndex = srcSub;
+   D3D12_BOX box = { 0, 0, 0, w, h, 1 };
+   device->getCommandList()->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+   return true;
+}
 
 //-----------------------------------------------------------------------------
 // GFXD3D12WindowTarget
@@ -67,6 +99,7 @@ GFXD3D12WindowTarget::~GFXD3D12WindowTarget()
       for (U32 i = 0; i < BufferCount; i++)
          device->freeRtv(mRtvs[i]);
    }
+   mDepth.release();
    d3d12Release(mCaptureBuffer);
    d3d12Release(mSwapChain);
 }
@@ -147,6 +180,13 @@ void GFXD3D12WindowTarget::_getBuffers()
    mSize.set((S32)desc.Width, (S32)desc.Height);
    mCurrent = mSwapChain->GetCurrentBackBufferIndex();
    mCurrentIsTarget = false;
+
+   // The depth buffer follows the back buffers' size.
+   const bool wasDefault = device->getDefaultDepth() == &mDepth || device->getDefaultDepth() == NULL;
+   mDepth.create(GFXFormatD24S8, GFXD3D12Image::View2D, desc.Width, desc.Height, 0, 1, 1, GFXD3D12Image::UsageDepth,
+                 L"Torque window depth");
+   if (wasDefault)
+      device->setDefaultDepth(&mDepth);
 }
 
 void GFXD3D12WindowTarget::_releaseBuffers()
@@ -205,7 +245,9 @@ void GFXD3D12WindowTarget::activate()
 
    const U64 rtv = device->getRtvHandle(mRtvs[mCurrent]);
    const U32 format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;   // the views of _getBuffers
-   device->setRenderTargetViews(&rtv, &format, 1);
+   const U64 dsv = mDepth.getDsv(0, 0);
+   device->setRenderTargetViews(&rtv, &format, 1, dsv, GFXD3D12GetFormat(GFXFormatD24S8).target, NULL,
+                                dsv ? &mDepth : NULL);
    stateApplied();
 }
 
@@ -356,7 +398,24 @@ GBitmap* GFXD3D12WindowTarget::captureBackBuffer()
 
 void GFXD3D12WindowTarget::resolveTo(GFXTextureObject* tex)
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   ID3D12Resource* buffer = mBuffers[mCurrent];
+   if (!device || !buffer || !tex || !device->getCommandList())
+      return;
+   GFXD3D12Image& dst = static_cast<GFXD3D12TextureObject*>(tex)->getImage();
+   if (!dst.isValid())
+      return;
+
+   const D3D12_RESOURCE_STATES state = mCurrentIsTarget ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_PRESENT;
+   const U32 dstState = dst.getState();
+   D3D12_RESOURCE_BARRIER b = d3d12Transition(buffer, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+   device->getCommandList()->ResourceBarrier(1, &b);
+   dst.transition(D3D12_RESOURCE_STATE_COPY_DEST);
+   copySubresource(dst.getResource(), 0, buffer, 0, getMin((U32)mSize.x, dst.getWidth()),
+                   getMin((U32)mSize.y, dst.getHeight()));
+   dst.transition(dstState);
+   b = d3d12Transition(buffer, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+   device->getCommandList()->ResourceBarrier(1, &b);
 }
 
 //-----------------------------------------------------------------------------
@@ -367,11 +426,29 @@ GFXD3D12TextureTarget::GFXD3D12TextureTarget(bool genMips)
 {
    mGenMips = genMips;
    for (U32 i = 0; i < MaxRenderSlotId; i++)
+   {
       mMipLevels[i] = 0;
+      mLayers[i] = 0;
+      mDefaultDepth[i] = false;
+   }
 }
 
 GFXD3D12TextureTarget::~GFXD3D12TextureTarget()
 {
+}
+
+GFXD3D12Image* GFXD3D12TextureTarget::_getImage(U32 slot)
+{
+   if (mDefaultDepth[slot])
+   {
+      GFXD3D12Device* device = GFXD3D12Device::getInstance();
+      return device ? device->getDefaultDepth() : NULL;
+   }
+   if (mTextures[slot].isValid())
+      return &static_cast<GFXD3D12TextureObject*>(mTextures[slot].getPointer())->getImage();
+   if (mCubemaps[slot].isValid())
+      return &static_cast<GFXD3D12Cubemap*>(mCubemaps[slot].getPointer())->getImage();
+   return NULL;
 }
 
 const Point2I GFXD3D12TextureTarget::getSize()
@@ -380,17 +457,11 @@ const Point2I GFXD3D12TextureTarget::getSize()
    const RenderSlot slots[] = { Color0, DepthStencil };
    for (U32 i = 0; i < 2; i++)
    {
-      const RenderSlot s = slots[i];
-      const U32 mip = mMipLevels[s];
-      if (mTextures[s].isValid())
+      GFXD3D12Image* image = _getImage(slots[i]);
+      if (image && image->isValid())
       {
-         const Point3I& size = mTextures[s]->getSize();
-         return Point2I(getMax(1, size.x >> mip), getMax(1, size.y >> mip));
-      }
-      if (mCubemaps[s].isValid())
-      {
-         const S32 size = getMax(1, (S32)mCubemaps[s]->getSize() >> mip);
-         return Point2I(size, size);
+         const U32 mip = mMipLevels[slots[i]];
+         return Point2I((S32)image->getLevelWidth(mip), (S32)image->getLevelHeight(mip));
       }
    }
    return Point2I(0, 0);
@@ -409,13 +480,13 @@ void GFXD3D12TextureTarget::attachTexture(RenderSlot slot, GFXTextureObject* tex
 {
    AssertFatal(slot < MaxRenderSlotId, "GFXD3D12TextureTarget::attachTexture - bad slot");
 
-   // The default depth buffer is the window's: nothing to keep yet.
-   if (tex == GFXTextureTarget::sDefaultDepthStencil)
-      tex = NULL;
-
-   mTextures[slot] = tex;
+   // The default depth buffer is the window's, found when activated.
+   mDefaultDepth[slot] = tex == GFXTextureTarget::sDefaultDepthStencil;
+   mTextures[slot] = mDefaultDepth[slot] ? NULL : tex;
    mCubemaps[slot] = NULL;
    mMipLevels[slot] = mipLevel;
+   // A cube texture's face, or a 3D texture's slice.
+   mLayers[slot] = (tex && !mDefaultDepth[slot] && tex->isCubeMap()) ? faceIndex : zOffset;
    invalidateState();
 }
 
@@ -423,27 +494,83 @@ void GFXD3D12TextureTarget::attachTexture(RenderSlot slot, GFXCubemap* tex, U32 
 {
    AssertFatal(slot < MaxRenderSlotId, "GFXD3D12TextureTarget::attachTexture - bad slot");
 
+   mDefaultDepth[slot] = false;
    mTextures[slot] = NULL;
    mCubemaps[slot] = tex;
    mMipLevels[slot] = mipLevel;
+   mLayers[slot] = face;
    invalidateState();
 }
 
 void GFXD3D12TextureTarget::activate()
 {
-   // Milestone 3: OMSetRenderTargets with this target's RTVs and DSV. Until
-   // then nothing is bound, so clears meant for it don't hit the window.
-   if (GFXD3D12Device* device = GFXD3D12Device::getInstance())
-      device->setRenderTargetViews(NULL, NULL, 0);
    stateApplied();
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!device)
+      return;
+
+   // Colour slots in order, up to the first empty one.
+   U64 rtvs[6];
+   U32 formats[6];
+   GFXD3D12Image* images[6];
+   U32 count = 0;
+   for (U32 slot = Color0; slot <= Color5; slot++)
+   {
+      GFXD3D12Image* image = _getImage(slot);
+      const U64 rtv = image ? image->getRtv(mMipLevels[slot], mLayers[slot]) : 0;
+      if (!rtv)
+         break;
+      rtvs[count] = rtv;
+      formats[count] = GFXD3D12GetFormat(image->getGFXFormat()).target;
+      images[count] = image;
+      count++;
+   }
+
+   // Depth only when it covers the colour targets: D3D12 draws nothing past
+   // a smaller depth buffer, and the debug layer stops the draws.
+   GFXD3D12Image* depth = _getImage(DepthStencil);
+   U64 dsv = depth ? depth->getDsv(mMipLevels[DepthStencil], mLayers[DepthStencil]) : 0;
+   if (dsv && count)
+   {
+      const U32 mip = mMipLevels[DepthStencil];
+      if (depth->getLevelWidth(mip) < images[0]->getLevelWidth(mMipLevels[Color0]) ||
+          depth->getLevelHeight(mip) < images[0]->getLevelHeight(mMipLevels[Color0]))
+      {
+         static bool warned = false;
+         if (!warned)
+            Con::warnf("D3D12: a texture target's depth buffer is smaller than its colour target: drawn without depth");
+         warned = true;
+         dsv = 0;
+      }
+   }
+   device->setRenderTargetViews(rtvs, formats, count, dsv, dsv ? GFXD3D12GetFormat(depth->getGFXFormat()).target : 0,
+                                images, dsv ? depth : NULL);
 }
 
 void GFXD3D12TextureTarget::resolve()
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   // Nothing to do: there are no multisampled targets to resolve. Mips of
+   // targets made with genMips wait for compute mip generation (milestone 4).
 }
 
 void GFXD3D12TextureTarget::resolveTo(GFXTextureObject* tex)
 {
-   GFXD3D12_NOT_IMPLEMENTED();
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   GFXD3D12Image* src = _getImage(Color0);
+   if (!device || !tex || !src || !src->isValid() || !device->getCommandList())
+      return;
+   GFXD3D12Image& dst = static_cast<GFXD3D12TextureObject*>(tex)->getImage();
+   if (!dst.isValid() || &dst == src)
+      return;
+
+   // Both go back to the states they were in: the source may still be bound.
+   const U32 srcState = src->getState();
+   const U32 dstState = dst.getState();
+   const U32 mip = mMipLevels[Color0];
+   src->transition(D3D12_RESOURCE_STATE_COPY_SOURCE);
+   dst.transition(D3D12_RESOURCE_STATE_COPY_DEST);
+   copySubresource(dst.getResource(), 0, src->getResource(), src->subresource(mip, src->getViewType() == GFXD3D12Image::View3D ? 0 : mLayers[Color0]),
+                   getMin(src->getLevelWidth(mip), dst.getWidth()), getMin(src->getLevelHeight(mip), dst.getHeight()));
+   dst.transition(dstState);
+   src->transition(srcState);
 }

@@ -87,6 +87,15 @@ public:
    /// Records a barrier to state (D3D12_RESOURCE_STATES) when it differs.
    void transition(U32 state);
    U32 getReadState() const;
+   U32 getState() const { return mState; }
+
+   /// A render target view (CPU handle) of one mip of one layer (a 3D
+   /// texture's depth slice), made the first time it is asked for; 0 when
+   /// the image can't be one.
+   U64 getRtv(U32 mip, U32 layer);
+   /// The same for a depth-stencil view.
+   U64 getDsv(U32 mip, U32 layer);
+   bool isDepth() const;
 
    ID3D12Resource* getResource() const { return mResource; }
    U32 getSrv() const { return mSrv; }
@@ -112,6 +121,14 @@ private:
    U32 mWidth, mHeight, mDepth;
    U32 mMipLevels;
    U32 mLayers;
+   U32 mUsage;
+
+   struct TargetView
+   {
+      U32 key;     ///< mip | layer << 16 | depth view << 31
+      U32 index;   ///< slot in the device's RTV or DSV heap
+   };
+   Vector<TargetView> mTargetViews;
 };
 
 class GFXD3D12TextureObject : public GFXTextureObject

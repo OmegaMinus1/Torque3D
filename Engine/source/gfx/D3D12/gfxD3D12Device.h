@@ -59,7 +59,8 @@ public:
    enum
    {
       FramesInFlight = 2,  ///< as on Vulkan
-      MaxRtvs = 256,       ///< render target views in the CPU-only RTV heap
+      MaxRtvs = 4096,      ///< render target views in the CPU-only RTV heap (mips and faces each take one)
+      MaxDsvs = 1024,      ///< depth-stencil views in the CPU-only DSV heap
       MaxSrvs = 65536,     ///< texture views in the CPU-only SRV heap
       ViewPageSize = 65536, ///< shader-visible CBV/SRV/UAV descriptors per page; a frame slot adds pages as it needs
       SamplerHeapSize = 2048, ///< shader-visible samplers (the D3D12 limit), shared by all frames
@@ -155,6 +156,10 @@ public:
    void freeRtv(U32 index);
    /// The CPU descriptor handle (D3D12_CPU_DESCRIPTOR_HANDLE::ptr) of a slot.
    U64 getRtvHandle(U32 index) const;
+   /// The same for the DSV heap.
+   U32 allocDsv();
+   void freeDsv(U32 index);
+   U64 getDsvHandle(U32 index) const;
    /// A slot in the CPU-only SRV heap (textures' views, copied into the
    /// shader-visible heap at draw time), or U32_MAX when it is full.
    U32 allocSrv();
@@ -166,8 +171,19 @@ public:
    U32 getFormatSupport(U32 dxgiFormat) const;
 
    /// The render target views the next clears and draws go to, with their
-   /// DXGI formats (pipeline states are built for them).
-   void setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count);
+   /// DXGI formats (pipeline states are built for them), and the depth view
+   /// (0 for none). images and depthImage, when given, are moved to the
+   /// render target and depth write states; the images the last call bound
+   /// go back to the shader-read state. While bound, units sampling them
+   /// read nothing, as D3D11 unbinds them.
+   void setRenderTargetViews(const U64* rtvs, const U32* formats, U32 count, U64 dsv = 0, U32 dsvFormat = 0,
+                             class GFXD3D12Image* const* images = NULL, class GFXD3D12Image* depthImage = NULL);
+   /// Called when an image goes away: a binding naming it is dropped.
+   void forgetTargetImage(class GFXD3D12Image* image);
+   /// The window's depth buffer, for texture targets that attach the default
+   /// depth stencil; set by the first window target.
+   class GFXD3D12Image* getDefaultDepth() const { return mDefaultDepth; }
+   void setDefaultDepth(class GFXD3D12Image* image) { mDefaultDepth = image; }
 
    /// Closes the frame's command list and submits it.
    void executeCommandList();
@@ -340,6 +356,19 @@ private:
    Vector<U32> mFreeRtvs;
    U64 mCurrentRtvs[8];
    U32 mCurrentRtvCount;
+   U64 mCurrentDsv;
+   U32 mCurrentDsvFormat;
+   bool mCurrentDsvStencil;
+   /// Images bound by the last setRenderTargetViews (colour, then depth).
+   class GFXD3D12Image* mTargetImages[9];
+   U32 mTargetImageCount;
+   class GFXD3D12Image* mDefaultDepth;
+   /// Puts the bound images back in the read state and forgets them.
+   void _releaseTargetImages();
+
+   ID3D12DescriptorHeap* mDsvHeap;
+   U32 mDsvDescSize;
+   Vector<U32> mFreeDsvs;
 
    ID3D12DescriptorHeap* mSrvHeap;     ///< CPU only
    U32 mSrvDescSize;

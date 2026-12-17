@@ -44,7 +44,7 @@ ImplementEnumType( GFXAdapterType,
    { Direct3D11, "D3D11", "Direct3D 11." },
    { Vulkan, "Vulkan", "Vulkan 1.3 (experimental)." },
    { NullDevice, "NullDevice", "Null device for dedicated servers." },
-   { Direct3D12, "D3D12", "Direct3D 12 (in progress: the window draws; texture targets do not yet)." },
+   { Direct3D12, "D3D12", "Direct3D 12 (in progress: levels draw; no compute or ray tracing yet)." },
    { Metal, "Metal", "Metal (skeleton: draws nothing yet)." }
 EndImplementEnumType;
 

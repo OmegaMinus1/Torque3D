@@ -164,7 +164,8 @@ GFXD3D12Image::GFXD3D12Image()
      mHeight(0),
      mDepth(0),
      mMipLevels(0),
-     mLayers(0)
+     mLayers(0),
+     mUsage(0)
 {
 }
 
@@ -181,6 +182,19 @@ U32 GFXD3D12Image::getReadState() const
 void GFXD3D12Image::release()
 {
    GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (device)
+   {
+      // A target bound now lets go of it; then its views go.
+      device->forgetTargetImage(this);
+      for (U32 i = 0; i < mTargetViews.size(); i++)
+      {
+         if (mTargetViews[i].key & BIT(31))
+            device->freeDsv(mTargetViews[i].index);
+         else
+            device->freeRtv(mTargetViews[i].index);
+      }
+   }
+   mTargetViews.clear();
    if (mSrv != U32_MAX)
    {
       if (device)
@@ -215,6 +229,7 @@ bool GFXD3D12Image::create(GFXFormat format, ViewType viewType, U32 width, U32 h
 
    mFormat = format;
    mViewType = viewType;
+   mUsage = usage;
    mWidth = getMax(width, 1U);
    mHeight = getMax(height, 1U);
    mDepth = viewType == View3D ? getMax(depth, 1U) : 1;
@@ -298,6 +313,88 @@ void GFXD3D12Image::transition(U32 state)
    D3D12_RESOURCE_BARRIER barrier = d3d12Transition(mResource, (D3D12_RESOURCE_STATES)mState, (D3D12_RESOURCE_STATES)state);
    device->getCommandList()->ResourceBarrier(1, &barrier);
    mState = state;
+}
+
+bool GFXD3D12Image::isDepth() const
+{
+   return GFXD3D12GetFormat(mFormat).isDepth;
+}
+
+U64 GFXD3D12Image::getRtv(U32 mip, U32 layer)
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!mResource || !device || !(mUsage & UsageRenderTarget) || mip >= mMipLevels)
+      return 0;
+   const U32 key = mip | (layer << 16);
+   for (U32 i = 0; i < mTargetViews.size(); i++)
+      if (mTargetViews[i].key == key)
+         return device->getRtvHandle(mTargetViews[i].index);
+
+   const U32 index = device->allocRtv();
+   if (index == U32_MAX)
+      return 0;
+   D3D12_RENDER_TARGET_VIEW_DESC desc = {};
+   desc.Format = (DXGI_FORMAT)GFXD3D12GetFormat(mFormat).target;
+   if (mViewType == View3D)
+   {
+      desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D;
+      desc.Texture3D.MipSlice = mip;
+      desc.Texture3D.FirstWSlice = layer;
+      desc.Texture3D.WSize = 1;
+   }
+   else if (mLayers > 1 || isCube())
+   {
+      desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+      desc.Texture2DArray.MipSlice = mip;
+      desc.Texture2DArray.FirstArraySlice = layer;
+      desc.Texture2DArray.ArraySize = 1;
+   }
+   else
+   {
+      desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+      desc.Texture2D.MipSlice = mip;
+   }
+   D3D12_CPU_DESCRIPTOR_HANDLE h;
+   h.ptr = (SIZE_T)device->getRtvHandle(index);
+   device->getD3DDevice()->CreateRenderTargetView(mResource, &desc, h);
+   TargetView view = { key, index };
+   mTargetViews.push_back(view);
+   return (U64)h.ptr;
+}
+
+U64 GFXD3D12Image::getDsv(U32 mip, U32 layer)
+{
+   GFXD3D12Device* device = GFXD3D12Device::getInstance();
+   if (!mResource || !device || !(mUsage & UsageDepth) || mip >= mMipLevels || mViewType == View3D)
+      return 0;
+   const U32 key = mip | (layer << 16) | BIT(31);
+   for (U32 i = 0; i < mTargetViews.size(); i++)
+      if (mTargetViews[i].key == key)
+         return device->getDsvHandle(mTargetViews[i].index);
+
+   const U32 index = device->allocDsv();
+   if (index == U32_MAX)
+      return 0;
+   D3D12_DEPTH_STENCIL_VIEW_DESC desc = {};
+   desc.Format = (DXGI_FORMAT)GFXD3D12GetFormat(mFormat).target;
+   if (mLayers > 1 || isCube())
+   {
+      desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+      desc.Texture2DArray.MipSlice = mip;
+      desc.Texture2DArray.FirstArraySlice = layer;
+      desc.Texture2DArray.ArraySize = 1;
+   }
+   else
+   {
+      desc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+      desc.Texture2D.MipSlice = mip;
+   }
+   D3D12_CPU_DESCRIPTOR_HANDLE h;
+   h.ptr = (SIZE_T)device->getDsvHandle(index);
+   device->getD3DDevice()->CreateDepthStencilView(mResource, &desc, h);
+   TargetView view = { key, index };
+   mTargetViews.push_back(view);
+   return (U64)h.ptr;
 }
 
 void GFXD3D12Image::beginUpload()
@@ -730,7 +827,9 @@ void GFXD3D12TextureManager::_createImage(GFXD3D12TextureObject* tex, U32 height
    GFXTextureProfile* profile = tex->mProfile;
 
    U32 usage = 0;
-   if (profile->isRenderTarget())
+   if (GFXD3D12GetFormat(format).isDepth)
+      usage |= GFXD3D12Image::UsageDepth;   // a depth format is never a colour target
+   else if (profile->isRenderTarget())
    {
       if (!(device->getFormatSupport(GFXD3D12GetFormat(format).target) & D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
          format = GFXFormatR8G8B8A8; // as D3D11 does
