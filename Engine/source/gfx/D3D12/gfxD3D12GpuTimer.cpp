@@ -113,11 +113,19 @@ void GFXD3D12Device::_destroyGpuTimers()
    mMsPerTick = 0.0;
    mGpuTimerMs.clear();
    mGpuTimerStack.clear();
+   mGpuTimerEvents.clear();
    mGpuFrameMs = GpuTimerHistory();
 }
 
 void GFXD3D12Device::_beginGpuTimerFrame()
 {
+   // Sections left open close their debug events too.
+   while (!mGpuTimerEvents.empty())
+   {
+      if (mGpuTimerEvents.last())
+         leaveDebugEvent();
+      mGpuTimerEvents.pop_back();
+   }
    mGpuTimerStack.clear();
    mAccelTimingSkipped = false;
    mGpuFrameEnded = false;
@@ -253,6 +261,17 @@ bool GFXD3D12Device::getFrameTiming(F32& cpuFrame, F32& cpuWait, F32& gpuFrame) 
 
 void GFXD3D12Device::beginGpuTimer(const char* name)
 {
+   // Each timed section is also a debug event of its name, so PIX shows the
+   // passes that have no event of their own (the ray traced effects, and
+   // post effects by class) under the names the frame timers use.
+   U8 opened = 0;
+#ifdef TORQUE_ENABLE_GFXDEBUGEVENTS
+   const U32 events = mDebugEvents.size();
+   enterDebugEvent(ColorI(64, 160, 160), name);
+   opened = mDebugEvents.size() > events ? 1 : 0;
+#endif
+   mGpuTimerEvents.push_back(opened);
+
    TimerSlot& slot = mTimers[mFrameSlot];
    // Room for its end, and for the ends of those already open.
    if (!slot.heap || !mCmdListOpen || slot.sectionsUsed + 2 + mGpuTimerStack.size() > kSectionQueries)
@@ -275,6 +294,12 @@ void GFXD3D12Device::endGpuTimer()
       return;
    const U32 index = mGpuTimerStack.last();
    mGpuTimerStack.pop_back();
+   if (!mGpuTimerEvents.empty())
+   {
+      if (mGpuTimerEvents.last())
+         leaveDebugEvent();
+      mGpuTimerEvents.pop_back();
+   }
    if (index == U32_MAX || !mCmdListOpen)
       return;   // a section left open is skipped
    TimerSlot& slot = mTimers[mFrameSlot];

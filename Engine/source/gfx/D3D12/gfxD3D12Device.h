@@ -527,6 +527,7 @@ private:
    GpuTimerHistory mCpuFrameMs = {};
    GpuTimerHistory mCpuWaitMs = {};
    Vector<U32> mGpuTimerStack;             ///< Open sections, innermost last; U32_MAX for one not timed.
+   Vector<U8> mGpuTimerEvents;             ///< per open section: 1 when it opened a debug event of its name
    F64 mMsPerTick = 0.0;                   ///< 0 without timestamps
    F64 mCpuWaitThisFrame = 0.0;
    F64 mLastSubmitMs = 0.0;
