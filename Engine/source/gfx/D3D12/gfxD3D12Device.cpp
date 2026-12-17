@@ -120,6 +120,17 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    mBindlessNext = 0;
    mBindlessCubeNext = 0;
    mMipShaderFailed = false;
+   mDevice5 = NULL;
+   mCmdList4 = NULL;
+   dMemset(mScratch, 0, sizeof(mScratch));
+   mCompactInfo = NULL;
+   mCompactReadback = NULL;
+   mCompactMapped = NULL;
+   mCompactInfoSerial = 0;
+   mCompactCopyPending = false;
+   for (U32 i = 0; i < MaxAccelUnits; i++)
+      mBoundAccel[i] = 0;
+   mAccelUpdateBarrierSerial = 0;
    for (U32 i = 0; i < StorageUnits; i++)
    {
       mStorageImages[i] = NULL;
@@ -139,6 +150,8 @@ GFXD3D12Device::GFXD3D12Device(U32 adapterIndex)
    mNullCbv = 0;
    mHeapsBound = false;
    mRootSignatureBound = false;
+   for (U32 i = 0; i < MaxAccelUnits; i++)
+      mBoundAccel[i] = 0;
    mBoundPipeline = NULL;
    mBoundTopology = U32_MAX;
    mBoundSamplerTable = U32_MAX;
@@ -380,6 +393,17 @@ void GFXD3D12Device::_logCapabilities()
    // The bindless tables are read the same way.
    mRayTracingCaps.bindless = mRayTracingCaps.bufferDeviceAddress;
    mRayTracingCaps.maxBindlessTextures = mRayTracingCaps.bindless ? (U32)Bindless2DCount : 0;
+   // DXR: acceleration structures from tier 1.0, inline ray queries (in any
+   // stage) from 1.1. The ray tracing shaders also read by address.
+   mRayTracingCaps.accelerationStructures = mRaytracingTier >= (U32)D3D12_RAYTRACING_TIER_1_0 &&
+                                            mRayTracingCaps.bufferDeviceAddress;
+   mRayTracingCaps.rayQuery = mRayTracingCaps.accelerationStructures &&
+                              mRaytracingTier >= (U32)D3D12_RAYTRACING_TIER_1_1 && mShaderModel >= 0x65;
+   if (mRayTracingCaps.accelerationStructures)
+   {
+      mRayTracingCaps.maxInstances = D3D12_RAYTRACING_MAX_INSTANCES_PER_TOP_LEVEL_ACCELERATION_STRUCTURE;
+      mRayTracingCaps.maxPrimitives = D3D12_RAYTRACING_MAX_PRIMITIVES_PER_BOTTOM_LEVEL_ACCELERATION_STRUCTURE;
+   }
 
    Con::printf("D3D12: feature level %u_%u, raytracing tier %u.%u, shader model %u.%u, binding tier %u: %s the ray tracing gate",
                (mFeatureLevel >> 12) & 0xF, (mFeatureLevel >> 8) & 0xF,
@@ -461,6 +485,8 @@ void GFXD3D12Device::_releaseAll()
          _waitForFence(mFenceValue);
    }
 
+   _destroyAccel();
+
    if (mDebugLayer)
       Con::printf("D3D12: the debug layer reported %u errors and warnings", mDebugMessages);
 
@@ -525,6 +551,7 @@ void GFXD3D12Device::executeCommandList()
    // Every list ends with the targets' images back in the read state: the
    // next list starts with nothing bound (the target is activated again).
    _releaseTargetImages();
+   _flushAccelReadback();
    mCmdListOpen = false;
    if (!D3D12_CHECK(mCmdList->Close()))
       return;
@@ -548,6 +575,7 @@ void GFXD3D12Device::advanceFrame()
    D3D12_CHECK(mCmdList->Reset(mAllocators[mFrameSlot], NULL));
    mCmdListOpen = true;
    _invalidateCommandListState();
+   _beginAccelFrame();
 }
 
 void GFXD3D12Device::flushAndWait()
@@ -584,6 +612,8 @@ void GFXD3D12Device::_invalidateCommandListState()
    mSrvDirty = true;
    mHeapsBound = false;
    mRootSignatureBound = false;
+   for (U32 i = 0; i < MaxAccelUnits; i++)
+      mBoundAccel[i] = 0;
    mBoundPipeline = NULL;
    mBoundTopology = U32_MAX;
    mBoundSamplerTable = U32_MAX;
@@ -607,6 +637,7 @@ void GFXD3D12Device::_recycleFrame(U32 slot)
       mViewPage = 0;
    mSlotEpoch[slot]++;
    _reclaimArena(slot);
+   _recycleAccel(slot);
 
    for (U32 i = 0; i < mDeferredRelease[slot].size(); i++)
       mDeferredRelease[slot][i]->Release();
@@ -1864,8 +1895,19 @@ bool GFXD3D12Device::_createDrawResources()
    params[RootSamplerTable].DescriptorTable.pDescriptorRanges = &samplerRange;
    params[RootSamplerTable].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
 
+   // RaytracingAccelerationStructure t0 and t1 in space1, as root views.
+   const bool accel = mRayTracingCaps.accelerationStructures;
+   for (U32 i = 0; i < MaxAccelUnits; i++)
+   {
+      D3D12_ROOT_PARAMETER& p = params[RootAccelFirst + i];
+      p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+      p.Descriptor.ShaderRegister = i;
+      p.Descriptor.RegisterSpace = 1;
+      p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
+
    D3D12_ROOT_SIGNATURE_DESC rsDesc = {};
-   rsDesc.NumParameters = RootParamCount;
+   rsDesc.NumParameters = accel ? (U32)RootParamCount : (U32)RootAccelFirst;
    rsDesc.pParameters = params;
    rsDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
    if (mRayTracingCaps.bufferDeviceAddress)
@@ -1951,8 +1993,16 @@ bool GFXD3D12Device::_createDrawResources()
       p.DescriptorTable.pDescriptorRanges = ranges[i];
       p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
    }
+   for (U32 i = 0; i < MaxAccelUnits; i++)
+   {
+      D3D12_ROOT_PARAMETER& p = cparams[ComputeAccelFirst + i];
+      p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+      p.Descriptor.ShaderRegister = i;
+      p.Descriptor.RegisterSpace = 1;
+      p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+   }
    D3D12_ROOT_SIGNATURE_DESC crsDesc = {};
-   crsDesc.NumParameters = ComputeParamCount;
+   crsDesc.NumParameters = accel ? (U32)ComputeParamCount : (U32)ComputeAccelFirst;
    crsDesc.pParameters = cparams;
    if (mRayTracingCaps.bufferDeviceAddress)
       crsDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
@@ -1980,6 +2030,8 @@ bool GFXD3D12Device::_createDrawResources()
    D3D12_CPU_DESCRIPTOR_HANDLE nullUavHandle;
    nullUavHandle.ptr = (SIZE_T)getSrvHandle(mNullUav);
    mD3DDevice->CreateUnorderedAccessView(NULL, NULL, &nullUav, nullUavHandle);
+
+   _createAccel();
    return true;
 }
 
@@ -2285,6 +2337,9 @@ void GFXD3D12Device::dispatch(U32 groupsX, U32 groupsY, U32 groupsZ)
    mCmdList->SetComputeRootDescriptorTable(ComputeUavTable, table);
    table.ptr = mSamplerHeap->GetGPUDescriptorHandleForHeapStart().ptr + (U64)samplerTable * mSamplerDescSize;
    mCmdList->SetComputeRootDescriptorTable(ComputeSamplerTable, table);
+   if (mRayTracingCaps.accelerationStructures)
+      for (U32 i = 0; i < MaxAccelUnits; i++)
+         mCmdList->SetComputeRootShaderResourceView(ComputeAccelFirst + i, _boundAccelAddress(i));
    mCmdList->SetPipelineState(pso);
    mBoundPipeline = NULL;   // the graphics pipeline is set again at the next draw
 
@@ -2387,6 +2442,8 @@ void GFXD3D12Device::generateMips(GFXD3D12Image& image)
       mCmdList->SetGraphicsRootSignature(mRootSignature);
       mRootSignatureBound = true;
       mCbvDirty = 0x7;
+      for (U32 i = 0; i < MaxAccelUnits; i++)
+         mBoundAccel[i] = 0;
    }
    if (!mHeapsBound)
       _bindHeaps();
@@ -2500,6 +2557,8 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
       mCbvDirty = 0x7;
       mSrvDirty = true;
       mBoundSamplerTable = U32_MAX;
+      for (U32 i = 0; i < MaxAccelUnits; i++)
+         mBoundAccel[i] = 0;
    }
    if (!mHeapsBound)
       _bindHeaps();
@@ -2548,6 +2607,19 @@ bool GFXD3D12Device::_prepareDraw(GFXPrimitiveType primType, bool indexed)
       }
    }
    mCbvDirty = 0;
+
+   // The structures bound now (a top-level one moves to its next buffer
+   // with every build).
+   if (mRayTracingCaps.accelerationStructures)
+      for (U32 i = 0; i < MaxAccelUnits; i++)
+      {
+         const U64 address = _boundAccelAddress(i);
+         if (address != mBoundAccel[i])
+         {
+            mCmdList->SetGraphicsRootShaderResourceView(RootAccelFirst + i, address);
+            mBoundAccel[i] = address;
+         }
+      }
 
    if (pso != mBoundPipeline)
    {

@@ -101,7 +101,17 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 
 ### 5. Ray tracing (DXR)
 
-`WORKLIST.md` Phases 4 and 5: `getRayTracingCaps` from `D3D12_FEATURE_D3D12_OPTIONS5`, bottom- and top-level structures, `setAccelStructure`, then the ray traced effects and the path tracer, each matched against Vulkan's picture. All **Missing**.
+`WORKLIST.md` Phases 4 and 5. Inline ray queries only (DXR 1.1), as on Vulkan; no ray tracing pipelines.
+
+| Piece | State | Notes |
+|---|---|---|
+| Caps (`accelerationStructures`, `rayQuery`) | Done | Tier 1.0 and addressable memory for structures; tier 1.1 and SM 6.5 for ray queries |
+| Bottom-level structures, compaction, updates | Done | `gfxD3D12AccelStructure.cpp`. Pooled in 16 MB buffers that stay in the acceleration structure state (levels hold up to ~1100, most a few KB). Inputs go through upload memory; positions a compute shader skinned are read from the arena where they lie. Compacted sizes come back through a readback buffer copied as the list closes; the copy is made a frame later, as on Vulkan |
+| Top-level structures | Done | A buffer per frame in flight, built in turn; instance records in upload memory. Facing is flipped (`TRIANGLE_FRONT_COUNTERCLOCKWISE`, the bit Vulkan calls `FLIP_FACING`) |
+| `setAccelStructure` | Done | Root SRVs at t0 and t1, space1, in both root signatures; an empty top-level structure when nothing is bound |
+| Ray traced lighting, reflections, GI, local shadows | Done | Pacific, fixed views in RT mode: within 1.3-2.0 of Vulkan (mean absolute difference per channel; the ocean moves between runs), debug layer 0 |
+| Path tracer | Done | Renders as on Vulkan, debug layer 0 |
+| Build timing (`buildGpuMs`), GPU timers | Missing | No timestamp queries on D3D12 yet (the RT smoke test's GPU timers read -1) |
 
 ## Testing
 

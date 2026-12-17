@@ -30,9 +30,11 @@
 
 // The interfaces the device keeps; gfxD3D12Api.h has the real headers.
 struct ID3D12Device;
+struct ID3D12Device5;
 struct ID3D12CommandQueue;
 struct ID3D12CommandAllocator;
 struct ID3D12GraphicsCommandList;
+struct ID3D12GraphicsCommandList4;
 struct ID3D12Fence;
 struct ID3D12DescriptorHeap;
 struct ID3D12Resource;
@@ -72,20 +74,26 @@ public:
       BindlessCubeCount = 1024,
       PersistentViews = 21504,
       ArenaChunkBytes = 64 << 20,
+      AccelChunkBytes = 16 << 20,  ///< bottom-level acceleration structure memory
+      MaxAccelUnits = 2,   ///< RaytracingAccelerationStructure t0 and t1, space1
       SamplerHeapSize = 2048, ///< shader-visible samplers (the D3D12 limit), shared by all frames
       TableSize = GFX_TEXTURE_STAGE_COUNT, ///< t0..t15 and s0..s15
 
       // Root parameters: b0..b3 for the vertex, pixel and geometry stages,
-      // then the texture and sampler tables (visible to every stage).
+      // then the texture and sampler tables (visible to every stage), and on
+      // ray tracing devices the acceleration structures (root SRVs).
       RootCbvFirst = 0,
       RootSrvTable = 12,
       RootSamplerTable = 13,
-      RootParamCount = 14,
-      // The compute root signature: b0-b3, then the t, s and u tables.
+      RootAccelFirst = 14,
+      RootParamCount = 16,
+      // The compute root signature: b0-b3, then the t, s and u tables, and the
+      // acceleration structures.
       ComputeSrvTable = 4,
       ComputeSamplerTable = 5,
       ComputeUavTable = 6,
-      ComputeParamCount = 7,
+      ComputeAccelFirst = 7,
+      ComputeParamCount = 9,
       StorageUnits = 8,    ///< u0-u7
    };
 
@@ -277,6 +285,32 @@ public:
    void setArenaState(U32 state);
    /// VERTEX_AND_CONSTANT_BUFFER | NON_PIXEL_SHADER_RESOURCE | PIXEL_SHADER_RESOURCE
    static const U32 ArenaReadState = 0x1 | 0x40 | 0x80;
+   /// The GPU virtual address behind a shader address (an arena or upload
+   /// page view and an offset); 0 if it names none.
+   U64 shaderAddressToGpu(U64 address);
+
+   // Acceleration structures (gfxD3D12AccelStructure.cpp)
+   GFXAccelStructure* createBottomAccel(const GFXAccelGeometryDesc* geometries, U32 count, bool allowCompaction = true,
+                                        bool allowUpdate = false) override;
+   bool updateBottomAccel(GFXAccelStructure* bottom, const GFXAccelGeometryDesc* geometries, U32 count,
+                          bool rebuild = false) override;
+   GFXAccelStructure* createTopAccel() override;
+   void buildTopAccel(GFXAccelStructure* top, const GFXAccelInstance* instances, U32 count) override;
+   void setAccelStructure(U32 slot, GFXAccelStructure* top) override;
+   const AccelStats& getAccelStats() const override { return mAccelStats; }
+   /// Bottom-level structure memory, from a pool of buffers that stay in the
+   /// acceleration structure state.
+   struct AccelAlloc
+   {
+      U32 chunk;
+      U32 offset;
+      U32 size;
+      U64 gpu;
+   };
+   bool allocAccel(U64 size, AccelAlloc& out);
+   /// Given back once the frames that may use it are done.
+   void freeAccel(const AccelAlloc& alloc);
+   void onAccelMemory(bool bottom, S64 bytesDelta, S32 countDelta);
 
    /// Fills mips 1 and on of every layer of a render target image from mip 0,
    /// each drawn from the level above with a linear filter (D3D12 has no
@@ -342,6 +376,16 @@ private:
    U32 _arenaCurrentState();
    void _reclaimArena(U32 slot);
 
+   void _createAccel();
+   void _destroyAccel();
+   /// Compactions whose sizes are back; stats roll over.
+   void _beginAccelFrame();
+   void _recycleAccel(U32 slot);
+   /// Copies the compacted sizes out before the list closes.
+   void _flushAccelReadback();
+   U64 _allocScratch(U64 size);
+   void _accelBarrier();
+   U64 _boundAccelAddress(U32 unit) const;
    struct ArenaRange
    {
       U32 offset;
@@ -381,6 +425,52 @@ private:
    };
    Vector<BindlessFree> mBindlessPending;
    RayTracingCaps mRayTracingCaps;
+
+   ID3D12Device5* mDevice5;
+   ID3D12GraphicsCommandList4* mCmdList4;
+   struct AccelChunk
+   {
+      ID3D12Resource* resource;
+      U64 gpu;
+      U32 size;
+      Vector<ArenaRange> free;   ///< sorted by offset
+   };
+   struct AccelFree
+   {
+      AccelAlloc alloc;
+      U32 slot;
+      U64 epoch;
+   };
+   Vector<AccelChunk> mAccelPool;
+   Vector<AccelFree> mAccelPending;
+   struct ScratchSlot
+   {
+      ID3D12Resource* buffer;
+      U64 gpu;
+      U64 size;
+      U64 used;
+      U64 serial;                      ///< list it was moved to unordered access in
+   };
+   ScratchSlot mScratch[FramesInFlight];
+   ID3D12Resource* mCompactInfo;       ///< compacted sizes, written by builds
+   ID3D12Resource* mCompactReadback;
+   const U64* mCompactMapped;
+   U64 mCompactInfoSerial;
+   bool mCompactCopyPending;
+   Vector<U32> mCompactFree;
+   struct PendingCompaction
+   {
+      GFXAccelStructureRef accel;
+      U64 fence;                       ///< done once the fence reaches this
+      U32 query;
+   };
+   Vector<PendingCompaction> mPendingCompactions;
+   GFXAccelStructureRef mAccelUnits[MaxAccelUnits];
+   GFXAccelStructureRef mEmptyTop;
+   U64 mBoundAccel[MaxAccelUnits];     ///< as set in the graphics root signature
+   U64 mAccelUpdateBarrierSerial;
+   AccelStats mAccelStats;
+   AccelStats mAccelFrameStats;
    /// The source of each texture unit's view for a draw or dispatch: the
    /// unit's view, or the null view when it has none or names an image
    /// being written (a bound target or storage texture).
