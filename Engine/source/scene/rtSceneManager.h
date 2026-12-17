@@ -252,6 +252,7 @@ public:
       MatNormalBC5 = BIT(5),       ///< The normal map holds x, y in r, g (MFT_IsBC5nm).
       MatTerrain = BIT(6),         ///< A terrain's base texture; maskAddress is its TerrainDetail.
       MatGroundCover = BIT(7),     ///< GroundCover's grass: its up-facing normals are kept from either side.
+      MatDoubleSided = BIT(8),     ///< Drawn from both sides: its back faces are surfaces too (RTGI's inside test).
    };
 
    struct HitTables

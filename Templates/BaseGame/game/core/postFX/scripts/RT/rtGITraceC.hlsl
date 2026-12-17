@@ -111,6 +111,26 @@ float3 skyIrradianceAt(float3 n)
    return giToLinear(skyIrradiance.SampleLevel(cubeSampler, float4(n, skylightIdx), 0).rgb);
 }
 
+// True if a back face hit is on a surface meant to be seen from both sides:
+// foliage and other alpha-tested cards, GroundCover's grass and materials
+// marked double-sided. Those backs are seen from outside, so they don't
+// mean the probe is inside something.
+bool giTwoSidedHit(RTTraceHit h)
+{
+   if (rtTablesValid == 0 || h.instanceIndex >= (uint)rtInstanceCount)
+      return false;
+   const RTInstance inst = rtLoadInstance(h.instanceIndex);
+   if (inst.kind != RT_KIND_MESH)
+      return false;
+   const uint triIndex = h.primitiveIndex + (h.geometryIndex != 0 ? inst.split : 0);
+   const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(triIndex) * 16, 16);
+   if (tri.w == 0xFFFFFFFFu || inst.materialBase + tri.w >= (uint)rtSlotCount)
+      return false;
+   const RTMaterial mat =
+      rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + tri.w) * 4, 4));
+   return (mat.flags & (RT_MAT_ALPHA_TEST | RT_MAT_GROUND_COVER | RT_MAT_DOUBLE_SIDED)) != 0;
+}
+
 [numthreads(32, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -148,7 +168,10 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
    }
    const float hitT = h.t;
-   if (!h.frontFace)
+   // The back of a one-sided surface: the probe is inside something. The
+   // back of a two-sided one is shaded like its front (its normal is
+   // turned toward the ray below).
+   if (!h.frontFace && !giTwoSidedHit(h))
    {
       outRays[int2(rayIndex, probe)] = float4(0.0, 0.0, 0.0, -hitT);
       return;

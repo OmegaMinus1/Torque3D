@@ -51,6 +51,7 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_ALPHA_TEST 2
 #define RT_MAT_TERRAIN 64
 #define RT_MAT_GROUND_COVER 128   // GroundCover's grass: lit as the ground under it, from either side
+#define RT_MAT_DOUBLE_SIDED 256   // the material is drawn from both sides (Material doubleSided)
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16

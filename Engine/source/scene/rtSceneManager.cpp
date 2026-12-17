@@ -2704,7 +2704,7 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
          m.emissive[2] = e.blue * s;
       }
       m.flags = (mat->mInvertRoughness[0] ? MatInvertRoughness : 0) | (mat->mAlphaTest ? MatAlphaTest : 0) |
-                (mat->mGlow[0] ? MatGlow : 0) |
+                (mat->mGlow[0] ? MatGlow : 0) | (mat->isDoubleSided() ? MatDoubleSided : 0) |
                 // As the raster bins it: translucent with blend op None draws as an opaque cut-out (foliage).
                 (mat->isTranslucent() ? MatTranslucent : 0);
    }
