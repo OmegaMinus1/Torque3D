@@ -569,7 +569,9 @@ GFXAccelStructure* GFXD3D12Device::createBottomAccel(const GFXAccelGeometryDesc*
       D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC post = {};
       post.DestBuffer = mCompactInfo->GetGPUVirtualAddress() + (U64)query * sizeof(U64);
       post.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+      _accelTimestamp(true);
       mCmdList4->BuildRaytracingAccelerationStructure(&build, 1, &post);
+      _accelTimestamp(false);
       mCompactCopyPending = true;
 
       PendingCompaction pending;
@@ -579,7 +581,11 @@ GFXAccelStructure* GFXD3D12Device::createBottomAccel(const GFXAccelGeometryDesc*
       mPendingCompactions.push_back(pending);
    }
    else
+   {
+      _accelTimestamp(true);
       mCmdList4->BuildRaytracingAccelerationStructure(&build, 0, NULL);
+      _accelTimestamp(false);
+   }
 
    mAccelFrameStats.bottomBuildsLastFrame++;
    mAccelFrameStats.buildCpuMsLastFrame += msSince(started);
@@ -625,7 +631,9 @@ bool GFXD3D12Device::updateBottomAccel(GFXAccelStructure* bottom, const GFXAccel
       mAccelUpdateBarrierSerial = mListSerial;
       _accelBarrier();
    }
+   _accelTimestamp(true);
    mCmdList4->BuildRaytracingAccelerationStructure(&build, 0, NULL);
+   _accelTimestamp(false);
 
    mAccelFrameStats.bottomBuildsLastFrame++;
    mAccelFrameStats.buildCpuMsLastFrame += msSince(started);
@@ -735,7 +743,9 @@ void GFXD3D12Device::buildTopAccel(GFXAccelStructure* top, const GFXAccelInstanc
    // Bottom-level builds and compaction copies recorded earlier come first;
    // then every shader that traces it.
    _accelBarrier();
+   _accelTimestamp(true);
    mCmdList4->BuildRaytracingAccelerationStructure(&build, 0, NULL);
+   _accelTimestamp(false);
    _accelBarrier();
 
    accel->mTopCurrent = (S32)slotIndex;

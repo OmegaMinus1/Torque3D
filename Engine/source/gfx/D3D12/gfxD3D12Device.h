@@ -36,6 +36,7 @@ struct ID3D12CommandAllocator;
 struct ID3D12GraphicsCommandList;
 struct ID3D12GraphicsCommandList4;
 struct ID3D12Fence;
+struct ID3D12QueryHeap;
 struct ID3D12DescriptorHeap;
 struct ID3D12Resource;
 struct ID3D12RootSignature;
@@ -298,6 +299,15 @@ public:
    void buildTopAccel(GFXAccelStructure* top, const GFXAccelInstance* instances, U32 count) override;
    void setAccelStructure(U32 slot, GFXAccelStructure* top) override;
    const AccelStats& getAccelStats() const override { return mAccelStats; }
+
+   // GPU timers (gfxD3D12GpuTimer.cpp)
+   void beginGpuTimer(const char* name) override;
+   void endGpuTimer() override;
+   F32 getGpuTimerMs(const char* name) const override;
+   void getGpuTimerNames(Vector<StringTableEntry>& names) const override;
+   bool getFrameTiming(F32& cpuFrame, F32& cpuWait, F32& gpuFrame) const override;
+   /// The frame's work is recorded: ends its timers (present calls this before its last submit).
+   void endFrameTimers() { _endGpuTimerFrame(); }
    /// Bottom-level structure memory, from a pool of buffers that stay in the
    /// acceleration structure state.
    struct AccelAlloc
@@ -471,6 +481,60 @@ private:
    U64 mAccelUpdateBarrierSerial;
    AccelStats mAccelStats;
    AccelStats mAccelFrameStats;
+
+   /// @name GPU timers (gfxD3D12GpuTimer.cpp)
+   /// Timestamps in a query heap per frame slot: named sections, the whole
+   /// frame, and the acceleration structure builds. The frame resolves the
+   /// ones it wrote into the slot's readback buffer as it ends; they are read
+   /// once the slot's fence has passed, when the slot comes round again.
+   /// @{
+   struct GpuTimerSection
+   {
+      StringTableEntry name;
+      U32 begin;
+      U32 end;                             ///< U32_MAX while open
+   };
+   struct TimerSlot
+   {
+      ID3D12QueryHeap* heap = NULL;
+      ID3D12Resource* readback = NULL;
+      Vector<GpuTimerSection> sections;
+      U32 sectionsUsed = 0;
+      U32 accelUsed = 0;                   ///< build timestamps, in pairs
+      bool frameTimed = false;             ///< the frame's end was written and resolved
+      bool resolved = false;               ///< the readback holds this slot's last frame
+   };
+   TimerSlot mTimers[FramesInFlight];
+   enum { GpuTimerWindow = 16 };
+   /// The last GpuTimerWindow samples, for their mean.
+   struct GpuTimerHistory
+   {
+      F32 ms[GpuTimerWindow];
+      U32 count;
+      U32 next;
+      F32 mean;
+   };
+   Map<StringTableEntry, GpuTimerHistory> mGpuTimerMs;  ///< By section name.
+   GpuTimerHistory mGpuFrameMs = {};
+   GpuTimerHistory mCpuFrameMs = {};
+   GpuTimerHistory mCpuWaitMs = {};
+   Vector<U32> mGpuTimerStack;             ///< Open sections, innermost last; U32_MAX for one not timed.
+   F64 mMsPerTick = 0.0;                   ///< 0 without timestamps
+   F64 mCpuWaitThisFrame = 0.0;
+   F64 mLastSubmitMs = 0.0;
+   bool mAccelTimingSkipped = false;
+   bool mGpuFrameEnded = false;            ///< _endGpuTimerFrame ran for this frame       ///< a build's start found no room: so does its end
+   static void _addTimerSample(GpuTimerHistory& history, F32 ms);
+   static F64 _cpuNowMs();
+   void _createGpuTimers();
+   void _destroyGpuTimers();
+   /// After the slot's fence wait: reads its last frame and starts this one.
+   void _beginGpuTimerFrame();
+   /// Before the frame's last list is closed: ends it and resolves its timestamps.
+   void _endGpuTimerFrame();
+   /// Around each acceleration structure build: start, then end.
+   void _accelTimestamp(bool start);
+   /// @}
    /// The source of each texture unit's view for a draw or dispatch: the
    /// unit's view, or the null view when it has none or names an image
    /// being written (a bound target or storage texture).

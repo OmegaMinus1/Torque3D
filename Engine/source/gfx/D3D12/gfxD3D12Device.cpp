@@ -573,6 +573,7 @@ void GFXD3D12Device::_releaseAll()
    }
 
    _destroyAccel();
+   _destroyGpuTimers();
 
    if (mDebugLayer)
       Con::printf("D3D12: the debug layer reported %u errors and warnings", mDebugMessages);
@@ -627,8 +628,10 @@ void GFXD3D12Device::_waitForFence(U64 value)
 {
    if (!mFence || mFence->GetCompletedValue() >= value)
       return;
+   const F64 started = _cpuNowMs();
    if (SUCCEEDED(mFence->SetEventOnCompletion(value, (HANDLE)mFenceEvent)))
       WaitForSingleObject((HANDLE)mFenceEvent, INFINITE);
+   mCpuWaitThisFrame += _cpuNowMs() - started;
 }
 
 void GFXD3D12Device::executeCommandList()
@@ -648,6 +651,7 @@ void GFXD3D12Device::executeCommandList()
 
 void GFXD3D12Device::advanceFrame()
 {
+   _endGpuTimerFrame();
    executeCommandList();
 
    mFenceValue++;
@@ -662,6 +666,7 @@ void GFXD3D12Device::advanceFrame()
    D3D12_CHECK(mCmdList->Reset(mAllocators[mFrameSlot], NULL));
    mCmdListOpen = true;
    _invalidateCommandListState();
+   _beginGpuTimerFrame();
    _beginAccelFrame();
 }
 
@@ -2119,6 +2124,7 @@ bool GFXD3D12Device::_createDrawResources()
    mD3DDevice->CreateUnorderedAccessView(NULL, NULL, &nullUav, nullUavHandle);
 
    _createAccel();
+   _createGpuTimers();
    return true;
 }
 

@@ -268,6 +268,7 @@ bool GFXD3D12WindowTarget::present()
       device->getCommandList()->ResourceBarrier(1, &b);
       mCurrentIsTarget = false;
    }
+   device->endFrameTimers();
    device->executeCommandList();
 
    // No vsync: present at once, tearing allowed when the system supports it

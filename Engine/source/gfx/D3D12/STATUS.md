@@ -4,7 +4,7 @@ Date: 2026-12-16. Branch: `vulkan/m0-shader-prep`.
 
 **Milestone 1 is done** (2026-12-16, Windows 11, RTX 5060, driver 621.47): the device, the debug layer and DRED, the capability gate, the direct queue with frames in flight, and the window's flip-model swap chain. The main menu clears and presents, the window resizes, and the debug layer reports nothing. On this card: feature level 12_2, raytracing tier 1.2, shader model 6.8, binding tier 3, so it passes the ray tracing gate. Run with `-d3d12`; `TORQUE_D3D12_DEBUG=1` turns the debug layer and DRED on, `=2` adds GPU-based validation. Pacific loads and runs on it (nothing but clears is drawn yet).
 
-**Milestones 2 and 3 are mostly done** (2026-12-16): Pacific loads and draws on D3D12 (terrain, water, foliage, deferred lighting, post effects, HUD) with the debug layer silent. Still open: occlusion queries, timestamp queries, PIX markers, mip generation after rendering (milestone 4, compute) and multiple windows. The rows below say what is done. What is left is still the **skeleton** described below.
+**Milestones 2 and 3 are mostly done** (2026-12-16): Pacific loads and draws on D3D12 (terrain, water, foliage, deferred lighting, post effects, HUD) with the debug layer silent. Still open: occlusion queries, PIX markers, mip generation after rendering (milestone 4, compute) and multiple windows. The rows below say what is done. What is left is still the **skeleton** described below.
 
 This folder holds a **skeleton** D3D12 device. Every pure virtual of `GFXDevice` and of the abstract GFX resource classes has an override here, so the backend compiles as a complete device. Apart from adapter enumeration, no override calls D3D12 yet. Each one returns a safe default. Calls that still need real work go through `GFXD3D12_NOT_IMPLEMENTED()` (`gfxD3D12Utils.h`), which logs a warning the first time each call site runs. A run on the skeleton therefore leaves a list of the entry points it reached.
 
@@ -68,7 +68,8 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | Pipeline state objects from state block, vertex format and shader; cache | Done | Cached by shader, input layout, state block, topology type and target formats. Blending is turned off for targets that cannot blend. Depth is off until a depth buffer is bound (milestone 3). |
 | Vertex declarations to input layouts | Done | D3D11's semantics; stream 1 is per-instance when instancing |
 | `drawPrimitive`, `drawIndexedPrimitive`, instancing | Done | Volatile vertex data written in the other frame slot is copied forward, as D3D11 keeps it until the next lock |
-| Occlusion queries, timestamp queries | Skeleton | Always "not occluded" |
+| Timestamp queries (GPU timers, `getFrameTiming`) | Done | `gfxD3D12GpuTimer.cpp`: a timestamp query heap and a readback buffer per frame slot, as on Vulkan. Sections, the whole frame and each acceleration structure build; `present` resolves the frame's queries before its last submit, and they are read after the slot's fence wait |
+| Occlusion queries | Skeleton | Always "not occluded" |
 | Debug events (PIX markers) | Skeleton | No-ops |
 | *Done when:* the menus and a demo level draw, matching D3D11 within the tolerance the Vulkan renderer meets against GL. | | |
 
@@ -111,7 +112,7 @@ Legend: **Done** / **Skeleton** (the override exists and returns a safe default)
 | `setAccelStructure` | Done | Root SRVs at t0 and t1, space1, in both root signatures; an empty top-level structure when nothing is bound |
 | Ray traced lighting, reflections, GI, local shadows | Done | Pacific, fixed views in RT mode: within 1.3-2.0 of Vulkan (mean absolute difference per channel; the ocean moves between runs), debug layer 0 |
 | Path tracer | Done | Renders as on Vulkan, debug layer 0 |
-| Build timing (`buildGpuMs`), GPU timers | Missing | No timestamp queries on D3D12 yet (the RT smoke test's GPU timers read -1) |
+| Build timing (`buildGpuMs`), GPU timers | Done | Timestamps around each build, update and top-level build (`gfxD3D12GpuTimer.cpp`). RT smoke test: section times within 0.1 ms of Vulkan's |
 
 ## Testing
 
