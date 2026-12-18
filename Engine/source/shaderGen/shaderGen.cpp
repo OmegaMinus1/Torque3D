@@ -183,8 +183,10 @@ void ShaderGen::initShaderGen()
       Torque::FS::Mount( "shadergen", shaderPath + "/" );
    }
 
-   // Delete the auto-generated conditioner include file.
-   Torque::FS::Remove( "shadergen:/" + ConditionerFeature::ConditionerIncludeFileName );
+   // The auto-generated conditioner include file is kept: every shader
+   // brings it up to date before compiling (ConditionerFeature::
+   // updateConditioners), rewriting it only if it changed, so the compiled
+   // shaders that include it aren't stale at every start.
 
    Vector<String> fileList;
    String pattern = "*.";

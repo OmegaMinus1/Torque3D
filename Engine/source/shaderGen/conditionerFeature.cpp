@@ -28,6 +28,7 @@
 #include "gfx/gfxDevice.h"
 #include "gfx/gfxStringEnumTranslate.h"
 #include "core/stream/fileStream.h"
+#include "core/stream/memStream.h"
 #include "materials/shaderData.h"
 #include "core/util/safeDelete.h"
 
@@ -151,12 +152,28 @@ void ConditionerFeature::_updateConditioners()
 
    String includePath = "shadergen:/" + ConditionerIncludeFileName;
 
+   MemStream text(4096);
+   for ( U32 i=0; i < smConditioners.size(); i++ )
+      smConditioners[i]->_print( &text );
+   const U32 size = text.getStreamSize();
+
+   // Unchanged: left as it is, so the compiled shaders that include it
+   // (stale once it is newer) aren't compiled again.
+   {
+      FileStream old;
+      if ( old.open( includePath, Torque::FS::File::Read ) && old.getStreamSize() == size )
+      {
+         Vector<U8> bytes;
+         bytes.setSize( size );
+         if ( size == 0 || ( old.read( size, bytes.address() ) && dMemcmp( bytes.address(), text.getBuffer(), size ) == 0 ) )
+            return;
+      }
+   }
+
    FileStream stream;
    if ( !stream.open( includePath, Torque::FS::File::Write ) )
       return;
-
-   for ( U32 i=0; i < smConditioners.size(); i++ )
-      smConditioners[i]->_print( &stream );
+   stream.write( size, text.getBuffer() );
 }
 
 Var *ConditionerFeature::printMethodHeader( MethodType methodType, const String &methodName, Stream &stream, MultiLine *meta )
