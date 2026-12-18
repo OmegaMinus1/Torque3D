@@ -113,6 +113,28 @@ private:
                    Var* coverage);
 };
 
+/// Material::mSubSurfaceScatter (skin): the scattering amount, times the
+/// subsurface map's red where there is one, into the material info target's
+/// a, in place of metalness (material info flag 4 tells the lights). After
+/// the ORM features have written it. Forward shading leaves it out.
+class SkinScatterHLSL : public ShaderFeatureHLSL
+{
+public:
+   String getName() override { return "Skin Scatter"; }
+
+   void processPix(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+
+   Resources getResources(const MaterialFeatureData& fd) override;
+
+   void setTexData(Material::StageData& stageDat,
+      const MaterialFeatureData& fd,
+      RenderPassData& passData,
+      U32& texIndex) override;
+};
+
 /// Material::emissiveColor: added to the scene colour target in the deferred
 /// pass (lights add on top of it), or to the colour in forward shading.
 class EmissiveColorHLSL : public ShaderFeatureHLSL

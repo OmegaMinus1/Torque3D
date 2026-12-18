@@ -281,6 +281,12 @@ public:
    void setGlowMap(StringTableEntry assetId, const U32& index) { mGlowMapAssetRef[index] = assetId; }
    GFXTexHandle getGlowMap(const U32& index) { return mGlowMapAssetRef[index].notNull() ? mGlowMapAssetRef[index].assetPtr->getTexture(&GFXStaticTextureProfile) : GFXTexHandle(); }
 
+   /// Skin scattering mask (red channel): where light passes through thin
+   /// skin (ears, nostrils, lips). Times #mSubSurfaceScatter.
+   AssetRef<ImageAsset> mSubSurfaceMapAssetRef[MAX_STAGES];
+   inline StringTableEntry getSubSurfaceMapAssetId(const U32& index) const { return mSubSurfaceMapAssetRef[index].assetId; }
+   GFXTexHandle getSubSurfaceMap(const U32& index) { return mSubSurfaceMapAssetRef[index].notNull() ? mSubSurfaceMapAssetRef[index].assetPtr->getTexture(&GFXStaticTextureProfile) : GFXTexHandle(); }
+
    /// Explicit filtering override for this material. Defaults to
    /// GFXTextureFilterLinear (out of range / unset).
    GFXTextureFilterType mFilterType;
@@ -292,6 +298,12 @@ public:
    U32      mRoughnessChan[MAX_STAGES];
    U32      mMetalChan[MAX_STAGES];
    F32      mGlowMul[MAX_STAGES];
+
+   /// Skin: the deferred lights scatter light under the surface (soft,
+   /// red-tinted terminator; light through thin parts from behind). 0 (the
+   /// default) is off. Kept in the G-buffer's metalness (material info
+   /// flag 4), so a skin surface is never metal.
+   F32      mSubSurfaceScatter[MAX_STAGES];
 
    /// Scales the normal map's tangent-space xy (glTF normalTexture.scale).
    F32      mNormalStrength[MAX_STAGES];

@@ -146,6 +146,13 @@ DeclareFeatureType( MFT_EmissiveColor );
 /// world space and octahedral, into the G-buffer's material info in place
 /// of AO and metalness, for the deferred lights' hair shading.
 DeclareFeatureType( MFT_HairTangent );
+
+/// Material::mSubSurfaceScatter: the skin scattering amount (times the
+/// subsurface map's red when MFT_SkinScatterMap is there too) into the
+/// G-buffer's material info in place of metalness, for the deferred lights.
+DeclareFeatureType( MFT_SkinScatter );
+/// The stage has a subsurface map (MFT_SkinScatter samples it).
+DeclareFeatureType( MFT_SkinScatterMap );
 DeclareFeatureType( MFT_OrmMap );
 DeclareFeatureType( MFT_ORMConfigVars );
 

@@ -95,6 +95,7 @@ public:
    GFXShaderConstHandle* mNormalStrengthSC;
    GFXShaderConstHandle* mAOStrengthSC;
    GFXShaderConstHandle* mEmissiveColorSC;
+   GFXShaderConstHandle* mSubSurfaceScatterSC;
    GFXShaderConstHandle* mViewProjSC;
 
    GFXShaderConstHandle *mImposterUVs;

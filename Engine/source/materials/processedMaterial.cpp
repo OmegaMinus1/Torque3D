@@ -485,6 +485,12 @@ void ProcessedMaterial::_setStageData()
          if (!mStages[i].getTex(MFT_GlowMap))
             mMaterial->logError("Failed to load glow map %s for stage %i", mMaterial->getGlowMapAssetId(i), i);
       }
+      if (mMaterial->mSubSurfaceScatter[i] > 0.0f && mMaterial->getSubSurfaceMap(i))
+      {
+         mStages[i].setTex(MFT_SkinScatterMap, mMaterial->getSubSurfaceMap(i));
+         if (!mStages[i].getTex(MFT_SkinScatterMap))
+            mMaterial->logError("Failed to load subsurface map %s for stage %i", mMaterial->getSubSurfaceMapAssetId(i), i);
+      }
    }
 
    mMaterial->mCubemapData = dynamic_cast<CubemapData*>(Sim::findObject(mMaterial->mCubemapName));

@@ -122,7 +122,7 @@ float4 main(PFXVertToPix IN) : SV_TARGET
    Surface surface = createSurface(normDepth, TORQUE_SAMPLER2D_MAKEARG(colorBuffer),TORQUE_SAMPLER2D_MAKEARG(matInfoBuffer),
       IN.uv0.xy, eyePosWorld, IN.wsEyeRay, cameraToWorld);
       
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    {
       return float4(0,0,0,0);
    }

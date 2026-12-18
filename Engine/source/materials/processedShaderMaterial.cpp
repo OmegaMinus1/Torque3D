@@ -107,6 +107,7 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
    mNormalStrengthSC = shader->getShaderConstHandle( "$normalStrength" );
    mAOStrengthSC = shader->getShaderConstHandle( "$aoStrength" );
    mEmissiveColorSC = shader->getShaderConstHandle( "$emissiveColor" );
+   mSubSurfaceScatterSC = shader->getShaderConstHandle( "$subSurfaceScatter" );
    mViewProjSC = shader->getShaderConstHandle( "$viewProj" );
 
    // MFT_ImposterVert
@@ -324,6 +325,12 @@ void ProcessedShaderMaterial::_determineFeatures(  U32 stageNum,
    // Where this shader language has it.
    if (mMaterial->mHairShading && FEATUREMGR->getByType(MFT_HairTangent))
       fd.features.addFeature(MFT_HairTangent);
+   else if (mMaterial->mSubSurfaceScatter[stageNum] > 0.0f && FEATUREMGR->getByType(MFT_SkinScatter))
+   {
+      fd.features.addFeature(MFT_SkinScatter);
+      if (mStages[stageNum].getTex(MFT_SkinScatterMap))
+         fd.features.addFeature(MFT_SkinScatterMap);
+   }
 
    if ( mMaterial->isTranslucent() )
    {
@@ -1192,6 +1199,7 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
    shaderConsts->setSafe(handles->mDetailBumpStrength, mMaterial->mDetailNormalMapStrength[stageNum]);
    shaderConsts->setSafe(handles->mNormalStrengthSC, mMaterial->mNormalStrength[stageNum]);
    shaderConsts->setSafe(handles->mAOStrengthSC, mMaterial->mAOStrength[stageNum]);
+   shaderConsts->setSafe(handles->mSubSurfaceScatterSC, mMaterial->mSubSurfaceScatter[stageNum]);
    if (handles->mEmissiveColorSC->isValid())
    {
       const LinearColorF& e = mMaterial->mEmissiveColor[stageNum];
@@ -1255,7 +1263,8 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
    S32 matInfoFlags = 
             (mMaterial->mReceiveShadows[stageNum] ? 1 : 0) | //ReceiveShadows 
             (mMaterial->mHairShading && FEATUREMGR->getByType(MFT_HairTangent) ? 1 << 1 : 0) | //hair (tangent in g and a)
-            (mMaterial->mSubSurface[stageNum] ? 1 << 2 : 0)| //subsurface
+            (mMaterial->mSubSurface[stageNum] ||
+             (!mMaterial->mHairShading && mMaterial->mSubSurfaceScatter[stageNum] > 0.0f && FEATUREMGR->getByType(MFT_SkinScatter)) ? 1 << 2 : 0)| //subsurface (skin: scatter amount in a)
             (mMaterial->mIgnoreLighting[stageNum] ? 1 << 3 : 0);  //IgnoreLighting 
    
    mMaterial->mMatInfoFlags[stageNum] = matInfoFlags / 255.0f;

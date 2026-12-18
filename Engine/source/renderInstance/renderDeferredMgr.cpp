@@ -676,6 +676,12 @@ void ProcessedDeferredMaterial::_determineFeatures( U32 stageNum,
       newFeatures.addFeature(MFT_EmissiveColor);
    if (mMaterial->mHairShading && FEATUREMGR->getByType(MFT_HairTangent))
       newFeatures.addFeature(MFT_HairTangent);
+   else if (fd.features[MFT_SkinScatter])
+   {
+      newFeatures.addFeature(MFT_SkinScatter);
+      if (fd.features[MFT_SkinScatterMap])
+         newFeatures.addFeature(MFT_SkinScatterMap);
+   }
 
    // Deferred Shading : Material Info Flags
    newFeatures.addFeature( MFT_MatInfoFlags );

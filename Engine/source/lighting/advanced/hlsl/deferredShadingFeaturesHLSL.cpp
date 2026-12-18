@@ -531,3 +531,81 @@ void HairTangentHLSL::_addDither(MultiLine* meta, Vector<ShaderComponent*>& comp
       meta->addStatement(new GenOp("   if (@.y >= 0.0) hairDither = frac(@.y + hairDither * (1.0 - hairKeep) * (1.0 - hairKeep));\r\n", coverage, coverage));
    meta->addStatement(new GenOp("   if (hairKeep < 0.999) clip(hairKeep - hairDither - 1e-4);\r\n"));
 }
+
+//****************************************************************************
+// Skin scatter
+//****************************************************************************
+
+U32 SkinScatterHLSL::getOutputTargets(const MaterialFeatureData& fd) const
+{
+   return fd.features[MFT_isDeferred] ? ShaderFeature::RenderTarget2 : ShaderFeature::DefaultTarget;
+}
+
+void SkinScatterHLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
+{
+   if (!fd.features[MFT_isDeferred])
+      return;
+   MultiLine* meta = new MultiLine;
+   output = meta;
+
+   Var* ormConfig = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::RenderTarget2));
+   if (!ormConfig)
+   {
+      ormConfig = new Var;
+      ormConfig->setType("fragout");
+      ormConfig->setName(getOutputTargetVarName(ShaderFeature::RenderTarget2));
+      ormConfig->setStructName("OUT");
+   }
+
+   Var* scatter = new Var("subSurfaceScatter", "float");
+   scatter->uniform = true;
+   scatter->constSortPos = cspPotentialPrimitive;
+
+   if (fd.features[MFT_SkinScatterMap])
+   {
+      Var* texCoord = getInTexCoord("texCoord", "float2", componentList);
+      Var* ssMap = new Var;
+      ssMap->setType("SamplerState");
+      ssMap->setName("subSurfaceMap");
+      ssMap->uniform = true;
+      ssMap->sampler = true;
+      ssMap->constNum = Var::getTexUnitNum();
+
+      Var* ssMapTex = new Var;
+      ssMapTex->setName("subSurfaceMapTex");
+      ssMapTex->setType("Texture2D");
+      ssMapTex->uniform = true;
+      ssMapTex->texture = true;
+      ssMapTex->constNum = ssMap->constNum;
+      meta->addStatement(new GenOp("   @.a = saturate(@.Sample(@, @).r * @);\r\n", ormConfig, ssMapTex, ssMap, texCoord, scatter));
+   }
+   else
+      meta->addStatement(new GenOp("   @.a = saturate(@);\r\n", ormConfig, scatter));
+}
+
+ShaderFeature::Resources SkinScatterHLSL::getResources(const MaterialFeatureData& fd)
+{
+   Resources res;
+   if (fd.features[MFT_SkinScatterMap])
+   {
+      res.numTex = 1;
+      res.numTexReg = 1;
+   }
+   return res;
+}
+
+void SkinScatterHLSL::setTexData(Material::StageData& stageDat,
+   const MaterialFeatureData& fd,
+   RenderPassData& passData,
+   U32& texIndex)
+{
+   if (!fd.features[MFT_SkinScatterMap])
+      return;
+   GFXTextureObject* tex = stageDat.getTex(MFT_SkinScatterMap);
+   if (tex)
+   {
+      passData.mTexType[texIndex] = Material::Standard;
+      passData.mSamplerNames[texIndex] = "subSurfaceMap";
+      passData.mTexSlot[texIndex++].texObject = tex;
+   }
+}

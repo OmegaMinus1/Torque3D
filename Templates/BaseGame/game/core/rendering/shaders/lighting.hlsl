@@ -105,6 +105,8 @@ struct Surface
    float matFlag;       // material flag - use getFlag to retreive 
    bool hair;           // hair strands (material info flag 2): lit as fibres along T
    float3 T;            // hair: the strand's direction (world space)
+   bool skin;           // skin (material info flag 4): light scatters under it
+   float sss;           // skin: the scattering amount [0 -> 1] (thin parts high)
 
 	float NdotV;			// cos(angle between normal and view vector)
 	float3 f0;				// fresnel value (rgb)
@@ -127,6 +129,13 @@ struct Surface
 		F = F_Schlick(f0, NdotV);
 	}
 };
+
+/// Material info flag 3, ignore lighting: the lights and probes leave the
+/// surface at its base colour. (getFlag(flags, 2) also matched flag 4.)
+bool ignoreLightingFlag(float matFlag)
+{
+   return (uint(round(matFlag * 255.0)) & 8u) != 0;
+}
 
 /// The octahedral strand direction the HairTangent shader feature writes.
 float3 hairTangentDecode(float2 e)
@@ -160,6 +169,13 @@ inline Surface createSurface(float4 gbuffer0, TORQUE_SAMPLER2D(gbufferTex1), TOR
       surface.hair = true;
       surface.T = hairTangentDecode(gbuffer2.ga);
       surface.ao = 1.0;
+      surface.metalness = 0.0;
+   }
+   // Skin keeps its scattering amount where others keep metalness.
+   else if ((uint(round(gbuffer2.r * 255.0)) & 4u) != 0)
+   {
+      surface.skin = true;
+      surface.sss = gbuffer2.a;
       surface.metalness = 0.0;
    }
 
@@ -318,6 +334,45 @@ float3 evaluateHairBRDF(Surface surface, SurfaceToLight surfaceToLight)
    return (diffuse + specular) * volume;
 }
 
+/// Skin under one light, for the raster: the standard BRDF in the light,
+/// with the diffuse wrapped past the terminator per colour channel (red
+/// travels furthest under skin: a soft, reddened edge, as a diffusion
+/// profile blurs the irradiance), wider where the skin scatters more; and
+/// light through thin parts (ears, nostrils) lit from behind, which the
+/// shadow doesn't stop: the part itself is what the light passes through.
+/// Times the light's colour, intensity and attenuation; shadow inside.
+float3 evaluateSkinBRDF(Surface surface, SurfaceToLight surfaceToLight, float shadow)
+{
+   if (surface.depth >= 0.9999f)
+      return float3(0.0, 0.0, 0.0);
+   const float3 L = surfaceToLight.L;
+   const float NdotL = dot(surface.N, L);
+   const float3 profile = float3(1.0, 0.45, 0.25);
+   const float3 w = profile * (0.15 + 0.35 * surface.sss);
+   // Green's wrapped diffuse, energy kept: (N.L + w) / (1 + w)^2.
+   const float3 wrapped = saturate((NdotL + w) / ((1.0 + w) * (1.0 + w)));
+   const float lambert = saturate(NdotL);
+
+   const float3 standard = evaluateStandardBRDF(surface, surfaceToLight);
+   const float3 F = F_Schlick(surface.f0, surfaceToLight.HdotV);
+   const float3 diffuseBRDF = (1.0 - F) * surface.baseColor.rgb * surface.ao * M_HALFPI_F;
+   // The lit side as usual; the wrap's extra light under a softened shadow
+   // (the shadow's own edge is where it lands).
+   float3 light = standard * lambert * shadow;
+   light += diffuseBRDF * max(wrapped - lambert, 0.0) * sqrt(saturate(shadow));
+
+   // Through thin skin: light leaving toward the eye from a back-lit part,
+   // around the light's direction bent toward the normal, reddened. Only
+   // where the light grazes the far side (an ear's rim, a nostril's wing):
+   // skin facing straight away has the head between it and the light.
+   const float3 Lt = normalize(L + surface.N * 0.25);
+   const float VdotLt = saturate(dot(surface.V, -Lt));
+   const float thin = surface.sss * surface.sss * 0.25;
+   const float graze = saturate(1.0 - abs(NdotL + 0.3) / 0.6);
+   light += surface.baseColor.rgb * profile * (thin * pow(VdotLt, 6.0) * graze);
+   return light;
+}
+
 float3 getDirectionalLight(Surface surface, SurfaceToLight surfaceToLight, float3 lightColor, float lightIntensity, float shadow)
 {
    float lightfloor = captureLightFloor;
@@ -326,6 +381,8 @@ float3 getDirectionalLight(Surface surface, SurfaceToLight surfaceToLight, float
         
    if (surface.hair)
       return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity, lightfloor);
+   if (surface.skin)
+      return evaluateSkinBRDF(surface, surfaceToLight, shadow) * lightColor * max(lightIntensity, lightfloor);
 
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    float3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
@@ -346,6 +403,8 @@ float3 getPunctualLight(Surface surface, SurfaceToLight surfaceToLight, float3 l
 
    if (surface.hair)
       return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity * attenuation, lightfloor);
+   if (surface.skin)
+      return evaluateSkinBRDF(surface, surfaceToLight, shadow) * lightColor * max(lightIntensity * attenuation, lightfloor);
 
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    float3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
@@ -368,6 +427,8 @@ float3 getSpotlight(Surface surface, SurfaceToLight surfaceToLight, float3 light
 
    if (surface.hair)
       return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity * attenuation, lightfloor);
+   if (surface.skin)
+      return evaluateSkinBRDF(surface, surfaceToLight, shadow) * lightColor * max(lightIntensity * attenuation, lightfloor);
 
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    float3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
@@ -408,7 +469,7 @@ float4 compute4Lights( Surface surface,
                      float4 vectorLightingColor,
                      float  vectorLightBrightness )
 {
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    {
       return surface.baseColor;
    } 
@@ -589,7 +650,7 @@ float4 computeForwardProbes(Surface surface,
     float3 wsEyePos, float skylightCubemapIdx, int SkylightDamp, TORQUE_SAMPLER2D(BRDFTexture), TORQUE_SAMPLER2D(WetnessTexture), float accumTime, float dampness,
 	 TORQUE_SAMPLERCUBEARRAY(irradianceCubemapAR), TORQUE_SAMPLERCUBEARRAY(specularCubemapAR))
 {
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    {
       return float4(0,0,0,surface.baseColor.a);
    }

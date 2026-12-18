@@ -189,6 +189,7 @@ Material::Material()
       mMatInfoFlags[i] = 0.0f;
 
       mGlowMul[i] = 0.0f;
+      mSubSurfaceScatter[i] = 0.0f;
 
       mNormalStrength[i] = 1.0f;
       mAOStrength[i] = 1.0f;
@@ -245,6 +246,7 @@ Material::Material()
 
 IRangeValidator bmpChanRange(0, 3);
 FRangeValidator glowMulRange(0.0f, 20.0f);
+FRangeValidator subSurfaceScatterRange(0.0f, 4.0f);
 FRangeValidator normalStrengthRange(0.0f, 10.0f);
 FRangeValidator aoStrengthRange(0.0f, 1.0f);
 FRangeValidator emissiveStrengthRange(0.0f, 1000.0f);
@@ -338,6 +340,15 @@ void Material::initPersistFields()
 
       addFieldV("glowMul", TypeRangedF32, Offset(mGlowMul, Material),&glowMulRange, MAX_STAGES,
          "glow mask multiplier");
+
+      addFieldV("subSurfaceScatter", TypeRangedF32, Offset(mSubSurfaceScatter, Material), &subSurfaceScatterRange, MAX_STAGES,
+         "Skin: light scatters under the surface in the deferred lights (a soft, reddened terminator everywhere, "
+         "and light through thin parts lit from behind, as #subSurfaceMapAsset marks them). 0 (default) is off; "
+         "1 is a full-strength mask. The surface is treated as non-metal.");
+      ADD_FIELD("subSurfaceMapAsset", TypeImageAssetRef, Offset(mSubSurfaceMapAssetRef, Material))
+         .elements(MAX_STAGES)
+         .doc("@brief Skin scattering mask (red channel): bright where skin is thin (ears, nostrils, lips). "
+              "Times #subSurfaceScatter; without it the whole surface scatters at that strength.");
 
       addField("emissiveColor", TypeColorF, Offset(mEmissiveColor, Material), MAX_STAGES,
          "Light the surface gives off by itself, as a linear colour added after lighting, so it shows in the "

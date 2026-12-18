@@ -114,6 +114,8 @@ void _initShaderGenHLSL( ShaderGen *shaderGen )
    FEATUREMGR->registerFeature( MFT_GlowMap, new GlowMapHLSL);
    FEATUREMGR->registerFeature( MFT_EmissiveColor, new EmissiveColorHLSL);
    FEATUREMGR->registerFeature( MFT_HairTangent, new HairTangentHLSL);
+   FEATUREMGR->registerFeature( MFT_SkinScatter, new SkinScatterHLSL);
+   FEATUREMGR->registerFeature( MFT_SkinScatterMap, new NamedFeatureHLSL( "Skin Scatter Map" ) );
    FEATUREMGR->registerFeature( MFT_isBackground, new NamedFeatureHLSL("Background Object"));
    FEATUREMGR->registerFeature( MFT_SkyBox,  new NamedFeatureHLSL( "skybox" ) );
    FEATUREMGR->registerFeature( MFT_HardwareSkinning, new HardwareSkinningFeatureHLSL );

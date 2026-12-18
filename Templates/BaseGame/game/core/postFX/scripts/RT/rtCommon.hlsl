@@ -51,10 +51,11 @@ bool isSky(float depth)
 }
 
 /// The G-buffer's metalness (material info a), or 0 on hair, which keeps
-/// its strands' direction there (material info flag 2).
+/// its strands' direction there (material info flag 2), and on skin, which
+/// keeps its scattering amount there (flag 4).
 float gbufferMetalness(float4 matInfo)
 {
-   return (uint(round(matInfo.r * 255.0)) & 2u) != 0 ? 0.0 : matInfo.a;
+   return (uint(round(matInfo.r * 255.0)) & 6u) != 0 ? 0.0 : matInfo.a;
 }
 
 // The G-buffer's normal, in world space.
