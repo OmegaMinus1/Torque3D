@@ -262,8 +262,20 @@ protected:
    struct LineBatch
    {
       U32 firstPoint, pointCount, firstIndex, segmentCount;
+      /// LOD (ribbons): the batch's strands are drawn in order of their
+      /// number, so those the vertex shader keeps are the first ones. Their
+      /// numbers, sorted, and the segments up to and including each, from
+      /// firstStrand in mLineLodRand and mLineLodSegments; the widest root's
+      /// half width (0: no LOD).
+      U32 firstStrand, strandCount;
+      F32 maxRootHalf;
    };
    Vector<LineBatch> mLineBatches;
+   Vector<F32> mLineLodRand;
+   Vector<U32> mLineLodSegments;
+   /// The share of a batch's strands the vertex shader can keep in this
+   /// view (1: all), from the same projection of the hair's middle.
+   F32 _lineLodShare(SceneRenderState* state, const MatrixF& objectToWorld, F32 maxRootHalf) const;
    Material* mMaterial;          ///< Made here, of mHairColor and mRoughness.
    BaseMatInstance* mMatInst;
 };

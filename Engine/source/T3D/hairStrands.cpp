@@ -43,6 +43,7 @@
 #include "materials/shaderData.h"
 #include "console/simBase.h"
 #include "platform/profiler.h"
+#include <algorithm>
 
 IMPLEMENT_CO_NETOBJECT_V1(HairStrands);
 
@@ -162,7 +163,8 @@ void HairStrands::initPersistFields()
             "Ribbons whose strands are under a pixel wide on screen (or in a shadow map) draw a share of their "
             "strands, as much as a pixel holds of them, each strand drawn covering that much more of its pixels, "
             "so the hair looks the same for fewer pixels' work. Decided a strand at a time in the vertex shader, "
-            "by the hair's distance and the strand's root width.");
+            "by the hair's distance and the strand's root width; in the camera's view the strands it would drop "
+            "aren't drawn at all.");
    addField("roughness", TypeF32, Offset(mRoughness, HairStrands),
             "0-1: longitudinal roughness, how far highlights spread along the strands.");
    addField("azimuthalRoughness", TypeF32, Offset(mAzimuthalRoughness, HairStrands),
@@ -1356,10 +1358,9 @@ void HairStrands::_buildLines()
 
    // Segments run strand by strand: a batch ends before the strand that
    // would take it past 16-bit indices.
-   mLineIndices.set(GFX, curves.segments.size() * perSeg, 0, GFXBufferTypeStatic);
-   U16* idx;
-   mLineIndices.lock(&idx);
-   LineBatch batch = { curves.segments[0], 0, 0, 0 };
+   mLineLodRand.clear();
+   mLineLodSegments.clear();
+   LineBatch batch = { curves.segments[0], 0, 0, 0, 0, 0, 0.0f };
    for (U32 i = 0; i < curves.segments.size(); i++)
    {
       const U32 first = curves.segments[i];
@@ -1372,32 +1373,141 @@ void HairStrands::_buildLines()
          batch.firstIndex = i * perSeg;
          batch.segmentCount = 0;
       }
-      U16* out = idx + i * perSeg;
-      if (!mLineRibbons)
-      {
-         out[0] = (U16)(first - batch.firstPoint);
-         out[1] = (U16)(first + 1 - batch.firstPoint);
-      }
-      else
-      {
-         // As buildRibbons lays them out.
-         const U32 a = (first - batch.firstPoint) * 4, b = a + 4;
-         for (U32 r = 0; r < 2; r++)
-         {
-            const U32 o = r * 2;
-            out[r * 6 + 0] = (U16)(a + o);
-            out[r * 6 + 1] = (U16)(a + o + 1);
-            out[r * 6 + 2] = (U16)(b + o);
-            out[r * 6 + 3] = (U16)(a + o + 1);
-            out[r * 6 + 4] = (U16)(b + o + 1);
-            out[r * 6 + 5] = (U16)(b + o);
-         }
-      }
       batch.segmentCount++;
    }
    batch.pointCount = curves.segments.last() + 2 - batch.firstPoint;
    mLineBatches.push_back(batch);
+
+   // Each point's strand and its root's half width, numbered as
+   // _fillLineVerts numbers them (the vertex shader's LOD reads those).
+   static Vector<U8> hasNext;
+   hasNext.setSize(mCurves.points.size());
+   dMemset(hasNext.address(), 0, hasNext.size());
+   for (U32 k = 0; k < mCurves.segments.size(); k++)
+      if (mCurves.segments[k] < hasNext.size())
+         hasNext[mCurves.segments[k]] = 1;
+   const Vector<Point3F>* ribbons = mLineRibbons && mLineLod ? &getRibbonPositions() : NULL;
+   Vector<U32> strandOf;
+   Vector<F32> rootHalfOf;
+   strandOf.setSize(mCurves.points.size());
+   rootHalfOf.setSize(mCurves.points.size());
+   {
+      U32 strand = 0;
+      F32 rootHalf = 0.0f;
+      for (U32 i = 0; i < mCurves.points.size(); i++)
+      {
+         if (i > 0 && !hasNext[i - 1])
+            strand++;
+         if (i == 0 || !hasNext[i - 1])
+            rootHalf = ribbons && i * 4 < ribbons->size() ?
+               mClampF(mFloor(((*ribbons)[i * 4] - mCurves.points[i]).len() * 1e5f), 0.0f, 16383.0f) * 1e-5f : 0.0f;
+         strandOf[i] = strand;
+         rootHalfOf[i] = rootHalf;
+      }
+   }
+
+   // A strand: its number and its segments (consecutive, from first).
+   struct StrandRun { F32 rand; U32 firstSegment, segmentCount; };
+   Vector<StrandRun> runs;
+   mLineIndices.set(GFX, curves.segments.size() * perSeg, 0, GFXBufferTypeStatic);
+   U16* idx;
+   mLineIndices.lock(&idx);
+   U32 segment = 0;
+   for (U32 b = 0; b < mLineBatches.size(); b++)
+   {
+      LineBatch& lb = mLineBatches[b];
+      runs.clear();
+      lb.maxRootHalf = 0.0f;
+      for (U32 i = segment; i < segment + lb.segmentCount; i++)
+      {
+         const U32 first = curves.segments[i];
+         if (i == segment || first != curves.segments[i - 1] + 1)
+         {
+            const U32 strand = first < strandOf.size() ? strandOf[first] : 0;
+            StrandRun run = { mFmod(0.5f + strand * 0.6180339887f, 1.0f), i, 0 };
+            runs.push_back(run);
+            if (first < rootHalfOf.size())
+               lb.maxRootHalf = getMax(lb.maxRootHalf, rootHalfOf[first]);
+         }
+         runs.last().segmentCount++;
+      }
+      // With LOD, by number: the strands the shader keeps come first.
+      if (lb.maxRootHalf > 0.0f)
+         dQsort(runs.address(), runs.size(), sizeof(StrandRun), [](const void* x, const void* y) -> S32
+         {
+            const F32 a = ((const StrandRun*)x)->rand, c = ((const StrandRun*)y)->rand;
+            return a < c ? -1 : (a > c ? 1 : 0);
+         });
+      lb.firstStrand = mLineLodRand.size();
+      lb.strandCount = runs.size();
+      U32 written = 0;
+      for (U32 r = 0; r < runs.size(); r++)
+      {
+         for (U32 i = runs[r].firstSegment; i < runs[r].firstSegment + runs[r].segmentCount; i++, written++)
+         {
+            const U32 first = curves.segments[i];
+            U16* out = idx + lb.firstIndex + written * perSeg;
+            if (!mLineRibbons)
+            {
+               out[0] = (U16)(first - lb.firstPoint);
+               out[1] = (U16)(first + 1 - lb.firstPoint);
+            }
+            else
+            {
+               // As buildRibbons lays them out.
+               const U32 a = (first - lb.firstPoint) * 4, c = a + 4;
+               for (U32 k = 0; k < 2; k++)
+               {
+                  const U32 o = k * 2;
+                  out[k * 6 + 0] = (U16)(a + o);
+                  out[k * 6 + 1] = (U16)(a + o + 1);
+                  out[k * 6 + 2] = (U16)(c + o);
+                  out[k * 6 + 3] = (U16)(a + o + 1);
+                  out[k * 6 + 4] = (U16)(c + o + 1);
+                  out[k * 6 + 5] = (U16)(c + o);
+               }
+            }
+         }
+         mLineLodRand.push_back(runs[r].rand);
+         mLineLodSegments.push_back(written);
+      }
+      segment += lb.segmentCount;
+   }
    mLineIndices.unlock();
+}
+
+F32 HairStrands::_lineLodShare(SceneRenderState* state, const MatrixF& objectToWorld, F32 maxRootHalf) const
+{
+   // As the vertex shader: the hair's middle and a centimetre along each of
+   // its axes on screen, in pixels; a strand is kept below twice its root's
+   // half width in pixels. Shadow passes take the camera's screen, not
+   // their map's, so only the camera's view is trimmed here (the shader
+   // still trims the shadows'). A quarter more, for rounding.
+   if (maxRootHalf <= 0.0f || !state->isDiffusePass())
+      return 1.0f;
+   const RectI& viewport = state->getViewport();
+   MatrixF wvp = state->getProjectionMatrix();
+   wvp.mul(state->getWorldViewMatrix());
+   wvp.mul(objectToWorld);
+   Point4F o(0.0f, 0.0f, 0.0f, 1.0f);
+   wvp.mul(o);
+   if (o.w <= 1e-4f)
+      return 1.0f;
+   const Point2F half(viewport.extent.x * 0.5f, viewport.extent.y * 0.5f);
+   F32 sum = 0.0f;
+   for (U32 axis = 0; axis < 3; axis++)
+   {
+      Point4F p(0.0f, 0.0f, 0.0f, 1.0f);
+      p[axis] = 0.01f;
+      wvp.mul(p);
+      if (p.w <= 1e-6f)
+         return 1.0f;
+      const F32 dx = (p.x / p.w - o.x / o.w) * half.x;
+      const F32 dy = (p.y / p.w - o.y / o.w) * half.y;
+      sum += dx * dx + dy * dy;
+   }
+   const F32 perUnit = mSqrt(sum * 0.5f) * 100.0f;
+   return mClampF(2.0f * maxRootHalf * perUnit * 1.25f, 0.05f, 1.0f);
 }
 
 void HairStrands::_fillLineVerts(GFXVertexHair* v)
@@ -1493,6 +1603,20 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
    for (U32 b = 0; b < mLineBatches.size(); b++)
    {
       const LineBatch& batch = mLineBatches[b];
+      // LOD: only the strands the vertex shader keeps (their indices first).
+      U32 segmentCount = batch.segmentCount;
+      if (mRasterLod && batch.maxRootHalf > 0.0f && batch.strandCount > 0)
+      {
+         const F32 share = _lineLodShare(state, objectToWorld, batch.maxRootHalf);
+         if (share < 1.0f)
+         {
+            const F32* rand = mLineLodRand.address() + batch.firstStrand;
+            const U32 kept = (U32)(std::lower_bound(rand, rand + batch.strandCount, share) - rand);
+            segmentCount = kept ? mLineLodSegments[batch.firstStrand + kept - 1] : 0;
+         }
+      }
+      if (!segmentCount)
+         continue;
       MeshRenderInst* ri = renderPass->allocInst<MeshRenderInst>();
       ri->type = RenderPassManager::RIT_Mesh;
       ri->sortDistSq = sortDistSq;
@@ -1507,7 +1631,7 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
       ri->prim->type = mLineRibbons ? GFXTriangleList : GFXLineList;
       ri->prim->minIndex = 0;
       ri->prim->startIndex = batch.firstIndex;
-      ri->prim->numPrimitives = batch.segmentCount * (mLineRibbons ? 4 : 1);
+      ri->prim->numPrimitives = segmentCount * (mLineRibbons ? 4 : 1);
       ri->prim->startVertex = batch.firstPoint * perPoint;
       ri->prim->numVertices = batch.pointCount * perPoint;
       ri->defaultKey = matInst->getStateHint();
