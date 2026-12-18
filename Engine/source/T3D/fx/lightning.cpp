@@ -451,7 +451,8 @@ void Lightning::initPersistFields()
    addField( "followWeather", TypeBool, Offset(followWeather, Lightning),
       "@brief Strike on its own while the level's WeatherState rains hard (over 0.7), every 8 to 30 seconds, "
       "and not at all otherwise, in place of #strikesPerMinute (lightning in a downpour).\n\n"
-      "Without a WeatherState in the level, #strikesPerMinute as before." );
+      "Without a WeatherState in the level, #strikesPerMinute as before. With no thunder sounds in the datablock, "
+      "the weather's own (core/sfx/weather/thunder) is played." );
    addField( "sceneFlash", TypeBool, Offset(sceneFlash, Lightning),
       "@brief Each strike's flash lights the sky and the scene: three quick pulses over a third of a second, "
       "weaker the further the strike.\n\n"
@@ -596,8 +597,8 @@ void Lightning::scheduleThunder(Strike* newStrike)
 {
    AssertFatal(isClientObject(), "Lightning::scheduleThunder: server objects should not enter this version of the function");
 
-   // If no thunder sounds, don't schedule anything!
-   if (mDataBlock->numThunders == 0)
+   // If no thunder sounds, don't schedule anything! (followWeather has the weather's own)
+   if (mDataBlock->numThunders == 0 && !followWeather)
       return;
 
    GameConnection* connection = GameConnection::getConnectionToServer();
@@ -635,6 +636,12 @@ void Lightning::scheduleThunder(Strike* newStrike)
 void Lightning::playThunder(const Thunder& thunder)
 {
    SFXTrack* track = mDataBlock ? mDataBlock->pickThunder() : NULL;
+   if (!track && followWeather && AssetDatabase.isDeclaredAsset("Core_SFX:weatherThunder"))
+   {
+      AssetPtr<SoundAsset> asset;
+      asset = "Core_SFX:weatherThunder";
+      track = asset.notNull() ? asset->getSFXTrack() : NULL;
+   }
    if (!track)
       return;
 

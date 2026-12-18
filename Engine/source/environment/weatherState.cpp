@@ -34,6 +34,10 @@
 #include "environment/cloudLayer.h"
 #include "environment/timeOfDay.h"
 #include "terrain/terrData.h"
+#include "T3D/assets/SoundAsset.h"
+#include "sfx/sfxSystem.h"
+#include "sfx/sfxSource.h"
+#include "sfx/sfxTrack.h"
 #include "materials/materialManager.h"
 #include "T3D/fx/particleEmitter.h"
 
@@ -86,6 +90,12 @@ WeatherState::WeatherState()
    mWetSet = false;
    mNight = 0.0f;
    mFindTicks = 0;
+   mSounds = true;
+   mSoundVolume = 1.0f;
+   mSoundsMade = false;
+   mSoundClock = 0.0f;
+   for ( U32 i = 0; i < SoundCount; i++ )
+      mLoopLevel[i] = 0.0f;
 
    mFogSeen = false;
    mFogBase = 0.0f;
@@ -139,6 +149,16 @@ void WeatherState::initPersistFields()
    addGroup( "Weather" );
 
    endGroup( "Weather" );
+
+   addGroup( "Sound" );
+
+      addField( "sounds", TypeBool, Offset( mSounds, WeatherState ),
+         "Play the weather's sounds (core/sfx/weather): wind always, louder in the level's "
+         "global wind; rain with the rain; birds by day and crickets on warm nights, neither in rain." );
+      addFieldV( "soundVolume", TypeRangedF32, Offset( mSoundVolume, WeatherState ), &CommonValidators::PositiveFloat,
+         "Scales all the weather's sounds." );
+
+   endGroup( "Sound" );
 
    addGroup( "Drives" );
 
@@ -210,7 +230,10 @@ bool WeatherState::onAdd()
 void WeatherState::onRemove()
 {
    if ( isClientObject() )
+   {
       _giveBack();
+      _soundStop();
+   }
    for ( U32 i = 0; i < mTimes.size(); i++ )
       if ( !mTimes[i].isNull() )
          mTimes[i]->setSeasonTilt( 0.0f );
@@ -242,6 +265,8 @@ U32 WeatherState::packUpdate( NetConnection *conn, U32 mask, BitStream *stream )
       stream->writeFlag( mDriveClouds );
       stream->writeFlag( mDriveFog );
       stream->writeFlag( mDriveDampness );
+      stream->writeFlag( mSounds );
+      stream->write( mSoundVolume );
    }
 
    return retMask;
@@ -266,6 +291,8 @@ void WeatherState::unpackUpdate( NetConnection *conn, BitStream *stream )
       const bool clouds = stream->readFlag();
       const bool fog = stream->readFlag();
       const bool damp = stream->readFlag();
+      mSounds = stream->readFlag();
+      stream->read( &mSoundVolume );
 
       // A drive turned off gives its object back as the level set it
       if ( ( mDriveSky && !sky ) || ( mDriveClouds && !clouds ) || ( mDriveFog && !fog ) || ( mDriveDampness && !damp ) )
@@ -384,7 +411,76 @@ void WeatherState::processTick( const Move *move )
          mTimes[i]->setSeasonTilt( tilt );
 
    if ( isClientObject() )
+   {
       _push();
+      _soundTick( dt );
+   }
+}
+
+// SoundUpdate: each loop at the volume the weather asks for, eased toward it (no clicks). What
+// the original reads from the land round the camera (the shore, rivers, height) is left to the level's own emitters: the
+// surf and stream loops are there for them (core/sfx/weather)
+void WeatherState::_soundTick( F32 dt )
+{
+   if ( !mSounds || !SFX )
+   {
+      _soundStop();
+      return;
+   }
+
+   if ( !mSoundsMade )
+   {
+      mSoundsMade = true;
+      static const char *ids[SoundCount] = { "Core_SFX:weatherWind", "Core_SFX:weatherRain", "Core_SFX:weatherBirds", "Core_SFX:weatherCrickets" };
+      for ( U32 i = 0; i < SoundCount; i++ )
+      {
+         if ( !AssetDatabase.isDeclaredAsset( ids[i] ) )
+            continue;
+         AssetPtr<SoundAsset> asset;
+         asset = ids[i];
+         SFXTrack *track = asset.notNull() ? asset->getSFXTrack() : NULL;
+         if ( !track )
+            continue;
+         mLoop[i] = SFX->createSource( track );
+         if ( !mLoop[i].isNull() )
+         {
+            mLoop[i]->setVolume( 0.0f );
+            mLoop[i]->play();
+         }
+      }
+   }
+
+   mSoundClock += dt;
+   const F32 day = 1.0f - mNight, rain = getRainAmount(), precip = getPrecip();
+   const F32 wind = mClampF( ParticleEmitter::mWindVelocity.len() / 18.0f, 0.0f, 1.0f );
+   F32 want[SoundCount];
+   want[SoundWind] = ( 0.08f + 0.75f * mPow( wind, 0.8f ) ) * ( 0.8f + 0.2f * mSin( mSoundClock * 0.37f ) * mSin( mSoundClock * 0.21f + 1.0f ) );
+   want[SoundRain] = 0.75f * mPow( rain, 0.8f );
+   want[SoundBirds] = 0.5f * day * ( 1.0f - precip ) * ( 1.0f - 0.6f * getOvercast() ) * getSeasonBirds();
+   want[SoundCrickets] = 0.35f * wxSmoothStep( 0.3f, 0.8f, mNight ) * ( 1.0f - precip ) * getSeasonWarm();
+
+   const F32 k = getMin( dt * 1.5f, 1.0f );
+   for ( U32 i = 0; i < SoundCount; i++ )
+   {
+      mLoopLevel[i] += ( mClampF( want[i], 0.0f, 1.0f ) - mLoopLevel[i] ) * k;
+      if ( !mLoop[i].isNull() )
+         mLoop[i]->setVolume( mLoopLevel[i] * mSoundVolume );
+   }
+}
+
+void WeatherState::_soundStop()
+{
+   for ( U32 i = 0; i < SoundCount; i++ )
+   {
+      if ( !mLoop[i].isNull() )
+      {
+         SFXSource *source = mLoop[i];
+         SFX_DELETE( source );
+      }
+      mLoop[i] = NULL;
+      mLoopLevel[i] = 0.0f;
+   }
+   mSoundsMade = false;
 }
 
 // WetTick: up toward the rain over wetTime (a time constant); when it stops or eases, down

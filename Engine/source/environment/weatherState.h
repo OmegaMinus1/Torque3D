@@ -30,6 +30,7 @@
 class ScatterSky;
 class CloudLayer;
 class TimeOfDay;
+class SFXSource;
 
 /// The level's weather as one value:
 /// 0 clear, 0.5 overcast, 1 rain (or snow, with `snow` at 1).
@@ -117,6 +118,8 @@ protected:
    void _readNight();
    void _push();
    void _giveBack();
+   void _soundTick( F32 dt );
+   void _soundStop();
 
    // Fields
    F32 mWeather;          ///< Where the weather is going (saved)
@@ -129,6 +132,8 @@ protected:
    bool mDriveClouds;
    bool mDriveFog;
    bool mDriveDampness;
+   bool mSounds;          ///< Play the weather's sounds (wind, rain, birds, crickets)
+   F32 mSoundVolume;
 
    // Runtime
    F32 mCurrent;          ///< The weather now
@@ -137,6 +142,13 @@ protected:
    bool mWetSet;
    F32 mNight;            ///< 0 day .. 1 night, from the sky's sun
    U32 mFindTicks;
+
+   // The weather's sound loops (client): wind, rain, birds, crickets, each at the level the weather asks for
+   enum { SoundWind, SoundRain, SoundBirds, SoundCrickets, SoundCount };
+   SimObjectPtr<SFXSource> mLoop[SoundCount];
+   F32 mLoopLevel[SoundCount];
+   bool mSoundsMade;
+   F32 mSoundClock;
 
    Vector< SimObjectPtr<ScatterSky> > mSkies;
    Vector< SimObjectPtr<CloudLayer> > mClouds;

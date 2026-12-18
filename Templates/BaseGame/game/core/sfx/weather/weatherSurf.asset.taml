@@ -1,0 +1,10 @@
+<SoundAsset
+    AssetName="weatherSurf"
+    AssetDescription="The weather's surf (made by Tools/weatherSounds)"
+    isLooping="true"
+    sourceGroup="AudioChannelEffects">
+    <SoundAsset.slots>
+        <slots_beginarray
+            SoundFile="@assetFile=surf.ogg"/>
+    </SoundAsset.slots>
+</SoundAsset>
