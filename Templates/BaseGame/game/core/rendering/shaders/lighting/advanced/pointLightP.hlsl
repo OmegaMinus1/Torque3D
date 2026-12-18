@@ -175,11 +175,12 @@ float4 main(   ConvexConnectP IN ) : SV_TARGET
    if (getFlag(surface.matFlag, 0)) //also skip if we don't recieve shadows
    {
       #ifdef RT_LOCAL_SHADOW
-         // A ray only where the light reaches: facing it and inside its
-         // falloff. Elsewhere it adds nothing, shadowed or not.
+         // A ray only where the light reaches: facing it (hair, lit round
+         // its tuft, whichever way it faces) and inside its falloff.
+         // Elsewhere it adds nothing, shadowed or not.
          [branch]
-         if (surfaceToLight.NdotL > 0.0 && getDistanceAtt(surfaceToLight.Lu, lightInvSqrRange) > 0.0)
-            shadow = rtLocalShadowAt(texture_deferredBuffer, IN.pos.xy, surface.P, surface.N, lightPosition);
+         if ((surfaceToLight.NdotL > 0.0 || surface.hair) && getDistanceAtt(surfaceToLight.Lu, lightInvSqrRange) > 0.0)
+            shadow = rtLocalShadowAt(texture_deferredBuffer, IN.pos.xy, surface.P, surface.N, lightPosition, surface.hair);
       #elif defined(SHADOW_CUBE)
 
          // TODO: We need to fix shadow cube to handle soft shadows!

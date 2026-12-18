@@ -202,6 +202,73 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    return query.CommittedStatus() != COMMITTED_NOTHING ? 0.0 : 1.0;
 }
 
+// How much of the light at @a lightPos reaches hair at @a position: strands
+// in the way (hair instances) let a share through each, as light scatters on
+// through hair, up to RT_HAIR_SHADOW_CROSSINGS of them (as RT mode's sun,
+// rtLightingTraceC.hlsl); anything else stops it. Nearest hit first, so
+// nothing solid is skipped. Back faces count: hair has none.
+#define RT_HAIR_SHADOW_CROSSINGS 4
+#define RT_HAIR_SHADOW_TRANSMIT 0.7
+float rtLocalShadowHair(float3 position, float3 normal, float3 lightPos)
+{
+   const float eyeDistance = length(position - eyePosWorld);
+   const float3 origin = position + normal * (0.02 + eyeDistance * 0.002);
+   const float3 toLight = lightPos - origin;
+   const float distance = length(toLight);
+   if (distance <= 0.01)
+      return 1.0;
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = toLight / distance;
+   ray.TMin = 0.0;
+   ray.TMax = distance - 0.01;
+   if (!all(isfinite(ray.Origin)) || !all(isfinite(ray.Direction)) || isnan(ray.TMax))
+      return 1.0;
+   float visibility = 1.0;
+   RayQuery<RAY_FLAG_NONE> query;
+   [loop]
+   for (int k = 0; k <= RT_HAIR_SHADOW_CROSSINGS; k++)
+   {
+      // The nearest hit in either structure.
+      float t = ray.TMax;
+      uint instanceIndex = 0xFFFFFFFFu;
+      [unroll]
+      for (int s = 0; s < 2; s++)
+      {
+         RayDesc r = ray;
+         r.TMax = t;
+         if (s == 0)
+            query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), r);
+         else
+            query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), r);
+         while (query.Proceed())
+         {
+            if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+                rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(),
+                                    query.CandidateTriangleBarycentrics()))
+               query.CommitNonOpaqueTriangleHit();
+         }
+         if (query.CommittedStatus() != COMMITTED_NOTHING)
+         {
+            t = query.CommittedRayT();
+            instanceIndex = RT_HIT_GROUP_INDEX(query, Committed);
+         }
+      }
+      if (instanceIndex == 0xFFFFFFFFu)
+         return visibility;
+      bool strand = false;
+      if (rtTablesValid != 0 && instanceIndex < (uint)rtInstanceCount)
+         strand = (vk::RawBufferLoad<uint4>(rtShadowAddress(rtInstances) + uint64_t(instanceIndex) * 32 + 16, 16).y & 0xFFu) == 2u;
+      if (!strand)
+         return 0.0;
+      if (k == RT_HAIR_SHADOW_CROSSINGS)
+         return visibility;
+      visibility *= RT_HAIR_SHADOW_TRANSMIT;
+      ray.TMin = t + 1e-4;
+   }
+   return visibility;
+}
+
 // The first lights' shadows, traced once per 2x2 pixels in a pass of their
 // own (RTLighting::traceLocalShadows, rtLocalShadowTraceC.hlsl): texel h of
 // the masks is the view's pixel 2h, a light a channel.
@@ -278,11 +345,15 @@ float rtLocalShadowUpsampled(Texture2D deferredTex, float2 svPos)
 }
 
 // The light's visibility at the pixel: from the masks when it has a channel, else traced.
-float rtLocalShadowAt(Texture2D deferredTex, float2 svPos, float3 position, float3 normal, float3 lightPos)
+float rtLocalShadowAt(Texture2D deferredTex, float2 svPos, float3 position, float3 normal, float3 lightPos,
+                      bool hair = false)
 {
    [branch]
    if (rtShadowMask >= 0)
       return rtLocalShadowUpsampled(deferredTex, svPos);
+   [branch]
+   if (hair)
+      return rtLocalShadowHair(position, normal, lightPos);
    return rtLocalShadow(position, normal, lightPos);
 }
 

@@ -642,12 +642,17 @@ bool RTLighting::traceLocalShadows(const SceneRenderState* state, const Vector<L
    RTSceneManager::get()->setHitTableConsts(p.shader, c);
    GFX->setShaderConstBuffer(c);
    GFX->setTexture(0, deferred);
+   // Material info, for its hair flag (none: no pixel is hair).
+   NamedTexTarget* matInfoTarget = NamedTexTarget::find("matinfo");
+   GFXTextureObject* matInfo = matInfoTarget ? matInfoTarget->getTexture() : NULL;
+   GFX->setTexture(1, matInfo ? matInfo : GFXTexHandle::ZERO.getPointer());
    for (U32 i = 0; i < LocalShadowMasks; i++)
       GFX->setStorageTexture(i, mLocalMask[i]);
    GFX->dispatch((maskSize.x + 7) / 8, (maskSize.y + 7) / 8, 1);
    for (U32 i = 0; i < LocalShadowMasks; i++)
       GFX->setStorageTexture(i, NULL);
    GFX->setTexture(0, NULL);
+   GFX->setTexture(1, NULL);
    GFX->endGpuTimer();
 
    for (U32 i = 0; i < LocalShadowMasks; i++)
