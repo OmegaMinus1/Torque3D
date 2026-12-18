@@ -326,8 +326,19 @@ float3 evaluateHairBRDF(Surface surface, SurfaceToLight surfaceToLight)
    const float3 t1 = normalize(T - surface.N * 0.05);
    const float3 t2 = normalize(T + surface.N * 0.1);
    const float th1 = dot(t1, H), th2 = dot(t2, H);
-   const float s1 = smoothstep(-1.0, 0.0, th1) * pow(sqrt(saturate(1.0 - th1 * th1)), e1) * (e1 + 2.0) * M_1OVER_PI_F * 0.5;
-   const float s2 = smoothstep(-1.0, 0.0, th2) * pow(sqrt(saturate(1.0 - th2 * th2)), e2) * (e2 + 2.0) * M_1OVER_PI_F * 0.5;
+   // Each cone is a lobe in one angle (out of the strand's normal plane),
+   // normalised over that angle alone, sqrt((e + 2) / 2 pi), not as a lobe
+   // over the sphere, (e + 2) / 2 pi, which made the highlights about six
+   // times too bright at roughness 0.35: on dark hair a grey sheen over its
+   // colour. Round the strand the light leaves by Marschner's cos(phi / 2)
+   // / 4 (phi between the light and the eye across the strand), as the path
+   // tracer's lobes do.
+   const float3 Lx = L - T * TdotL;
+   const float3 Vx = surface.V - T * dot(T, surface.V);
+   const float cosPhi = dot(Lx, Vx) * rsqrt(max(dot(Lx, Lx) * dot(Vx, Vx), 1e-8));
+   const float azimuth = 0.25 * sqrt(saturate(0.5 + 0.5 * cosPhi));
+   const float s1 = smoothstep(-1.0, 0.0, th1) * pow(sqrt(saturate(1.0 - th1 * th1)), e1) * sqrt((e1 + 2.0) * M_1OVER_PI_F * 0.5) * azimuth;
+   const float s2 = smoothstep(-1.0, 0.0, th2) * pow(sqrt(saturate(1.0 - th2 * th2)), e2) * sqrt((e2 + 2.0) * M_1OVER_PI_F * 0.5) * azimuth;
    // R: the cuticle's reflectance (index 1.55); TRT: through the fibre and
    // back, coloured by it twice.
    const float3 specular = 0.05 * s1 + surface.baseColor.rgb * surface.baseColor.rgb * 0.5 * s2;

@@ -41,6 +41,8 @@
 #define RT_HAIR_HLSL
 
 #define RT_HAIR_ETA 1.55
+// Absorption beyond Chiang et al.'s fit for a colour (see rtHairParams).
+#define RT_HAIR_ABSORB 1.4
 // The cuticle's scales tilt the lobes by about this (2 degrees, radians).
 #define RT_HAIR_TILT 0.0349066
 
@@ -67,7 +69,10 @@ RTHair rtHairParams(float3 color, float betaM, float betaN)
    const float bn2 = betaN * betaN, bn3 = bn2 * betaN;
    const float d = 5.969 - 0.215 * betaN + 2.532 * bn2 - 10.73 * bn3 + 5.574 * bn2 * bn2 + 0.245 * bn3 * bn2;
    const float3 l = log(clamp(color, 1e-3, 0.999)) / d;
-   H.sigmaA = l * l;
+   // The fit is for a deep volume of fibres; strands as drawn lie a few deep
+   // over the scalp, scatter less among themselves and read lighter and
+   // pinker than the colour (than cards painted with it): absorb more.
+   H.sigmaA = l * l * RT_HAIR_ABSORB;
    const float v0 = 0.726 * betaM + 0.812 * betaM * betaM + 3.7 * pow(betaM, 20.0);
    H.v.x = v0 * v0;
    H.v.y = 0.25 * H.v.x;
