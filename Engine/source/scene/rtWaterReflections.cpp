@@ -26,6 +26,8 @@
 #include "scene/rtSceneManager.h"
 #include "scene/rtGI.h"
 #include "scene/rtReflections.h"
+#include "scene/rtPathTrace.h"
+#include "scene/sceneRenderState.h"
 #include "scene/sceneManager.h"
 #include "renderInstance/renderProbeMgr.h"
 #include "lighting/lightManager.h"
@@ -37,6 +39,7 @@
 
 bool RTWaterReflections::smEnabled = true;
 S32 RTWaterReflections::smMaxSize = 512;
+bool RTWaterReflections::smCalm = true;
 RTWaterReflections* RTWaterReflections::smInstance = NULL;
 
 GFX_ImplementTextureProfile( RTWaterReflectionProfile,
@@ -59,6 +62,10 @@ MODULE_BEGIN( RTWaterReflections )
       Con::addVariable( "$pref::Video::RT::waterReflectSize", TypeS32, &RTWaterReflections::smMaxSize,
          "The largest side, in texels, water's ray traced reflection is traced at; a water object asking for a larger "
          "reflectTexSize is traced at this size, 0 for no limit.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::calmWater", TypeBool, &RTWaterReflections::smCalm,
+         "With ray tracing on, water lies as the path tracer traces it: flat, no raster waves, and an FFT ocean "
+         "without its displacement, ripple maps or crest foam, its slopes alone bending the light. Default on.\n"
          "@ingroup Rendering" );
    }
 
@@ -112,6 +119,14 @@ bool RTWaterReflections::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
    else if (evt == GFXDevice::deStartOfFrame)
       mPending.clear();
    return true;
+}
+
+bool RTWaterReflections::isCalm(const SceneRenderState* state)
+{
+   if (!smCalm || !state || !state->isDiffusePass() || !RTSceneManager::isActive())
+      return false;
+   bool viewLens;
+   return !RTPathTrace::coversTranslucentBin(state, viewLens);
 }
 
 bool RTWaterReflections::wantsReflections() const

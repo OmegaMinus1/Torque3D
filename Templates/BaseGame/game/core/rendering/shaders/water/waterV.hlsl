@@ -94,6 +94,7 @@ TORQUE_UNIFORM_SAMPLER2D(fftDisp1, 8);
 TORQUE_UNIFORM_SAMPLER2D(fftDisp2, 9);
 TORQUE_UNIFORM_SAMPLER2D(fftDisp3, 10);
 uniform float4   fftPatchSizes;
+uniform float4   fftParams;   // z: how much of the displacement (0 lies flat: ray traced, RTWaterReflections::isCalm)
 
 float3 fftDisplacement( float2 p )
 {
@@ -156,7 +157,7 @@ ConnectData main( VertData IN )
    OUT.fftCoord = float4( undulatePos, undulateFade, 0 );
    OUT.rippleTexCoord2.w = 0;
    OUT.posPostWave = inPos;
-   OUT.posPostWave.xyz += mul( fftDisplacement( undulatePos ), (float3x3)modelMat ) * undulateFade;
+   OUT.posPostWave.xyz += mul( fftDisplacement( undulatePos ), (float3x3)modelMat ) * ( undulateFade * fftParams.z );
 #else
    // Also scale down wave magnitude if the camera is very very close.
    undulateFade *= saturate( ( distance( IN.position.xyz, eyePos ) - 0.5 ) / 10.0 );

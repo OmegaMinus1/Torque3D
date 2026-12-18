@@ -147,7 +147,8 @@ TORQUE_UNIFORM_SAMPLER2D(fftSlope1, 12);
 TORQUE_UNIFORM_SAMPLER2D(fftSlope2, 13);
 TORQUE_UNIFORM_SAMPLER2D(fftSlope3, 14);
 uniform float4       fftPatchSizes;
-uniform float4       fftParams;
+uniform float4       fftParams;   // z: how much of the displacement; 0 lies calm, as the path tracer traces it
+uniform float        elapsedTime;
 
 float3 fftSlopes( float2 p, float dist )
 {
@@ -318,6 +319,25 @@ float4 main( ConnectData IN ) : TORQUE_TARGET0
     if ( diff < 0.0 )   
       foamAmt -= foamAmt * abs( diff ) / 0.2;   
    
+#ifdef WATER_FFT
+   // Calm (ray traced, fftParams.z 0): the shore foam as the path tracer has it (rtPathTraceC.hlsl waterFoam):
+   // by the depth straight down, thickest at the waterline and gone a twentieth of foamMaxDepth down, with its
+   // wash breaking at the edge every few seconds and drawn back out, the moment drifting along the shore.
+   if ( fftParams.z <= 0.0 )
+   {
+      float3 viewW = normalize( mul( (float3x3)modelMat, IN.objPos.xyz - eyePos ) );
+      float depthV = delta * abs( viewW.z );
+      float fd = saturate( depthV / ( 0.05 * FOAM_MAX_DEPTH ) );
+      float amt = ( 1.0 - fd ) * ( 1.0 - fd ) * saturate( depthV / 0.04 );
+      float2 wp = IN.fftCoord.xy;
+      float drift = 0.5 * sin( wp.x * 0.043 + wp.y * 0.017 ) + 0.5 * sin( wp.y * 0.051 - wp.x * 0.011 );
+      float phase = frac( elapsedTime / 7.0 + 0.35 * drift );
+      float reachNow = 0.12 * FOAM_MAX_DEPTH * phase * ( 2.0 - phase );
+      float width = 0.06 + 0.25 * reachNow;
+      float band = saturate( 1.0 - abs( depthV - reachNow ) / width );
+      foamAmt = max( amt * ( 0.6 + 0.4 * ( 1.0 - phase ) ), band * band * ( 1.0 - phase ) * ( 1.0 - phase ) * 1.2 );
+   }
+#endif
    foamAmt *= FOAM_OPACITY * foamColor.a;
    
    foamColor.rgb *= FOAM_OPACITY * foamAmt * foamColor.a;

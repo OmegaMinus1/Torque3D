@@ -47,6 +47,7 @@
 #include "environment/meshRoad.h"
 #include "T3D/fx/groundCover.h"
 #include "T3D/hairStrands.h"
+#include "T3D/fx/precipitation.h"
 #include "scene/rtPathTrace.h"
 #include "environment/weatherState.h"
 #include "materials/materialManager.h"
@@ -84,6 +85,9 @@ bool RTSceneManager::smGroundCoverUnseen = false;
 bool RTSceneManager::smHairCurves = false;
 S32 RTSceneManager::smHairRibbonStep = 1;
 F32 RTSceneManager::smFarMinSize = 0.01f;
+bool RTSceneManager::smPrecipitation = true;
+S32 RTSceneManager::smPrecipMax = 4096;
+F32 RTSceneManager::smPrecipWidth = 1.5f;
 S32 RTSceneManager::smTerrainCell = 32;
 F32 RTSceneManager::smTerrainLodDistance = 64.0f;
 S32 RTSceneManager::smAlphaMaskSize = 4096;
@@ -151,6 +155,19 @@ MODULE_BEGIN( RTSceneManager )
          "Hair as triangle ribbons: one traced segment for this many of each strand's (1-8; its ends kept). "
          "Memory and build time go down about as many times over; the strands bend in coarser steps. Curves "
          "and the raster's lines keep every segment. Default 1.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::precipitation", TypeBool, &RTSceneManager::smPrecipitation,
+         "Trace Precipitation's gpuDrops rain and snow near the camera (its 26 m box), so reflections, shadows "
+         "and the path tracer see them: each drop two crossed quads (a flake's second lies flat), passing rays "
+         "by its opacity. Default on.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::precipMax", TypeS32, &RTSceneManager::smPrecipMax,
+         "Falling drops traced at most (the raster draws up to 14000 near the camera); each one traced is "
+         "the more opaque for those left out. Their structure is rebuilt every frame. Default 4096.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Video::RT::precipWidth", TypeF32, &RTSceneManager::smPrecipWidth,
+         "Scales the traced drops' widths over the raster's (a few millimetres), so fewer, thin streaks still "
+         "show in reflections and shadows. Default 1.5.\n"
          "@ingroup Rendering" );
       Con::addVariable( "$pref::Video::RT::farRadius", TypeF32, &RTSceneManager::smFarRadius,
          "The far ring: still objects (TSStatics, forest items) out to this distance join the static TLAS at "
@@ -263,6 +280,7 @@ void RTSceneManager::clear()
    mHair.clear();
    mCovers.clear();
    mSkins.clear();
+   mPrecip = PrecipEntry();
    mGroundQuad = NULL;
    mTop = NULL;
    mInstances.clear();
@@ -417,6 +435,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mObjectTransforms.clear();
    mStats.instances = mStats.objects = mStats.pendingBuilds = mStats.skinUpdates = mStats.gpuSkins = 0;
    mStats.alphaTested = mStats.maskedMaterials = 0;
+   mStats.precipDrops = 0;
    const GFXDevice::RayTracingCaps& caps = GFX->getRayTracingCaps();
    const bool hitData = caps.bufferDeviceAddress && caps.int64;
    if (hitData != mHitDataSupported)
@@ -431,6 +450,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
    mBrushes.clear();
    mHair.clear();
    mCovers.clear();
+   mPrecip = PrecipEntry();
       mSkins.clear();
       mHitDataSupported = hitData;
    }
@@ -534,6 +554,22 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       {
          if (smGroundCover)
             _addGroundCover(cover, objectIndex);
+      }
+      else if (Precipitation* precip = dynamic_cast<Precipitation*>(obj))
+      {
+         if (smPrecipitation)
+            _addPrecipitation(precip, camera, objectIndex);
+         // The drops are in world space, and each frame's are new: no motion for the denoisers to follow
+         // (the object itself moves with the camera).
+         if (mInstances.size() > before)
+         {
+            mInstanceObjects.push_back(obj->getId());
+            mStats.objects++;
+            const MatrixF still(true);
+            for (U32 m = 0; m < 12; m++)
+               mObjectMotion.push_back(((const F32*)still)[m]);
+         }
+         continue;
       }
 
       if (mInstances.size() > before)
@@ -2825,6 +2861,122 @@ void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)
    }
 }
 
+void RTSceneManager::_addPrecipitation(Precipitation* precip, const Point3F& camera, U32 objectIndex)
+{
+   // One downpour: a level with two Precipitations traces the first.
+   if (mStats.precipDrops)
+      return;
+   PrecipEntry& e = mPrecip;
+   F32 snow = 0.0f;
+   const U32 most = (U32)mClamp(smPrecipMax, 0, 65536);
+   if (!precip->getRTDrops(camera, most, getMax(smPrecipWidth, 0.01f), e.corners, e.opacity, snow))
+      return;
+   const U32 count = e.corners.size() / 8;
+   if (!count)
+      return;
+   const bool hitData = _wantsHitData();
+
+   // Room for the most drops wanted (a power of two past 256), so a changing downpour doesn't rebuild the
+   // triangles; the drops not falling are collapsed to a point.
+   U32 capacity = 256;
+   while (capacity < count)
+      capacity <<= 1;
+   const bool fresh = !e.blas || capacity != e.capacity;
+   e.corners.setSize(capacity * 8);
+   for (U32 v = count * 8; v < capacity * 8; v++)
+      e.corners[v] = camera;
+
+   if (fresh)
+   {
+      if (!_canBuild())
+      {
+         mStats.pendingBuilds++;
+         return;
+      }
+      e.blas = NULL;
+      e.hit = HitData();
+      e.capacity = 0;
+      e.indices.setSize(capacity * 12);
+      for (U32 q = 0; q < capacity * 2; q++)
+      {
+         const U32 b = q * 4;
+         const U32 tri[6] = { b, b + 1, b + 2, b + 2, b + 1, b + 3 };
+         dMemcpy(e.indices.address() + q * 6, tri, sizeof(tri));
+      }
+   }
+   GFXAccelGeometryDesc geom;
+   geom.positions = e.corners.address();
+   geom.vertexCount = e.corners.size();
+   geom.indices = e.indices.address();
+   geom.indexCount = e.indices.size();
+   // Each drop passes a ray by its opacity (rtAlphaTestPasses), which needs the hit data to read.
+   geom.opaque = !hitData;
+   if (fresh)
+   {
+      e.blas = GFX->createBottomAccel(&geom, 1, false, true);
+      mBuildsThisFrame++;
+      if (!e.blas)
+         return;
+      if (hitData)
+      {
+         // The triangles alone: the vertices go up each frame (frame storage).
+         Vector<U32> triMaterials;
+         triMaterials.setSize(capacity * 4);
+         dMemset(triMaterials.address(), 0, triMaterials.memSize());
+         Vector<Point3F> normals;
+         Vector<Point2F> uvs;
+         normals.push_back(Point3F(0, 0, 1));
+         uvs.push_back(Point2F(0, 0));
+         e.hit = _makeHitData(e.indices, triMaterials, normals, uvs, Vector<Point4F>());
+         if (!e.hit.buffer)
+         {
+            e.blas = NULL;
+            return;
+         }
+      }
+      e.capacity = capacity;
+   }
+   // Every drop moves and wraps round the box: built anew in place, not refit.
+   else if (!GFX->updateBottomAccel(e.blas, &geom, 1, true))
+   {
+      e.blas = NULL;
+      return;
+   }
+
+   U64 vertexAddress = 0;
+   U32 materialBase = mSlots.size();
+   if (hitData)
+   {
+      // Lit as the ground is, from either side (as grass): a streak's own facing is the eye's, which
+      // reflections and the sun don't share. The fade is the drop's opacity.
+      e.attrs.setSize(capacity * 8 * VertexStride);
+      const Point2F uv(0.0f, 0.0f);
+      const Point4F tangent(1.0f, 0.0f, 0.0f, 1.0f);
+      for (U32 v = 0; v < capacity * 8; v++)
+         packHitVertex(e.attrs.address() + v * VertexStride, Point3F(0, 0, 1), uv, tangent,
+                       v < count * 8 ? e.opacity[v] : 0.0f);
+      vertexAddress = GFX->allocFrameStorage(e.attrs.address(), e.attrs.size());
+      if (!vertexAddress)
+         return;
+      // Rain: clear water, glossy, the sky's colour as it catches it; snow: white and matt.
+      const F32 s = mClampF(snow, 0.0f, 1.0f);
+      const LinearColorF rain(0.72f, 0.76f, 0.82f), flake(0.9f, 0.91f, 0.93f);
+      const LinearColorF color = rain + (flake - rain) * s;
+      mSlots.push_back(_addPlainMaterial(color, 0.15f + 0.65f * s, 0.0f,
+                                         MatPrecip | MatGroundCover | MatDoubleSided));
+   }
+
+   GFXAccelInstance inst;
+   inst.transform.identity();
+   inst.bottom = e.blas;
+   inst.customIndex = objectIndex;
+   inst.cullDisable = true;
+   // Seen in reflections and by the sun's shadow rays; not point and spot lights' (as grass).
+   inst.mask = GFXAccelInstance::MaskAlphaTest | GFXAccelInstance::MaskReflection;
+   _pushInstance(inst, e.hit.buffer ? &e.hit : NULL, materialBase, KindMesh, Point2F(0.0f, 0.0f), vertexAddress);
+   mStats.precipDrops = count;
+}
+
 //-----------------------------------------------------------------------------
 // Hit shading tables
 //-----------------------------------------------------------------------------
@@ -3278,7 +3430,7 @@ DefineEngineFunction( getRTStats, String, (), ,
       "blasCount\t%u\tblasMB\t%.2f\ttlasMB\t%.2f\tscratchMB\t%.2f\tcompactionSavedMB\t%.2f\t"
       "blasBuilds\t%u\tbuildGpuMs\t%.3f\tbuildCpuMs\t%.3f\talphaMasks\t%u\talphaTested\t%u\tmaskedMaterials\t%u\t"
       "updateMs\t%.3f\tstaticInstances\t%u\tstaticObjects\t%u\tstaticRebuilds\t%u\tstaticBuildMs\t%.3f\t"
-      "farInstances\t%u\tposedSelf\t%u\tposeDriftMm\t%.3f",
+      "farInstances\t%u\tposedSelf\t%u\tposeDriftMm\t%.3f\tprecipDrops\t%u",
       RTSceneManager::isActive(), scene.objects, scene.instances, scene.meshBlas, scene.terrainBlas, scene.skinnedBlas,
       scene.skinUpdates, scene.gpuSkins, scene.pendingBuilds, scene.movingObjects,
       (unsigned long long)scene.triangles, (unsigned long long)scene.terrainSlopeClass[0],
@@ -3288,7 +3440,7 @@ DefineEngineFunction( getRTStats, String, (), ,
       accel.scratchBytes / 1048576.0, accel.compactionSaved / 1048576.0, accel.bottomBuildsLastFrame,
       accel.buildGpuMsLastFrame, accel.buildCpuMsLastFrame, scene.alphaMasks, scene.alphaTested, scene.maskedMaterials,
       scene.updateMs, scene.staticInstances, scene.staticObjects, scene.staticRebuilds, scene.staticBuildMs,
-      scene.farInstances, scene.posedSelf, scene.poseDrift * 1000.0f);
+      scene.farInstances, scene.posedSelf, scene.poseDrift * 1000.0f, scene.precipDrops);
 }
 
 DefineEngineFunction( getRTInstanceObject, S32, (S32 customIndex), ,

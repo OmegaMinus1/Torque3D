@@ -43,6 +43,7 @@
 #endif
 
 class Frustum;
+class SceneRenderState;
 
 /// Ray traced water reflections.
 ///
@@ -68,6 +69,13 @@ public:
    static bool smEnabled;
    /// $pref::Video::RT::waterReflectSize: the largest side traced, 0 for none.
    static S32 smMaxSize;
+   /// $pref::Video::RT::calmWater
+   static bool smCalm;
+
+   /// True if water drawn in @a state lies calm as the path tracer traces it: ray tracing on, a diffuse view,
+   /// not one the path tracer draws (which keeps its own way). The raster's waves, an FFT ocean's displacement,
+   /// ripples and crest foam are left off then: a flat surface with the ocean's slopes for its normals.
+   static bool isCalm(const SceneRenderState* state);
 
    static RTWaterReflections* get();
    static void shutdown();

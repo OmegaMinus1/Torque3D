@@ -1620,14 +1620,8 @@ void Precipitation::renderGpu(ObjectRenderInst *ri, SceneRenderState *state, Bas
    if ( overrideMat )
       return;
 
-   F32 amount = mPercentage * mGpuDensity * Con::getFloatVariable( "$pref::precipitationDensity", 1.0f );
-   F32 snow = mGpuSnow;
-   if ( WeatherState *ws = WeatherState::getClient() )
-   {
-      amount *= ws->getPrecip();
-      const F32 r = ws->getRainAmount(), sf = ws->getSnowfallAmount();
-      snow = ( r + sf ) > 0.0001f ? sf / ( r + sf ) : ws->getSnow();
-   }
+   F32 amount, snow;
+   getGpuAmount( amount, snow );
    const U32 nearN = U32( amount * 14000.0f );
    if ( nearN < 50 )
       return;
@@ -1692,6 +1686,124 @@ void Precipitation::renderGpu(ObjectRenderInst *ri, SceneRenderState *state, Bas
       GFX->setShaderConstBuffer( mGpuConsts );
       GFX->drawPrimitive( GFXTriangleList, 0, counts[i] * 2 );
    }
+}
+
+void Precipitation::getGpuAmount(F32& amount, F32& snow) const
+{
+   amount = mPercentage * mGpuDensity * Con::getFloatVariable( "$pref::precipitationDensity", 1.0f );
+   snow = mGpuSnow;
+   if ( WeatherState *ws = WeatherState::getClient() )
+   {
+      amount *= ws->getPrecip();
+      const F32 r = ws->getRainAmount(), sf = ws->getSnowfallAmount();
+      snow = ( r + sf ) > 0.0001f ? sf / ( r + sf ) : ws->getSnow();
+   }
+}
+
+// precipGpu.hlsl's precipHash, on the CPU
+static F32 precipHash( F32 k, F32 salt )
+{
+   Point3F p( k * 0.1031f, k * 0.1030f + salt, k * 0.0973f + salt * 0.37f );
+   p.set( p.x - mFloor( p.x ), p.y - mFloor( p.y ), p.z - mFloor( p.z ) );
+   const F32 d = p.x * ( p.y + 33.33f ) + p.y * ( p.z + 33.33f ) + p.z * ( p.x + 33.33f );
+   p += Point3F( d, d, d );
+   const F32 h = ( p.x + p.y ) * p.z;
+   return h - mFloor( h );
+}
+
+static F32 precipSmoothstep( F32 a, F32 b, F32 x )
+{
+   const F32 t = mClampF( ( x - a ) / ( b - a ), 0.0f, 1.0f );
+   return t * t * ( 3.0f - 2.0f * t );
+}
+
+// RainRT: the near box's streaks as precipGpuV.hlsl places them, the first maxDrops of them
+bool Precipitation::getRTDrops(const Point3F& eye, U32 maxDrops, F32 widthScale, Vector<Point3F>& corners,
+                               Vector<F32>& opacity, F32& outSnow)
+{
+   corners.clear();
+   opacity.clear();
+   if ( !mGpuDrops || !isClientObject() || maxDrops == 0 )
+      return false;
+   F32 amount, sn;
+   getGpuAmount( amount, sn );
+   outSnow = sn;
+   const U32 nearN = U32( amount * 14000.0f );
+   if ( nearN < 50 )
+      return false;
+   const U32 count = getMin( nearN, maxDrops );
+   // Fewer drops than the raster's: each stands for more of them
+   const F32 share = F32( nearN ) / F32( count );
+
+   const F32 time = F32( Platform::getVirtualMilliseconds() % 1200000 ) / 1000.0f;
+   const Point3F wind( getWindVelocity() );
+   const F32 box = 26.0f, fadeIn0 = 0.4f, fadeIn1 = 1.5f;   // (the near layer's)
+
+   corners.setSize( count * 8 );
+   opacity.setSize( count * 8 );
+   for ( U32 id = 0; id < count; id++ )
+   {
+      const F32 k = F32( id );
+      Point3F vel( wind.x, wind.y, -( 7.5f + 2.5f * precipHash( k, 0.71f ) ) );
+      if ( sn > 0.0f )
+      {
+         const Point3F flake( vel.x * 0.35f, vel.y * 0.35f, -( 0.8f + 0.6f * precipHash( k, 0.71f ) ) );
+         vel += ( flake - vel ) * sn;
+      }
+      Point3F q = Point3F( precipHash( k, 0.13f ), precipHash( k, 0.29f ), precipHash( k, 0.47f ) ) * box + vel * time;
+      if ( sn > 0.0f )
+         q += Point3F( mSin( time * 0.9f + k ), mCos( time * 0.7f + k * 1.3f ), 0.0f ) * ( 0.35f * sn );
+
+      Point3F p = ( q - eye ) / box + Point3F( 0.5f, 0.5f, 0.5f );
+      p.set( p.x - mFloor( p.x ), p.y - mFloor( p.y ), p.z - mFloor( p.z ) );
+      p = ( p - Point3F( 0.5f, 0.5f, 0.5f ) ) * box + eye;
+      const F32 d = ( p - eye ).len();
+
+      Point3F along = vel * ( 0.045f * ( 1.0f + getMax( d - 13.0f, 0.0f ) * 0.035f ) );
+      F32 wd = 0.006f + d * 0.0012f + getMax( d - 13.0f, 0.0f ) * 0.0005f;
+      if ( sn > 0.0f )
+      {
+         along += ( Point3F( 0.0f, 0.0f, -( 0.012f + d * 0.0016f ) ) - along ) * sn;
+         wd += ( 0.012f + d * 0.0016f - wd ) * sn;
+      }
+      wd *= widthScale;
+      Point3F dir = along;
+      if ( dir.lenSquared() < 1e-12f )
+         dir.set( 0.0f, 0.0f, -1.0f );
+      dir.normalize();
+      Point3F toDrop = p - eye + Point3F( 0.0f, 0.0f, 1e-4f );
+      toDrop.normalizeSafe();
+      Point3F side = mCross( dir, toDrop );
+      if ( side.len() < 0.001f )
+         side.set( 1.0f, 0.0f, 0.0f );
+      side.normalize();
+      Point3F side2 = mCross( dir, side );   // (square to both)
+      side2.normalizeSafe();
+      side *= wd;
+      side2 *= wd;
+
+      F32 a = ( 1.0f - precipSmoothstep( box * 0.3f, box * 0.5f, d ) ) * precipSmoothstep( fadeIn0, fadeIn1, d );
+      a *= 1.0f + getMax( d - 13.0f, 0.0f ) * 0.05f;
+
+      Point3F *c = corners.address() + id * 8;
+      F32 *o = opacity.address() + id * 8;
+      for ( U32 v = 0; v < 4; v++ )
+      {
+         const F32 s = F32( v & 1 ), t = F32( v >> 1 );
+         // The raster's quad: along the streak (t), across it facing the eye (s)
+         c[v] = p - along * t + side * ( s - 0.5f );
+         // The other: a streak's crossed through its axis; a flake's lying flat through its middle
+         const Point3F crossed = p - along * t + side2 * ( s - 0.5f );
+         const Point3F flat = p - along * 0.5f + side * ( s - 0.5f ) + side2 * ( t - 0.5f );
+         c[4 + v] = sn < 0.5f ? crossed : flat;
+         const F32 av = a * ( ( 0.4f + 0.6f * t ) + ( 2.4f - ( 0.4f + 0.6f * t ) ) * sn );
+         o[v] = o[4 + v] = mClampF( getMin( av * 0.32f, 0.85f ) * share, 0.0f, 1.0f );
+      }
+      if ( sn >= 0.5f )
+         for ( U32 v = 4; v < 8; v++ )
+            o[v] = mClampF( getMin( a * 2.4f * 0.32f, 0.85f ) * share, 0.0f, 1.0f );
+   }
+   return true;
 }
 
 void Precipitation::renderObject(ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* overrideMat)
