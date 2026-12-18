@@ -28,6 +28,8 @@
 //    RT_SAMPLER   the SamplerState used for material textures (default s0)
 // It gets the uniforms below, which RTSceneManager::setHitTableConsts sets.
 
+#include "../../../rendering/shaders/weatherCoat.hlsl"
+
 uniform uint2 rtInstances;
 uniform uint2 rtMaterialSlots;
 uniform uint2 rtMaterials;
@@ -104,6 +106,7 @@ struct RTInstance
    uint kind;
    uint split;      // a mesh's second (opaque) geometry's first triangle, 0 for one geometry
    float2 uvScale;
+   float4 coat;     // a shape's weather (ShapeBase): x wet, y snow, w 1 if it has a coat (weatherCoat.hlsl)
 };
 
 RTInstance rtLoadInstance(uint index)
@@ -114,7 +117,11 @@ RTInstance rtLoadInstance(uint index)
    RTInstance inst;
    inst.triangles = rtAddress(r0.xy);
    inst.vertices = rtAddress(r0.zw);
-   inst.materialBase = r1.x;
+   // RTSceneManager::packCoat: the slot's low 22 bits, then 5 bits wet + 1 (0: no coat) and 5 bits snow
+   inst.materialBase = r1.x & 0x3FFFFFu;
+   const uint wetCode = (r1.x >> 22) & 31u;
+   inst.coat = float4(wetCode > 0u ? float(wetCode - 1u) / 30.0 : 0.0, float((r1.x >> 27) & 31u) / 31.0, 0.0,
+                      wetCode > 0u ? 1.0 : 0.0);
    inst.kind = r1.y & 0xFFu;
    inst.split = r1.y >> 8;
    inst.uvScale = asfloat(r1.zw);
@@ -623,11 +630,23 @@ float rtWetNoise1(float2 p)
    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
-void rtWeatherSurface(inout RTSurface s)
+void rtWeatherSurface(inout RTSurface s, float4 coat, float3 objectPos)
 {
    // Rain and snow falling are the weather already
    if (s.flags & RT_MAT_PRECIP)
       return;
+   // A shape with its own weather (ShapeBase's coat), as the raster's MFT_WeatherCoat draws it; the drops
+   // stand still (no clock: the path tracer's frames add up). The level's dampness leaves it alone.
+   if (coat.w > 0.0)
+   {
+      float4 albedo = float4(s.baseColor, 1.0);
+      float4 info = float4(((s.flags & RT_MAT_HAIR) != 0 ? 2.0 : 0.0) / 255.0, s.ao, s.roughness, s.metalness);
+      applyWeatherCoat(albedo, info, float4(coat.xy, 0.0, 1.0), float4(objectPos, s.P.z), s.Ng.z);
+      s.baseColor = albedo.rgb;
+      s.roughness = info.b;
+      s.metalness = info.a;
+      return;
+   }
    // Damp: darker, smoother, never rougher
    const float damp = rtWeather.x;
    if (damp > 0.0)
@@ -834,7 +853,7 @@ RTSurface rtGetSurface(RTHitInput hit)
          s.N = normalize(mapped);
    }
    s.flags = mat.flags;
-   rtWeatherSurface(s);
+   rtWeatherSurface(s, inst.coat, mul(hit.worldToObject, float4(hit.position, 1.0)));
    s.valid = true;
    return s;
 }

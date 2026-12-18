@@ -217,10 +217,17 @@ public:
    {
       U32 triangles[2];    ///< Address: uint4 (three indices, material) per triangle.
       U32 vertices[2];     ///< Address: VertexStride bytes per vertex (packHitVertex).
-      U32 materialBase;    ///< First of its slots in the slot table.
+      U32 materialBase;    ///< First of its slots in the slot table (the low 22 bits), and above that a
+                           ///< shape's weather coat (CoatShift: packCoat).
       U32 kind;            ///< InstanceKind in the low 8 bits, HitData::split above.
       F32 uvScale[2];      ///< KindPlane: uv = world xy * scale.
    };
+   /// GPUInstance::materialBase: the slot in the low bits, a shape's weather coat above (rtScene.hlsl
+   /// rtLoadInstance): 5 bits wet + 1 (0 for no coat), 5 bits snow.
+   enum { CoatShift = 22, SlotMask = ( 1u << CoatShift ) - 1u };
+   /// The coat bits for wet and snow (0 .. 1).
+   static U32 packCoat(F32 wet, F32 snow);
+
    /// A vertex's hit shading attributes: float3 normal, float2 uv, and the
    /// tangent packed as four snorm8 (xyz, and w the bitangent's sign; all
    /// zero for none).
@@ -470,9 +477,12 @@ private:
    /// True if it added first person mounted images under objectIndex + 1:
    /// they move with the view, not the shape (_addViewModelMotion).
    bool _addShapeBase(ShapeBase* shape, U32 objectIndex);
+   bool _addShapeBaseParts(ShapeBase* shape, U32 objectIndex);
    void _addViewModelMotion(const MatrixF& camToWorld);
    /// Non-zero: the mask _addShapeInstance gives its instances.
    U8 mShapeMask = 0;
+   /// The weather coat _pushInstance gives the shape's instances (GPUInstance::materialBase's high bits).
+   U32 mShapeCoat = 0;
    /// Records @a obj's motion since last frame for the object index just added.
    void _addObjectMotion(SceneObject* obj);
    /// @a materialBase is the shape's first slot, from _addShapeMaterials.
