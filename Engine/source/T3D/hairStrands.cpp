@@ -62,7 +62,9 @@ ConsoleDocClass(HairStrands,
    "@brief Strands of hair: a ball of fur grown from a seed, or strands read from a .hair file.\n\n"
    "The ray traced views and the path tracer see each strand as round segments that taper from root to "
    "tip (triangle ribbons on every device; the device's curves where it has them and "
-   "$pref::Video::RT::hairCurves asks). Raster views draw the strands as lines.\n\n"
+   "$pref::Video::RT::hairCurves asks). Raster views draw each segment as two crossed ribbons (rasterLines "
+   "for one-pixel lines), shaded as fibres in the deferred lights, see-through where the file says so, and "
+   "far hair with fewer strands (rasterLod).\n\n"
    "Mount it on a shape (%shape.mountObject(%hair, 0)) and set attachNode to one of the shape's nodes to "
    "have it follow that node as the shape animates; mountPos and mountRot place it in the node's space.\n\n"
    "@ingroup enviroMisc\n");
