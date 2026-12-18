@@ -98,6 +98,7 @@ Each step is done when it matches Vulkan's picture (pixdiff with the denoiser fr
 - [x] PIX captures of one frame per RT effect: every GPU timer section is a PIX event, so each RT pass shows by name with its dispatches.
 - [ ] Run on both NVIDIA cards (RTX 5060 and 2080 Ti: first and fourth RT generations), then AMD RX 6000 or newer and Intel Arc on Windows.
 - [ ] Check that a GPU failing the gate (GTX 10 series, or RX 5000) runs D3D11 cleanly.
+- [ ] Hair (`HairStrands`) on D3D12 and D3D11: never drawn there yet. Its D3D12 shaders compile on Linux (`dxilCheckShaders()` after a Vulkan hair run: 0 of 107 stages fail). The test kit and Linux references are on the Windows handoff drive (`hair-test`, cases near, see-through, far, point light, no hair); compare each with the Vulkan reference and check the debug layer. Also build D3D11's include-aware cache check (`GFXShader::sourceNewerThan`, not compiled on Linux) and see a touched `lighting.hlsl` rebuild the light shaders.
 
 ## Phase 8: documentation
 
