@@ -40,6 +40,7 @@ uniform float useCubemap;
 uniform vec3 lightDir;
 uniform vec3 sunDir;
 uniform vec4 weather;   // xyz: the overcast sky's grey; w: how overcast (WeatherState)
+uniform vec4 flash;     // rgb: lightning's flash on the sky (Lightning)
 
 out vec4 OUT_col;
 
@@ -64,6 +65,7 @@ void main()
    nightSkyColor.rgb = mix( nightSkyColor.rgb, weather.rgb * 0.06, weather.w * 0.92 );
 
    OUT_col = mix( color, nightSkyColor, nightInterpAndExposure.y );
+   OUT_col.rgb += flash.rgb;   // (lightning: the sky lit by its flash)
 
    OUT_col.a = 1;
       

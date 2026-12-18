@@ -39,6 +39,7 @@ uniform float useCubemap;
 uniform float3 lightDir;
 uniform float3 sunDir;
 uniform float4 weather;   // xyz: the overcast sky's grey; w: how overcast (WeatherState)
+uniform float4 flash;     // rgb: lightning's flash on the sky (Lightning)
 
 float4 main( Conn In ) : TORQUE_TARGET0
 { 
@@ -63,6 +64,7 @@ float4 main( Conn In ) : TORQUE_TARGET0
    nightSkyColor.rgb = lerp( nightSkyColor.rgb, weather.rgb * 0.06, weather.w * 0.92 );
    
    Out = lerp( color, nightSkyColor, nightInterpAndExposure.y );
+   Out.rgb += flash.rgb;   // (lightning: the sky lit by its flash)
    
    Out.a = 1;
 

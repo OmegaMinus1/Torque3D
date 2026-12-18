@@ -74,8 +74,11 @@ class LightningData : public GameBaseData
   public:
 
    GFXTexHandle  strikeTextures[MaxTextures];
-   U32           numThunders;
+   U32           numThunders;      ///< How many of the thunder sounds are set (from preload)
    U32           mNumStrikeTextures;
+
+   /// One of the thunder sounds that are set, at random (NULL if none).
+   SFXTrack* pickThunder() const;
 
   protected:
    bool onAdd() override;
@@ -182,6 +185,8 @@ class Lightning : public GameBase
    };
    struct Thunder {
       F32      tRemaining;
+      F32      dist;             // From the camera when struck (m): louder and sharper the nearer
+      VectorF  dir;              // Flat, from the camera toward the strike: heard from that side
       Thunder* next;
    };
 
@@ -198,6 +203,8 @@ class Lightning : public GameBase
    LinearColorF   color;
    LinearColorF   fadeColor;
    bool     useFog;
+   bool     followWeather;     ///< Strike on its own while a WeatherState rains hard (instead of strikesPerMinute)
+   bool     sceneFlash;        ///< Light the sky and the scene with each strike's flash
 
    GFXStateBlockRef  mLightningSB;
 
@@ -214,6 +221,11 @@ class Lightning : public GameBase
 
    // Strike management
    void scheduleThunder(Strike*);
+   void playThunder(const Thunder&);
+
+   // The flash: three pulses over a third of a second, on the level's skies
+   F32  flashNow() const;
+   void pushFlash();
 
    // Data members
   private:
@@ -221,6 +233,11 @@ class Lightning : public GameBase
 
   protected:
    U32     mLastThink;        // Valid only on server
+   S32     mNextWeatherStrike; // ms until the next followWeather strike (server); -1: not yet picked
+
+   F32     mFlashAge;         // Seconds since the last strike's flash (client)
+   F32     mFlashDist;        // How far it was from the camera
+   bool    mFlashPushed;      // A flash is on the skies (to be taken off)
 
    Strike*  mStrikeListHead;   // Valid on on the client
    Thunder* mThunderListHead;

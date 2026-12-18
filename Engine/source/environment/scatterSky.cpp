@@ -189,6 +189,8 @@ ScatterSky::ScatterSky()
    mWxSnow = 0.0f;
    mWxGrey.set( 0.0f, 0.0f, 0.0f, 1.0f );
    mWeatherSC = NULL;
+   mFlash = 0.0f;
+   mFlashSC = NULL;
 }
 
 ScatterSky::~ScatterSky()
@@ -274,8 +276,19 @@ void ScatterSky::_conformLights()
    // otherwise the sun color will be invalid.
    _interpolateColors();
 
-   mLight->setAmbient( mAmbientColor );
-   mLight->setColor( mSunColor );
+   // Lightning's flash: the light blue-white and much
+   // brighter for a moment, the ambient up. AL draws one directional light, so it comes from the sun's side.
+   LinearColorF ambient = mAmbientColor;
+   LinearColorF sunColor = mSunColor;
+   if ( mFlash > 0.0f )
+   {
+      sunColor.interpolate( sunColor, LinearColorF( 0.78f, 0.84f, 1.0f, sunColor.alpha ), mClampF( mFlash, 0.0f, 1.0f ) );
+      mLight->setBrightness( mLight->getBrightness() + mFlash * 2.4f );
+      ambient += LinearColorF( 0.22f, 0.24f, 0.32f, 0.0f ) * mFlash;
+   }
+
+   mLight->setAmbient( ambient );
+   mLight->setColor( sunColor );
    mLight->setCastShadows( mCastShadows );
    mLight->setStaticRefreshFreq(mStaticRefreshFreq);
    mLight->setDynamicRefreshFreq(mDynamicRefreshFreq);
@@ -307,6 +320,15 @@ void ScatterSky::setWeather( F32 overcast, F32 rain, F32 snow )
    mWxOvercast = overcast;
    mWxRain = rain;
    mWxSnow = snow;
+   mDirty = true;
+}
+
+void ScatterSky::setFlash( F32 flash )
+{
+   flash = mClampF( flash, 0.0f, 2.0f );
+   if ( flash == mFlash )
+      return;
+   mFlash = flash;
    mDirty = true;
 }
 
@@ -779,6 +801,7 @@ bool ScatterSky::_initShader()
    mUseCubemapSC = mShader->getShaderConstHandle( "$useCubemap" );
    mColorizeSC = mShader->getShaderConstHandle( "$colorize" );
    mWeatherSC = mShader->getShaderConstHandle( "$weather" );
+   mFlashSC = mShader->getShaderConstHandle( "$flash" );
 
    return true;
 }
@@ -1101,6 +1124,7 @@ void ScatterSky::_render( ObjectRenderInst *ri, SceneRenderState *state, BaseMat
    mShaderConsts->setSafe( mNightInterpolantAndExposureSC, Point2F( mExposure, mNightInterpolant ) );
    mShaderConsts->setSafe( mColorizeSC, mColorize*mColorizeAmt );
    mShaderConsts->setSafe( mWeatherSC, Point4F( mWxGrey.red, mWxGrey.green, mWxGrey.blue, mWxOvercast ) );
+   mShaderConsts->setSafe( mFlashSC, Point4F( 0.45f * mFlash, 0.48f * mFlash, 0.6f * mFlash, mFlash ) );
 
    if ( GFXDevice::getWireframe() )
    {

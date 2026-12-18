@@ -40,6 +40,10 @@
 #include "sfx/sfxTypes.h"
 #include "gfx/primBuilder.h"
 #include "console/engineAPI.h"
+#include "sfx/sfxSource.h"
+#include "scene/sceneContainer.h"
+#include "environment/scatterSky.h"
+#include "environment/weatherState.h"
 
 
 IMPLEMENT_CO_DATABLOCK_V1(LightningData);
@@ -262,7 +266,7 @@ void LightningData::initPersistFields()
 
    ADD_FIELD("ThunderSoundAsset", TypeSoundAssetRef, Offset(mThunderSoundAssetRef, LightningData))
       .elements(MaxThunders)
-      .doc("Sounds for thunder, one picked at random after each strike. Not currently played: the count of thunder sounds is never set from this list, so no thunder is scheduled.");
+      .doc("Sounds for thunder, one of those set picked at random after each strike. It comes late by the strike's distance over the speed of sound (343 m/s), louder and higher the nearer, from the strike's side when the sound's description is 3D.");
 
    addField( "strikeTextures", TypeString, Offset(strikeTextureNames, LightningData), MaxTextures,
       "List of textures to use to render lightning strikes." );
@@ -287,6 +291,12 @@ bool LightningData::preload(bool server, String &errorStr)
       return false;
 
    //dQsort(thunderSounds, MaxThunders, sizeof(SFXTrack*), cmpSounds);
+
+   // How many thunder sounds are set (it was never counted, so no thunder ever played)
+   numThunders = 0;
+   for (S32 i = 0; i < MaxThunders; i++)
+      if (mThunderSoundAssetRef[i].notNull())
+         numThunders++;
 
    
    if (server == false) 
@@ -319,6 +329,21 @@ bool LightningData::preload(bool server, String &errorStr)
    return true;
 }
 
+
+SFXTrack* LightningData::pickThunder() const
+{
+   if (numThunders == 0)
+      return NULL;
+   U32 pick = sgLightningRand.randI(0, numThunders - 1);
+   for (S32 i = 0; i < MaxThunders; i++)
+   {
+      if (mThunderSoundAssetRef[i].isNull())
+         continue;
+      if (pick-- == 0)
+         return mThunderSoundAssetRef[i].assetPtr ? mThunderSoundAssetRef[i].assetPtr->getSFXTrack() : NULL;
+   }
+   return NULL;
+}
 
 //--------------------------------------------------------------------------
 void LightningData::packData(BitStream* stream)
@@ -380,6 +405,13 @@ Lightning::Lightning()
    color.set( 1.0f, 1.0f, 1.0f, 1.0f );
    fadeColor.set( 0.1f, 0.1f, 1.0f, 1.0f );
    useFog = true;
+   followWeather = false;
+   sceneFlash = true;
+
+   mNextWeatherStrike = -1;
+   mFlashAge = 1000.0f;
+   mFlashDist = 0.0f;
+   mFlashPushed = false;
 
    setScale( VectorF( 512.0f, 512.0f, 300.0f ) );
 }
@@ -416,6 +448,14 @@ void Lightning::initPersistFields()
       "damage Player or Vehicle objects within range of the strike.\n\n"
       "Only the object at highest altitude with a clear line of sight to the "
       "bolt will be hit." );
+   addField( "followWeather", TypeBool, Offset(followWeather, Lightning),
+      "@brief Strike on its own while the level's WeatherState rains hard (over 0.7), every 8 to 30 seconds, "
+      "and not at all otherwise, in place of #strikesPerMinute (lightning in a downpour).\n\n"
+      "Without a WeatherState in the level, #strikesPerMinute as before." );
+   addField( "sceneFlash", TypeBool, Offset(sceneFlash, Lightning),
+      "@brief Each strike's flash lights the sky and the scene: three quick pulses over a third of a second, "
+      "weaker the further the strike.\n\n"
+      "The scene is lit through the sun light, so from the sun's side, not the bolt's." );
    endGroup( "Strikes" );
 
    addGroup( "Colors" );
@@ -561,37 +601,93 @@ void Lightning::scheduleThunder(Strike* newStrike)
       return;
 
    GameConnection* connection = GameConnection::getConnectionToServer();
-   if (connection) {
-      MatrixF cameraMatrix;
+   MatrixF cameraMatrix;
+   if (!connection || !connection->getControlCameraTransform(0, &cameraMatrix))
+      return;
 
-      if (connection->getControlCameraTransform(0, &cameraMatrix)) {
-         Point3F worldPos;
-         cameraMatrix.getColumn(3, &worldPos);
+   Point3F worldPos;
+   cameraMatrix.getColumn(3, &worldPos);
 
-         worldPos.x -= newStrike->xVal;
-         worldPos.y -= newStrike->yVal;
-         worldPos.z  = 0.0f;
+   Thunder thunder;
+   thunder.dir.set(newStrike->xVal - worldPos.x, newStrike->yVal - worldPos.y, 0.0f);
+   thunder.dist = thunder.dir.len();
+   if (thunder.dist > 0.001f)
+      thunder.dir /= thunder.dist;
+   else
+      thunder.dir.set(0.0f, 1.0f, 0.0f);
 
-         F32 dist = worldPos.len();
-         F32 t    = dist / 330.0f;
-
-         // Ok, we need to schedule a random strike sound t secs in the future...
-         //
-         if (t <= 0.03f) {
-            // If it's really close, just play it...
-            U32 thunder = sgLightningRand.randI(0, mDataBlock->numThunders - 1);
-            SFXTrack* thunderTrack = NULL;
-            if (mDataBlock->mThunderSoundAssetRef[thunder].notNull())
-               thunderTrack = mDataBlock->mThunderSoundAssetRef[thunder].assetPtr->getSFXTrack();
-            SFX->playOnce(thunderTrack);
-         } else {
-            Thunder* pThunder = new Thunder;
-            pThunder->tRemaining = t;
-            pThunder->next       = mThunderListHead;
-            mThunderListHead     = pThunder;
-         }
-      }
+   // Late by the distance over the speed of sound
+   thunder.tRemaining = thunder.dist / 343.0f;
+   thunder.next = NULL;
+   if (thunder.tRemaining <= 0.03f)
+   {
+      playThunder(thunder);
+      return;
    }
+
+   Thunder* pThunder = new Thunder(thunder);
+   pThunder->next = mThunderListHead;
+   mThunderListHead = pThunder;
+}
+
+// Thunder: louder and sharper the nearer, heard from the bolt's side (a 3D description
+// places it 10 m off that way; a 2D one plays it straight)
+void Lightning::playThunder(const Thunder& thunder)
+{
+   SFXTrack* track = mDataBlock ? mDataBlock->pickThunder() : NULL;
+   if (!track)
+      return;
+
+   MatrixF trans(true);
+   GameConnection* connection = GameConnection::getConnectionToServer();
+   MatrixF cameraMatrix;
+   if (connection && connection->getControlCameraTransform(0, &cameraMatrix))
+      trans.setPosition(cameraMatrix.getPosition() + thunder.dir * 10.0f);
+
+   SFXSource* source = SFX->playOnce(track, &trans);
+   if (source)
+   {
+      source->setVolume(source->getVolume() * mClampF(1.3f - thunder.dist / 3000.0f, 0.3f, 1.0f));
+      source->setPitch(source->getPitch() * mLerp(1.15f, 0.8f, mClampF(thunder.dist / 3400.0f, 0.0f, 1.0f)));
+   }
+}
+
+// LightningFlash: 0 .. about 1, three pulses each dying in a twentieth of a second
+F32 Lightning::flashNow() const
+{
+   const F32 a = mFlashAge;
+   if (a < 0.0f || a > 0.6f)
+      return 0.0f;
+   F32 fl = mExp(-a / 0.045f);
+   if (a > 0.09f)
+      fl += 0.55f * mExp(-(a - 0.09f) / 0.045f);
+   if (a > 0.24f)
+      fl += 0.85f * mExp(-(a - 0.24f) / 0.06f);
+   const F32 t = mClampF((a - 0.45f) / 0.15f, 0.0f, 1.0f);
+   return getMin(fl, 1.2f) * (1.0f - t * t * (3.0f - 2.0f * t));
+}
+
+// The flash onto the level's skies, weaker the further the strike; taken off when it's over
+void Lightning::pushFlash()
+{
+   F32 fl = sceneFlash ? flashNow() : 0.0f;
+   if (fl <= 0.01f)
+   {
+      if (!mFlashPushed)
+         return;
+      fl = 0.0f;
+   }
+   fl *= mLerp(1.0f, 0.45f, mClampF(mFlashDist / 3400.0f, 0.0f, 1.0f));
+
+   SceneContainer* container = getContainer();
+   if (!container)
+      return;
+   Vector<SceneObject*> found;
+   container->findObjectList(EnvironmentObjectType, &found);
+   for (U32 i = 0; i < found.size(); i++)
+      if (ScatterSky* sky = dynamic_cast<ScatterSky*>(found[i]))
+         sky->setFlash(fl);
+   mFlashPushed = fl > 0.0f;
 }
 
 
@@ -600,7 +696,21 @@ void Lightning::processTick(const Move* move)
 {
    Parent::processTick(move);
 
-   if (isServerObject() && !isHidden()) {
+   // Lightning in a downpour: while the WeatherState rains over 0.7, a strike every
+   // 8 to 30 s (the first 3 to 11 s in); none otherwise
+   WeatherState* ws = followWeather ? WeatherState::getServer() : NULL;
+   if (isServerObject() && !isHidden() && ws) {
+      if (ws->getRainAmount() <= 0.7f)
+         mNextWeatherStrike = -1;
+      else if (mNextWeatherStrike < 0)
+         mNextWeatherStrike = (S32)(gRandGen.randF(3.0f, 11.0f) * 1000.0f);
+      else if ((mNextWeatherStrike -= TickMs) <= 0)
+      {
+         strikeRandomPoint();
+         mNextWeatherStrike = (S32)(gRandGen.randF(8.0f, 30.0f) * 1000.0f);
+      }
+   }
+   else if (isServerObject() && !isHidden()) {
       S32 msBetweenStrikes = (S32)(60.0 / strikesPerMinute * 1000.0);
 
       mLastThink += TickMs;
@@ -639,6 +749,12 @@ void Lightning::advanceTime(F32 dt)
       }
    }
 
+   if (isClientObject())
+   {
+      mFlashAge += dt;
+      pushFlash();
+   }
+
    Thunder** pThunderWalker = &mThunderListHead;
    while (*pThunderWalker != NULL) {
       Thunder* pThunder = *pThunderWalker;
@@ -646,14 +762,8 @@ void Lightning::advanceTime(F32 dt)
       pThunder->tRemaining -= dt;
       if (pThunder->tRemaining <= 0.0f) {
          *pThunderWalker = pThunder->next;
+         playThunder(*pThunder);
          delete pThunder;
-
-         // Play the sound...
-         U32 thunder = sgLightningRand.randI(0, mDataBlock->numThunders - 1);
-         SFXTrack* thunderTrack = NULL;
-         if (mDataBlock->mThunderSoundAssetRef[thunder].notNull())
-            thunderTrack = mDataBlock->mThunderSoundAssetRef[thunder].assetPtr->getSFXTrack();
-         SFX->playOnce(thunderTrack);
       } else {
          pThunderWalker = &((*pThunderWalker)->next);
       }
@@ -735,6 +845,14 @@ void Lightning::processEvent(LightningStrikeEvent* pEvent)
       }
 
       mStrikeListHead     = pStrike;
+
+      // The flash, from now
+      mFlashAge = 0.0f;
+      mFlashDist = 0.0f;
+      GameConnection* connection = GameConnection::getConnectionToServer();
+      MatrixF cameraMatrix;
+      if (connection && connection->getControlCameraTransform(0, &cameraMatrix))
+         mFlashDist = Point2F(strikePoint.x - cameraMatrix.getPosition().x, strikePoint.y - cameraMatrix.getPosition().y).len();
 
       scheduleThunder(pStrike);
 
@@ -964,6 +1082,8 @@ U32 Lightning::packUpdate(NetConnection* con, U32 mask, BitStream* stream)
       stream->write(fadeColor.blue);
       stream->write(useFog);
       stream->write(strikesPerMinute);
+      stream->writeFlag(followWeather);
+      stream->writeFlag(sceneFlash);
    }
 
    return retMask;
@@ -996,6 +1116,8 @@ void Lightning::unpackUpdate(NetConnection* con, BitStream* stream)
       stream->read(&fadeColor.blue);
       stream->read(&useFog);
       stream->read(&strikesPerMinute);
+      followWeather = stream->readFlag();
+      sceneFlash = stream->readFlag();
    }
 }
 

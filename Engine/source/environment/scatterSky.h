@@ -110,6 +110,10 @@ public:
    void setWeather( F32 overcast, F32 rain, F32 snow );
    F32 getWeatherOvercast() const { return mWxOvercast; }
 
+   /// Client only, from Lightning: a strike's flash now (0 .. about 1.2). Brightens the sky, the ambient and
+   /// the sun light toward a blue-white; 0 is none.
+   void setFlash( F32 flash );
+
    struct SphereVertex
    {
       Point3F pos;
@@ -281,6 +285,8 @@ protected:
    F32 mWxSnow;
    LinearColorF mWxGrey;               ///< The overcast sky's grey, scaled to this sky's brightness
    GFXShaderConstHandle *mWeatherSC;   ///< $weather: xyz the grey, w how overcast
+   F32 mFlash;                         ///< Lightning's flash now (not networked or saved)
+   GFXShaderConstHandle *mFlashSC;     ///< $flash: rgb added to the sky
 
 };
 
