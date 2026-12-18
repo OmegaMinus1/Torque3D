@@ -209,6 +209,10 @@ protected:
    /// Vector of descriptions (consolidated for the getShaderConstDesc call)
    Vector<GFXShaderConstDesc> mShaderConsts;
    Vector<GFXShaderConstDesc> mSamplerDescriptions;
+   /// TORQUE_UNIFORM_SAMPLER2D's textures (texture_X), as the sampler X's
+   /// handle would name them: for those only read with Load, whose sampler
+   /// the compiler drops, _buildShaderConstantHandles adds it.
+   Vector<GFXShaderConstDesc> mTextureOnlySamplers;
 
    // These two functions are used when compiling shaders from hlsl
    virtual bool _compileShader( const Torque::Path &filePath,

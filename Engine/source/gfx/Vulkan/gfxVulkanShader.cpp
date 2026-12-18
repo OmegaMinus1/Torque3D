@@ -448,6 +448,7 @@ bool GFXVulkanShader::_init()
    mVertexInputs.clear();
    mShaderConsts.clear();
    mSamplerDescriptions.clear();
+   mTextureOnlySamplers.clear();
    mBuffers.clear();
 
    // The system-wide macros, the shader's own, then what D3D11 adds plus
@@ -509,6 +510,7 @@ bool GFXVulkanShader::_init()
       for (U32 i = 0; i < StageCount; i++)
          if (stages[i].reflection)
             _reflectResources((Stage)i, stages[i]);
+      _addTextureOnlySamplers();
 
       // A sampler takes its type from the texture on its unit, so callers
       // that pick setCubeTexture by type (light cookies) bind a cube map.
@@ -876,6 +878,21 @@ void GFXVulkanShader::_reflectResources(Stage stage, StageCode& stageCode)
             slot.unit = unit;
             slot.viewType = viewTypeFromReflection(binding->image);
             mTextureSlots.push_back(slot);
+         }
+
+         // TORQUE_UNIFORM_SAMPLER2D(X) declares texture_X and sampler X;
+         // the sampler's handle, $X, is the one materials bind texture_X by.
+         const char* name = binding->name ? binding->name : "";
+         if (dStrStartsWith(name, "texture_") && name[8])
+         {
+            GFXShaderConstDesc desc;
+            desc.name = String::ToString("$%s", name + 8);
+            desc.constType = GFXSCT_Sampler;
+            desc.samplerReg = unit;
+            desc.bindPoint = -1;
+            desc.shaderStage = gfxStage;
+            desc.arraySize = 1;
+            mTextureOnlySamplers.push_back(desc);
          }
          break;
       }
@@ -1370,6 +1387,24 @@ void GFXVulkanShader::_buildShaderConstantHandles()
 
    _buildInstancingShaderConstantHandles();
    _resolveHandleBlocks();
+}
+
+void GFXVulkanShader::_addTextureOnlySamplers()
+{
+   // A texture only read with Load or GetDimensions leaves its sampler unused,
+   // and DXC drops it, and with it the handle the material would bind the
+   // texture by: the unit then reads whatever was set on it last. Such a
+   // texture gets the handle its sampler would have had.
+   for (U32 i = 0; i < mTextureOnlySamplers.size(); i++)
+   {
+      const GFXShaderConstDesc& desc = mTextureOnlySamplers[i];
+      bool known = false;
+      for (U32 j = 0; j < mSamplerDescriptions.size() && !known; j++)
+         known = mSamplerDescriptions[j].name.equal(desc.name, String::NoCase);
+      if (!known)
+         mSamplerDescriptions.push_back(desc);
+   }
+   mTextureOnlySamplers.clear();
 }
 
 void GFXVulkanShader::_buildBlockLayout()

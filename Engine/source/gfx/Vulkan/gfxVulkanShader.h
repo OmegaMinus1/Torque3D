@@ -239,6 +239,7 @@ private:
    void _buildInstancingShaderConstantHandles();
    /// Lays out mBuffers' blocks as constant buffers hold them, under a new id.
    void _buildBlockLayout();
+   void _addTextureOnlySamplers();
    /// Index in mBlockLayout of the block (bindPoint, stageIndex), or -1.
    S32 _findBlockInfo(U32 bindPoint, U32 stageIndex) const;
    /// Points every handle at its blocks in the current layout.
@@ -263,6 +264,10 @@ private:
    U32 mBlockLayoutId;
    Vector<GFXShaderConstDesc> mShaderConsts;
    Vector<GFXShaderConstDesc> mSamplerDescriptions;
+   /// TORQUE_UNIFORM_SAMPLER2D's textures (texture_X), as the sampler X's
+   /// handle would name them, for those only read with Load (see
+   /// _addTextureOnlySamplers).
+   Vector<GFXShaderConstDesc> mTextureOnlySamplers;
 
    /// @name Descriptor sets reused within a frame
    /// @{

@@ -323,6 +323,7 @@ bool GFXD3D12Shader::_init()
    mCBuffers.clear();
    mShaderConsts.clear();
    mSamplerDescriptions.clear();
+   mTextureOnlySamplers.clear();
    dMemset(mTextureDims, 0, sizeof(mTextureDims));
    mTextureDimKey = 0;
 
@@ -510,6 +511,22 @@ void GFXD3D12Shader::_reflect(void* reflection, Stage stage)
             mTextureDims[unit] = (U8)bind.Dimension;
             mTextureDimKey = (mTextureDimKey & ~(0xFull << (unit * 4))) | ((U64)(bind.Dimension & 0xF) << (unit * 4));
          }
+         if (bind.BindCount == 1)
+         {
+            // TORQUE_UNIFORM_SAMPLER2D(X) declares texture_X and sampler X;
+            // the sampler's handle, $X, is the one materials bind texture_X by.
+            if (dStrStartsWith(bind.Name, "texture_") && bind.Name[8])
+            {
+               GFXShaderConstDesc tex;
+               tex.name = String::ToString("$%s", bind.Name + 8);
+               tex.constType = GFXSCT_Sampler;
+               tex.samplerReg = bind.BindPoint;
+               tex.bindPoint = -1;
+               tex.shaderStage = kGfxStages[stage];
+               tex.arraySize = 1;
+               mTextureOnlySamplers.push_back(tex);
+            }
+         }
       }
       if (bind.Type != D3D_SIT_SAMPLER)
          continue;
@@ -537,6 +554,20 @@ static U32 stageIndexOf(GFXShaderStage stage)
 
 void GFXD3D12Shader::_buildShaderConstantHandles()
 {
+   // A texture only read with Load or GetDimensions leaves its sampler unused,
+   // and the compiler drops it, and with it the handle the material would bind
+   // the texture by: the unit then reads whatever was set on it last. Such a
+   // texture gets the handle its sampler would have had.
+   for (U32 i = 0; i < mTextureOnlySamplers.size(); i++)
+   {
+      bool known = false;
+      for (U32 j = 0; j < mSamplerDescriptions.size() && !known; j++)
+         known = mSamplerDescriptions[j].name.equal(mTextureOnlySamplers[i].name, String::NoCase);
+      if (!known)
+         mSamplerDescriptions.push_back(mTextureOnlySamplers[i]);
+   }
+   mTextureOnlySamplers.clear();
+
    for (U32 i = 0; i < mShaderConsts.size(); i++)
    {
       const GFXShaderConstDesc& desc = mShaderConsts[i];

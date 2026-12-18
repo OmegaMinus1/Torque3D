@@ -664,6 +664,7 @@ bool GFXD3D11Shader::_init()
 
    mShaderConsts.clear();
    mSamplerDescriptions.clear();
+   mTextureOnlySamplers.clear();
 
    if (!mVertexFile.isEmpty() && !_compileShader( mVertexFile, GFXShaderStage::VERTEX_SHADER, d3dMacros) )
       return false;
@@ -1097,6 +1098,22 @@ void GFXD3D11Shader::_getShaderConstants( ID3D11ShaderReflection* refTable,
 
       if (shaderInputBind.Type == D3D_SIT_TEXTURE || shaderInputBind.Type == D3D_SIT_UAV_RWTYPED)
       {
+         if (shaderInputBind.Type == D3D_SIT_TEXTURE && shaderInputBind.BindCount == 1)
+         {
+            // TORQUE_UNIFORM_SAMPLER2D(X) declares texture_X and sampler X;
+            // the sampler's handle, $X, is the one materials bind texture_X by.
+            if (dStrStartsWith(shaderInputBind.Name, "texture_") && shaderInputBind.Name[8])
+            {
+               GFXShaderConstDesc tex;
+               tex.name = String::ToString("$%s", shaderInputBind.Name + 8);
+               tex.constType = GFXSCT_Sampler;
+               tex.samplerReg = shaderInputBind.BindPoint;
+               tex.bindPoint = -1;
+               tex.shaderStage = shaderStage;
+               tex.arraySize = 1;
+               mTextureOnlySamplers.push_back(tex);
+            }
+         }
          // these should return shaderResourceViews and add them to shaderResources.
          /*switch (shaderInputBind.Dimension)
          {
@@ -1202,6 +1219,20 @@ GFXShaderConstType GFXD3D11Shader::convertConstType(const D3D11_SHADER_TYPE_DESC
 
 void GFXD3D11Shader::_buildShaderConstantHandles()
 {
+   // A texture only read with Load or GetDimensions leaves its sampler unused,
+   // and the compiler drops it, and with it the handle the material would bind
+   // the texture by: the unit then reads whatever was set on it last. Such a
+   // texture gets the handle its sampler would have had.
+   for (U32 i = 0; i < mTextureOnlySamplers.size(); i++)
+   {
+      bool known = false;
+      for (U32 j = 0; j < mSamplerDescriptions.size() && !known; j++)
+         known = mSamplerDescriptions[j].name.equal(mTextureOnlySamplers[i].name, String::NoCase);
+      if (!known)
+         mSamplerDescriptions.push_back(mTextureOnlySamplers[i]);
+   }
+   mTextureOnlySamplers.clear();
+
    // loop through all constants, add them to the handle map
    // and add the const buffers to the buffer map.
    for (U32 i = 0; i < mShaderConsts.size(); i++)

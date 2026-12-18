@@ -192,6 +192,10 @@ private:
    Vector<CBufferDesc> mCBuffers;
    Vector<GFXShaderConstDesc> mShaderConsts;
    Vector<GFXShaderConstDesc> mSamplerDescriptions;
+   /// TORQUE_UNIFORM_SAMPLER2D's textures (texture_X), as the sampler X's
+   /// handle would name them: for those only read with Load, whose sampler
+   /// the compiler drops, _buildShaderConstantHandles adds it.
+   Vector<GFXShaderConstDesc> mTextureOnlySamplers;
    U8 mTextureDims[GFX_TEXTURE_STAGE_COUNT];
    U64 mTextureDimKey;
    typedef Map<String, GFXD3D12ShaderConstHandle*> HandleMap;
