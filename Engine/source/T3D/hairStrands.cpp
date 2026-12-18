@@ -77,6 +77,7 @@ HairStrands::HairStrands()
    mFileYUp = false;
    mAttachNode = StringTable->EmptyString();
    mSkinned = false;
+   mMatColored = false;
    mBendWithSkin = false;
    mSkinBend = false;
    mSkinShape = NULL;
@@ -308,6 +309,7 @@ void HairStrands::_generate()
    mDirty = false;
    mCurves.points.clear();
    mCurves.radii.clear();
+   mCurves.colors.clear();
    mCurves.segments.clear();
    mCurves.version++;
    mLineVerts = NULL;
@@ -319,6 +321,7 @@ void HairStrands::_generate()
       {
          mCurves.points.clear();
          mCurves.radii.clear();
+         mCurves.colors.clear();
          mCurves.segments.clear();
       }
       return;
@@ -401,7 +404,7 @@ bool HairStrands::_loadFile()
              (header.arrays & HairHasPoints) && header.points > 0 && header.strands > 0 &&
              header.points <= 64000000 && header.strands <= 16000000;
    Vector<U16> segs;
-   Vector<F32> pts, thick;
+   Vector<F32> pts, thick, colors;
    if (ok && (header.arrays & HairHasSegments))
    {
       segs.setSize(header.strands);
@@ -416,6 +419,18 @@ bool HairStrands::_loadFile()
    {
       thick.setSize(header.points);
       ok = stream->read(header.points * sizeof(F32), thick.address());
+   }
+   if (ok && (header.arrays & HairHasTransparency))
+   {
+      // Read past: strands are opaque.
+      Vector<F32> transparency;
+      transparency.setSize(header.points);
+      ok = stream->read(header.points * sizeof(F32), transparency.address());
+   }
+   if (ok && (header.arrays & HairHasColors))
+   {
+      colors.setSize(header.points * 3);
+      ok = stream->read(header.points * 3 * sizeof(F32), colors.address());
    }
    delete stream;
    if (!ok)
@@ -443,6 +458,14 @@ bool HairStrands::_loadFile()
       // Y up turns to z up (and y forward), keeping its handedness.
       mCurves.points[i] = (mFileYUp ? Point3F(p.x, -p.z, p.y) : p) * scale;
       mCurves.radii[i] = thick.empty() ? defaultRadius : getMax(thick[i] * 0.5f * scale, 1e-6f);
+   }
+   // Colours, as hairColor takes them (linear, 0-1).
+   if (!colors.empty())
+   {
+      mCurves.colors.setSize(header.points);
+      for (U32 i = 0; i < header.points; i++)
+         mCurves.colors[i].set(mClampF(colors[i * 3], 0.0f, 1.0f), mClampF(colors[i * 3 + 1], 0.0f, 1.0f),
+                               mClampF(colors[i * 3 + 2], 0.0f, 1.0f), 1.0f);
    }
    mCurves.segments.reserve(header.points - header.strands);
    U32 first = 0;
@@ -473,11 +496,18 @@ bool HairStrands::writeHairFile(const char* path)
       }
       segs.last()++;
    }
-   Vector<F32> pts, thick;
+   Vector<F32> pts, thick, colors;
+   const bool hasColors = curves.colors.size() == curves.points.size();
    for (U32 s = 0; s < segs.size(); s++)
       for (U32 k = 0; k <= segs[s]; k++)
       {
          const U32 i = firsts[s] + k;
+         if (hasColors)
+         {
+            colors.push_back(curves.colors[i].red);
+            colors.push_back(curves.colors[i].green);
+            colors.push_back(curves.colors[i].blue);
+         }
          pts.push_back(curves.points[i].x);
          pts.push_back(curves.points[i].y);
          pts.push_back(curves.points[i].z);
@@ -488,7 +518,7 @@ bool HairStrands::writeHairFile(const char* path)
    dMemcpy(header.signature, "HAIR", 4);
    header.strands = segs.size();
    header.points = thick.size();
-   header.arrays = HairHasSegments | HairHasPoints | HairHasThickness;
+   header.arrays = HairHasSegments | HairHasPoints | HairHasThickness | (hasColors ? HairHasColors : 0);
    header.defaultThickness = mRootRadius * 2.0f;
    header.defaultTransparency = 0.0f;
    header.defaultColor[0] = mHairColor.red;
@@ -500,7 +530,8 @@ bool HairStrands::writeHairFile(const char* path)
       return false;
    bool ok = stream->write(sizeof(header), &header) && stream->write(segs.size() * sizeof(U16), segs.address()) &&
              stream->write(pts.size() * sizeof(F32), pts.address()) &&
-             stream->write(thick.size() * sizeof(F32), thick.address());
+             stream->write(thick.size() * sizeof(F32), thick.address()) &&
+             (!hasColors || stream->write(colors.size() * sizeof(F32), colors.address()));
    delete stream;
    return ok;
 }
@@ -965,14 +996,17 @@ void HairStrands::_updateMaterial()
          return;
       }
    }
-   mMaterial->mDiffuse[0] = mHairColor;
+   // Strands with colours of their own: the vertices carry them.
+   mMatColored = !mCurves.colors.empty();
+   mMaterial->mDiffuse[0] = mMatColored ? LinearColorF::WHITE : mHairColor;
+   mMaterial->mVertColor[0] = true;
    mMaterial->mRoughness[0] = mClampF(mRoughness, 0.0f, 1.0f);
    mMaterial->mMetalness[0] = 0.0f;
    // Ribbons are seen from either face.
    mMaterial->mDoubleSided = true;
    mMaterial->flush();
    mMatInst = mMaterial->createMatInstance();
-   mMatInst->init(MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexPNT>());
+   mMatInst->init(MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexPCN>());
    if (!mMatInst->isValid())
       SAFE_DELETE(mMatInst);
 }
@@ -1259,11 +1293,11 @@ void HairStrands::_buildLines()
    if (mGpuSkin && curves.pose)
    {
       // Skinned on the GPU: a buffer the compute shader writes.
-      Vector<GFXVertexPNT> verts;
+      Vector<GFXVertexPCN> verts;
       verts.setSize(curves.points.size() * perPoint);
       _fillLineVerts(verts.address());
-      GFXVertexBuffer* vb = GFX->allocComputeVertexBuffer(verts.size(), getGFXVertexFormat<GFXVertexPNT>(),
-                                                          sizeof(GFXVertexPNT), verts.address());
+      GFXVertexBuffer* vb = GFX->allocComputeVertexBuffer(verts.size(), getGFXVertexFormat<GFXVertexPCN>(),
+                                                          sizeof(GFXVertexPCN), verts.address());
       if (vb && vb->getDeviceAddress())
       {
          static_cast<StrongRefPtr<GFXVertexBuffer>&>(mLineVerts) = vb;
@@ -1332,23 +1366,26 @@ void HairStrands::_buildLines()
    mLineIndices.unlock();
 }
 
-void HairStrands::_fillLineVerts(GFXVertexPNT* v)
+void HairStrands::_fillLineVerts(GFXVertexPCN* v)
 {
    // Each point faces out of the strands' middle, for a lit look: a strand
    // has no single side, and the traced views shade it as round.
    const Point3F middle = mObjBox.getCenter();
    const Vector<Point3F>* ribbons = mLineRibbons ? &getRibbonPositions() : NULL;
    const U32 perPoint = mLineRibbons ? 4 : 1;
+   const bool colored = mCurves.colors.size() == mCurves.points.size();
    for (U32 i = 0; i < mCurves.points.size(); i++)
    {
       Point3F n = mCurves.points[i] - middle;
       n.normalizeSafe();
+      // The material multiplies its colour by the vertices'.
+      const GFXVertexColor color(colored ? mCurves.colors[i] : LinearColorF::WHITE);
       for (U32 k = 0; k < perPoint; k++)
       {
-         GFXVertexPNT& out = v[i * perPoint + k];
+         GFXVertexPCN& out = v[i * perPoint + k];
          out.point = ribbons ? (*ribbons)[i * 4 + k] : mCurves.points[i];
          out.normal = n;
-         out.texCoord.set(0.0f, 0.0f);
+         out.color = color;
       }
    }
 }
@@ -1360,6 +1397,8 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
    const Curves& curves = getCurves();
    if (curves.segments.empty())
       return;
+   if (mMaterial && mMatColored != !curves.colors.empty())
+      _updateMaterial();
    if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0) || mLineRibbons == mRasterLines ||
        mLineGpu != (mGpuSkin && curves.pose != 0))
       _buildLines();

@@ -2488,11 +2488,22 @@ void RTSceneManager::_addMeshRoad(MeshRoad* road, U32 objectIndex)
 
 // Strands with one segment for each @a step of theirs: every step'th point
 // and each strand's last, the segments between them.
+/// A strand point's colour for the hit records: RGB as the square roots of
+/// its linear values (finer in the darks, as hair mostly is), 8 bits each,
+/// alpha 255 so that a coloured point never packs to 0 (no colour).
+static U32 packHairColor(const LinearColorF& c)
+{
+   const auto enc = [](F32 v) { return (U32)mClamp((S32)mFloor(mSqrt(mClampF(v, 0.0f, 1.0f)) * 255.0f + 0.5f), 0, 255); };
+   return enc(c.red) | (enc(c.green) << 8) | (enc(c.blue) << 16) | (255u << 24);
+}
+
 static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Curves& out)
 {
    out.points.clear();
    out.radii.clear();
+   out.colors.clear();
    out.segments.clear();
+   const bool colored = in.colors.size() == in.points.size();
    const Vector<U32>& segs = in.segments;
    for (U32 s = 0; s < segs.size();)
    {
@@ -2507,6 +2518,8 @@ static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Cu
             out.segments.push_back(out.points.size() - 1);
          out.points.push_back(in.points[p]);
          out.radii.push_back(in.radii[p]);
+         if (colored)
+            out.colors.push_back(in.colors[p]);
          if (p == last)
             break;
       }
@@ -2616,8 +2629,10 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          entry.blas = deforming ? GFX->createBottomAccel(&geom, 1, false, true) : GFX->createBottomAccel(&geom, 1);
          if (entry.blas && hitData)
          {
-            // Primitives: uint4 (segment's first point, 0, 0, material
-            // slot). Points: float4 (position, radius).
+            // Primitives: uint4 (segment's first point, its two points'
+            // colours (packHairColor; 0: the material's), material slot).
+            // Points: float4 (position, radius).
+            const bool colored = curves.colors.size() == curves.points.size();
             const U32 prims = curves.segments.size() * perSeg;
             const U32 segBytes = prims * 16;
             Vector<U8> data;
@@ -2625,9 +2640,10 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
             U32* seg = (U32*)data.address();
             for (U32 i = 0; i < prims; i++)
             {
-               seg[i * 4 + 0] = curves.segments[i / perSeg];
-               seg[i * 4 + 1] = 0;
-               seg[i * 4 + 2] = 0;
+               const U32 first = curves.segments[i / perSeg];
+               seg[i * 4 + 0] = first;
+               seg[i * 4 + 1] = colored ? packHairColor(curves.colors[first]) : 0;
+               seg[i * 4 + 2] = colored ? packHairColor(curves.colors[first + 1]) : 0;
                seg[i * 4 + 3] = 0;
             }
             F32* pt = (F32*)(data.address() + segBytes);

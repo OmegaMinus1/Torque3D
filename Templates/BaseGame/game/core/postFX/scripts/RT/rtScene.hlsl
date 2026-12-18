@@ -46,7 +46,7 @@ SamplerState rtMaterialSampler : register(s0);
 
 #define RT_KIND_MESH 0
 #define RT_KIND_PLANE 1
-#define RT_KIND_CURVE 2   // strands: a uint4 per segment (first point, -, -, slot), a float4 per point (position, radius)
+#define RT_KIND_CURVE 2   // strands: a uint4 per segment (first point, its points' colours, slot), a float4 per point (position, radius)
 
 #define RT_MAT_INVERT_ROUGHNESS 1
 #define RT_MAT_ALPHA_TEST 2
@@ -576,6 +576,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    float4 t = 0;          // tangent, w the bitangent's sign; 0 for none
    float2 uv = 0;
    uint slot = 0xFFFFFFFFu;
+   float4 strandColor = 0;  // a strand's own colour (w 1), in place of its material's
    float uvPerMetre = 1.0;
    float fade = 1.0;
    if (inst.kind == RT_KIND_PLANE)
@@ -614,6 +615,15 @@ RTSurface rtGetSurface(RTHitInput hit)
       t = float4(dir, 1.0);
       uv = float2(u, 0.0);
       slot = seg.w;
+      // The strand's own colour where it has one (a .hair file's), blended
+      // along the segment: RGB8 of the square roots, 0 for none.
+      if (seg.y != 0)
+      {
+         const float3 ca = float3(seg.y & 0xFF, (seg.y >> 8) & 0xFF, (seg.y >> 16) & 0xFF) / 255.0;
+         const float3 cb = float3(seg.z & 0xFF, (seg.z >> 8) & 0xFF, (seg.z >> 16) & 0xFF) / 255.0;
+         const float3 c = lerp(ca, cb, u);
+         strandColor = float4(c * c, 1.0);
+      }
    }
    else
    {
@@ -652,6 +662,8 @@ RTSurface rtGetSurface(RTHitInput hit)
       mat = rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + slot) * 4, 4));
 
    float4 base = mat.baseColor;
+   if (strandColor.w > 0.0)
+      base.rgb = strandColor.rgb;
    if (mat.diffuseTex != RT_NO_TEXTURE)
       base *= rtSample(mat.diffuseTex, uv, hit.coneWidth, uvPerMetre);
    if ((mat.flags & RT_MAT_TERRAIN) && mat.maskAddress != 0)

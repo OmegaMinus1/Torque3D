@@ -91,6 +91,7 @@ public:
    {
       Vector<Point3F> points;
       Vector<F32> radii;
+      Vector<LinearColorF> colors;   ///< One a point (a .hair file's), or none: hairColor throughout.
       Vector<U32> segments;
       U32 version = 0;   ///< Changes with the strands themselves (count, segments): a rebuild.
       U32 pose = 0;      ///< Skinned: changes as they move (same strands, new points), 0 for strands that don't.
@@ -138,7 +139,7 @@ protected:
    bool _bindSkin(TSShapeInstance* shape);
    /// Skinned: the strands as the shape is posed now, in its space.
    void _skin(TSShapeInstance* shape, SceneObject* mount);
-   void _fillLineVerts(GFXVertexPNT* v);
+   void _fillLineVerts(GFXVertexPCN* v);
    void _updateBox();
    void _updateMaterial();
    void _buildLines();
@@ -222,7 +223,8 @@ protected:
    bool mDirty;
 
    /// The raster's lines: the points, then a pair of indices a segment.
-   GFXVertexBufferHandle<GFXVertexPNT> mLineVerts;
+   GFXVertexBufferHandle<GFXVertexPCN> mLineVerts;
+   bool mMatColored;              ///< The material takes the vertices' colours (the strands have their own).
    GFXPrimitiveBufferHandle mLineIndices;
    /// Draws of whole strands, each under 65536 points (16-bit indices,
    /// counted from the batch's first point).

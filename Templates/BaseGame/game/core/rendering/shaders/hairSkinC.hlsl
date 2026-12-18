@@ -39,9 +39,10 @@
 // hairOutput: the ribbon corners (12 bytes each, four a point), then at
 //   48 bytes a point the points (float4: position, radius); the ray traced
 //   structure is built from the first, hits are shaded from the second.
-// hairRaster: 0, or the raster's vertex buffer (GFXVertexPNT, 32 bytes a
-//   vertex: position, normal facing out of hairCenter, uv): hairLayout.w
-//   vertices a point, its corners (4) or the point itself (1).
+// hairRaster: 0, or the raster's vertex buffer (GFXVertexPCN, 28 bytes a
+//   vertex: position, normal facing out of hairCenter, colour, which is left
+//   as it is): hairLayout.w vertices a point, its corners (4) or the point
+//   itself (1).
 
 uniform uint2 hairInput;
 uniform uint2 hairBones;
@@ -112,7 +113,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float3 n = normalize(pos - hairCenter + 1e-7);
    if (raster && perPoint == 1)
    {
-      const uint64_t v = addr(hairRaster) + uint64_t(i) * 32;
+      const uint64_t v = addr(hairRaster) + uint64_t(i) * 28;
       st3(v, pos);
       st3(v + 12, n);
    }
@@ -124,7 +125,7 @@ void main(uint3 id : SV_DispatchThreadID)
       st3(output + (uint64_t(i) * 4 + c) * 12, cp);
       if (raster && perPoint == 4)
       {
-         const uint64_t v = addr(hairRaster) + (uint64_t(i) * 4 + c) * 32;
+         const uint64_t v = addr(hairRaster) + (uint64_t(i) * 4 + c) * 28;
          st3(v, cp);
          st3(v + 12, n);
       }
