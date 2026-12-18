@@ -90,6 +90,24 @@ public:
 };
 
 
+/// Material::mHairShading: the vertices' tangent, the strand's direction, in
+/// world space, octahedral, into the material info target's g and a (in
+/// place of AO and metalness), after the ORM features have written them.
+/// Forward shading leaves it out.
+class HairTangentHLSL : public ShaderFeatureHLSL
+{
+public:
+   String getName() override { return "Hair Tangent"; }
+
+   void processVert(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   void processPix(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+};
+
 /// Material::emissiveColor: added to the scene colour target in the deferred
 /// pass (lights add on top of it), or to the colour in forward shading.
 class EmissiveColorHLSL : public ShaderFeatureHLSL

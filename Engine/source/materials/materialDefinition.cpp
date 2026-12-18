@@ -205,6 +205,7 @@ Material::Material()
    mImposterLimits = Point4F::Zero;
 
    mDoubleSided = false;
+   mHairShading = false;
 
    mTranslucent = false;
    mTranslucentBlendOp = PreMul;

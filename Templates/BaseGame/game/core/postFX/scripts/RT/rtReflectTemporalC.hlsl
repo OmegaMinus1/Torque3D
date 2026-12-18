@@ -71,7 +71,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float4 gbuffer = deferredTex.Load(int3(tp, 0));
    const float depth = gbufferDepth(gbuffer);
    const float4 matInfo = matInfoTex.Load(int3(tp, 0));
-   if (isSky(depth) || matInfo.a < 0.01 || matInfo.b > maxRoughness)
+   if (isSky(depth) || gbufferMetalness(matInfo) < 0.01 || matInfo.b > maxRoughness)
    {
       outTex[tp] = 0;
       outMeta[tp] = float4(0.0, depth, 0.0, 0.0);
@@ -92,7 +92,7 @@ void main(uint3 id : SV_DispatchThreadID)
          const int2 p = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(viewport.zw) - 1);
          const float4 n = rawTex.Load(int3(texel(p), 0));
          const float4 m = matInfoTex.Load(int3(texel(p), 0));
-         if (m.a >= 0.01 && m.b <= maxRoughness)
+         if (gbufferMetalness(m) >= 0.01 && m.b <= maxRoughness)
          {
             lo = min(lo, n);
             hi = max(hi, n);

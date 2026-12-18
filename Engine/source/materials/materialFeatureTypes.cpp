@@ -50,6 +50,7 @@ ImplementFeatureType( MFT_AOStrength, U32(-1), -1, true);
 ImplementFeatureType( MFT_OrmMap, MFG_Texture, 8.0f, true);
 ImplementFeatureType( MFT_ORMConfigVars, MFG_Texture, 8.0f, true);
 ImplementFeatureType( MFT_MatInfoFlags, MFG_Texture, 9.0f, true);
+ImplementFeatureType( MFT_HairTangent, MFG_Texture, 9.5f, true);
 ImplementFeatureType( MFT_NormalMap, MFG_Texture, 11.0f, true );
 ImplementFeatureType( MFT_DetailNormalMap, MFG_Texture, 12.0f, true );
 ImplementFeatureType( MFT_Imposter, U32(-1), -1, true );

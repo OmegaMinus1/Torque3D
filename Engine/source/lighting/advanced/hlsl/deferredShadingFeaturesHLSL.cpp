@@ -347,3 +347,69 @@ void EmissiveColorHLSL::processPix(Vector<ShaderComponent*> &componentList, cons
    }
    output = new GenOp("   @.rgb += @.rgb;\r\n", targ, emissiveColor);
 }
+
+//****************************************************************************
+// Hair tangent
+//****************************************************************************
+
+U32 HairTangentHLSL::getOutputTargets(const MaterialFeatureData& fd) const
+{
+   return fd.features[MFT_isDeferred] ? ShaderFeature::RenderTarget2 : ShaderFeature::DefaultTarget;
+}
+
+void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
+{
+   if (!fd.features[MFT_isDeferred])
+      return;
+   MultiLine* meta = new MultiLine;
+   output = meta;
+
+   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+   Var* outTangent = connectComp->getElement(RT_TEXCOORD);
+   outTangent->setName("hairTangent");
+   outTangent->setStructName("OUT");
+   outTangent->setType("float3");
+
+   Var* inTangent = (Var*)LangElement::find("T");
+   if (!inTangent)
+   {
+      meta->addStatement(new GenOp("   @ = float3(0, 0, 1);\r\n", outTangent));
+      return;
+   }
+   Var* objTrans = getObjTrans(componentList, fd.features[MFT_UseInstancing], meta);
+   if (String::compare((const char*)objTrans->type, "float4x4") == 0)
+      meta->addStatement(new GenOp("   @ = mul(@, float4(@.xyz, 0)).xyz;\r\n", outTangent, objTrans, inTangent));
+   else
+      meta->addStatement(new GenOp("   @ = mul(@, @.xyz);\r\n", outTangent, objTrans, inTangent));
+}
+
+void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
+{
+   if (!fd.features[MFT_isDeferred])
+      return;
+   MultiLine* meta = new MultiLine;
+   output = meta;
+
+   Var* ormConfig = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::RenderTarget2));
+   if (!ormConfig)
+   {
+      ormConfig = new Var;
+      ormConfig->setType("fragout");
+      ormConfig->setName(getOutputTargetVarName(ShaderFeature::RenderTarget2));
+      ormConfig->setStructName("OUT");
+   }
+   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+   Var* tangent = connectComp->getElement(RT_TEXCOORD);
+   tangent->setName("hairTangent");
+   tangent->setStructName("IN");
+   tangent->setType("float3");
+
+   // Octahedral, 0-1 (lighting.hlsl's hairTangentDecode undoes it).
+   Var* oct = new Var("hairOct", "float2");
+   meta->addStatement(new GenOp("   float3 hairT = @ / max(abs(@.x) + abs(@.y) + abs(@.z), 1e-6);\r\n",
+                                tangent, tangent, tangent, tangent));
+   meta->addStatement(new GenOp("   @ = hairT.z >= 0.0 ? hairT.xy : (1.0 - abs(hairT.yx)) * float2(hairT.x >= 0.0 ? 1.0 : -1.0, hairT.y >= 0.0 ? 1.0 : -1.0);\r\n",
+                                new DecOp(oct)));
+   meta->addStatement(new GenOp("   @.g = @.x * 0.5 + 0.5;\r\n", ormConfig, oct));
+   meta->addStatement(new GenOp("   @.a = @.y * 0.5 + 0.5;\r\n", ormConfig, oct));
+}

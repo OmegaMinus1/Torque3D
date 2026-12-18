@@ -283,7 +283,7 @@ void main(uint3 id : SV_DispatchThreadID)
    const float4 matInfo = matInfoTex.Load(int3(tp, 0));
    // Only metals show reflections (the probe pass weights the environment
    // by metalness), and only below the roughness limit.
-   if (isSky(depth) || matInfo.a < 0.01 || matInfo.b > maxRoughness)
+   if (isSky(depth) || gbufferMetalness(matInfo) < 0.01 || matInfo.b > maxRoughness)
    {
       outTex[tp] = 0;
       return;

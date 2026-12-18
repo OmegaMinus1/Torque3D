@@ -39,10 +39,10 @@
 // hairOutput: the ribbon corners (12 bytes each, four a point), then at
 //   48 bytes a point the points (float4: position, radius); the ray traced
 //   structure is built from the first, hits are shaded from the second.
-// hairRaster: 0, or the raster's vertex buffer (GFXVertexPCN, 28 bytes a
+// hairRaster: 0, or the raster's vertex buffer (GFXVertexHair, 40 bytes a
 //   vertex: position, normal facing out of hairCenter, colour, which is left
-//   as it is): hairLayout.w vertices a point, its corners (4) or the point
-//   itself (1).
+//   as it is, the strand's direction, square to both its ribbons):
+//   hairLayout.w vertices a point, its corners (4) or the point itself (1).
 
 uniform uint2 hairInput;
 uniform uint2 hairBones;
@@ -111,23 +111,25 @@ void main(uint3 id : SV_DispatchThreadID)
    const uint perPoint = (uint)hairLayout.w;
    const bool raster = (hairRaster.x != 0 || hairRaster.y != 0) && perPoint > 0;
    const float3 n = normalize(pos - hairCenter + 1e-7);
-   if (raster && perPoint == 1)
-   {
-      const uint64_t v = addr(hairRaster) + uint64_t(i) * 28;
-      st3(v, pos);
-      st3(v + 12, n);
-   }
+   float3 corners[4];
    [unroll]
    for (uint c = 0; c < 4; c++)
    {
       const float4 corner = float4(ld3(prec + 16 + c * 12), 1.0);
-      const float3 cp = float3(dot(r0, corner), dot(r1, corner), dot(r2, corner));
-      st3(output + (uint64_t(i) * 4 + c) * 12, cp);
-      if (raster && perPoint == 4)
-      {
-         const uint64_t v = addr(hairRaster) + (uint64_t(i) * 4 + c) * 28;
-         st3(v, cp);
-         st3(v + 12, n);
-      }
+      corners[c] = float3(dot(r0, corner), dot(r1, corner), dot(r2, corner));
+      st3(output + (uint64_t(i) * 4 + c) * 12, corners[c]);
+   }
+   if (!raster)
+      return;
+   // The strand's direction: square to both ribbons' spans.
+   const float3 tc = cross(corners[0] - corners[1], corners[2] - corners[3]);
+   const float3 tangent = tc / max(length(tc), 1e-12);
+   [unroll]
+   for (uint k = 0; k < perPoint; k++)
+   {
+      const uint64_t v = addr(hairRaster) + (uint64_t(i) * perPoint + k) * 40;
+      st3(v, perPoint == 1 ? pos : corners[k]);
+      st3(v + 12, n);
+      st3(v + 28, tangent);
    }
 }

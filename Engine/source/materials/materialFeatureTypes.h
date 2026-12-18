@@ -141,6 +141,11 @@ DeclareFeatureType( MFT_AOStrength );
 
 /// Adds Material::emissiveColor * emissiveStrength to the lit colour.
 DeclareFeatureType( MFT_EmissiveColor );
+
+/// Material::mHairShading: the vertices' tangent (the strand's direction),
+/// world space and octahedral, into the G-buffer's material info in place
+/// of AO and metalness, for the deferred lights' hair shading.
+DeclareFeatureType( MFT_HairTangent );
 DeclareFeatureType( MFT_OrmMap );
 DeclareFeatureType( MFT_ORMConfigVars );
 

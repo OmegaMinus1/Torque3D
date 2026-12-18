@@ -42,6 +42,17 @@
 #include "gfx/gfxAccelStructure.h"
 #endif
 
+/// The raster's hair vertices: position, normal (out of the strands'
+/// middle), colour, and the strand's direction for the deferred lights'
+/// hair shading (Material::mHairShading).
+GFXDeclareVertexFormat( GFXVertexHair )
+{
+   Point3F point;
+   Point3F normal;
+   GFXVertexColor color;
+   Point3F tangent;
+};
+
 class BaseMatInstance;
 class Material;
 class TSShapeInstance;
@@ -139,7 +150,7 @@ protected:
    bool _bindSkin(TSShapeInstance* shape);
    /// Skinned: the strands as the shape is posed now, in its space.
    void _skin(TSShapeInstance* shape, SceneObject* mount);
-   void _fillLineVerts(GFXVertexPCN* v);
+   void _fillLineVerts(GFXVertexHair* v);
    void _updateBox();
    void _updateMaterial();
    void _buildLines();
@@ -223,7 +234,7 @@ protected:
    bool mDirty;
 
    /// The raster's lines: the points, then a pair of indices a segment.
-   GFXVertexBufferHandle<GFXVertexPCN> mLineVerts;
+   GFXVertexBufferHandle<GFXVertexHair> mLineVerts;
    bool mMatColored;              ///< The material takes the vertices' colours (the strands have their own).
    GFXPrimitiveBufferHandle mLineIndices;
    /// Draws of whole strands, each under 65536 points (16-bit indices,

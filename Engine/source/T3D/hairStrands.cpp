@@ -48,6 +48,14 @@ IMPLEMENT_CO_NETOBJECT_V1(HairStrands);
 
 bool HairStrands::smGpuSkinning = true;
 
+GFXImplementVertexFormat( GFXVertexHair )
+{
+   addElement( "POSITION", GFXDeclType_Float3 );
+   addElement( "NORMAL", GFXDeclType_Float3 );
+   addElement( "COLOR", GFXDeclType_Color );
+   addElement( "TANGENT", GFXDeclType_Float3 );
+}
+
 ConsoleDocClass(HairStrands,
    "@brief Strands of hair: a ball of fur grown from a seed, or strands read from a .hair file.\n\n"
    "The ray traced views and the path tracer see each strand as round segments that taper from root to "
@@ -1000,13 +1008,15 @@ void HairStrands::_updateMaterial()
    mMatColored = !mCurves.colors.empty();
    mMaterial->mDiffuse[0] = mMatColored ? LinearColorF::WHITE : mHairColor;
    mMaterial->mVertColor[0] = true;
+   // Lit as fibres along the vertices' tangents.
+   mMaterial->mHairShading = true;
    mMaterial->mRoughness[0] = mClampF(mRoughness, 0.0f, 1.0f);
    mMaterial->mMetalness[0] = 0.0f;
    // Ribbons are seen from either face.
    mMaterial->mDoubleSided = true;
    mMaterial->flush();
    mMatInst = mMaterial->createMatInstance();
-   mMatInst->init(MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexPCN>());
+   mMatInst->init(MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexHair>());
    if (!mMatInst->isValid())
       SAFE_DELETE(mMatInst);
 }
@@ -1293,11 +1303,11 @@ void HairStrands::_buildLines()
    if (mGpuSkin && curves.pose)
    {
       // Skinned on the GPU: a buffer the compute shader writes.
-      Vector<GFXVertexPCN> verts;
+      Vector<GFXVertexHair> verts;
       verts.setSize(curves.points.size() * perPoint);
       _fillLineVerts(verts.address());
-      GFXVertexBuffer* vb = GFX->allocComputeVertexBuffer(verts.size(), getGFXVertexFormat<GFXVertexPCN>(),
-                                                          sizeof(GFXVertexPCN), verts.address());
+      GFXVertexBuffer* vb = GFX->allocComputeVertexBuffer(verts.size(), getGFXVertexFormat<GFXVertexHair>(),
+                                                          sizeof(GFXVertexHair), verts.address());
       if (vb && vb->getDeviceAddress())
       {
          static_cast<StrongRefPtr<GFXVertexBuffer>&>(mLineVerts) = vb;
@@ -1366,7 +1376,7 @@ void HairStrands::_buildLines()
    mLineIndices.unlock();
 }
 
-void HairStrands::_fillLineVerts(GFXVertexPCN* v)
+void HairStrands::_fillLineVerts(GFXVertexHair* v)
 {
    // Each point faces out of the strands' middle, for a lit look: a strand
    // has no single side, and the traced views shade it as round.
@@ -1374,18 +1384,31 @@ void HairStrands::_fillLineVerts(GFXVertexPCN* v)
    const Vector<Point3F>* ribbons = mLineRibbons ? &getRibbonPositions() : NULL;
    const U32 perPoint = mLineRibbons ? 4 : 1;
    const bool colored = mCurves.colors.size() == mCurves.points.size();
+   // A point with a segment starting at it goes on to the next.
+   static Vector<U8> hasNext;
+   hasNext.setSize(mCurves.points.size());
+   dMemset(hasNext.address(), 0, hasNext.size());
+   for (U32 k = 0; k < mCurves.segments.size(); k++)
+      if (mCurves.segments[k] < hasNext.size())
+         hasNext[mCurves.segments[k]] = 1;
    for (U32 i = 0; i < mCurves.points.size(); i++)
    {
       Point3F n = mCurves.points[i] - middle;
       n.normalizeSafe();
       // The material multiplies its colour by the vertices'.
       const GFXVertexColor color(colored ? mCurves.colors[i] : LinearColorF::WHITE);
+      // The strand's direction here: toward the next point (the previous
+      // one at a tip).
+      const bool tip = !hasNext[i];
+      Point3F t = tip && i > 0 ? mCurves.points[i] - mCurves.points[i - 1] : mCurves.points[getMin(i + 1, (U32)mCurves.points.size() - 1)] - mCurves.points[i];
+      t.normalizeSafe();
       for (U32 k = 0; k < perPoint; k++)
       {
-         GFXVertexPCN& out = v[i * perPoint + k];
+         GFXVertexHair& out = v[i * perPoint + k];
          out.point = ribbons ? (*ribbons)[i * 4 + k] : mCurves.points[i];
          out.normal = n;
          out.color = color;
+         out.tangent = t;
       }
    }
 }

@@ -384,6 +384,12 @@ public:
 
    bool mDoubleSided;
 
+   /// Hair strands (HairStrands): the deferred lights shade the surface as
+   /// fibres along its vertices' tangents, which the G-buffer keeps in
+   /// place of AO and metalness (material info flag 2). Not a field: the
+   /// strands' own material sets it.
+   bool mHairShading;
+
    String mCubemapName;
    CubemapData* mCubemapData;
    bool mDynamicCubemap;

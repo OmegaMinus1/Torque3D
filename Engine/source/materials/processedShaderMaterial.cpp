@@ -321,6 +321,9 @@ void ProcessedShaderMaterial::_determineFeatures(  U32 stageNum,
       fd.features.addFeature(MFT_AOStrength);
    if (mMaterial->hasEmissiveColor(stageNum))
       fd.features.addFeature(MFT_EmissiveColor);
+   // Where this shader language has it.
+   if (mMaterial->mHairShading && FEATUREMGR->getByType(MFT_HairTangent))
+      fd.features.addFeature(MFT_HairTangent);
 
    if ( mMaterial->isTranslucent() )
    {
@@ -1251,6 +1254,7 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
    // Deferred Shading: Determine Material Info Flags
    S32 matInfoFlags = 
             (mMaterial->mReceiveShadows[stageNum] ? 1 : 0) | //ReceiveShadows 
+            (mMaterial->mHairShading && FEATUREMGR->getByType(MFT_HairTangent) ? 1 << 1 : 0) | //hair (tangent in g and a)
             (mMaterial->mSubSurface[stageNum] ? 1 << 2 : 0)| //subsurface
             (mMaterial->mIgnoreLighting[stageNum] ? 1 << 3 : 0);  //IgnoreLighting 
    
