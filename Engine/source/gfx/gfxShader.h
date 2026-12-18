@@ -53,6 +53,9 @@
 #ifndef _PATH_H_
 #include "core/util/path.h"
 #endif
+#ifndef _TIMECLASS_H_
+#include "core/util/timeClass.h"
+#endif
 #ifndef _TSIGNAL_H_
 #include "core/util/tSignal.h"
 #endif
@@ -319,6 +322,14 @@ public:
    /// Removes an existing global macro by name.
    /// @see addGlobalMacro
    static bool removeGlobalMacro( const String &name );
+
+   /// True if @a path or a file it #includes (to any depth, each first
+   /// beside the file including it, then as written, as the devices look
+   /// for them) was modified after @a time: a cached shader is stale then,
+   /// though its own file isn't. A missing file counts as changed; an
+   /// include found nowhere is left out (one commented out, say: the
+   /// compiler reports a real one).
+   static bool sourceNewerThan( const Torque::Path& path, const Torque::Time& time );
 
    /// Toggle logging for shader errors.
    static void setLogging( bool logErrors,

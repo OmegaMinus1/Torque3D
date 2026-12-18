@@ -27,6 +27,7 @@
 #include "core/volume.h"
 #include "console/engineAPI.h"
 #include "platform/platformBusy.h"
+#include "core/stream/fileStream.h"
 
 
 Vector<GFXShaderMacro> GFXShader::smGlobalMacros;
@@ -267,4 +268,53 @@ DefineEngineFunction( removeGlobalShaderMacro, void, ( const char *name ),,
    "@ingroup Rendering\n" )
 {
    GFXShader::removeGlobalMacro( name );
+}
+
+static bool _sourceNewerThan(const Torque::Path& path, const Torque::Time& time, U32 depth)
+{
+   if (depth > 16)
+      return false;
+   Torque::FS::FileNodeRef node = Torque::FS::GetFileNode(path);
+   if (node == NULL)
+      return true;
+   if (node->getModifiedTime() > time)
+      return true;
+   FileStream stream;
+   if (!stream.open(path, Torque::FS::File::Read))
+      return true;
+   const U32 size = stream.getStreamSize();
+   String text;
+   {
+      char* buffer = (char*)dMalloc(size + 1);
+      stream.read(size, buffer);
+      buffer[size] = 0;
+      text = buffer;
+      dFree(buffer);
+   }
+   for (S32 at = text.find("#include"); at >= 0; at = text.find("#include", at + 8))
+   {
+      const S32 open = text.find('"', at + 8);
+      const S32 lineEnd = text.find('\n', at + 8);
+      if (open < 0 || (lineEnd >= 0 && open > lineEnd))
+         continue;
+      const S32 close = text.find('"', open + 1);
+      if (close < 0)
+         break;
+      const String file = text.substr(open + 1, close - open - 1);
+      Torque::Path include = Torque::Path::CompressPath(Torque::Path::Join(path.getPath(), '/', file));
+      if (!Torque::FS::IsFile(include))
+      {
+         include = Torque::Path::CompressPath(file);
+         if (!Torque::FS::IsFile(include))
+            continue;
+      }
+      if (_sourceNewerThan(include, time, depth + 1))
+         return true;
+   }
+   return false;
+}
+
+bool GFXShader::sourceNewerThan(const Torque::Path& path, const Torque::Time& time)
+{
+   return _sourceNewerThan(path, time, 0);
 }

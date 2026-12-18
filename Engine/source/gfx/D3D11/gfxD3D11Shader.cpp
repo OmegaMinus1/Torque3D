@@ -764,7 +764,9 @@ bool GFXD3D11Shader::_compileShader( const Torque::Path &filePath,
 
       if (rawFile != NULL && cachedFile != NULL)
       {
-         if (cachedFile->getModifiedTime() >= rawFile->getModifiedTime())
+         // Stale if it or anything it includes changed since.
+         if (cachedFile->getModifiedTime() >= rawFile->getModifiedTime() &&
+             !GFXShader::sourceNewerThan(filePath, cachedFile->getModifiedTime()))
          {
 
             FileStream fs;
