@@ -103,9 +103,21 @@ public:
       Vector<Point3F> points;
       Vector<F32> radii;
       Vector<LinearColorF> colors;   ///< One a point (a .hair file's), or none: hairColor throughout.
+      Vector<F32> transparency;      ///< One a point (a .hair file's; 0 opaque, 1 unseen), or none: opaque.
       Vector<U32> segments;
       U32 version = 0;   ///< Changes with the strands themselves (count, segments): a rebuild.
       U32 pose = 0;      ///< Skinned: changes as they move (same strands, new points), 0 for strands that don't.
+
+      /// True when some point lets light through.
+      bool isTransparent() const
+      {
+         if (transparency.size() != points.size())
+            return false;
+         for (U32 i = 0; i < transparency.size(); i++)
+            if (transparency[i] > 0.0f)
+               return true;
+         return false;
+      }
    };
    const Curves& getCurves();
 

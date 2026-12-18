@@ -263,6 +263,35 @@ float rtTriangleFade(uint64_t vertices, uint4 tri, float3 w)
    return fade;
 }
 
+uint rtHash(uint x)
+{
+   x ^= x >> 16;
+   x *= 0x7FEB352Du;
+   x ^= x >> 15;
+   x *= 0x846CA68Bu;
+   x ^= x >> 16;
+   return x;
+}
+
+/// Hair (RT_KIND_CURVE) is non-opaque where its strands are see-through (a
+/// .hair file's transparency): a candidate on a segment passes with the
+/// chance of its opacity (its two points' mean), decided by a hash of this
+/// seed and the segment. 0, the default, keeps the same segments for every
+/// ray (still, a fixed share of them); the path tracer sets one a ray, so
+/// its samples average to the opacity.
+static uint rtHairAlphaSeed = 0;
+
+bool rtHairPasses(RTInstance inst, uint instanceIndex, uint primitiveIndex)
+{
+   const uint4 seg = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(primitiveIndex) * 16, 16);
+   const float transparency = float(((seg.y >> 24) & 0x7Fu) + ((seg.z >> 24) & 0x7Fu)) * (0.5 / 127.0);
+   if (transparency <= 0.0)
+      return true;
+   // The segment, not the triangle: both ribbons agree.
+   const uint h = rtHash(rtHairAlphaSeed ^ rtHash(instanceIndex * 0x9E3779B9u + seg.x));
+   return float(h >> 8) * (1.0 / 16777216.0) >= transparency;
+}
+
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
 /// test keeps the surface there (or it has no alpha test). Blended
 /// translucent surfaces (glass, decals) are passed through, unless the
@@ -273,6 +302,8 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
    if (rtTablesValid == 0 || instanceIndex >= (uint)rtInstanceCount)
       return true;
    const RTInstance inst = rtLoadInstance(instanceIndex);
+   if (inst.kind == RT_KIND_CURVE)
+      return rtHairPasses(inst, instanceIndex, primitiveIndex);
    if (inst.kind != RT_KIND_MESH)
       return true;
    const uint4 tri = vk::RawBufferLoad<uint4>(inst.triangles + uint64_t(primitiveIndex) * 16, 16);
@@ -329,16 +360,6 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
       alpha *= rtTextures[NonUniformResourceIndex(mat.diffuseTex)].SampleLevel(RT_SAMPLER, uv, 0).a;
    }
    return alpha >= mat.alphaRef;
-}
-
-uint rtHash(uint x)
-{
-   x ^= x >> 16;
-   x *= 0x7FEB352Du;
-   x ^= x >> 15;
-   x *= 0x846CA68Bu;
-   x ^= x >> 16;
-   return x;
 }
 
 #ifdef RT_STOCHASTIC_ALPHA
@@ -616,8 +637,9 @@ RTSurface rtGetSurface(RTHitInput hit)
       uv = float2(u, 0.0);
       slot = seg.w;
       // The strand's own colour where it has one (a .hair file's), blended
-      // along the segment: RGB8 of the square roots, 0 for none.
-      if (seg.y != 0)
+      // along the segment: RGB8 of the square roots, the top bit set (the 7
+      // under it are the transparency, which rtHairPasses reads).
+      if ((seg.y >> 31) != 0)
       {
          const float3 ca = float3(seg.y & 0xFF, (seg.y >> 8) & 0xFF, (seg.y >> 16) & 0xFF) / 255.0;
          const float3 cb = float3(seg.z & 0xFF, (seg.z >> 8) & 0xFF, (seg.z >> 16) & 0xFF) / 255.0;

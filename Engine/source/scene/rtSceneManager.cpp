@@ -2491,10 +2491,16 @@ void RTSceneManager::_addMeshRoad(MeshRoad* road, U32 objectIndex)
 /// A strand point's colour for the hit records: RGB as the square roots of
 /// its linear values (finer in the darks, as hair mostly is), 8 bits each,
 /// alpha 255 so that a coloured point never packs to 0 (no colour).
-static U32 packHairColor(const LinearColorF& c)
+/// A strand point's word in its segment's hit record: RGB8 of its colour's
+/// square roots, then a bit for "has a colour" and 7 bits of transparency
+/// (0 opaque). 0: the material's colour, opaque.
+static U32 packHairColor(const LinearColorF* c, F32 transparency)
 {
    const auto enc = [](F32 v) { return (U32)mClamp((S32)mFloor(mSqrt(mClampF(v, 0.0f, 1.0f)) * 255.0f + 0.5f), 0, 255); };
-   return enc(c.red) | (enc(c.green) << 8) | (enc(c.blue) << 16) | (255u << 24);
+   const U32 t = (U32)mClamp((S32)mFloor(mClampF(transparency, 0.0f, 1.0f) * 127.0f + 0.5f), 0, 127);
+   if (!c)
+      return t << 24;
+   return enc(c->red) | (enc(c->green) << 8) | (enc(c->blue) << 16) | ((128u | t) << 24);
 }
 
 static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Curves& out)
@@ -2502,8 +2508,10 @@ static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Cu
    out.points.clear();
    out.radii.clear();
    out.colors.clear();
+   out.transparency.clear();
    out.segments.clear();
    const bool colored = in.colors.size() == in.points.size();
+   const bool transparent = in.transparency.size() == in.points.size();
    const Vector<U32>& segs = in.segments;
    for (U32 s = 0; s < segs.size();)
    {
@@ -2520,6 +2528,8 @@ static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Cu
          out.radii.push_back(in.radii[p]);
          if (colored)
             out.colors.push_back(in.colors[p]);
+         if (transparent)
+            out.transparency.push_back(in.transparency[p]);
          if (p == last)
             break;
       }
@@ -2610,6 +2620,10 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          }
          geom.indices = idx->address();
          geom.indexCount = idx->size();
+         // See-through strands: each ray's candidate hits on them pass by
+         // their opacity (rtAlphaTestPasses), so it needs their records.
+         // Curves stay opaque: their candidates aren't triangles.
+         geom.opaque = !(hitData && full.isTransparent());
       }
       if (!build)
       {
@@ -2633,6 +2647,7 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
             // colours (packHairColor; 0: the material's), material slot).
             // Points: float4 (position, radius).
             const bool colored = curves.colors.size() == curves.points.size();
+            const bool transparent = curves.transparency.size() == curves.points.size();
             const U32 prims = curves.segments.size() * perSeg;
             const U32 segBytes = prims * 16;
             Vector<U8> data;
@@ -2642,8 +2657,10 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
             {
                const U32 first = curves.segments[i / perSeg];
                seg[i * 4 + 0] = first;
-               seg[i * 4 + 1] = colored ? packHairColor(curves.colors[first]) : 0;
-               seg[i * 4 + 2] = colored ? packHairColor(curves.colors[first + 1]) : 0;
+               seg[i * 4 + 1] = packHairColor(colored ? &curves.colors[first] : NULL,
+                                              transparent ? curves.transparency[first] : 0.0f);
+               seg[i * 4 + 2] = packHairColor(colored ? &curves.colors[first + 1] : NULL,
+                                              transparent ? curves.transparency[first + 1] : 0.0f);
                seg[i * 4 + 3] = 0;
             }
             F32* pt = (F32*)(data.address() + segBytes);

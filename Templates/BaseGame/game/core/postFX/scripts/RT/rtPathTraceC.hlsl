@@ -322,6 +322,9 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
    RTTraceHit h;
    // Blended surfaces stop the ray; the bounce loop takes them by alpha.
    rtAcceptTranslucent = true;
+   // See-through hair: its segments pass by their opacity, anew each ray.
+   rtHairAlphaSeed = (asuint(origin.x) * 73856093u ^ asuint(origin.y) * 19349663u ^
+                      asuint(origin.z) * 83492791u ^ asuint(dir.x) * 2654435761u ^ asuint(dir.y) * 40503u) | 1u;
    // All but shadow-only instances (the first person shape, as the raster
    // leaves it out of the view); deep in a path, opaque, shadow casting and
    // terrain only (ptSkipCover); past ptCoverReach, a second stretch without
@@ -373,6 +376,7 @@ bool ptVisible(float3 origin, float3 dir, float dist, uint mask)
    // which differs every sample.
    rtTranslucentShadowSeed = (asuint(origin.x) * 73856093u ^ asuint(origin.y) * 19349663u ^
                               asuint(origin.z) * 83492791u ^ asuint(dir.x) * 2654435761u) | 1u;
+   rtHairAlphaSeed = rtTranslucentShadowSeed;
    RT_TRACE_ANY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, ray, h);
    rtTranslucentShadowSeed = 0;
    return !h.hit;
