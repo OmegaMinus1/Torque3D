@@ -120,7 +120,25 @@ void GFXMetalWindowTarget::getPass(GFXMetalPassDesc& pass)
 bool GFXMetalWindowTarget::acquireDrawable()
 {
    if (!mNative->drawable && mNative->layer)
+   {
+      // SDL's Metal view sets the drawable to the view's size whenever the
+      // window resizes. A window macOS holds smaller than the engine's size
+      // (1920 wide on a screen 1710 points wide) then got a drawable narrower
+      // than the back buffer, and the frame's right edge was smeared across.
+      const CGSize size = CGSizeMake(getMax(mSize.x, 1), getMax(mSize.y, 1));
+      if (!CGSizeEqualToSize(mNative->layer.drawableSize, size))
+      {
+         static bool sSaid = false;
+         if (!sSaid)
+         {
+            sSaid = true;
+            Con::printf("Metal: the window's drawable was %.0fx%.0f; drawing at %dx%d",
+                        mNative->layer.drawableSize.width, mNative->layer.drawableSize.height, mSize.x, mSize.y);
+         }
+         mNative->layer.drawableSize = size;
+      }
       mNative->drawable = [mNative->layer nextDrawable];
+   }
    return mNative->drawable != nil;
 }
 
