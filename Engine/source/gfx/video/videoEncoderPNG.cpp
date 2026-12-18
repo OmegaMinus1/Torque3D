@@ -65,6 +65,9 @@ public:
    {      
       mResolution = *resolution; 
    }
+
+   /// The sound beside the frames: <folder>/audio.wav
+   String getAudioPath() override { return mPath + "audio.wav"; }
 };
 
 REGISTER_VIDEO_ENCODER(VideoEncoderPNG, PNG)

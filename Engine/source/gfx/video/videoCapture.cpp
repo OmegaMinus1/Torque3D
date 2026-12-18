@@ -22,6 +22,8 @@
 
 #include "platform/platform.h"
 #include "gfx/video/videoCapture.h"
+#include "gfx/video/movieAudio.h"
+#include "sfx/sfxSystem.h"
 
 #include "console/console.h"
 #include "core/strings/stringFunctions.h"
@@ -66,6 +68,9 @@ VideoCapture::VideoCapture() :
    mWaitingForCanvas(false),
    mFrameTaken(false),
    mHoldStart(0),
+   mAudioOn(false),
+   mBitmapsPushed(0),
+   mWav(NULL),
    mEncoderName("THEORA"),
    mMsPerFrameError(0),
    mFileName("")
@@ -124,12 +129,37 @@ void VideoCapture::begin( GuiCanvas* canvas )
    // Calculate the ms per frame
    mMsPerFrame = 1000.0f / mFrameRate;
 
+   // Sound with it, if the sound system is mixing for the movie (MovieAudio, movieAudioBegin)
+   mAudioOn = MovieAudio::isActive();
+   mBitmapsPushed = 0;
+   if (mAudioOn)
+   {
+      // A sound the sim starts during a step comes into the mix at the step's start, the frame before
+      // the first one that shows it; and the grabber's pictures can come out frames late. Delayed by
+      // both, a sound lands on the first frame showing what made it.
+      MovieAudio::resetTrack((1.0 + mFrameGrabber->getLatencyFrames()) / mFrameRate);
+      mEncoder->setAudio(MovieAudio::getRate());
+   }
+
    // Start the encoder
    if (!mEncoder->begin())
    {
       delete mEncoder;
       mEncoder = NULL;
+      mAudioOn = false;
       return;
+   }
+
+   if (mAudioOn)
+   {
+      mWav = new MovieAudio::WavWriter();
+      const String wavPath = mEncoder->getAudioPath();
+      if (!mWav->open(wavPath, 2, MovieAudio::getRate(), Con::getBoolVariable("$pref::MovieMaker::audioFloat", false)))
+      {
+         delete mWav;
+         mWav = NULL;
+      }
+      Con::printf("VideoCapture: sound to %s", wavPath.c_str());
    }
 
    // We're now recording
@@ -167,13 +197,46 @@ S32 VideoCapture::stepTime()
       return 0;
    mFrameTaken = false;
    getFrameAdvanceSignal().trigger();
-   return getMsPerFrame();
+   const S32 ms = getMsPerFrame();
+   // The sound's clock steps with the game's (its mix is taken as the next frame is captured).
+   if (mAudioOn)
+      SFXSystem::advanceMovieClock((U32)ms);
+   return ms;
+}
+
+void VideoCapture::mixAudioTo( F32 frames, bool last )
+{
+   if (!mAudioOn || !MovieAudio::isActive())
+      return;
+   const U32 n = MovieAudio::mixTo((F64)frames / (F64)mFrameRate, mAudioChunk, last);
+   if (n == 0)
+      return;
+   if (mWav)
+      mWav->write(mAudioChunk.address(), n);
+   if (mEncoder)
+      mEncoder->pushAudio(mAudioChunk.address(), n);
 }
 
 void VideoCapture::end()
 {
    if (!mIsRecording)
       return;
+
+   // The sound to the last picture's end: as long as the video.
+   if (mAudioOn)
+   {
+      mixAudioTo((F32)mBitmapsPushed, true);
+      if (mWav)
+      {
+         const F32 peak = MovieAudio::getPeak();
+         Con::printf("VideoCapture: %.2f s of sound, peak %.1f dB%s", (F32)MovieAudio::getSeconds(),
+            peak > 0.0f ? 20.0f * mLog(peak) / mLog(10.0f) : -144.0f, peak > 1.0f ? " (clipped in a 16-bit WAV)" : "");
+         mWav->close();
+         delete mWav;
+         mWav = NULL;
+      }
+      mAudioOn = false;
+   }
 
    if (mEncoder && !mEncoder->end())
       Con::errorf("VideoCapture: an error has ocurred while closing the video stream");
@@ -193,6 +256,10 @@ void VideoCapture::capture()
    if (!isFrameReady())
       return;
    mFrameTaken = true;
+
+   // The sound up to this frame's time (the steps since the last one were mixed by the sim's
+   // sounds as they played): frame k shows time k / fps.
+   mixAudioTo(mNextFramePosition);
 
    // If this is the first frame, capture and encode it right away   
    if (mNextFramePosition == 0.0f)
@@ -230,6 +297,7 @@ void VideoCapture::capture()
    while ( (bitmap = mFrameGrabber->fetchBitmap()) != NULL )
    {     
       //mEncoder->pushProcessedBitmap(bitmap);                 
+      mBitmapsPushed++;
       if (!mEncoder->pushFrame(bitmap))
       {
           Con::errorf("VideoCapture: an error occurred while encoding a frame. Recording aborted.");

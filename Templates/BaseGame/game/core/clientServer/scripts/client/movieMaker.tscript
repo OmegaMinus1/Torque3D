@@ -31,6 +31,13 @@ if ( $pref::MovieMaker::aspect $= "" )       $pref::MovieMaker::aspect = 2.39;  
 if ( $pref::MovieMaker::shutterAngle $= "" ) $pref::MovieMaker::shutterAngle = 90;  // motion blur, degrees of a frame (180 the film look)
 if ( $pref::MovieMaker::encoder $= "" )      $pref::MovieMaker::encoder = "THEORA"; // THEORA (an .ogv) or PNG (a frame folder)
 if ( $pref::MovieMaker::folder $= "" )       $pref::MovieMaker::folder = "movies";
+// Sound (gfx/video/MOVIE_AUDIO.md): mixed frame by frame on the movie's clock, so it holds with the picture
+if ( $pref::MovieMaker::audio $= "" )        $pref::MovieMaker::audio = 1;          // record the take's sound
+if ( $pref::MovieMaker::audioRate $= "" )    $pref::MovieMaker::audioRate = 48000;  // samples a second
+if ( $pref::MovieMaker::audioVolume $= "" )  $pref::MovieMaker::audioVolume = 1;    // the mix's master volume
+if ( $pref::MovieMaker::audioQuality $= "" ) $pref::MovieMaker::audioQuality = 0.6; // Vorbis in the .ogv, -0.1 .. 1
+if ( $pref::MovieMaker::audioFloat $= "" )   $pref::MovieMaker::audioFloat = 0;     // a 32-bit float WAV, not 16-bit
+if ( $pref::MovieMaker::audioOffsetMs $= "" ) $pref::MovieMaker::audioOffsetMs = 0; // shift the sound (+ later)
 
 function movieMakerRecordKey( %val ) { if ( %val ) movieMakerRecord(); }
 function movieMakerStopKey( %val )   { if ( %val ) movieMakerStop(); }
@@ -214,10 +221,13 @@ function movieMakerReplay()
    // Full speed with the window out of focus too (the default sleeps 200 ms a frame there).
    $MovieMaker::bgSleep = $platform::backgroundSleepTime;
    $platform::backgroundSleepTime = 1;
-   // Silent: the clock holds on each frame, so sounds would stutter (and the movie has none).
+   // The take's sound into the movie: the sound system mixes on a loopback device, one frame's
+   // span at a time on the movie's clock (so it holds with the picture), at the movie's volume.
+   // Where it can't, the movie is silent: the clock holds on each frame, so live sound would stutter.
    $MovieMaker::volume = isObject( AudioChannelMaster ) ? sfxGetMasterVolume() : "";
+   $MovieMaker::audio = movieAudioBegin();
    if ( $MovieMaker::volume !$= "" )
-      sfxSetMasterVolume( 0 );
+      sfxSetMasterVolume( $MovieMaker::audio ? $pref::MovieMaker::audioVolume : 0 );
    if ( isRayTracingSupported() )
    {
       $RTPathTrace::captureSamples = $pref::MovieMaker::samples;
@@ -351,6 +361,10 @@ function movieMakerFinish( %stopped, %exiting )
    movieMakerHoldF8( false );
    movieMakerTiming( getVideoCaptureFrames(), getRealTime() );
    stopVideoCapture();
+   %sound = getVideoCaptureAudioStats();   // (before the device goes back)
+   if ( $MovieMaker::audio )
+      movieAudioEnd();
+   $MovieMaker::audio = false;
    if ( !%exiting )
       deactivatePackage( MovieMakerRender );
 
@@ -384,6 +398,9 @@ function movieMakerFinish( %stopped, %exiting )
    %where = $MovieMaker::movie @ ( $pref::MovieMaker::encoder $= "THEORA" ? ".ogv" : "/" );
    echo( "MovieMaker: " @ ( %stopped ? "stopped; the frames so far are in " : "done: " ) @ %where @
          " (" @ mFloor( %secs / 60 ) @ " min " @ ( %secs % 60 ) @ " s)" );
+   if ( getField( %sound, 0 ) > 0 )
+      echo( "MovieMaker: sound: " @ mFloatLength( getField( %sound, 0 ), 2 ) @ " s, peak " @ getField( %sound, 1 ) @
+            " dB, in " @ $MovieMaker::movie @ ( $pref::MovieMaker::encoder $= "THEORA" ? ".wav and the .ogv" : "/audio.wav" ) );
    %frames = $MovieMaker::lastFrames;
    if ( %frames > 0 && $MovieMaker::firstFrameMs !$= "" )
       echo( "MovieMaker: timing: " @ %frames @ " frames, first after " @ mFloatLength( $MovieMaker::firstFrameMs / 1000, 1 ) @
@@ -402,7 +419,7 @@ package MovieMakerRender
       movieMakerFinish( false );
    }
 
-   // Closing the game mid-render: the muted volume and the render's settings would be saved.
+   // Closing the game mid-render: the render's volume and settings would be saved.
    function onExit()
    {
       movieMakerFinish( true, true );

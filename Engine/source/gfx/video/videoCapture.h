@@ -54,6 +54,7 @@
 
 class GuiCanvas;
 class VideoFrameGrabber;
+namespace MovieAudio { class WavWriter; }
 class VideoEncoder;
 class GBitmap;
 
@@ -90,6 +91,10 @@ protected:
 
    /// Releases internal textures
    virtual void releaseTextures() {};
+
+   /// Captures a frame's picture comes out after (Vulkan and D3D12 copy the back buffer at present
+   /// and hand it over at the next capture: 1). The sound is delayed to match.
+   virtual U32 getLatencyFrames() const { return 0; }
 
 public:
    VideoFrameGrabber();
@@ -161,6 +166,16 @@ private:
 
    /// Asks the frame ready listeners whether the current frame may be captured.
    bool isFrameReady();
+
+   /// @name Sound (MovieAudio active when the capture began)
+   /// @{
+   bool mAudioOn;
+   U32 mBitmapsPushed;   ///< pictures given to the encoder
+   Vector< F32 > mAudioChunk;
+   MovieAudio::WavWriter* mWav;
+   /// Mixes the track up to @a frames frames' time and hands it to the WAV and the encoder.
+   void mixAudioTo( F32 frames, bool last = false );
+   /// @}
 
    /// Vector with bitmaps to delete
    Vector< GBitmap* > mBitmapDeleteList;
@@ -250,6 +265,9 @@ protected:
    // Video resolution
    Point2I mResolution;
 
+   // Sound sample rate (0: none)
+   U32 mAudioRate = 0;
+
    // List with bitmaps which are done encoding
    ThreadSafeDeque< GBitmap* > mProcessedBitmaps;
 public:
@@ -276,6 +294,14 @@ public:
 
    /// Finishes the encoding and closes the video
    virtual bool end() = 0;
+
+   /// Sound comes with the frames (MovieAudio): interleaved stereo at @a rate, set before begin().
+   /// An encoder that can hold it (THEORA) takes it through pushAudio; every capture with sound
+   /// also gets a WAV at getAudioPath().
+   virtual void setAudio( U32 rate ) { mAudioRate = rate; }
+   virtual void pushAudio( const F32* samples, U32 frames ) {}
+   /// Where the WAV goes, once begin() has set the path: beside the movie, <movie>.wav.
+   virtual String getAudioPath() { return mPath + ".wav"; }
 
    /// Returns an already encoded bitmap. Video capture will get these and manage their deletion
    GBitmap* getProcessedBitmap();
