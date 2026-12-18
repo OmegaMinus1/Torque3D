@@ -175,10 +175,19 @@ protected:
    struct StrandSkin
    {
       U32 first, count;  ///< Its points.
-      U32 bones;         ///< How many of bone/weight it uses.
+      U32 bones;         ///< How many of bone/weight it uses (its root's).
       U16 bone[4];       ///< Into mSkinBones.
       F32 weight[4];
+      U32 tipBones;      ///< bendWithSkin: its tip's (0: the root's all along).
+      U16 tipBone[4];
+      F32 tipWeight[4];
    };
+   /// A point's blend of bones (@a mats, one a skin bone): its strand's
+   /// root blend, toward its tip's by @a t.
+   static void blendStrand(const StrandSkin& st, F32 t, const Vector<MatrixF>& mats, F32 out[16]);
+   Vector<F32> mPointT;             ///< Each point's way from its root's blend (0) to its tip's (1).
+   bool mBendWithSkin;              ///< Field: tips take the skin's weights nearest them too.
+   bool mSkinBend;                  ///< The binding's.
    Vector<SkinBone> mSkinBones;
    Vector<StrandSkin> mStrandSkin;
    Vector<Point3F> mRestPoints;     ///< The strands in their skin's own space, as its bind vertices are.
@@ -190,7 +199,7 @@ protected:
 
    // Skinning on the GPU.
    bool _gpuSkinUsable() const;
-   bool _initGpuSkin();
+   bool _initGpuSkin(const Vector<Point3F>& corners);
    bool _dispatchSkin();
    bool mGpuSkin;                   ///< This binding skins on the GPU.
    GFXStorageBufferRef mGpuInput;   ///< Rest points, corners, strands (hairSkinC.hlsl's hairInput).

@@ -21,15 +21,19 @@
 //-----------------------------------------------------------------------------
 
 // Skins hair strands (HairStrands, skinned on a shape): one thread a point.
-// A strand moves as one, by its root's blend of up to four bones, so its
-// ribbons (HairStrands::buildRibbons, built once at rest) move with it.
+// A point moves by its strand's root blend of up to four bones, or with
+// bendWithSkin by a blend that goes from the root's to the tip's along the
+// strand; its ribbon corners (HairStrands::buildRibbons, built once at rest)
+// move with it.
 // All buffers are read and written by device address.
 //
 // hairInput, at byte offsets:
 //   0                  64 bytes a point: float4 (rest position, radius),
 //                      then its four ribbon corners at rest (float3 each)
-//   hairLayout.y       per point: its strand (uint)
-//   hairLayout.z       per strand: uint4 bones, float4 weights (0: unused)
+//   hairLayout.y       per point: its strand (uint), its way along it (float,
+//                      0 at the root, 1 at the tip)
+//   hairLayout.z       per strand: uint4 bones, float4 weights (0: unused),
+//                      then the tip's (weights all 0: the root's all along)
 // hairBones: per bone the three rows of its matrix (48 bytes), rest to pose,
 //   the shape's scale in it.
 // hairOutput: the ribbon corners (12 bytes each, four a point), then at
@@ -63,23 +67,35 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
 
    const uint64_t input = addr(hairInput);
-   const uint strand = ldu(input + (uint)hairLayout.y + uint64_t(i) * 4);
-   const uint64_t rec = input + (uint)hairLayout.z + uint64_t(strand) * 32;
-   const uint4 bone = uint4(ldu(rec), ldu(rec + 4), ldu(rec + 8), ldu(rec + 12));
-   const float4 weight = ld4(rec + 16);
+   const uint64_t at = input + (uint)hairLayout.y + uint64_t(i) * 8;
+   const uint strand = ldu(at);
+   const float t = ld(at + 4);
+   const uint64_t rec = input + (uint)hairLayout.z + uint64_t(strand) * 64;
+   const float4 tipWeight = ld4(rec + 48);
+   const bool tip = any(tipWeight > 0.0);
 
-   // The strand's blend of bones.
+   // The point's blend of bones: the root's, toward the tip's by t.
    const uint64_t bones = addr(hairBones);
    float4 r0 = 0.0, r1 = 0.0, r2 = 0.0;
    [unroll]
-   for (uint k = 0; k < 4; k++)
+   for (uint end = 0; end < 2; end++)
    {
-      if (weight[k] <= 0.0)
-         continue;
-      const uint64_t b = bones + uint64_t(bone[k]) * 48;
-      r0 += ld4(b) * weight[k];
-      r1 += ld4(b + 16) * weight[k];
-      r2 += ld4(b + 32) * weight[k];
+      if (end == 1 && !tip)
+         break;
+      const uint64_t er = rec + end * 32;
+      const uint4 bone = uint4(ldu(er), ldu(er + 4), ldu(er + 8), ldu(er + 12));
+      const float share = !tip ? 1.0 : (end == 0 ? 1.0 - t : t);
+      const float4 weight = ld4(er + 16) * share;
+      [unroll]
+      for (uint k = 0; k < 4; k++)
+      {
+         if (weight[k] <= 0.0)
+            continue;
+         const uint64_t b = bones + uint64_t(bone[k]) * 48;
+         r0 += ld4(b) * weight[k];
+         r1 += ld4(b + 16) * weight[k];
+         r2 += ld4(b + 32) * weight[k];
+      }
    }
 
    const uint64_t prec = input + uint64_t(i) * 64;
