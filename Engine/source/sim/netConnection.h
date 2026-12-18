@@ -1024,6 +1024,16 @@ private:
 
    U32 mDemoRealStartTime;
 
+   /// The class ids of the build that recorded the demo playing, where they
+   /// differ from this build's (NULL where they're the same or unknown).
+   NetClassIdMap* mDemoClassMap;
+   /// The changes to how objects are sent (smNetFormatChanges) that the
+   /// build which recorded the demo playing didn't have.
+   Vector<String> mDemoLacks;
+   /// Reads a demo's class table and format changes (or, for one recorded
+   /// without, takes what it predates from $NetConnection::demoPredates).
+   void readDemoClassTable(bool hasTable);
+
 public:
    enum DemoBlockTypes {
       BlockTypePacket,
@@ -1034,12 +1044,23 @@ public:
    enum DemoConstants {
       MaxNumBlockTypes = 16,
       MaxBlockSize = 0x1000,
+      /// A demo starting with this, in place of the protocol version, has
+      /// its build's class names and format changes after the version: a
+      /// later build with other classes maps their ids and still plays it.
+      DemoClassTableMagic = 0x43443354, // "T3DC"
    };
 
    bool isRecording()
       { return mDemoWriteStream != NULL; }
    bool isPlayingBack()
       { return mDemoReadStream != NULL; }
+
+   /// Changes to how objects are sent, by name, newest last. A class whose
+   /// packUpdate changes adds one, and reads what it added only where
+   /// demoLacks() says the demo has it, so older demos still play.
+   static const char* smNetFormatChanges[];
+   /// Playing a demo recorded before the change @a name (smNetFormatChanges).
+   bool demoLacks(const char* name) const;
 
    U32 getNextBlockType() { return mDemoNextBlockType; }
    void recordBlock(U32 type, U32 size, void *data);

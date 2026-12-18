@@ -208,8 +208,17 @@ void BitStream::writeClassId(U32 classId, U32 classType, U32 classGroup)
    writeInt(classId, AbstractClassRep::NetClassBitSize[classGroup][classType]);
 }
 
+const NetClassIdMap* BitStream::smClassIdMap = NULL;
+
 S32 BitStream::readClassId(U32 classType, U32 classGroup)
 {
+   if (smClassIdMap && smClassIdMap->group == classGroup && classType < NetClassTypesCount)
+   {
+      // Another build's id, at its width: this build's for the same class.
+      const S32 theirs = readInt(smClassIdMap->bitSize[classType]);
+      return theirs < smClassIdMap->ids[classType].size() ? smClassIdMap->ids[classType][theirs] : -1;
+   }
+
    AssertFatal(classType < NetClassTypesCount, "Out of range class type.");
    AssertFatal(classGroup < NetClassGroupsCount, "Out of range class group.");
    AssertFatal(AbstractClassRep::NetClassCount[classGroup][classType] < (1 << AbstractClassRep::NetClassBitSize[classGroup][classType]), 

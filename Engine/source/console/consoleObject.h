@@ -92,6 +92,18 @@ enum NetClassMasks
    NetClassGroupCommunityMask = BIT(NetClassGroupCommunity),
 };
 
+/// Another build's net class ids for one group (a demo it recorded): each
+/// type's id width and, by its id, this build's (-1 where this build has no
+/// such class). Made from that build's class names, in id order.
+struct NetClassIdMap
+{
+   U32 group = 0;
+   U32 bitSize[NetClassTypesCount] = {};
+   Vector<S32> ids[NetClassTypesCount];
+   /// From the names, @a names[type] in that build's id order.
+   void build(U32 group, const Vector<String> names[NetClassTypesCount]);
+};
+
 enum NetDirection
 {
    NetEventDirAny,
@@ -583,6 +595,9 @@ protected:
 public:
    static U32  NetClassCount [NetClassGroupsCount][NetClassTypesCount];
    static U32  NetClassBitSize[NetClassGroupsCount][NetClassTypesCount];
+
+   /// This build's class names in id order, for @a group and @a type.
+   static void getNetClassNames(U32 group, U32 type, Vector<String>& names);
 
    static void registerClassRep(AbstractClassRep*);
    static AbstractClassRep* findClassRep(const char* in_pClassName);

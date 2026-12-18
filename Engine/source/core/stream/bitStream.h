@@ -172,6 +172,9 @@ public:
 
    void writeClassId(U32 classId, U32 classType, U32 classGroup);
    S32 readClassId(U32 classType, U32 classGroup); // returns -1 if the class type is out of range
+   /// While set, readClassId reads another build's ids (a demo it recorded)
+   /// for that map's group and gives this build's (NetConnection sets it).
+   static const struct NetClassIdMap* smClassIdMap;
 
    // writes a normalized vector
    void writeNormalVector(const Point3F& vec, S32 bitCount);

@@ -1097,7 +1097,13 @@ bool GameConnection::readDemoStartBlock(BitStream *stream)
          // What can't preload now never will (as with a local connection, which plays on
          // without it): say so and go on.
          for(S32 i = 0; i < pending.size(); i++)
-            Con::warnf("GameConnection: demo playback: %s %s (%d) failed to preload.", pending[i]->getClassName(), pending[i]->getName() ? pending[i]->getName() : "", pending[i]->getId());
+         {
+            mErrorBuffer = String();
+            pending[i]->preload(false, mErrorBuffer);
+            Con::warnf("GameConnection: demo playback: %s %s (%d) failed to preload: %s", pending[i]->getClassName(),
+                       pending[i]->getName() ? pending[i]->getName() : "", pending[i]->getId(),
+                       mErrorBuffer.isEmpty() ? "(no reason given)" : mErrorBuffer.c_str());
+         }
          break;
       }
    }
@@ -1137,9 +1143,16 @@ bool GameConnection::readDemoStartBlock(BitStream *stream)
    stream->read(&idx);
 
    GameBase * obj = 0;
+   // A ghost the demo couldn't make (a datablock of its didn't load) leaves
+   // nothing to control: the playback fails rather than crashing on it.
    if(idx != -1)
    {
       obj = dynamic_cast<GameBase*>(resolveGhost(idx));
+      if(!obj)
+      {
+         Con::errorf("GameConnection: demo playback: the control object (ghost %d) wasn't made; can't play the demo.", idx);
+         return false;
+      }
       setControlObject(obj);
       obj->readPacketData(this, stream);
    }
@@ -1151,6 +1164,11 @@ bool GameConnection::readDemoStartBlock(BitStream *stream)
    if(idx2 != -1 && idx2 != idx)
    {
       obj = dynamic_cast<GameBase*>(resolveGhost(idx2));
+      if(!obj)
+      {
+         Con::errorf("GameConnection: demo playback: the camera object (ghost %d) wasn't made; can't play the demo.", idx2);
+         return false;
+      }
       setCameraObject(obj);
       obj->readPacketData(this, stream);
    }

@@ -26,6 +26,7 @@
 #include "sim/netConnection.h"
 #include "core/stream/bitStream.h"
 #include "core/stream/fileStream.h"
+#include "core/strings/stringUnit.h"
 #ifndef TORQUE_TGB_ONLY
 #include "scene/pathManager.h"
 #endif
@@ -424,6 +425,7 @@ NetConnection::NetConnection()
    mMissionPathsSent = false;
    mDemoWriteStream = NULL;
    mDemoReadStream = NULL;
+   mDemoClassMap = NULL;
 
    mPingSendCount = 0;
    mPingRetryCount = DefaultPingRetryCount;
@@ -458,6 +460,7 @@ NetConnection::~NetConnection()
    delete mStringTable;
    if(mDemoWriteStream)
       delete mDemoWriteStream;
+   delete mDemoClassMap;
    if(mDemoReadStream)
       delete mDemoReadStream;
 }
@@ -986,7 +989,23 @@ bool NetConnection::startDemoRecord(const char *fileName)
       return false;
 
    mDemoWriteStream = fs;
+   // The class names, so a later build with other classes can play it.
+   mDemoWriteStream->write(U32(DemoClassTableMagic));
    mDemoWriteStream->write(mProtocolVersion);
+   for (U32 type = 0; type < NetClassTypesCount; type++)
+   {
+      Vector<String> names;
+      AbstractClassRep::getNetClassNames(getNetClassGroup(), type, names);
+      mDemoWriteStream->write(U32(names.size()));
+      for (U32 i = 0; i < names.size(); i++)
+         mDemoWriteStream->writeString(names[i].c_str());
+   }
+   U32 changes = 0;
+   while (smNetFormatChanges[changes])
+      changes++;
+   mDemoWriteStream->write(changes);
+   for (U32 i = 0; i < changes; i++)
+      mDemoWriteStream->writeString(smNetFormatChanges[i]);
    ResizeBitStream bs;
 
    // then write out the start block
@@ -997,6 +1016,117 @@ bool NetConnection::startDemoRecord(const char *fileName)
    return true;
 }
 
+const char* NetConnection::smNetFormatChanges[] =
+{
+   "TSStaticSequences",   // 12-13: TSStatic sends its sequence (timelines)
+   NULL
+};
+
+bool NetConnection::demoLacks(const char* name) const
+{
+   if (!mDemoReadStream)
+      return false;
+   for (U32 i = 0; i < mDemoLacks.size(); i++)
+      if (mDemoLacks[i].equal(name, String::NoCase))
+         return true;
+   return false;
+}
+
+void NetConnection::readDemoClassTable(bool hasTable)
+{
+   delete mDemoClassMap;
+   mDemoClassMap = NULL;
+   mDemoLacks.clear();
+   const U32 group = getNetClassGroup();
+   Vector<String> theirs[NetClassTypesCount];
+   if (hasTable)
+   {
+      for (U32 type = 0; type < NetClassTypesCount; type++)
+      {
+         U32 count = 0;
+         mDemoReadStream->read(&count);
+         for (U32 i = 0; i < count && mDemoReadStream->getStatus() == Stream::Ok; i++)
+         {
+            char name[256];
+            mDemoReadStream->readString(name);
+            theirs[type].push_back(name);
+         }
+      }
+      // The format changes it has; it lacks the rest of ours.
+      Vector<String> has;
+      U32 count = 0;
+      mDemoReadStream->read(&count);
+      for (U32 i = 0; i < count && mDemoReadStream->getStatus() == Stream::Ok; i++)
+      {
+         char name[256];
+         mDemoReadStream->readString(name);
+         has.push_back(name);
+      }
+      for (U32 i = 0; smNetFormatChanges[i]; i++)
+      {
+         bool found = false;
+         for (U32 j = 0; j < has.size() && !found; j++)
+            found = has[j].equal(smNetFormatChanges[i], String::NoCase);
+         if (!found)
+            mDemoLacks.push_back(smNetFormatChanges[i]);
+      }
+   }
+   else
+   {
+      // Recorded without them: as this build sends, unless
+      // $NetConnection::demoPredates names the classes this build has that
+      // its build didn't (their ids shift every class named after them) and
+      // the format changes (smNetFormatChanges) it predates.
+      const char* predates = Con::getVariable("$NetConnection::demoPredates");
+      for (U32 type = 0; type < NetClassTypesCount; type++)
+         AbstractClassRep::getNetClassNames(group, type, theirs[type]);
+      if (predates && predates[0])
+      {
+         const U32 words = StringUnit::getUnitCount(predates, " \t");
+         for (U32 w = 0; w < words; w++)
+         {
+            const String name = StringUnit::getUnit(predates, w, " \t");
+            bool used = false;
+            for (U32 type = 0; type < NetClassTypesCount; type++)
+               for (S32 i = theirs[type].size() - 1; i >= 0; i--)
+                  if (theirs[type][i].equal(name, String::NoCase))
+                  {
+                     theirs[type].erase(i);
+                     used = true;
+                  }
+            for (U32 i = 0; smNetFormatChanges[i] && !used; i++)
+               if (name.equal(smNetFormatChanges[i], String::NoCase))
+               {
+                  mDemoLacks.push_back(smNetFormatChanges[i]);
+                  used = true;
+               }
+            if (!used)
+               Con::warnf("NetConnection: $NetConnection::demoPredates names %s, neither a class nor a format change of this build", name.c_str());
+         }
+         Con::printf("NetConnection: playing a demo recorded before %s", predates);
+      }
+   }
+
+   // The same classes in the same order: nothing to map.
+   bool same = true;
+   for (U32 type = 0; type < NetClassTypesCount && same; type++)
+   {
+      Vector<String> ours;
+      AbstractClassRep::getNetClassNames(group, type, ours);
+      same = ours.size() == theirs[type].size();
+      for (U32 i = 0; i < ours.size() && same; i++)
+         same = ours[i].equal(theirs[type][i], String::NoCase);
+   }
+   if (same)
+      return;
+   mDemoClassMap = new NetClassIdMap;
+   mDemoClassMap->build(group, theirs);
+   for (U32 type = 0; type < NetClassTypesCount; type++)
+      for (U32 i = 0; i < theirs[type].size(); i++)
+         if (mDemoClassMap->ids[type][i] < 0)
+            Con::warnf("NetConnection: the demo has a class this build doesn't: %s", theirs[type][i].c_str());
+}
+
 bool NetConnection::replayDemoRecord(const char *fileName)
 {
    Stream *fs;
@@ -1004,14 +1134,23 @@ bool NetConnection::replayDemoRecord(const char *fileName)
       return false;
 
    mDemoReadStream = fs;
-   mDemoReadStream->read(&mProtocolVersion);
+   U32 first;
+   mDemoReadStream->read(&first);
+   const bool hasTable = first == DemoClassTableMagic;
+   if (hasTable)
+      mDemoReadStream->read(&mProtocolVersion);
+   else
+      mProtocolVersion = first;
+   readDemoClassTable(hasTable);
    U32 size;
    mDemoReadStream->read(&size);
    U8 *block = new U8[size];
    mDemoReadStream->read(size, block);
    BitStream bs(block, size);
 
+   BitStream::smClassIdMap = mDemoClassMap;
    bool res = readDemoStartBlock(&bs);
+   BitStream::smClassIdMap = NULL;
    delete[] block;
    if(!res)
       return false;
@@ -1086,7 +1225,11 @@ bool NetConnection::processNextBlock()
 
    // read in and handle
    if(mDemoReadStream->read(mDemoNextBlockSize, buffer))
+   {
+      BitStream::smClassIdMap = mDemoClassMap;
       handleRecordedBlock(mDemoNextBlockType, mDemoNextBlockSize, buffer);
+      BitStream::smClassIdMap = NULL;
+   }
 
    U16 typeSize;
    mDemoReadStream->read(&typeSize);

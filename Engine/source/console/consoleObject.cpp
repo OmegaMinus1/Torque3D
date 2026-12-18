@@ -202,6 +202,36 @@ static S32 QSORT_CALLBACK ACRCompare(const void *aptr, const void *bptr)
    return dStrnatcasecmp(a->getClassName(), b->getClassName());
 }
 
+void AbstractClassRep::getNetClassNames(U32 group, U32 type, Vector<String>& names)
+{
+   names.clear();
+   if (group >= NetClassGroupsCount || type >= NetClassTypesCount)
+      return;
+   for (U32 i = 0; i < NetClassCount[group][type]; i++)
+      names.push_back(classTable[group][type][i]->getClassName());
+}
+
+void NetClassIdMap::build(U32 inGroup, const Vector<String> names[NetClassTypesCount])
+{
+   group = inGroup;
+   for (U32 type = 0; type < NetClassTypesCount; type++)
+   {
+      // The width that build gave its ids, as initialize() does.
+      bitSize[type] = getBinLog2(getNextPow2(names[type].size() + 1));
+      ids[type].setSize(names[type].size());
+      for (U32 i = 0; i < names[type].size(); i++)
+      {
+         ids[type][i] = -1;
+         for (U32 j = 0; j < AbstractClassRep::NetClassCount[group][type]; j++)
+            if (names[type][i].equal(AbstractClassRep::findClassRep(group, type, j)->getClassName(), String::NoCase))
+            {
+               ids[type][i] = j;
+               break;
+            }
+      }
+   }
+}
+
 void AbstractClassRep::initialize()
 {
    AssertFatal(!initialized, "Duplicate call to AbstractClassRep::initialize()!");

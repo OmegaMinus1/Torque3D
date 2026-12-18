@@ -1110,7 +1110,9 @@ void TSStatic::unpackUpdate(NetConnection* con, BitStream* stream)
 
       stream->read(&mForceDetail);
 
-      mAmbientSequence = stream->readSTString();
+      // Not in a demo recorded before timelines (12-13).
+      if (!con->demoLacks("TSStaticSequences"))
+         mAmbientSequence = stream->readSTString();
 
       mPlayAmbient = stream->readFlag();
       if (mPlayAmbient)
@@ -1154,7 +1156,7 @@ void TSStatic::unpackUpdate(NetConnection* con, BitStream* stream)
 
    stream->read(&mOverrideColor);
 
-   if (stream->readFlag()) // AnimationMask
+   if (!con->demoLacks("TSStaticSequences") && stream->readFlag()) // AnimationMask
    {
       StringTableEntry seqName = stream->readSTString();
       mPlayAmbient = stream->readFlag();
