@@ -40,6 +40,7 @@
 bool RTWaterReflections::smEnabled = true;
 S32 RTWaterReflections::smMaxSize = 512;
 bool RTWaterReflections::smCalm = true;
+bool RTWaterReflections::smCalmRaster = true;
 RTWaterReflections* RTWaterReflections::smInstance = NULL;
 
 GFX_ImplementTextureProfile( RTWaterReflectionProfile,
@@ -66,6 +67,10 @@ MODULE_BEGIN( RTWaterReflections )
       Con::addVariable( "$pref::Video::RT::calmWater", TypeBool, &RTWaterReflections::smCalm,
          "With ray tracing on, water lies as the path tracer traces it: flat, no raster waves, and an FFT ocean "
          "without its displacement, ripple maps or crest foam, its slopes alone bending the light. Default on.\n"
+         "@ingroup Rendering" );
+      Con::addVariable( "$pref::Water::calm", TypeBool, &RTWaterReflections::smCalmRaster,
+         "Without ray tracing, water lies calm too, as it does ray traced and path traced: flat, no waves, and an "
+         "FFT ocean without its displacement, ripple maps or crest foam. Off brings back the raster's waves. Default on.\n"
          "@ingroup Rendering" );
    }
 
@@ -123,7 +128,11 @@ bool RTWaterReflections::_onDeviceEvent(GFXDevice::GFXDeviceEventType evt)
 
 bool RTWaterReflections::isCalm(const SceneRenderState* state)
 {
-   if (!smCalm || !state || !state->isDiffusePass() || !RTSceneManager::isActive())
+   if (!state || !state->isDiffusePass())
+      return false;
+   if (!RTSceneManager::isActive())
+      return smCalmRaster;
+   if (!smCalm)
       return false;
    bool viewLens;
    return !RTPathTrace::coversTranslucentBin(state, viewLens);

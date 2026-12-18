@@ -71,9 +71,11 @@ public:
    static S32 smMaxSize;
    /// $pref::Video::RT::calmWater
    static bool smCalm;
+   /// $pref::Water::calm: the same calm water without ray tracing.
+   static bool smCalmRaster;
 
-   /// True if water drawn in @a state lies calm as the path tracer traces it: ray tracing on, a diffuse view,
-   /// not one the path tracer draws (which keeps its own way). The raster's waves, an FFT ocean's displacement,
+   /// True if water drawn in @a state lies calm as the path tracer traces it: a diffuse view, with ray tracing on
+   /// ($pref::Video::RT::calmWater) or off ($pref::Water::calm), not one the path tracer draws (which keeps its own way). The raster's waves, an FFT ocean's displacement,
    /// ripples and crest foam are left off then: a flat surface with the ocean's slopes for its normals.
    static bool isCalm(const SceneRenderState* state);
 
