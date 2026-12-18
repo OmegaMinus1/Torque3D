@@ -38,6 +38,8 @@
 #include "sfx/sfxSystem.h"
 #include "sfx/sfxSource.h"
 #include "sfx/sfxTrack.h"
+#include "sfx/sfxProfile.h"
+#include "sfx/sfxBuffer.h"
 #include "materials/materialManager.h"
 #include "T3D/fx/particleEmitter.h"
 
@@ -95,7 +97,11 @@ WeatherState::WeatherState()
    mSoundsMade = false;
    mSoundClock = 0.0f;
    for ( U32 i = 0; i < SoundCount; i++ )
+   {
       mLoopLevel[i] = 0.0f;
+      mLoopStuck[i] = 0.0f;
+      mLoopRetries[i] = 0;
+   }
 
    mFogSeen = false;
    mFogBase = 0.0f;
@@ -428,25 +434,33 @@ void WeatherState::_soundTick( F32 dt )
       return;
    }
 
+   // Each loop's source made once its sound has loaded: one given a voice before that comes up stopped
+   static const char *ids[SoundCount] = { "Core_SFX:weatherWind", "Core_SFX:weatherRain", "Core_SFX:weatherBirds", "Core_SFX:weatherCrickets" };
    if ( !mSoundsMade )
    {
       mSoundsMade = true;
-      static const char *ids[SoundCount] = { "Core_SFX:weatherWind", "Core_SFX:weatherRain", "Core_SFX:weatherBirds", "Core_SFX:weatherCrickets" };
       for ( U32 i = 0; i < SoundCount; i++ )
       {
          if ( !AssetDatabase.isDeclaredAsset( ids[i] ) )
             continue;
          AssetPtr<SoundAsset> asset;
          asset = ids[i];
-         SFXTrack *track = asset.notNull() ? asset->getSFXTrack() : NULL;
-         if ( !track )
-            continue;
-         mLoop[i] = SFX->createSource( track );
-         if ( !mLoop[i].isNull() )
-         {
-            mLoop[i]->setVolume( 0.0f );
-            mLoop[i]->play();
-         }
+         mLoopTrack[i] = asset.notNull() ? asset->getSFXTrack() : NULL;
+      }
+   }
+   for ( U32 i = 0; i < SoundCount; i++ )
+   {
+      if ( !mLoop[i].isNull() || mLoopTrack[i].isNull() )
+         continue;
+      SFXProfile *profile = dynamic_cast<SFXProfile*>( mLoopTrack[i].getObject() );
+      SFXBuffer *buffer = profile ? profile->getBuffer() : NULL;
+      if ( profile && ( !buffer || !buffer->isReady() ) )
+         continue;
+      mLoop[i] = SFX->createSource( mLoopTrack[i] );
+      if ( !mLoop[i].isNull() )
+      {
+         mLoop[i]->setVolume( mLoopLevel[i] * mSoundVolume );
+         mLoop[i]->play();
       }
    }
 
@@ -464,7 +478,30 @@ void WeatherState::_soundTick( F32 dt )
    {
       mLoopLevel[i] += ( mClampF( want[i], 0.0f, 1.0f ) - mLoopLevel[i] ) * k;
       if ( !mLoop[i].isNull() )
+      {
          mLoop[i]->setVolume( mLoopLevel[i] * mSoundVolume );
+         // A loop given its voice before its sound had loaded comes up stopped for good (heard at once, as the
+         // wind is): after half a second like that, a new source for it, a few times at most
+         if ( mLoopLevel[i] > 0.001f && !mLoop[i]->isPlaying() )
+            mLoopStuck[i] += dt;
+         else
+            mLoopStuck[i] = 0.0f;
+         if ( mLoopStuck[i] > 1.0f + mLoopRetries[i] && mLoopRetries[i] < 6 )
+         {
+            mLoopStuck[i] = 0.0f;
+            mLoopRetries[i]++;
+            SFXSource *old = mLoop[i];
+            SFXTrack *track = old->getTrack();
+            SFX_DELETE( old );
+            mLoop[i] = track ? SFX->createSource( track ) : NULL;
+            if ( !mLoop[i].isNull() )
+            {
+               mLoop[i]->setVolume( mLoopLevel[i] * mSoundVolume );
+               mLoop[i]->play();
+            }
+            Con::printf( "weather: the %s loop was stopped, made again (%u)", ids[i] + 16, mLoopRetries[i] );
+         }
+      }
    }
 }
 
@@ -478,7 +515,10 @@ void WeatherState::_soundStop()
          SFX_DELETE( source );
       }
       mLoop[i] = NULL;
+      mLoopTrack[i] = NULL;
       mLoopLevel[i] = 0.0f;
+      mLoopStuck[i] = 0.0f;
+      mLoopRetries[i] = 0;
    }
    mSoundsMade = false;
 }

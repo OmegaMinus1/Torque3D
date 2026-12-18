@@ -638,8 +638,10 @@ void dampen(inout Surface surface, TORQUE_SAMPLER2D(WetnessTexture), float accum
    wetNormal = normalize(wetNormal * 2.0 - 1.0);   
    surface.N = normalize(float3(surface.N.xy + wetNormal.xy * wetness, surface.N.z)); 
    
-   surface.roughness = lerp(surface.roughness, 0.04f, wetness);
-   surface.baseColor = float4(lerp(surface.baseColor.rgb, surface.baseColor.rgb * 0.6 + float3(0.4, 0.4, 0.4) * wetness, wetness), surface.baseColor.a);
+   // darker and smoother (wet ground darkens; at roughness 0.04 and lightened
+   // toward grey, everything wet mirrored the sky and looked paler than dry)
+   surface.roughness = min(surface.roughness, lerp(surface.roughness, 0.18f, wetness * 0.85));   // (never rougher: puddles stay glassy)
+   surface.baseColor = float4(surface.baseColor.rgb * lerp(1.0, 0.62, wetness), surface.baseColor.a);
    // (metalness left as it is: wet ground is not metal; at 0.96 a wet field looked like chrome)
    surface.Update(); 
 }

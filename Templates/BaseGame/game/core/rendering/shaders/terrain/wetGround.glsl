@@ -102,8 +102,7 @@ void terrainWet( inout float3 albedo, inout float roughness, inout float3 n, flo
    float lvl = lerp( 0.72, 0.5, wet.x );                            // (more puddles the wetter)
    float puddle = smoothstep( lvl, lvl + 0.06, wetNoise( xy / 9.0 ) ) * flatness * min( wet.x * 2.0, 1.0 );
 
-   // The wet ground smoother, so the lamps and the sun glint off it; the puddles glassy and dark
-   roughness = lerp( roughness, 0.18, wet.x * 0.85 );
+   // The puddles glassy and dark (the wet ground between them is the lighting's: dampen, as on every surface)
    roughness = lerp( roughness, 0.03, puddle );
    albedo *= lerp( 1.0, 0.55, puddle );
 

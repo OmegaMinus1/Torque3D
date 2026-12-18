@@ -480,7 +480,7 @@ void AmbientLife::prepRenderImage( SceneRenderState *state )
       ri->type = RenderPassManager::RIT_ObjectTranslucent;
       ri->translucentSort = true;
       ri->sortDistSq = 0.0f;
-      ri->defaultKey = 0;
+      ri->defaultKey = 1;   // (the translucent bin wants one)
       ri->defaultKey2 = 0;
       state->getRenderPass()->addInst( ri );
    }

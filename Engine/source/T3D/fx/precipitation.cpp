@@ -1358,6 +1358,11 @@ void Precipitation::processTick(const Move *)
    if (isServerObject() || mDataBlock == NULL || isHidden())
       return;
 
+   // With a WeatherState the datablock's sound follows its rain (none when clear, none for snow)
+   if ( mAmbientSound )
+      if ( WeatherState *ws = WeatherState::getClient() )
+         mAmbientSound->setVolume( ws->getRainAmount() );
+
    const U32 currTime = Platform::getVirtualMilliseconds();
 
    // Update the storm if necessary

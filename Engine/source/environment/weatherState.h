@@ -146,7 +146,10 @@ protected:
    // The weather's sound loops (client): wind, rain, birds, crickets, each at the level the weather asks for
    enum { SoundWind, SoundRain, SoundBirds, SoundCrickets, SoundCount };
    SimObjectPtr<SFXSource> mLoop[SoundCount];
+   SimObjectPtr<SFXTrack> mLoopTrack[SoundCount];
    F32 mLoopLevel[SoundCount];
+   F32 mLoopStuck[SoundCount];   ///< How long each has been wanted but not playing (s)
+   U32 mLoopRetries[SoundCount];
    bool mSoundsMade;
    F32 mSoundClock;
 
