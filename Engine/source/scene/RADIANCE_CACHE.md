@@ -2,7 +2,7 @@
 
 Goal: `$RTPathTrace::cache = "hash"`. Paths past their first bounce end in a hash-grid radiance cache, the way NVIDIA's SHaRC works, built here from the published technique. It sits next to today's `cacheBounce` (which ends paths in the RTGI probe volume) on Vulkan, D3D12 and Metal.
 
-**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phase 2 (the update pass) and Phase 3 (paths ending in the cache) run on Vulkan (RTX 5060, Pacific, 0 validation errors) and compile for D3D12 and Metal. Phases 3 to 6 haven't started.
+**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phases 2 to 4 (the update pass, paths ending in the cache, and stills without it) run on Vulkan (RTX 5060, Pacific, 0 validation errors) and compile for D3D12 and Metal. Phases 3 to 6 haven't started.
 
 ## Licence: clean room, nothing from NVIDIA's code
 
@@ -130,9 +130,19 @@ This fork is MIT and ships its HLSL as source, so none of SHaRC's code may be co
   * Trace 10.59 ms a frame off, 10.55 on (plus the update's 0.86 and resolve's 0.02).
   * **On Pacific it does nothing, as expected:** open sand under the sky, where bounces off the ground mostly reach the sky, and what they hit (palms, dunes) is mostly too near for the footprint. With `cacheFootprint` 0 (every hit past the first ends in it) the 8-sample shot changes by 0.15/255 on average and its mean stays put, so the read works and adds no visible bias. Phase 6 measures where it should matter: Outpost and an interior.
 
-## Phase 4: unbiased stills
+## Phase 4: unbiased stills (runs on Vulkan)
 
-A cache adds bias that accumulation never removes, and the path tracer converges toward `maxSamples`. So use the cache only while the view moves or gathers its first samples. Once the view has been still for `stillFrames`, restart the average without it.
+A cache adds bias that accumulation never removes, and the path tracer converges toward `maxSamples`. So the cache serves only a view that moves or is gathering its first samples.
+
+- [x] **`$RTPathTrace::cacheStill`** (8 frames, the same as `stillFrames`): once the view has held still that long, the average starts over without the cache (`lastReset` 4 in `getPathTraceStats()`).
+  * While the view stays still, the update and resolve passes pause too: the cache holds, frozen (no cell goes stale), ready for when the view moves.
+  * Anything that changes brings it back: the camera moving (reprojected), the settings or lights changing, things in the scene moving, or `cacheStill` set to 0. A reset (`resetPathTrace()`) on a still view stays without it.
+  * 0 keeps the cache on a still view: it settles sooner but never exactly.
+- [x] **GPU run, 2026-12-18:** RTX 5060, Vulkan with validation, Pacific, frozen view. 0 validation errors.
+  * After 8 still frames: `lastReset` 4, the update count stopped at 8 and stayed there.
+  * The still view's 256-sample shot with the cache on against the reference without it: RMSE 0.007, bias 0.000 (the same picture).
+  * Turning the camera 0.02 rad: 8 more updates, then still again and dropped again.
+  * `cacheStill` 0 on a still view: the updates went on (8 → 122 → 271).
 
 ## Phase 5: settings and debug
 

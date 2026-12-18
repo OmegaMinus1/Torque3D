@@ -62,6 +62,7 @@ const char* RTPathTrace::smCache = "off";
 S32 RTPathTrace::smCacheStride = 4;
 F32 RTPathTrace::smCacheFootprint = 2.0f;
 S32 RTPathTrace::smCacheMinSamples = 8;
+S32 RTPathTrace::smCacheStill = 8;
 bool RTPathTrace::smSplit = true;
 F32 RTPathTrace::smCoverReach = 3.0f;
 S32 RTPathTrace::smStillFrames = 8;
@@ -122,6 +123,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::cache", TypeString, &RTPathTrace::smCache, "The path tracer's radiance cache: \"off\" (the default) or \"hash\", a hash grid of the light reaching surfaces, which sparse paths add to each frame (cacheStride) and the traced paths end in past their first hit (cacheFootprint, cacheMinSamples): fewer rays for the same light, a little blur in it. Its cells: cacheSize, cacheScale, cacheAngle, cacheSamples, cacheStale. scene/RADIANCE_CACHE.md.\n@ingroup Rendering" },
          { "$RTPathTrace::cacheFootprint", TypeF32, &RTPathTrace::smCacheFootprint, "With cache \"hash\": a path takes its diffuse light from the cache only where its cone has grown this many cells wide (2 by default). Higher traces more of the light near corners and contact, where a cell would leak; lower ends paths sooner.\n@ingroup Rendering" },
+         { "$RTPathTrace::cacheStill", TypeS32, &RTPathTrace::smCacheStill, "With cache \"hash\": once the view has held still this many frames, its average starts over without the cache and gathers to the true picture, the cache's update paths pausing till the view changes again (8 by default). The cache's light is a little blurred and biased, and samples gathered with it never wash that out. 0 keeps the cache on a still view (faster to settle, not exact).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheMinSamples", TypeS32, &RTPathTrace::smCacheMinSamples, "With cache \"hash\": samples a cell's average holds before paths end in it (8 by default); till then they trace on.\n@ingroup Rendering" },
          { "$RTPathTrace::cacheStride", TypeS32, &RTPathTrace::smCacheStride, "The radiance cache's update paths: one from a pixel of each block this many traced pixels a side, a different one each frame (1-16; 4 by default, one pixel in 16).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
@@ -842,6 +844,19 @@ void RTPathTrace::_render(const SceneRenderState* state)
    if (viewChanged || mSignature.size() != sig.size())
       mSignature = sig;
 
+   // The radiance cache serves a moving view; once the view holds still
+   // (cacheStill frames), its average starts over without it, so the still
+   // picture gathers to the true one. Anything that changes brings it back.
+   if (reproject || viewChanged || sceneMoved || !_cacheOn() || smCacheStill <= 0)
+      mCacheStill = false;
+   else if (!mCacheStill && smCacheStill > 0 && smDebug == 0 && mSamples > 0 &&
+            mStillFrames >= (U32)smCacheStill)
+   {
+      mCacheStill = true;
+      mSamples = 0;
+      mLastReset = 4;
+   }
+
    // A new average: the rotating one starts over too, after the view holds
    // still again.
    if (mSamples == 0)
@@ -953,7 +968,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          const bool gi = smCacheBounce > 0 && giIrradiance && giDistance && giOffsets;
          // The radiance cache: this frame's update paths add to it, then the
          // traced paths end in it.
-         const bool cacheRun = _cacheOn() && smDebug == 0 && mCache.prepare();
+         // Still (cacheStill), neither: the cache holds, frozen, till the view moves.
+         const bool cacheRun = _cacheOn() && smDebug == 0 && !mCacheStill && mCache.prepare();
          const bool cacheRead = cacheRun;
          // The passes' constants (all the same, but for the split passes'
          // own).
@@ -1318,7 +1334,7 @@ DefineEngineFunction( resetPathTrace, void, (), ,
 
 DefineEngineFunction( getPathTraceStats, const char*, (), ,
    "The path traced view as tab-separated name/value pairs: samples (per pixel so far), maxSamples, "
-   "failed (1 if the shaders didn't compile), traceMs and filterMs (GPU, last frame), lastReset (why it last started over: 0 the view, lens or settings, 1 the scene moved, 2 asked or resized, 3 the camera moved and it was reprojected).\n"
+   "failed (1 if the shaders didn't compile), traceMs and filterMs (GPU, last frame), lastReset (why it last started over: 0 the view, lens or settings, 1 the scene moved, 2 asked or resized, 3 the camera moved and it was reprojected, 4 the view held still and it started over without the radiance cache).\n"
    "@ingroup Rendering" )
 {
    RTPathTrace* pt = RTPathTrace::get();

@@ -105,6 +105,7 @@ public:
    static S32 smCacheStride;    ///< The update pass traces one pixel of each block this size a side.
    static F32 smCacheFootprint; ///< Cells a path's cone covers before it ends in the cache.
    static S32 smCacheMinSamples;///< Samples a cell holds before paths end in it.
+   static S32 smCacheStill;     ///< Frames still before the average starts over without the cache (0 never).
    /// Trace in passes: the camera rays, each bounce and its lighting, then the averages, the
    /// paths kept in a storage buffer between them (mPaths), instead of one
    /// kernel taking each path to its end.
@@ -200,6 +201,7 @@ private:
    Pass mCacheUpdate;         ///< smCache "hash": paths that add to the radiance cache.
    RTHashCache mCache;
    U32 mCacheFrame = 0;       ///< Update passes run (picks each frame's pixels and samples).
+   bool mCacheStill = false;  ///< The view held still: the average gathers without the cache.
    bool _cacheOn() const;
    GFXStorageBufferRef mPaths;   ///< smSplit: 8 float4 slots of mPathPixels each.
    U32 mPathPixels = 0;
