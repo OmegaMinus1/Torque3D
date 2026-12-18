@@ -52,6 +52,8 @@ SamplerState cubeSampler : register(s2);       // clamped, linear
 #define RT_SAMPLER materialSampler
 #define RT_TRANSLUCENT_HITS
 #define RT_SHARED_QUERIES
+// Hair hits keep their azimuthal roughness in metalness (rtHair.hlsl).
+#define RT_HAIR_BSDF
 #include "rtScene.hlsl"
 
 // The scene is two structures (RTSceneManager): the static part, rebuilt only

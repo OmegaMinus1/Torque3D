@@ -668,6 +668,13 @@ RTSurface rtGetSurface(RTHitInput hit)
       s.roughness = (mat.flags & RT_MAT_INVERT_ROUGHNESS) ? 1.0 - orm.g : orm.g;
       s.metalness = orm.b;
    }
+#ifndef RT_HAIR_BSDF
+   // Hair keeps its azimuthal roughness where others keep metalness, for
+   // the path tracer's hair BSDF (it defines RT_HAIR_BSDF). Shaders without
+   // it light hair as a rough dielectric.
+   if (mat.flags & RT_MAT_HAIR)
+      s.metalness = 0.0;
+#endif
    // Emission, as the deferred GlowMask (glow) and GlowMap features add it
    // to the light buffer.
    if (mat.flags & RT_MAT_GLOW)
