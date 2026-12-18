@@ -686,10 +686,12 @@ void ProcessedDeferredMaterial::_determineFeatures( U32 stageNum,
    // Deferred Shading : Material Info Flags
    newFeatures.addFeature( MFT_MatInfoFlags );
 
-   // The weather (WeatherState): the season's colours on vegetation. Nothing past one test in summer, or when the
-   // level has no WeatherState.
+   // The weather (WeatherState): the season's colours on vegetation, and snow lying on what faces up. Each does
+   // nothing past one test while it's summer with no snow, or the level has no WeatherState.
    if ( mMaterial->takesSeason( features ) && Con::getBoolVariable( "$pref::Weather::seasonColours", true ) )
       newFeatures.addFeature( MFT_SeasonTint );
+   if ( mMaterial->takesSnow( stageNum, features ) && Con::getBoolVariable( "$pref::Weather::snowCover", true ) )
+      newFeatures.addFeature( MFT_SnowCover );
 
    for ( U32 i=0; i < fd.features.getCount(); i++ )
    {

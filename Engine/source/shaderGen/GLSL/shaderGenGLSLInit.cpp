@@ -100,6 +100,7 @@ void _initShaderGenGLSL( ShaderGen *shaderGen )
 
 	FEATUREMGR->registerFeature( MFT_Foliage, new FoliageFeatureGLSL );
    FEATUREMGR->registerFeature( MFT_SeasonTint, new SeasonTintGLSL );
+   FEATUREMGR->registerFeature( MFT_SnowCover, new SnowCoverGLSL );
 	
 	FEATUREMGR->registerFeature( MFT_ParticleNormal, new ParticleNormalFeatureGLSL );
    FEATUREMGR->registerFeature( MFT_ForwardShading, new NamedFeatureGLSL( "Forward Shaded Material" ) );

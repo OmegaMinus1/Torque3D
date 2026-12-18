@@ -28,8 +28,8 @@
 #endif
 
 /// The weather on materials (WeatherState), deferred only, onto the G-buffer's albedo (gamma, as the material
-/// wrote it). They read the world position (and the geometric normal's world z) from one interpolator (weatherPos),
-/// which the first of them passes.
+/// wrote it) and material info (r flags, g ao, b roughness, a metalness). Both read the world position and the
+/// geometric normal's world z from one interpolator (weatherPos), which the first of them passes.
 class WeatherFeatHLSL : public ShaderFeatureHLSL
 {
 protected:
@@ -52,6 +52,18 @@ class SeasonTintHLSL : public WeatherFeatHLSL
 {
 public:
    String getName() override { return "Season Tint"; }
+   void processVert( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd ) override;
+   void processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd ) override;
+   U32 getOutputTargets( const MaterialFeatureData &fd ) const override;
+   Resources getResources( const MaterialFeatureData &fd ) override;
+};
+
+/// Snow lying on what faces up, over the snow line (MFT_SnowCover), from $snowCover (how much, the snow line):
+/// white and rougher, with a ragged edge, smoothing the normal map under it.
+class SnowCoverHLSL : public WeatherFeatHLSL
+{
+public:
+   String getName() override { return "Snow Cover"; }
    void processVert( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd ) override;
    void processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd ) override;
    U32 getOutputTargets( const MaterialFeatureData &fd ) const override;

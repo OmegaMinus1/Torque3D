@@ -407,9 +407,14 @@ public:
 
    /// The season's colours (WeatherState season) on what is green, as vegetation takes them (MFT_SeasonTint).
    bool mSeasonal;
+   /// Snow lying (WeatherState snowLying) settles on what faces up (MFT_SnowCover).
+   bool mSnowCover;
 
    /// Whether the season tints it: vegetation asks (MFT_Seasonal in the requested features), or #mSeasonal.
    bool takesSeason( const FeatureSet &requested ) const;
+   /// Whether snow lying settles on it: #mSnowCover, and not translucent (glass), glowing or emissive, not hair or
+   /// skin, not the sky, a background, particles or imposters.
+   bool takesSnow( U32 stage, const FeatureSet &requested ) const;
 
    String mCubemapName;
    CubemapData* mCubemapData;

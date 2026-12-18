@@ -102,6 +102,7 @@ void _initShaderGenHLSL( ShaderGen *shaderGen )
 
    FEATUREMGR->registerFeature( MFT_Foliage, new FoliageFeatureHLSL );
    FEATUREMGR->registerFeature( MFT_SeasonTint, new SeasonTintHLSL );
+   FEATUREMGR->registerFeature( MFT_SnowCover, new SnowCoverHLSL );
 
    FEATUREMGR->registerFeature( MFT_ParticleNormal, new ParticleNormalFeatureHLSL );
 

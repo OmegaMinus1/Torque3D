@@ -54,6 +54,7 @@ ImplementFeatureType( MFT_HairTangent, MFG_Texture, 9.5f, true);
 ImplementFeatureType( MFT_SkinScatter, MFG_Texture, 9.6f, true);
 ImplementFeatureType( MFT_SkinScatterMap, U32(-1), -1.0, true );
 ImplementFeatureType( MFT_SeasonTint, MFG_Texture, 6.5f, true );    // (after the colour and vertex colour)
+ImplementFeatureType( MFT_SnowCover, MFG_Texture, 13.5f, true );    // (after the normal maps)
 ImplementFeatureType( MFT_Seasonal, U32(-1), -1, false );
 ImplementFeatureType( MFT_NormalMap, MFG_Texture, 11.0f, true );
 ImplementFeatureType( MFT_DetailNormalMap, MFG_Texture, 12.0f, true );

@@ -84,6 +84,7 @@ public:
    GFXShaderConstHandle* mAccumTimeSC;
    GFXShaderConstHandle* mDampnessSC;
    GFXShaderConstHandle* mSeasonTintSC;  ///< The season's colours (MFT_SeasonTint)
+   GFXShaderConstHandle* mSnowCoverSC;   ///< Snow lying (MFT_SnowCover)
    GFXShaderConstHandle* mMinnaertConstantSC;
    GFXShaderConstHandle* mSubSurfaceParamsSC;
    GFXShaderConstHandle* mDiffuseAtlasParamsSC;

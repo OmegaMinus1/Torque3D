@@ -30,7 +30,7 @@
 #include "materials/materialFeatureData.h"
 
 //-----------------------------------------------------------------------------
-// The weather on materials (WeatherState): the season's colours, onto the G-buffer.
+// The weather on materials (WeatherState): the season's colours and snow lying, onto the G-buffer.
 // core/rendering/shaders/weatherMaterial.hlsl has the looks; RT/rtScene.hlsl rtWeatherSurface traces the same.
 
 WeatherFeatHLSL::WeatherFeatHLSL()
@@ -42,7 +42,7 @@ WeatherFeatHLSL::WeatherFeatHLSL()
 bool WeatherFeatHLSL::hasWeatherPos( const MaterialFeatureData &fd )
 {
    return fd.features[MFT_isDeferred] &&
-          fd.features[MFT_SeasonTint] && !fd.features[MFT_ImposterVert];
+          ( fd.features[MFT_SnowCover] || ( fd.features[MFT_SeasonTint] && !fd.features[MFT_ImposterVert] ) );
 }
 
 void WeatherFeatHLSL::addOutWeatherPos( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd,
@@ -141,7 +141,63 @@ ShaderFeature::Resources SeasonTintHLSL::getResources( const MaterialFeatureData
 {
    Resources res;
    if ( hasWeatherPos( fd ) )
-      res.numTexReg = 1;   // (weatherPos)
+      res.numTexReg = 1;   // (weatherPos: snow, which comes after, finds it)
    return res;
 }
 
+//-----------------------------------------------------------------------------
+
+U32 SnowCoverHLSL::getOutputTargets( const MaterialFeatureData &fd ) const
+{
+   return fd.features[MFT_isDeferred] ? ( ShaderFeature::RenderTarget1 | ShaderFeature::RenderTarget2 ) : ShaderFeature::DefaultTarget;
+}
+
+void SnowCoverHLSL::processVert( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd )
+{
+   if ( !fd.features[MFT_isDeferred] )
+      return;
+   MultiLine *meta = new MultiLine;
+   addOutWeatherPos( componentList, fd, meta );
+   output = meta;
+}
+
+void SnowCoverHLSL::processPix( Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd )
+{
+   if ( !fd.features[MFT_isDeferred] )
+      return;
+
+   // x how much lies (0 .. 1), y the snow line (world z, m)
+   Var *cover = (Var*)LangElement::find( "snowCover" );
+   if ( !cover )
+   {
+      cover = new Var( "snowCover", "float4" );
+      cover->uniform = true;
+      cover->constSortPos = cspPass;
+   }
+   Var *pos = getInWeatherPos( componentList );
+   Var *albedo = findTarget( getOutputTargetVarName( ShaderFeature::RenderTarget1 ) );
+   Var *matInfo = findTarget( getOutputTargetVarName( ShaderFeature::RenderTarget2 ) );
+
+   MultiLine *meta = new MultiLine;
+   Var *lie = new Var( "snowLie", "float" );
+   meta->addStatement( new GenOp( "   @ = materialSnow( @, @ );\r\n", new DecOp( lie ), pos, cover ) );
+   meta->addStatement( new GenOp( "   if ( @ > 0.0 )\r\n   {\r\n", lie ) );
+   meta->addStatement( new GenOp( "      applyMaterialSnow( @, @, @ );\r\n", albedo, matInfo, lie ) );
+
+   // The snow smooths the normal map's bumps under it, back toward the surface's own normal
+   Var *gbNormal = (Var*)LangElement::find( "gbNormal" );
+   Var *viewToTangent = (Var*)LangElement::find( "viewToTangent" );
+   if ( fd.features[MFT_NormalMap] && gbNormal && viewToTangent )
+      meta->addStatement( new GenOp( "      @ = (half3)lerp( @, mul( float3( 0.0, 0.0, 1.0 ), @ ), @ * 0.8 );\r\n", gbNormal, gbNormal, viewToTangent, lie ) );
+   meta->addStatement( new GenOp( "   }\r\n" ) );
+   output = meta;
+}
+
+ShaderFeature::Resources SnowCoverHLSL::getResources( const MaterialFeatureData &fd )
+{
+   Resources res;
+   // (one weatherPos, passed by the season's tint where that comes first)
+   if ( fd.features[MFT_isDeferred] && !( fd.features[MFT_SeasonTint] && !fd.features[MFT_ImposterVert] ) )
+      res.numTexReg = 1;
+   return res;
+}
