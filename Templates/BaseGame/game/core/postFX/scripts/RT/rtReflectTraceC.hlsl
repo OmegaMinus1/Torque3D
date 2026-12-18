@@ -181,7 +181,12 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float sprea
    ray.TMin = tMin;
    ray.TMax = tMax;
    RTTraceHit h;
-   RT_TRACE_CLOSEST(RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, ray, h);
+   // In first person the player's body (and its weapon's standard shape) is in the scene for its shadow only,
+   // and the weapon and arms at the eye for the view only (RTSceneManager::_addShapeBase). A reflection away
+   // from the eye (the water, a window) shows the player as others see it: shadow-only in, eye-only out.
+   // From the weapon itself (within RT_VIEW_NEAR of the eye) all of it, as before.
+   const uint mask = dot(origin - eyePosWorld, origin - eyePosWorld) > RT_VIEW_NEAR * RT_VIEW_NEAR ? 0xF7 : 0xFF;
+   RT_TRACE_CLOSEST(RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, ray, h);
    hit = (RTHitInput)0;
    hitT = tMax;
    if (!h.hit)

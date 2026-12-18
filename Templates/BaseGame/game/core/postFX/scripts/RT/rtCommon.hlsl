@@ -58,6 +58,10 @@ float gbufferMetalness(float4 matInfo)
    return (uint(round(matInfo.r * 255.0)) & 6u) != 0 ? 0.0 : matInfo.a;
 }
 
+/// How near the eye a ray must start to be from the first person weapon and arms (m): rays from farther off see
+/// the player's body in their place (rtReflectTraceC traceClosest, rtPathTraceC traceClosest).
+#define RT_VIEW_NEAR 1.2
+
 /// Whether the G-buffer's surface takes RT reflections: a metal, or a shape's wet weather coat (material info
 /// flag 16 with its wetness in bits 5-7, weatherCoat.hlsl), whose water film the probe pass reflects.
 bool gbufferReflects(float4 matInfo)

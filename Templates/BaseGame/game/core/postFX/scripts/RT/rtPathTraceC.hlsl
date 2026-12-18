@@ -310,6 +310,11 @@ float4 viewDir(float3 fwd, float3 rgt, float3 upv, float sx, float sy)
 // rays run sideways through whole fields of cut-out cards, most of a path
 // traced frame's time in a grassy level.
 static bool ptSkipCover = false;
+// A bounce from away from the eye (the water, a window: past RT_VIEW_NEAR): in first person it sees the
+// player as others do, the shadow-only body and its weapon's standard shape, not the weapon and arms at the
+// eye (RTSceneManager::_addShapeBase gives only those masks of exactly 4 and 8). Camera rays, and bounces
+// from the weapon itself, as before.
+static bool ptSeeBody = false;
 // At the first bounce, diffuse rays see ground cover only this far
 // ($RTPathTrace::coverReach), and past it trace on without: the grass
 // around a point shades it, but rays from the ground cross whole fields of
@@ -379,7 +384,7 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneS
       ray.TMax = max(ptCoverReach, tMin);
    for (uint seg = 0; seg < 2; seg++)
    {
-      RT_TRACE_CLOSEST(RAY_FLAG_NONE, ptSkipCover || seg == 1 ? 0xF5 : 0xFB, ray, h);
+      RT_TRACE_CLOSEST(RAY_FLAG_NONE, ptSkipCover || seg == 1 ? 0xF5 : (ptSeeBody ? 0xF7 : 0xFB), ray, h);
       if (h.hit || !reach)
          break;
       ray.TMin = ray.TMax;
@@ -1301,6 +1306,7 @@ bool ptNearShape(float3 o, float3 d, float tMin, float tMax)
 
 PTPath ptCamera(uint2 id, uint pix, uint smp)
 {
+   ptSeeBody = false;   // the camera's rays see the view's own first person shapes
    // The moment in the shutter, then the camera at that moment, its basis
    // made square again.
    const float tm = lerp(shutter.x, shutter.y, rnd(pix, smp, 2));
@@ -1470,6 +1476,7 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    if (bounce == 0 && inWater >= 0)
       firstWater = true;
    ptSkipCover = bounce >= 2;
+   ptSeeBody = bounce > 0 && dot(o - camEye, o - camEye) > RT_VIEW_NEAR * RT_VIEW_NEAR;
    ptCoverReach = bounce == 1 && diffuseRay && coverReach > 0.0 ? coverReach : 1.0e30;
    const float3 V = -d;
    RTHitInput hit;
