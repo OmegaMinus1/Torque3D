@@ -222,6 +222,12 @@ extern "C" { int AmdPowerXpressRequestHighPerformance = 1; }
 // This is build by default using the "StandardMainLoop" toolkit. Feel free
 // to bring code over directly as you need to modify or extend things. You
 // will need to merge against future changes to the SML code if you do this.
+#ifdef TORQUE_OS_MAC
+// The Objective-C runtime's autorelease pools, for a loop written in C++.
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void* pool);
+#endif
+
 S32 TorqueMain(S32 argc, const char **argv)
 {
    // Some handy debugging code:
@@ -247,7 +253,22 @@ S32 TorqueMain(S32 argc, const char **argv)
    }
 
    // Main loop
+#ifdef TORQUE_OS_MAC
+   // Each frame's autoreleased objects go with it. Metal's command buffers
+   // are autoreleased and hold every buffer and texture they use: with no
+   // pool drained, a frame's memory was never given back (11 GB of GPU
+   // memory over 1100 frames of a path traced movie on the M5).
+   for (;;)
+   {
+      void* pool = objc_autoreleasePoolPush();
+      const bool more = StandardMainLoop::doMainLoop();
+      objc_autoreleasePoolPop(pool);
+      if (!more)
+         break;
+   }
+#else
    while(StandardMainLoop::doMainLoop());
+#endif
 
    // Clean everything up.
    StandardMainLoop::shutdown();
