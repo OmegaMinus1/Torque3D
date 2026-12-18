@@ -360,6 +360,9 @@ void RTLighting::_render(const SceneRenderState* state)
    GFXTextureObject* deferred = deferredTarget ? deferredTarget->getTexture() : NULL;
    if (!deferred || !_initShaders())
       return;
+   // Material info, for its hair flag (none: no pixel is hair).
+   NamedTexTarget* matInfoTarget = NamedTexTarget::find("matinfo");
+   GFXTextureObject* matInfo = matInfoTarget ? matInfoTarget->getTexture() : NULL;
    const Point2I size(deferred->getWidth(), deferred->getHeight());
    if (!_sizeTextures(size))
       return;
@@ -435,6 +438,7 @@ void RTLighting::_render(const SceneRenderState* state)
       RTSceneManager::get()->setHitTableConsts(p.shader, c);
       GFX->setShaderConstBuffer(c);
       GFX->setTexture(0, deferred);
+      GFX->setTexture(1, matInfo ? matInfo : GFXTexHandle::ZERO.getPointer());
       GFX->setStorageTexture(0, mRaw);
       GFX->dispatch(traceGroups.x, traceGroups.y, 1);
       GFX->setStorageTexture(0, NULL);

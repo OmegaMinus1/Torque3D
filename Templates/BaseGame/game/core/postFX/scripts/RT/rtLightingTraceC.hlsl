@@ -30,6 +30,7 @@
 #include "rtScene.hlsl"
 
 Texture2D deferredTex : register(t0);
+Texture2D matInfoTex : register(t1);    // material info: its flag 2 marks hair
 // The scene is two structures (RTSceneManager): the static part, rebuilt only
 // when the camera has gone far or something in it changed, and the part
 // rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
@@ -97,6 +98,37 @@ bool occluded(float3 origin, float3 dir, float tMax, out float hitT, float tMin 
    return h.hit;
 }
 
+// Sun light reaching a hair pixel along dir: strands in the way (hair
+// instances) let a share through each, as light scatters on through hair in
+// the path tracer, up to RT_HAIR_SHADOW_CROSSINGS of them; anything else
+// stops it. Hit after hit from the nearest, so a solid occluder behind or
+// before the strands is never skipped.
+#define RT_HAIR_SHADOW_CROSSINGS 4
+#define RT_HAIR_SHADOW_TRANSMIT 0.7
+float hairSunVisibility(float3 origin, float3 dir, float tMin)
+{
+   float visibility = 1.0;
+   RayDesc ray;
+   ray.Origin = origin;
+   ray.Direction = dir;
+   ray.TMin = tMin;
+   ray.TMax = 1.0e5;
+   [loop]
+   for (int k = 0; k <= RT_HAIR_SHADOW_CROSSINGS; k++)
+   {
+      RTTraceHit h;
+      RT_TRACE_CLOSEST(RAY_FLAG_NONE, viewMask(origin, dir), ray, h);
+      if (!h.hit)
+         return visibility;
+      if (rtTablesValid == 0 || h.instanceIndex >= (uint)rtInstanceCount ||
+          rtLoadInstance(h.instanceIndex).kind != RT_KIND_CURVE || k == RT_HAIR_SHADOW_CROSSINGS)
+         return k == RT_HAIR_SHADOW_CROSSINGS ? visibility : 0.0;
+      visibility *= RT_HAIR_SHADOW_TRANSMIT;
+      ray.TMin = h.t + 1e-4;
+   }
+   return visibility;
+}
+
 // How much what lies within tMax occludes an AO ray, by the hit's distance,
 // at hitT. With aoFoliageOpacity at 0 or more, alpha-tested geometry
 // (foliage) is taken for solid and its hits count that much: rays starting
@@ -152,11 +184,30 @@ void main(uint3 id : SV_DispatchThreadID)
    // Off the surface, further for far pixels whose depth is coarser.
    const float3 origin = position + normal * (0.02 + distance * 0.002);
 
+   // Hair: its normal points out of the tuft, so its far side faces away
+   // from the sun but is lit through the strands (lighting.hlsl wraps the
+   // light round it): traced whichever way it faces.
+   const bool hair = (uint(round(matInfoTex.Load(int3(tp, 0)).r * 255.0)) & 2u) != 0;
+
    float visibility = 1.0;
    if (shadowRays > 0)
    {
       visibility = 0.0;
-      if (dot(normal, sunDir) > 0.0)
+      if (hair)
+      {
+         float3 t, b;
+         basis(sunDir, t, b);
+         for (int i = 0; i < shadowRays; i++)
+         {
+            const float2 u = random2(pixel, i);
+            const float r = sqrt(u.x) * sunTanHalfAngle;
+            const float phi = u.y * 6.2831853;
+            const float3 dir = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
+            visibility += hairSunVisibility(origin, dir, viewModelExit(origin, dir));
+         }
+         visibility /= shadowRays;
+      }
+      else if (dot(normal, sunDir) > 0.0)
       {
          float3 t, b;
          basis(sunDir, t, b);
