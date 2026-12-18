@@ -102,17 +102,22 @@ void main(uint3 id : SV_DispatchThreadID)
       const uint key = vk::RawBufferLoad<uint>(hcKeyAddress(slot), 4);
       if (key == 0u)
          continue;
-      const uint4 acc = vk::RawBufferLoad<uint4>(hcAccumAddress(slot), 16);
+      const uint64_t accAddress = hcAccumAddress(slot);
       const uint4 old = vk::RawBufferLoad<uint4>(hcResolvedAddress(slot), 16);
       uint n = old.w & 0xFFFFu;
       uint stale = old.w >> 16;
       float3 light = n > 0u ? asfloat(old.xyz) : float3(0.0, 0.0, 0.0);
-      if (acc.w > 0u)
+      // The sums are taken and emptied in one step each. A plain load and a
+      // store of zero went wrong on Metal: SPIRV-Cross reads a load from a
+      // buffer address where it's used, after the store, so every cell's
+      // light came out 0.
+      const uint added = rtAtomicExchange(accAddress + 12, 0u);
+      if (added > 0u)
       {
-         vk::RawBufferStore<uint4>(hcAccumAddress(slot), uint4(0, 0, 0, 0), 16);
-         const float added = (float)acc.w;
-         light = (light * (float)n + float3(acc.xyz) / HC_FIXED) / ((float)n + added);
-         n = min(n + min(acc.w, 0xFFFFu), min(hcMaxSamples, 0xFFFFu));
+         const float3 sum = float3(rtAtomicExchange(accAddress, 0u), rtAtomicExchange(accAddress + 4, 0u),
+                                   rtAtomicExchange(accAddress + 8, 0u));
+         light = (light * (float)n + sum / HC_FIXED) / ((float)n + (float)added);
+         n = min(n + min(added, 0xFFFFu), min(hcMaxSamples, 0xFFFFu));
          stale = 0u;
       }
       else if (++stale > hcStaleFrames)

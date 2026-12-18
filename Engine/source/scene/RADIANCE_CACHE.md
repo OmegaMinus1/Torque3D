@@ -2,7 +2,7 @@
 
 Goal: `$RTPathTrace::cache = "hash"`. Paths past their first bounce end in a hash-grid radiance cache, the way NVIDIA's SHaRC works, built here from the published technique. It sits next to today's `cacheBounce` (which ends paths in the RTGI probe volume) on Vulkan, D3D12 and Metal.
 
-**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phases 2 to 5 (the update pass, paths ending in the cache, stills without it, settings and debug views) run on Vulkan (RTX 5060, Pacific, 0 validation errors) and compile for D3D12 and Metal. Phases 3 to 6 haven't started.
+**Status 2026-12-18:** All six phases are done. Phase 0 (buffer atomics) and Phase 1 (the cache core) pass their self-tests on Vulkan (RTX 5060) and Metal (Apple M5). Phases 2 to 5 (the update pass, paths ending in the cache, stills without it, settings and debug views) run on Vulkan (0 validation errors) and Metal. Phase 6 measured both (below). Everything compiles for D3D12, which hasn't run (it waits for the Windows session), and the 2080 Ti isn't installed yet.
 
 ## Licence: clean room, nothing from NVIDIA's code
 
@@ -175,11 +175,48 @@ A cache adds bias that accumulation never removes, and the path tracer converges
   * 13: nearby cells at the 1024 cap, far ones lower.
   * Compiles everywhere: all ten variants for SPIR-V, DXIL and MSL.
 
-## Phase 6: measuring (GPU runs, so ask first)
+## Phase 6: measuring
 
-* Outpost against the `5d17c015d` numbers, and an interior lit through openings.
-* Compare: 8-sample noise against a 200-sample reference, ms per sample, and leaks through thin walls.
-* Vulkan (5060 and 2080 Ti), D3D12, Metal on the M5.
+Every run: 1600×900 at quarter resolution (as `5d17c015d` measured), pixel rotation off, `cacheStill` 0 (the cache itself measured, not its still-view fallback), bloom and lens dirt off, the camera and time frozen, the GPU to itself. Noise and bias are on the final (denoised, tone-mapped) picture, 0-255, against a 1000-sample reference without the cache; a 200-sample reference differs from that one by RMSE 1.8 (the room) and 2.6 (Outpost), the floor under these numbers.
+
+**The interior:** a closed 8×8×4 m room built at run time from `Prototyping:CubePrimitive_shape` boxes in `Empty_Terrain`. Its one opening is a 3.6×2.4 m window in the wall facing the sun (azimuth 84°, elevation 54°); the camera stands in the far corner. (That cube's mesh spans y 0 to 1 and z ±0.5, though its box says y ±0.5 and z 0 to 1; scripts placing it must allow for that.)
+
+### Vulkan, RTX 5060 (2026-12-18), 0 validation errors
+
+| Scene | Trace ms/frame, off → on | Cache passes | 8-sample RMSE, off → on | Bias at 1000 samples | Cells |
+|---|---|---|---|---|---|
+| Room, defaults | 0.91 → 0.74 | 0.12 | 9.46 → 8.10 (−14%) | +2.39 (+1.5%) | 11 k |
+| Room, `cacheFootprint` 1 | 0.91 → 0.72 | 0.12 | 9.46 → 7.77 (−18%) | +1.97 at 200 | 11 k |
+| Room, 24 bounces | → 1.06 | 0.29 | 6.40 → 5.01 (−22%) | +0.44 (+0.2%) | |
+| Outpost, spawn view | 2.18 → 2.22 | 0.55 | 7.85 → 7.79 | −0.07 | 53 k |
+| Pacific, full res (Phase 3) | 10.59 → 10.55 | 0.88 | 5.71 → 5.71 | −0.01 at 256 | 78 k |
+
+* **Interiors gain, outdoors don't.** In the room the trace is 19% faster (5% after the cache's own passes) and the 8-sample picture 14-22% less noisy. Outdoors, paths are short already: little to save, and the update pass is a net cost of 0.5-0.9 ms.
+* **The room's +1.5% is the bounce limit, not a leak.** With the default 4 diffuse bounces, a path that reads the cache at its second bounce gets a cell filled by update paths recorded from their first, so it carries bounces the limit would cut. With 24 bounces for both, the room is 26% brighter (the limit was losing a fifth of its light) and the cache is within 0.2% of the reference. The rest is the cells blurring the darkening along the corners, where walls meet.
+* **The clamp isn't it:** `$RTPathTrace::clamp` 0 left the gap where it was.
+* **`cacheFootprint` 1** traded a little bias (less tracing near corners) for 4% less noise in the room; 2 stays the default.
+* **Compared with `cacheBounce` (`5d17c015d`):** those numbers (68.5 ms a sample) came from other hardware, before the 5060 arrived, and an unknown view, so not directly comparable. The pattern matches: the GI volume too saved little outdoors (−4% time, −3% noise).
+* **Follow-up to consider, not done:** 4 diffuse bounces lose a fifth of a closed room's light. The cache with `cacheStill` puts it back while moving, then the still view converges to the darker truncated picture, so a closed room steps darker when the camera stops. Raising `diffuseBounces` (it costs little indoors with the cache) or keeping the cache's extra bounces for stills are options.
+
+### Metal, Apple M5 (2026-12-18)
+
+The cache's self-test failed on Metal at first: every cell held light 0. The resolve pass read a cell's sums with plain loads and then stored zeros over them; SPIRV-Cross's Metal output reads a load from a buffer address where the value is used, which was after the store. It now takes and empties each word with one atomic exchange (`rtHashCacheC.hlsl`), the same on every backend; the self-tests pass on Metal and Vulkan, and Vulkan's room numbers didn't move.
+
+Metal gives no GPU times here and holds 60 frames a second, so speed is the wall time of 1000 samples.
+
+| Scene | 1000 samples, off → on | 8-sample RMSE, off → on | Bias at 1000 samples | Cells |
+|---|---|---|---|---|
+| Room, defaults | 17.4 s → 16.7 s | 9.49 → 8.08 (−15%) | +2.30 | 11 k |
+| Room, `cacheFootprint` 1 | | 9.49 → 7.82 (−18%) | +1.88 at 200 | 11 k |
+| Outpost, spawn view | 29.4 s → 31.2 s | 7.90 → 7.83 | −0.07 | 54 k |
+
+Metal and Vulkan agree: their 1000-sample room references differ by RMSE 0.6.
+
+(A side finding, not the cache's: on this Mac build any script `eval()` crashes in the TorqueScript scanner (`CMDgetc`), even `eval("$a = 1;")` from a scheduled function. The Metal tests set their settings with `setVariable` instead.)
+
+### Still to run
+
+* The 2080 Ti once it's in. D3D12 on the Windows session.
 
 ## Risks
 
