@@ -2,7 +2,7 @@
 
 Goal: `$RTPathTrace::cache = "hash"`. Paths past their first bounce end in a hash-grid radiance cache, the way NVIDIA's SHaRC works, built here from the published technique. It sits next to today's `cacheBounce` (which ends paths in the RTGI probe volume) on Vulkan, D3D12 and Metal.
 
-**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phases 2 to 4 (the update pass, paths ending in the cache, and stills without it) run on Vulkan (RTX 5060, Pacific, 0 validation errors) and compile for D3D12 and Metal. Phases 3 to 6 haven't started.
+**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phases 2 to 5 (the update pass, paths ending in the cache, stills without it, settings and debug views) run on Vulkan (RTX 5060, Pacific, 0 validation errors) and compile for D3D12 and Metal. Phases 3 to 6 haven't started.
 
 ## Licence: clean room, nothing from NVIDIA's code
 
@@ -144,10 +144,36 @@ A cache adds bias that accumulation never removes, and the path tracer converges
   * Turning the camera 0.02 rad: 8 more updates, then still again and dropped again.
   * `cacheStill` 0 on a still view: the updates went on (8 → 122 → 271).
 
-## Phase 5: settings and debug
+## Phase 5: settings and debug (runs on Vulkan)
 
-* Settings: `cacheSize`, `cacheFrames`, `cacheStale`, `cacheScale` (cell size).
-* An `RTDebugPostFX` mode that colours each hash cell.
+- [x] **Settings**, all `$RTPathTrace::`, each documented in the engine:
+
+  | Setting | Default | What |
+  |---|---|---|
+  | `cache` | `"off"` | `"hash"` runs the cache |
+  | `cacheSize` | 20 | slots, as a power of two (2^20: 36 MB) |
+  | `cacheScale` | 0.25 | the smallest cell's side, metres |
+  | `cacheAngle` | 0.01 | a cell's side as a share of its distance |
+  | `cacheSamples` | 1024 | the most samples an average holds |
+  | `cacheStale` | 64 | frames without samples before a cell empties |
+  | `cacheStride` | 4 | the update pass traces one pixel in stride² |
+  | `cacheFootprint` | 2 | cells a path's cone covers before it ends in the cache |
+  | `cacheMinSamples` | 8 | samples a cell holds before paths end in it |
+  | `cacheStill` | 8 | still frames before the average drops the cache (0 never) |
+
+  `cacheFrames` in the first plan became `cacheSamples` (an average capped by samples, not frames).
+- [x] **Debug views:** path tracer `$RTPathTrace::debug` 11-13 rather than an `RTDebugPostFX` mode (the cache lives in the path tracer, and its debug modes already show the first hit). The cache keeps updating under them.
+  * 11: each cell a colour (its key's hash).
+  * 12: the light a path would take from the cell: the surface's diffuse colour lit by it; black where it has no samples.
+  * 13: samples a cell holds: dark red under `cacheMinSamples`, then blue through green to red at `cacheSamples`.
+  * The denoiser takes the first hit's colour out and puts it back, so textures show through 11 and 13.
+  * Debug 9 and 10 (timing) still pick the bench kernel; 11 and up no longer do.
+- [x] **`getPathTraceCacheStats()`** (Phase 2) gives cells, samples, fresh cells, slots and updates.
+- [x] **GPU run, 2026-12-18:** RTX 5060, Vulkan with validation, Pacific. 0 validation errors.
+  * 11 shows cells growing with distance: small squares at the feet, larger ones away.
+  * 12 is the picture without the sun's direct light, as it should be (the cache holds the sky and bounces).
+  * 13: nearby cells at the 1024 cap, far ones lower.
+  * Compiles everywhere: all ten variants for SPIR-V, DXIL and MSL.
 
 ## Phase 6: measuring (GPU runs, so ask first)
 

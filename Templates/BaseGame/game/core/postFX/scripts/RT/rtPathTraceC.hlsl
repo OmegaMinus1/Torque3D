@@ -318,6 +318,35 @@ uniform float coverReach;
 static float ptCoverReach = 1.0e30;
 
 #include "rtHashCache.hlsl"
+
+// $RTPathTrace::debug 11-13: the radiance cache at a surface. 11 its cell, a
+// colour each; 12 the light a path would take from it (the surface's
+// diffuse colour lit by the cell; black: no samples yet); 13 the cell's
+// samples: dark red under cacheMinSamples, then blue through green to red
+// at hcMaxSamples.
+float3 ptCacheDebug(RTSurface s, uint mode)
+{
+   if (mode == 11)
+   {
+      const uint h = hcMix(hcKey(s.P, s.Ng));
+      return rtToLinear(float3(h & 255u, (h >> 8) & 255u, (h >> 16) & 255u) / 255.0 * 0.8 + 0.2);
+   }
+   float3 e;
+   uint n;
+   if (!hcGet(s.P, s.Ng, e, n))
+      return 0;
+   if (mode == 12)
+   {
+      const float3 f0c = lerp(0.04, max(rtToLinear(s.baseColor), 0.04), s.metalness);
+      return s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e;
+   }
+   if (n < (uint)max(cacheMinSamples, 1))
+      return float3(0.15, 0.0, 0.0);
+   const float t = saturate(log2((float)n) / log2((float)max(hcMaxSamples, 2u)));
+   return rtToLinear(t < 0.5 ? lerp(float3(0, 0, 1), float3(0, 1, 0), t * 2.0)
+                             : lerp(float3(0, 1, 0), float3(1, 0, 0), t * 2.0 - 1.0));
+}
+
 #ifdef PT_CACHE_UPDATE
 // The radiance cache's update pass (below): the surface a bounce met, and
 // whether its light belongs in the cache (not water, hair, or a ray on
@@ -1645,7 +1674,9 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
 #endif
    if (bounce == 0 && ptDebug > 0 && water < 0)
    {
-      if (ptDebug <= 3)
+      if (ptDebug >= 11 && ptDebug <= 13)
+         rad = ptCacheDebug(s, (uint)ptDebug);
+      else if (ptDebug <= 3)
          rad = light;
       else if (ptDebug == 4)
          rad = rtToLinear(s.baseColor);

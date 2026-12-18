@@ -144,7 +144,7 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::godRaysEccentricity", TypeF32, &RTPathTrace::smGodRaysEccentricity, "How much of the air's scattering goes forward (Henyey-Greenstein g, -1 to 1; 0.7 by default): higher, the shafts brighten looking toward the sun.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysDensity", TypeF32, &RTPathTrace::smGodRaysDensity, "The air's scattering per metre for god rays; 0 (the default) takes the level's fog density.\n@ingroup Rendering" },
          { "$RTPathTrace::foliage", TypeF32, &RTPathTrace::smFoliage, "Light leaves and grass (alpha-tested and blended surfaces) let through to their other side, as a share of what they reflect diffusely (0-1; 0.5 by default): the glow under a canopy and of backlit leaves. 0 makes them opaque cards.\n@ingroup Rendering" },
-         { "$RTPathTrace::debug", TypeS32, &RTPathTrace::smDebug, "Show one part of the first hit's shading instead of the picture: 1 sun light on grey (light and shadow), 2 sun shadow alone, 3 local lights on grey, 4 albedo, 5 shading normal, 6 ambient occlusion; for timing, 9 the camera rays alone (a small kernel, cut-outs tested), 10 the same with every triangle opaque. 0 (the default) off.\n@ingroup Rendering" },
+         { "$RTPathTrace::debug", TypeS32, &RTPathTrace::smDebug, "Show one part of the first hit's shading instead of the picture: 1 sun light on grey (light and shadow), 2 sun shadow alone, 3 local lights on grey, 4 albedo, 5 shading normal, 6 ambient occlusion; for timing, 9 the camera rays alone (a small kernel, cut-outs tested), 10 the same with every triangle opaque; with cache \"hash\", the radiance cache at the first hit: 11 its cells, a colour each, 12 the light paths would take from it (black: none yet), 13 the samples each cell holds (dark: under cacheMinSamples, then blue to red at cacheSamples). 0 (the default) off.\n@ingroup Rendering" },
          { "$RTPathTrace::godRaysReach", TypeF32, &RTPathTrace::smGodRaysReach, "How far along a camera ray god rays gather, in metres (1000 by default).\n@ingroup Rendering" },
          { "$RTPathTrace::lights", TypeS32, &RTPathTrace::smLights, "Point and spot lights, nearest the camera first (0-32).\n@ingroup Rendering" },
          { "$RTPathTrace::fov", TypeF32, &RTPathTrace::smFov, "Vertical field of view, degrees, for the \"perspective\" projection.\n@ingroup Rendering" },
@@ -969,7 +969,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
          // The radiance cache: this frame's update paths add to it, then the
          // traced paths end in it.
          // Still (cacheStill), neither: the cache holds, frozen, till the view moves.
-         const bool cacheRun = _cacheOn() && smDebug == 0 && !mCacheStill && mCache.prepare();
+         const bool cacheDebug = smDebug >= 11 && smDebug <= 13;
+         const bool cacheRun = _cacheOn() && (smDebug == 0 || cacheDebug) && !mCacheStill && mCache.prepare();
          const bool cacheRead = cacheRun;
          // The passes' constants (all the same, but for the split passes'
          // own).
@@ -1056,8 +1057,9 @@ void RTPathTrace::_render(const SceneRenderState* state)
             rt->setHitTableConsts(p.shader, c);
          };
          const U32 pathPixels = U32(viewportParam.z) * U32(viewportParam.w);
-         const bool split = smSplit && mCamera.shader && RTPathTrace::smDebug < 9 && _sizePaths(pathPixels);
-         Pass& p = RTPathTrace::smDebug >= 9 && mBench.shader ? mBench : mTrace;
+         const bool bench = smDebug == 9 || smDebug == 10;
+         const bool split = smSplit && mCamera.shader && !bench && _sizePaths(pathPixels);
+         Pass& p = bench && mBench.shader ? mBench : mTrace;
          if (split)
          {
             Pass* passes[4] = { &mCamera, &mBounce, &mLight, &mFinish };
@@ -1101,6 +1103,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
             setConsts(u);
             // Its own paths trace to their end: what the cache learns.
             u.consts->setSafe(u.shader->getShaderConstHandle("$ptCache"), 0);
+            u.consts->setSafe(u.shader->getShaderConstHandle("$ptDebug"), 0);
             const S32 stride = mClamp(smCacheStride, 1, 16);
             u.consts->setSafe(u.shader->getShaderConstHandle("$cacheStride"), stride);
             u.consts->setSafe(u.shader->getShaderConstHandle("$cacheFrame"), (S32)mCacheFrame++);
