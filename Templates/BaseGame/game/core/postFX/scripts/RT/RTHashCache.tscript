@@ -1,0 +1,33 @@
+// The path tracer's radiance cache (RTHashCache, Engine/source/scene/rtHashCache.cpp;
+// scene/RADIANCE_CACHE.md). Its settings are $RTPathTrace::cache*.
+
+singleton ShaderData( RTHashCacheClearShader )
+{
+   DXComputeShaderFile = "./rtHashCacheC.hlsl";
+   defines = "HC_STAGE=1";
+};
+
+singleton ShaderData( RTHashCacheResolveShader )
+{
+   DXComputeShaderFile = "./rtHashCacheC.hlsl";
+   defines = "HC_STAGE=2";
+};
+
+// rtHashCacheSelfTest() (Engine/source/scene/rtHashCacheTest.cpp).
+singleton ShaderData( RTHashCacheTestUpdateShader )
+{
+   DXComputeShaderFile = "./rtHashCacheTestC.hlsl";
+   defines = "HC_TEST=1";
+};
+
+singleton ShaderData( RTHashCacheTestQueryShader )
+{
+   DXComputeShaderFile = "./rtHashCacheTestC.hlsl";
+   defines = "HC_TEST=2";
+};
+
+singleton ShaderData( RTHashCacheTestReadShader )
+{
+   DXComputeShaderFile = "./rtHashCacheTestC.hlsl";
+   defines = "HC_TEST=3";
+};

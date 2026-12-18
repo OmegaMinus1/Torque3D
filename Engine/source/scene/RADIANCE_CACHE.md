@@ -2,7 +2,7 @@
 
 Goal: `$RTPathTrace::cache = "hash"`. Paths past their first bounce end in a hash-grid radiance cache, the way NVIDIA's SHaRC works, built here from the published technique. It sits next to today's `cacheBounce` (which ends paths in the RTGI probe volume) on Vulkan, D3D12 and Metal.
 
-**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phases 1 to 6 haven't started.
+**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phases 2 to 6 haven't started.
 
 ## Licence: clean room, nothing from NVIDIA's code
 
@@ -37,13 +37,35 @@ This fork is MIT and ships its HLSL as source, so none of SHaRC's code may be co
 - [x] **D3D12 compile through the real rewriter** (`dxilCompileFile` in a `-dedicated` run, with `TORQUE_SM=50 TORQUE_D3D12=1` and the bindless bases): both stages compile, 2472 and 2276 bytes of DXIL. Without `TORQUE_D3D12=1`, `dxilCompileFile` compiles the Vulkan branch and fails on `vk::BufferPointer`, which is expected.
 - [ ] Run it on the 2080 Ti, on D3D12 (Windows) and on Metal (M5). These need GPU runs, so ask first.
 
-## Phase 1: cache core (`RT/rtHashCache.hlsl`)
+## Phase 1: cache core (passes on Vulkan)
 
-* **Key:** 32 bits. The position is snapped at a level that grows with log distance from the camera, plus the normal's octant (or a coarser normal code).
-* **Lookup:** linear probing over a bounded number of steps, with a slot claimed by `rtAtomicCompareExchange`. A key of 0 means empty.
-* **Accumulation:** per cell, fixed-point `uint` R, G, B and a sample count, added with `rtAtomicAdd`. Pick the scale so one frame's adds can't overflow.
-* **Resolve (compute, one thread a cell):** blend into a history capped at `cacheFrames`, evict cells untouched for `cacheStale` frames, and clear the accumulation buffer.
-* **Size:** 2^20 cells × (4 B key + 16 B accumulation + 16 B resolved) ≈ 38 MB by default, set by `cacheSize`.
+- [x] `RT/rtHashCache.hlsl`:
+  * **Cells:** cubes `cacheScale` metres a side near the camera (0.25 m), doubling with distance so they stay about `cacheAngle` of it (1%), over 16 levels. Each is split into six faces by the axis and sign the normal leans along most.
+  * **Key:** a 32-bit hash of level, face and integer coordinates; 0 means an empty slot. A second hash picks the first of 8 slots to probe.
+  * **`hcClaim`:** looks for the key in all 8 slots first (one before it may have been emptied since), then takes an empty one with `rtAtomicCompareExchange`.
+  * **`hcAdd`:** fixed point at 1024 to a unit, stochastic rounding (unbiased), a light clamp of 256 a channel, and four `rtAtomicAdd`s.
+  * **`hcGet` / `hcGetJittered`:** jitter within the surface's plane, up to half a cell, so cell boundaries blend instead of showing as blocks.
+  * **Buffer:** keys (4 B), accum (16 B) and resolved (16 B, with the average as floats plus 16 bits of samples and 16 bits of frames since the last sample). 36 B a slot.
+- [x] `RT/rtHashCacheC.hlsl`: clear and resolve. Each runs 65,536 threads striding over the slots. Resolve folds accum into the average, weighted by samples and capped at `cacheSamples`; empties a slot after `cacheStale` frames without samples; and zeroes accum.
+- [x] `scene/rtHashCache.{h,cpp}` (`RTHashCache`): the buffer, `prepare()` (recreates and clears when the size changes), `clear()`, `resolve()` and `setConsts(shader, consts, camera)`.
+  * Settings: `$RTPathTrace::cacheSize` (log2, 20), `cacheScale` (0.25), `cacheAngle` (0.01), `cacheSamples` (1024), `cacheStale` (64).
+  * This replaces the earlier plan's `cacheFrames`. The cap counts samples, so a cell's history doesn't depend on how many samples a frame brings.
+- [x] `rtHashCacheSelfTest()` (`scene/rtHashCacheTest.cpp`, `RT/rtHashCacheTestC.hlsl`, `RT/RTHashCache.tscript`), on a cache of its own (4096 slots, cap 100, stale 4) with 300 points 40 m apart, up to about 520 m out (cells 0.25–8 m):
+  * one frame
+  * two frames blended and capped (128 → 100)
+  * kept for 4 frames without samples, emptied on the 5th
+  * slots taken again after emptying
+  * cleared
+  * 16 slots for 300 cells: at most 16 found, none mixed up
+
+  The opposite face must never be found.
+- [x] Compile-checked on 2026-12-18:
+  * SPIR-V passes `spirv-val`.
+  * DXIL compiles through the real rewriter (`dxilCompileFile`, `-dedicated`).
+  * MSL compiles with `newLibraryWithSource` on the M5, once the engine's own `as_type<device T*>` → `reinterpret_cast` fix is applied (`gfxMetalShader.mm`).
+- [x] **Vulkan, RTX 5060**, 2026-12-18: `rtHashCacheSelfTest()` passed every step, 0 validation errors, and `dxilCheckShaders()` reported 0 of 23 stages failed. In the 16-slot step, all 16 slots were taken and all 16 cells came back right.
+- [ ] Run it on the 2080 Ti, D3D12 and Metal (ask first).
+- [ ] No occupancy stats yet: there's no buffer readback. Add a counter for Phase 5's debug view.
 
 ## Phase 2: update pass
 
