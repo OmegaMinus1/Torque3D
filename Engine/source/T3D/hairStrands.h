@@ -38,6 +38,7 @@
 
 class BaseMatInstance;
 class Material;
+class TSShapeInstance;
 
 /// Strands of hair: a ball of fur grown from a seed, or strands read from a
 /// .hair file (Cem Yuksel's format), for the ray traced views
@@ -85,7 +86,8 @@ public:
       Vector<Point3F> points;
       Vector<F32> radii;
       Vector<U32> segments;
-      U32 version = 0;
+      U32 version = 0;   ///< Changes with the strands themselves (count, segments): a rebuild.
+      U32 pose = 0;      ///< Skinned: changes as they move (same strands, new points), 0 for strands that don't.
    };
    const Curves& getCurves();
 
@@ -105,6 +107,12 @@ protected:
    bool _loadFile();
    /// Mounted: place the strands on the mount's node as it is posed now.
    void _followMount();
+   /// Skinned: each strand takes the bone weights of the skin vertex nearest
+   /// its root (up to four), its points held in the shape's space.
+   bool _bindSkin(TSShapeInstance* shape);
+   /// Skinned: the strands as the shape is posed now, in its space.
+   void _skin(TSShapeInstance* shape, SceneObject* mount);
+   void _fillLineVerts(GFXVertexPNT* v);
    void _updateBox();
    void _updateMaterial();
    void _buildLines();
@@ -124,6 +132,28 @@ protected:
    F32 mFileScale;               ///< Its units to metres.
    bool mFileYUp;                ///< Its y axis up (turned to z up).
    StringTableEntry mAttachNode; ///< Mounted: the mount's node to follow (none: the mount point).
+   bool mSkinned;                ///< Mounted: bend with the mount's skin, by its bones' weights.
+
+   struct SkinBone
+   {
+      S32 node;
+      MatrixF invBind;   ///< Shape space to the bone's, at bind.
+   };
+   struct StrandSkin
+   {
+      U32 first, count;  ///< Its points.
+      U32 bones;         ///< How many of bone/weight it uses.
+      U16 bone[4];       ///< Into mSkinBones.
+      F32 weight[4];
+   };
+   Vector<SkinBone> mSkinBones;
+   Vector<StrandSkin> mStrandSkin;
+   Vector<Point3F> mRestPoints;     ///< The strands in their skin's own space, as its bind vertices are.
+   const void* mSkinShape;          ///< The TSShape it was bound to.
+   U32 mSkinVersion;                ///< And the strands' version.
+   U32 mLinePose;                   ///< The pose the raster's lines hold.
+   Vector<MatrixF> mLastBones;      ///< The bones it was last skinned by (unchanged: no new pose).
+   Point3F mLastScale;
    LinearColorF mHairColor;
    F32 mRoughness;           ///< Longitudinal roughness (beta_m): how far highlights spread along the strand.
    F32 mAzimuthalRoughness;  ///< Azimuthal roughness (beta_n): how far light spreads around it.

@@ -28,6 +28,8 @@
 #include "T3D/shapeBase.h"
 #include "T3D/tsStatic.h"
 #include "ts/tsShapeInstance.h"
+#include "ts/tsMesh.h"
+#include "platform/threads/parallelFor.h"
 #include "console/engineAPI.h"
 #include "core/stream/bitStream.h"
 #include "gfx/gfxDevice.h"
@@ -69,6 +71,10 @@ HairStrands::HairStrands()
    mFileScale = 1.0f;
    mFileYUp = false;
    mAttachNode = StringTable->EmptyString();
+   mSkinned = false;
+   mSkinShape = NULL;
+   mSkinVersion = 0;
+   mLinePose = 0;
    mHairColor.set(0.30f, 0.17f, 0.08f, 1.0f);
    mRoughness = 0.3f;
    mAzimuthalRoughness = 0.3f;
@@ -105,6 +111,10 @@ void HairStrands::initPersistFields()
    addField("attachNode", TypeString, Offset(mAttachNode, HairStrands),
             "Mounted on a shape: the shape's node (bone) to follow as it animates, e.g. \"Head\". Empty: the "
             "mount point the mount node names.");
+   addField("skinned", TypeBool, Offset(mSkinned, HairStrands),
+            "Mounted on a skinned shape: the strands bend with its skin. Each takes the bone weights of the skin "
+            "vertex nearest its root; the strands are placed in the shape's space (by mountPos and mountRot) as "
+            "it stands at bind. attachNode is then unused.");
    endGroup("Attach");
    addGroup("Look");
    addField("hairColor", TypeColorF, Offset(mHairColor, HairStrands), "Colour of the strands.");
@@ -181,6 +191,7 @@ U32 HairStrands::packUpdate(NetConnection* conn, U32 mask, BitStream* stream)
       stream->write(mFileScale);
       stream->writeFlag(mFileYUp);
       stream->writeString(mAttachNode);
+      stream->writeFlag(mSkinned);
       stream->write(mHairColor.red);
       stream->write(mHairColor.green);
       stream->write(mHairColor.blue);
@@ -218,6 +229,7 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
       stream->read(&mFileScale);
       mFileYUp = stream->readFlag();
       mAttachNode = stream->readSTString();
+      mSkinned = stream->readFlag();
       stream->read(&mHairColor.red);
       stream->read(&mHairColor.green);
       stream->read(&mHairColor.blue);
@@ -463,8 +475,284 @@ bool HairStrands::writeHairFile(const char* path)
 
 void HairStrands::advanceTime(F32 timeDelta)
 {
-   if (isClientObject() && isMounted())
+   // Once a frame, before the ray traced scene gathers (and the shapes
+   // pose again as they draw): the pose its skinned shapes take too.
+   if (!isClientObject() || !isMounted())
+      return;
+   SceneObject* mount = getObjectMount();
+   TSShapeInstance* shape = NULL;
+   if (ShapeBase* sb = dynamic_cast<ShapeBase*>(mount))
+      shape = sb->getShapeInstance();
+   else if (TSStatic* ts = dynamic_cast<TSStatic*>(mount))
+      shape = ts->getShapeInstance();
+   if (mSkinned && shape && _bindSkin(shape))
+      _skin(shape, mount);
+   else
       _followMount();
+}
+
+bool HairStrands::_bindSkin(TSShapeInstance* si)
+{
+   const Curves& curves = getCurves();
+   const TSShape* shape = si->getShape();
+   if (curves.segments.empty() || si->mNodeTransforms.empty())
+      return false;
+   if (mSkinShape == shape && mSkinVersion == curves.version && !mStrandSkin.empty())
+      return true;
+   mSkinShape = shape;
+   mSkinVersion = curves.version;
+   mSkinBones.clear();
+   mStrandSkin.clear();
+   mRestPoints.clear();
+   mLastBones.clear();
+
+   // The skins' vertices at bind (each object's finest mesh), and their weights.
+   struct SkinVert
+   {
+      const TSSkinMesh* mesh;
+      const TSSkinMesh::BatchData::BatchedVertex* op;
+   };
+   Vector<SkinVert> verts;
+   for (S32 o = 0; o < shape->objects.size(); o++)
+   {
+      const TSShape::Object& obj = shape->objects[o];
+      if (obj.numMeshes <= 0)
+         continue;
+      TSMesh* mesh = shape->meshes[obj.startMeshIndex];
+      if (!mesh || mesh->getMeshType() != TSMesh::SkinMeshType)
+         continue;
+      TSSkinMesh* skin = static_cast<TSSkinMesh*>(mesh);
+      skin->createSkinBatchData();
+      for (S32 v = 0; v < skin->batchData.vertexBatchOperations.size(); v++)
+      {
+         const TSSkinMesh::BatchData::BatchedVertex& op = skin->batchData.vertexBatchOperations[v];
+         if (op.vertexIndex >= 0 && op.vertexIndex < skin->batchData.initialVerts.size() && op.transformCount > 0)
+            verts.push_back({ skin, &op });
+      }
+   }
+   if (verts.empty())
+   {
+      Con::warnf("HairStrands %d: skinned, but its mount has no skin", getId());
+      return false;
+   }
+
+   // The skins' vertices are kept in their meshes' own space (before the
+   // shape's axis turn, say); the bones take them to the shape's. Where
+   // they stand in it at rest, posed by the shape's default transforms.
+   Vector<Point3F> restVerts;
+   restVerts.setSize(verts.size());
+   for (S32 v = 0; v < verts.size(); v++)
+   {
+      const TSSkinMesh::BatchData& bd = verts[v].mesh->batchData;
+      const TSSkinMesh::BatchData::BatchedVertex& op = *verts[v].op;
+      const Point3F& src = bd.initialVerts[op.vertexIndex];
+      Point3F sum(0, 0, 0);
+      F32 total = 0.0f;
+      for (S32 t = 0; t < op.transformCount; t++)
+      {
+         const S32 ti = op.transform[t].transformIndex;
+         if (ti < 0 || ti >= bd.nodeIndex.size())
+            continue;
+         MatrixF m;
+         shape->getNodeWorldTransform(bd.nodeIndex[ti], &m);
+         m.mul(bd.initialTransforms[ti]);
+         Point3F p;
+         m.mulP(src, &p);
+         sum += p * op.transform[t].weight;
+         total += op.transform[t].weight;
+      }
+      restVerts[v] = total > 0.0f ? sum / total : src;
+   }
+
+   // The strands in the shape's space, at rest.
+   mRestPoints.setSize(curves.points.size());
+   for (U32 i = 0; i < curves.points.size(); i++)
+      mMount.xfm.mulP(curves.points[i], &mRestPoints[i]);
+
+   // Strands: runs of segments whose points follow on.
+   for (U32 i = 0; i < curves.segments.size(); i++)
+   {
+      if (i == 0 || curves.segments[i] != curves.segments[i - 1] + 1)
+      {
+         StrandSkin st;
+         dMemset(&st, 0, sizeof(st));
+         st.first = curves.segments[i];
+         st.count = 1;
+         mStrandSkin.push_back(st);
+      }
+      mStrandSkin.last().count++;
+   }
+
+   // The nearest skin vertex to each root.
+   Vector<S32> nearest;
+   nearest.setSize(mStrandSkin.size());
+   parallelFor(0, mStrandSkin.size() - 1, [&](S32 from, S32 to)
+   {
+      for (S32 s = from; s <= to; s++)
+      {
+         const Point3F& root = mRestPoints[mStrandSkin[s].first];
+         F32 best = F32_MAX;
+         S32 bestV = 0;
+         for (S32 v = 0; v < verts.size(); v++)
+         {
+            const F32 d = (restVerts[v] - root).lenSquared();
+            if (d < best)
+            {
+               best = d;
+               bestV = v;
+            }
+         }
+         nearest[s] = bestV;
+      }
+   }, 64);
+
+   // Its four heaviest bones, by node (shared by all the skins).
+   for (U32 s = 0; s < mStrandSkin.size(); s++)
+   {
+      const SkinVert& sv = verts[nearest[s]];
+      const TSSkinMesh::BatchData::BatchedVertex& op = *sv.op;
+      const TSSkinMesh::BatchData& bd = sv.mesh->batchData;
+      StrandSkin& st = mStrandSkin[s];
+      F32 total = 0.0f;
+      for (S32 t = 0; t < op.transformCount; t++)
+      {
+         const S32 ti = op.transform[t].transformIndex;
+         const F32 w = op.transform[t].weight;
+         if (ti < 0 || ti >= bd.nodeIndex.size() || w <= 0.0f)
+            continue;
+         // Lightest out when full.
+         U32 slot = st.bones;
+         if (st.bones == 4)
+         {
+            slot = 0;
+            for (U32 k = 1; k < 4; k++)
+               if (st.weight[k] < st.weight[slot])
+                  slot = k;
+            if (st.weight[slot] >= w)
+               continue;
+         }
+         else
+            st.bones++;
+         const S32 node = bd.nodeIndex[ti];
+         U32 b = 0;
+         while (b < mSkinBones.size() && mSkinBones[b].node != node)
+            b++;
+         if (b == mSkinBones.size())
+            mSkinBones.push_back({ node, bd.initialTransforms[ti] });
+         st.bone[slot] = (U16)b;
+         st.weight[slot] = w;
+      }
+      for (U32 k = 0; k < st.bones; k++)
+         total += st.weight[k];
+      for (U32 k = 0; k < st.bones; k++)
+         st.weight[k] = total > 0.0f ? st.weight[k] / total : 1.0f / st.bones;
+   }
+   // Each strand's points in its skin's own space: undone by its bones'
+   // blend at rest, so its pose's blend puts them back where the skin went.
+   Vector<MatrixF> restBones;
+   restBones.setSize(mSkinBones.size());
+   for (U32 b = 0; b < mSkinBones.size(); b++)
+   {
+      shape->getNodeWorldTransform(mSkinBones[b].node, &restBones[b]);
+      restBones[b].mul(mSkinBones[b].invBind);
+   }
+   for (U32 s = 0; s < mStrandSkin.size(); s++)
+   {
+      const StrandSkin& st = mStrandSkin[s];
+      F32 m[16] = { 0 };
+      for (U32 k = 0; k < st.bones; k++)
+      {
+         const F32* src = restBones[st.bone[k]];
+         for (U32 e = 0; e < 16; e++)
+            m[e] += src[e] * st.weight[k];
+      }
+      MatrixF toSkin;
+      dMemcpy((F32*)toSkin, m, sizeof(m));
+      if (!toSkin.fullInverse())
+         toSkin.identity();
+      for (U32 i = st.first; i < st.first + st.count; i++)
+         toSkin.mulP(mRestPoints[i]);
+   }
+   Con::printf("HairStrands %d: skinned %u strands to %u bones over %u skin vertices", getId(), mStrandSkin.size(),
+               mSkinBones.size(), verts.size());
+   return true;
+}
+
+void HairStrands::_skin(TSShapeInstance* si, SceneObject* mount)
+{
+   // The bones as posed, from bind.
+   static Vector<MatrixF> mats;
+   mats.setSize(mSkinBones.size());
+   for (U32 b = 0; b < mSkinBones.size(); b++)
+   {
+      const S32 node = mSkinBones[b].node;
+      if (node >= 0 && node < si->mNodeTransforms.size())
+         mats[b].mul(si->mNodeTransforms[node], mSkinBones[b].invBind);
+      else
+         mats[b].identity();
+   }
+   const Point3F scale = mount->getScale();
+   // Posed as last time: the strands stand as they are.
+   const MatrixF& world = mount->getRenderTransform();
+   bool same = mats.size() == mLastBones.size() && mLastScale == scale;
+   for (U32 b = 0; same && b < mats.size(); b++)
+      for (U32 e = 0; same && e < 16; e++)
+         same = ((const F32*)mats[b])[e] == ((const F32*)mLastBones[b])[e];
+   if (same)
+   {
+      bool moved = false;
+      for (U32 e = 0; !moved && e < 16; e++)
+         moved = ((const F32*)world)[e] != ((const F32*)getRenderTransform())[e];
+      if (moved)
+      {
+         Parent::setTransform(world);
+         setRenderTransform(world);
+      }
+      return;
+   }
+   mLastBones = mats;
+   mLastScale = scale;
+   Vector<Point3F>& out = mCurves.points;
+   parallelFor(0, mStrandSkin.size() - 1, [&](S32 from, S32 to)
+   {
+      for (S32 s = from; s <= to; s++)
+      {
+         const StrandSkin& st = mStrandSkin[s];
+         // A strand moves as one, by its root's blend of bones.
+         F32 m[16] = { 0 };
+         for (U32 k = 0; k < st.bones; k++)
+         {
+            const F32* src = mats[st.bone[k]];
+            for (U32 e = 0; e < 16; e++)
+               m[e] += src[e] * st.weight[k];
+         }
+         MatrixF blend;
+         dMemcpy((F32*)blend, m, sizeof(m));
+         for (U32 i = st.first; i < st.first + st.count; i++)
+         {
+            Point3F p;
+            blend.mulP(mRestPoints[i], &p);
+            p.convolve(scale);
+            out[i] = p;
+         }
+      }
+   }, 16);
+   mCurves.pose++;
+   if (mCurves.pose == 0)
+      mCurves.pose = 1;
+
+   // Its box, as it stands.
+   Box3F box(out[0], out[0]);
+   F32 r = 0.0f;
+   for (U32 i = 1; i < out.size(); i++)
+      box.extend(out[i]);
+   for (U32 i = 0; i < mCurves.radii.size(); i++)
+      r = getMax(r, mCurves.radii[i]);
+   box.minExtents -= Point3F(r, r, r);
+   box.maxExtents += Point3F(r, r, r);
+   mObjBox = box;
+   Parent::setTransform(world);
+   setRenderTransform(world);
 }
 
 void HairStrands::_followMount()
@@ -546,18 +834,10 @@ void HairStrands::_buildLines()
    mLineBatches.clear();
    if (curves.segments.empty())
       return;
-   // Each point faces out of the ball, for a lit look: a strand has no
-   // single side, and the traced views shade it as round.
-   mLineVerts.set(GFX, curves.points.size(), GFXBufferTypeStatic);
-   GFXVertexPNT* v = mLineVerts.lock();
-   for (U32 i = 0; i < curves.points.size(); i++)
-   {
-      v[i].point = curves.points[i];
-      v[i].normal = curves.points[i];
-      v[i].normal.normalizeSafe();
-      v[i].texCoord.set(0.0f, 0.0f);
-   }
+   mLineVerts.set(GFX, curves.points.size(), curves.pose ? GFXBufferTypeDynamic : GFXBufferTypeStatic);
+   _fillLineVerts(mLineVerts.lock());
    mLineVerts.unlock();
+   mLinePose = curves.pose;
 
    // Segments run strand by strand: a batch ends before the strand that
    // would take it past 16-bit indices.
@@ -586,15 +866,36 @@ void HairStrands::_buildLines()
    mLineIndices.unlock();
 }
 
+void HairStrands::_fillLineVerts(GFXVertexPNT* v)
+{
+   // Each point faces out of the strands' middle, for a lit look: a strand
+   // has no single side, and the traced views shade it as round.
+   const Point3F middle = mObjBox.getCenter();
+   for (U32 i = 0; i < mCurves.points.size(); i++)
+   {
+      v[i].point = mCurves.points[i];
+      v[i].normal = mCurves.points[i] - middle;
+      v[i].normal.normalizeSafe();
+      v[i].texCoord.set(0.0f, 0.0f);
+   }
+}
+
 void HairStrands::prepRenderImage(SceneRenderState* state)
 {
-   if (isMounted())
+   if (isMounted() && (!mSkinned || mStrandSkin.empty()))
       _followMount();
    const Curves& curves = getCurves();
    if (curves.segments.empty())
       return;
-   if (mLineVerts.isNull())
+   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0))
       _buildLines();
+   else if (curves.pose != mLinePose)
+   {
+      // Skinned: the same lines, moved.
+      _fillLineVerts(mLineVerts.lock());
+      mLineVerts.unlock();
+      mLinePose = curves.pose;
+   }
    if (mLineVerts.isNull() || mLineIndices.isNull())
       return;
    BaseMatInstance* matInst = state->getOverrideMaterial(mMatInst ? mMatInst : MATMGR->getWarningMatInstance());

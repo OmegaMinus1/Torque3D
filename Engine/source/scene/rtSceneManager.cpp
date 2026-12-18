@@ -2531,11 +2531,22 @@ static void buildHairRibbons(const HairStrands::Curves& curves, Vector<Point3F>&
       for (U32 k = 0; k < 4; k++)
          positions[i * 4 + k] = pts[i];
    indices.setSize(segs.size() * 12);
-   Point3F ref(0, 0, 1);
+   // Strand by strand, on as many threads as there are (skinned hair does
+   // this every frame).
+   Vector<U32> strands;
    for (U32 s = 0; s < segs.size(); s++)
+      if (s == 0 || segs[s - 1] + 1 != segs[s])
+         strands.push_back(s);
+   strands.push_back(segs.size());
+   parallelFor(0, (S32)strands.size() - 2, [&](S32 from, S32 to)
+   {
+   for (S32 strand = from; strand <= to; strand++)
+   {
+   Point3F ref(0, 0, 1);
+   for (U32 s = strands[strand]; s < strands[strand + 1]; s++)
    {
       const U32 p = segs[s];
-      const bool start = s == 0 || segs[s - 1] + 1 != p;
+      const bool start = s == strands[strand];
       const bool goesOn = s + 1 < segs.size() && segs[s + 1] == p + 1;
       Point3F dir = pts[p + 1] - pts[p];
       if (dir.lenSquared() < 1e-20f)
@@ -2585,6 +2596,8 @@ static void buildHairRibbons(const HairStrands::Curves& curves, Vector<Point3F>&
          idx[r * 6 + 5] = b + o;
       }
    }
+   }
+   }, 64);
 }
 
 void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
@@ -2604,49 +2617,62 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    const U32 step = asCurves ? 1 : (U32)mClamp(smHairRibbonStep, 1, 8);
    const U32 version = (full.version * 2 + (asCurves ? 1 : 0)) * 8 + (step - 1);
    const bool hitData = _wantsHitData();
-   if (entry.version != version || !entry.blas)
+   // Skinned strands move every frame: their structure is refit to the new
+   // points (rebuilt now and then), and the points go up again for shading.
+   const bool deforming = full.pose != 0;
+   const bool build = entry.version != version || !entry.blas;
+   if (build && !_canBuild())
    {
-      if (!_canBuild())
+      mStats.pendingBuilds++;
+      if (!entry.blas)
+         return;
+   }
+   else if (build || (deforming && entry.pose != full.pose))
+   {
+      // Fewer, longer segments for ribbons when asked: every step'th
+      // point of each strand, and its tip.
+      HairStrands::Curves coarse;
+      if (step > 1)
+         coarsenHair(full, step, coarse);
+      const HairStrands::Curves& curves = step > 1 ? coarse : full;
+      // Primitives a segment: one curve, or four ribbon triangles.
+      const U32 perSeg = asCurves ? 1 : 4;
+      Vector<Point3F> ribbon;
+      Vector<U32> tris;
+      GFXAccelGeometryDesc geom;
+      if (asCurves)
       {
-         mStats.pendingBuilds++;
-         if (!entry.blas)
-            return;
+         geom.type = GFXAccelGeometryDesc::Curves;
+         geom.positions = curves.points.address();
+         geom.radii = curves.radii.address();
+         geom.vertexCount = curves.points.size();
+         geom.indices = curves.segments.address();
+         geom.indexCount = curves.segments.size();
+      }
+      else
+      {
+         buildHairRibbons(curves, ribbon, tris);
+         geom.positions = ribbon.address();
+         geom.vertexCount = ribbon.size();
+         geom.indices = tris.address();
+         geom.indexCount = tris.size();
+      }
+      if (!build)
+      {
+         const bool rebuild = ++entry.refits >= (U32)getMax(smSkinRebuildInterval, 1);
+         if (rebuild)
+            entry.refits = 0;
+         GFX->updateBottomAccel(entry.blas, &geom, 1, rebuild);
+         mStats.skinUpdates++;
       }
       else
       {
          entry.version = version;
          entry.blas = NULL;
          entry.hit = HitData();
+         entry.refits = 0;
          mBuildsThisFrame++;
-         // Fewer, longer segments for ribbons when asked: every step'th
-         // point of each strand, and its tip.
-         HairStrands::Curves coarse;
-         if (step > 1)
-            coarsenHair(full, step, coarse);
-         const HairStrands::Curves& curves = step > 1 ? coarse : full;
-         // Primitives a segment: one curve, or four ribbon triangles.
-         const U32 perSeg = asCurves ? 1 : 4;
-         Vector<Point3F> ribbon;
-         Vector<U32> tris;
-         GFXAccelGeometryDesc geom;
-         if (asCurves)
-         {
-            geom.type = GFXAccelGeometryDesc::Curves;
-            geom.positions = curves.points.address();
-            geom.radii = curves.radii.address();
-            geom.vertexCount = curves.points.size();
-            geom.indices = curves.segments.address();
-            geom.indexCount = curves.segments.size();
-         }
-         else
-         {
-            buildHairRibbons(curves, ribbon, tris);
-            geom.positions = ribbon.address();
-            geom.vertexCount = ribbon.size();
-            geom.indices = tris.address();
-            geom.indexCount = tris.size();
-         }
-         entry.blas = GFX->createBottomAccel(&geom, 1);
+         entry.blas = deforming ? GFX->createBottomAccel(&geom, 1, false, true) : GFX->createBottomAccel(&geom, 1);
          if (entry.blas && hitData)
          {
             // Primitives: uint4 (segment's first point, 0, 0, material
@@ -2679,6 +2705,32 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          if (!entry.blas)
             return;
       }
+      entry.pose = full.pose;
+   }
+   // Skinned: this pose's points for shading, each frame (frame storage
+   // lasts the frame), as the structure was built from them.
+   U64 vertexAddress = 0;
+   if (deforming && hitData)
+   {
+      if (entry.vertexFrame != mFrame)
+      {
+         HairStrands::Curves coarse;
+         if (step > 1)
+            coarsenHair(full, step, coarse);
+         const HairStrands::Curves& curves = step > 1 ? coarse : full;
+         static Vector<F32> pts;
+         pts.setSize(curves.points.size() * 4);
+         for (U32 i = 0; i < curves.points.size(); i++)
+         {
+            pts[i * 4 + 0] = curves.points[i].x;
+            pts[i * 4 + 1] = curves.points[i].y;
+            pts[i * 4 + 2] = curves.points[i].z;
+            pts[i * 4 + 3] = curves.radii[i];
+         }
+         entry.vertexAddress = GFX->allocFrameStorage(pts.address(), pts.size() * sizeof(F32));
+         entry.vertexFrame = mFrame;
+      }
+      vertexAddress = entry.vertexAddress;
    }
 
    GFXAccelInstance inst;
@@ -2693,7 +2745,8 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    if (hitData)
       mSlots.push_back(_addPlainMaterial(hair->getHairColor(), hair->getRoughness(),
                                            hair->getAzimuthalRoughness(), MatHair));
-   _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindCurve);
+   _pushInstance(inst, entry.hit.buffer ? &entry.hit : NULL, materialBase, KindCurve, Point2F(0.0f, 0.0f),
+                 vertexAddress);
 }
 
 void RTSceneManager::_addGroundCover(GroundCover* cover, U32 objectIndex)

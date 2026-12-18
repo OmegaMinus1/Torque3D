@@ -499,6 +499,10 @@ private:
       U32 version = U32_MAX;    ///< The road geometry's it was built from.
       U32 lastSeenFrame = 0;
       bool alphaTest = false;   ///< ConvexShapes: some material cut out or blended
+      U32 pose = 0;             ///< Skinned hair: the pose it was last built or refit to.
+      U32 refits = 0;           ///< Skinned hair: refits since its last build.
+      U64 vertexAddress = 0;    ///< Skinned hair: this frame's points (frame storage).
+      U32 vertexFrame = U32_MAX; ///< The frame they were sent in.
    };
 
    RoadEntry mDecals;            ///< version: of the decals gathered
