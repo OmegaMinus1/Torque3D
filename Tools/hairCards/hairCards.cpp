@@ -38,16 +38,17 @@
 // Run:
 //   ./hairCards rig.ma Hair head out.hair --texture Hair_BaseColor.png [--opacity Hair_OP.png] [options]
 // Options (lengths in millimetres):
-//   --density N     strands tried per millimetre of card width (3)
+//   --density N     strands tried per millimetre of card width (5)
 //   --accept A      a strand is kept with probability (its mean alpha / A), capped at 1 (0.5)
 //   --cut A         a strand's tip is trimmed to where the alpha last reaches A (0.1)
 //   --step MM       point spacing along a strand (4)
-//   --thickness MM  strand diameter at the root; tips half that (0.12)
+//   --thickness MM  strand diameter at the root; tips half that (0.18)
 //   --depth MM      strands spread this far either side of the card, so cards gain volume (1.5)
 //   --opaqueAt A    alpha from which a point is opaque, as a card material's alpha test makes it (96/255, the
 //                   importer's alphaRef); below it the transparency rises to 1 at the cut
 //   --alphaRamp P   from root to tip a point takes the texture's alpha by (distance along)^P, the rest the
 //                   strand's most opaque further on (1: evenly; higher keeps more of the strand solid)
+//   --lengthJitter F  each strand ends up to this share of its length short of the card's edge (0.15)
 //   --opacityScale S  the transparency is scaled by S (1)
 //   --seed N        seed of the random placement (1)
 
@@ -108,8 +109,8 @@ namespace
 
    struct Options
    {
-      double density = 3.0, accept = 0.5, cut = 0.1, opaqueAt = 96.0 / 255.0, step = 4.0, thickness = 0.12, depth = 1.5;
-      double opacityScale = 1.0, alphaRamp = 1.0;
+      double density = 5.0, accept = 0.5, cut = 0.1, opaqueAt = 96.0 / 255.0, step = 4.0, thickness = 0.18, depth = 1.5;
+      double opacityScale = 1.0, alphaRamp = 1.0, lengthJitter = 0.15;
       unsigned seed = 1;
    };
 
@@ -128,7 +129,7 @@ int main(int argc, char** argv)
    {
       std::fprintf(stderr, "usage: hairCards rig.ma meshName joint out.hair --texture colour.png [--opacity op.png] "
                            "[--density N] [--accept A] [--cut A] [--opaqueAt A] [--alphaRamp P] [--step mm] [--thickness mm] "
-                           "[--depth mm] "
+                           "[--depth mm] [--lengthJitter F] "
                            "[--opacityScale S] [--seed N]\n");
       return 2;
    }
@@ -146,6 +147,7 @@ int main(int argc, char** argv)
       else if (k == "--cut") opt.cut = std::atof(v);
       else if (k == "--opaqueAt") opt.opaqueAt = std::atof(v);
       else if (k == "--alphaRamp") opt.alphaRamp = std::atof(v);
+      else if (k == "--lengthJitter") opt.lengthJitter = std::atof(v);
       else if (k == "--step") opt.step = std::atof(v);
       else if (k == "--thickness") opt.thickness = std::atof(v);
       else if (k == "--depth") opt.depth = std::atof(v);
@@ -466,6 +468,8 @@ int main(int argc, char** argv)
          size_t first = 0, last = alpha.size() - 1;
 
          while (last > first && alpha[last] < opt.cut) last--;
+         // Strands of a card all end at its edge, which shows as a band: each ends a little short of it.
+         last -= std::min(last - first, (size_t)std::floor((last - first) * opt.lengthJitter * uni(rng)));
          if (last - first < 1)
             continue;
          Strand out;
