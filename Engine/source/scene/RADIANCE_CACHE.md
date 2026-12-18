@@ -212,7 +212,7 @@ Metal gives no GPU times here and holds 60 frames a second, so speed is the wall
 
 Metal and Vulkan agree: their 1000-sample room references differ by RMSE 0.6.
 
-(A side finding, not the cache's: on this Mac build any script `eval()` crashes in the TorqueScript scanner (`CMDgetc`), even `eval("$a = 1;")` from a scheduled function. The Metal tests set their settings with `setVariable` instead.)
+(A side finding, not the cache's: on the Mac any script `eval()` from a script file crashed the TorqueScript scanner. `makeFullPathName` wrote in front of its buffer on a `..` past the root (now fixed). These Metal runs set their settings with `setVariable` instead.)
 
 ### Still to run
 

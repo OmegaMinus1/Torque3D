@@ -356,10 +356,22 @@ char * Platform::makeFullPathName(const char *path, char *buffer, U32 size, cons
 
          if(String::compare(ptr, "..") == 0)
          {
-            // Parent
-            endptr = dStrrchr(buffer, '/');
-            if (endptr)
-               *endptr-- = 0;
+            // Parent. ".." at the root stays there, as a shell has it. It
+            // used to remove the root's slash and leave endptr before the
+            // buffer, so each folder after it was written in front of the
+            // buffer, over the caller's stack: eval() from a script 6
+            // folders under a cwd 2 deep crashed the script parser (Mac).
+            char* parent = dStrrchr(buffer, '/');
+            if (parent == buffer)
+            {
+               buffer[1] = 0;
+               endptr = buffer;
+            }
+            else if (parent)
+            {
+               *parent = 0;
+               endptr = parent - 1;
+            }
          }
          else if(String::compare(ptr, ".") == 0)
          {
