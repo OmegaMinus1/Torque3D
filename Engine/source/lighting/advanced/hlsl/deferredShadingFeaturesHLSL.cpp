@@ -405,13 +405,16 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    else
       meta->addStatement(new GenOp("   @ = mul(@, @.xyz);\r\n", outTangent, objTrans, inTangent));
 
-   if (shadow)
+   // A point light's paraboloid map isn't a linear projection, so the
+   // widening below can't place it: its strands stay as they are.
+   if (shadow && fd.features[MFT_ParaboloidVertTransform])
       return;
    // Strands narrower than a pixel: rasterized as they are, they'd hit a
    // pixel here and there, a strand a dotted run of solid pixels. Each
    // ribbon is widened on screen to half a pixel either side of its axis and keeps the share of its pixels it really covers (the dither in
    // processPix), so a strand stays one line and fades as it thins, as the
-   // path tracer's do.
+   // path tracer's do. In a shadow map the same by its texels, so a thin
+   // strand casts a faint, unbroken shadow, not a dotted one.
    Var* outCoverage = connectComp->getElement(RT_TEXCOORD);
    outCoverage->setName("hairCoverage");   // x the share covered, y the strand's number
    outCoverage->setStructName("OUT");
@@ -426,10 +429,11 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
       meta->addStatement(new GenOp("   @ = float2(1.0, -1.0);\r\n", outCoverage));
       return;
    }
-   Var* oneOverTargetSize = (Var*)LangElement::find("oneOverTargetSize");
+   // The viewport's pixels: a sun's cascade draws into one tile of its map.
+   Var* oneOverTargetSize = (Var*)LangElement::find("oneOverViewportSize");
    if (!oneOverTargetSize)
    {
-      oneOverTargetSize = new Var("oneOverTargetSize", "float2");
+      oneOverTargetSize = new Var("oneOverViewportSize", "float2");
       oneOverTargetSize->uniform = true;
       oneOverTargetSize->constSortPos = cspPass;
    }
@@ -470,7 +474,15 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
          vertColor->setStructName("IN");
          vertColor->setType("float4");
       }
-      _addDither(meta, componentList, tangent, vertColor, NULL);
+      Var* coverage = NULL;
+      if (!fd.features[MFT_ParaboloidVertTransform])
+      {
+         coverage = connectComp->getElement(RT_TEXCOORD);
+         coverage->setName("hairCoverage");
+         coverage->setStructName("IN");
+         coverage->setType("float2");
+      }
+      _addDither(meta, componentList, tangent, vertColor, coverage);
       return;
    }
 

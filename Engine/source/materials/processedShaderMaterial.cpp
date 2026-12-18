@@ -103,6 +103,7 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
    mBumpAtlasTileSC = shader->getShaderConstHandle(ShaderGenVars::bumpAtlasTileParams);
    mRTSizeSC = shader->getShaderConstHandle( "$targetSize" );
    mOneOverRTSizeSC = shader->getShaderConstHandle( "$oneOverTargetSize" );
+   mOneOverViewportSizeSC = shader->getShaderConstHandle( "$oneOverViewportSize" );
    mDetailBumpStrength = shader->getShaderConstHandle( "$detailBumpStrength" );
    mNormalStrengthSC = shader->getShaderConstHandle( "$normalStrength" );
    mAOStrengthSC = shader->getShaderConstHandle( "$aoStrength" );
@@ -1190,6 +1191,13 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
       Point2F oneOverTargetSize( 1.0f / (F32)resolution.x, 1.0f / (F32)resolution.y );
 
       shaderConsts->set( handles->mOneOverRTSizeSC, oneOverTargetSize );
+   }
+
+   if ( handles->mOneOverViewportSizeSC->isValid() )
+   {
+      const Point2I &extent = GFX->getViewport().extent;
+      shaderConsts->set( handles->mOneOverViewportSizeSC,
+                         Point2F( 1.0f / (F32)getMax(extent.x, 1), 1.0f / (F32)getMax(extent.y, 1) ) );
    }
 
    shaderConsts->setSafe(handles->mTileScaleSC, mMaterial->mTileScale[stageNum]);   

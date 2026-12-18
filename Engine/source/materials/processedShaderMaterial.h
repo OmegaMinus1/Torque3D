@@ -91,6 +91,7 @@ public:
    GFXShaderConstHandle* mBumpAtlasTileSC;
    GFXShaderConstHandle *mRTSizeSC;
    GFXShaderConstHandle *mOneOverRTSizeSC;
+   GFXShaderConstHandle *mOneOverViewportSizeSC;   ///< The viewport's (a shadow cascade's tile), not the target's.
    GFXShaderConstHandle* mDetailBumpStrength;
    GFXShaderConstHandle* mNormalStrengthSC;
    GFXShaderConstHandle* mAOStrengthSC;
