@@ -211,8 +211,24 @@ void ShaderGen::initShaderGen()
          continue;
       }
 
-      mFileCache[filePath.getFileName()] = true;
+      // On disk, but made by whatever generator wrote it: generated again
+      // the first time this run asks for it (generateShader).
+      mFileCache[filePath.getFileName()] = false;
    }
+}
+
+/// True when the cached shader @a fileName holds exactly @a source.
+static bool _cachedShaderMatches(const char* fileName, MemStream& source)
+{
+   FileStream stream;
+   if (!stream.open(fileName, Torque::FS::File::Read))
+      return false;
+   const U32 size = source.getStreamSize();
+   if (stream.getStreamSize() != size)
+      return false;
+   Vector<U8> bytes;
+   bytes.setSize(size);
+   return stream.read(size, bytes.address()) && dMemcmp(bytes.address(), source.getBuffer(), size) == 0;
 }
 
 /// Writes a generated shader to the cache. On disk it goes to a temp file
@@ -314,8 +330,15 @@ void ShaderGen::generateShader(const MaterialFeatureData& featureData,
       stageName = Torque::getStringHash64(stageName);
       stageName += postfix;
 
+      // Skipped once generated this run. A file a run before left is
+      // generated again and compared: a change in a feature's code changes
+      // the shader without changing the features' names, which are all its
+      // file name says. It is written only if it differs, so its compiled
+      // form (cached beside it, stale once the source is newer) is kept.
       FileCacheSet::iterator file = mFileCache.find(stageName);
-      if (file != mFileCache.end())
+      // Not when only macros are wanted ($ShaderGen::GenNewShaders off).
+      const bool onDisk = file != mFileCache.end() && !file->value && !macrosOnly;
+      if (file != mFileCache.end() && !onDisk)
       {
          // set the shaderdata file for this stage, shaderdata ptr needs to be passed in here.
          dSprintf(fileName, sizeof(fileName), "shadergen:/%s.%s", stageName.c_str(), mFileEnding.c_str());
@@ -370,8 +393,10 @@ void ShaderGen::generateShader(const MaterialFeatureData& featureData,
          break;
       }
 
-      if (printed && !skipPrint)
+      if (printed && !skipPrint && !(onDisk && _cachedShaderMatches(fileName, stream)))
       {
+         if (onDisk)
+            Con::printf("ShaderGen: %s changed, written again", fileName);
          if (!_writeCachedShader(fileName, stream, mMemFS.isNull()))
          {
             AssertFatal(false, "Failed to write Shader Stream");
