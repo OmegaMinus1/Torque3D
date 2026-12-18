@@ -278,6 +278,10 @@ public:
       /// Falling rain or snow (Precipitation): a candidate passes with the chance of its opacity, the
       /// vertices' fade (rtScene.hlsl rtAlphaTestPasses).
       MatPrecip = BIT(10),
+      /// Takes the season's colours on its green (Material::takesSeason, the raster's MFT_SeasonTint).
+      MatSeasonal = BIT(11),
+      /// Snow lying settles on what faces up (Material::takesSnow, the raster's MFT_SnowCover).
+      MatSnow = BIT(12),
    };
 
    struct HitTables

@@ -22,6 +22,8 @@
 
 #include "platform/platform.h"
 #include "scene/rtPathTrace.h"
+#include "environment/weatherState.h"
+#include "materials/materialManager.h"
 #include "environment/river.h"
 
 #include "scene/rtSceneManager.h"
@@ -759,6 +761,17 @@ void RTPathTrace::_render(const SceneRenderState* state)
                      (F32)smCacheBounce, smCoverReach, (F32)_cacheOn(), smCacheFootprint, (F32)smCacheMinSamples};
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
+   // The weather the surfaces take (RTSceneManager::setHitTableConsts): in steps of 1/256, so a slow drying
+   // starts the picture over now and then rather than every frame
+   {
+      const WeatherState* ws = WeatherState::getClient();
+      const Point2F cover = ws ? ws->getSnowCover() : Point2F::Zero;
+      const Point4F season = ws ? ws->getSeasonTint() : Point4F::Zero;
+      const F32 weather[] = { MATMGR->getDampnessClamped(), ws ? ws->getWetness() : 0.0f, cover.x, cover.y / 64.0f,
+                              season.x, season.y, season.z, season.w };
+      for (U32 i = 0; i < sizeof(weather) / sizeof(weather[0]); i++)
+         sig.push_back(mFloor(weather[i] * 256.0f));
+   }
    for (U32 i = 0; i < waterCount; i++)
       for (U32 k = 0; k < 4; k++)
       {

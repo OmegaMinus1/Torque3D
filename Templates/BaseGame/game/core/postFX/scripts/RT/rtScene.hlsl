@@ -39,6 +39,8 @@ uniform int rtTablesValid;
 // by (lighting.hlsl's dampen), y how wet the ground is (the terrain's puddles), z how much snow lies on the terrain
 // and w its snow line (world z, m).
 uniform float4 rtWeather;
+// The season's colours (WeatherState getSeasonTint): x spring, y autumn, z winter, w 1 outside summer.
+uniform float4 rtSeason;
 
 // The device's bindless table of every texture.
 Texture2D rtTextures[] : register(t0, space2);
@@ -59,6 +61,8 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_DOUBLE_SIDED 256   // the material is drawn from both sides (Material doubleSided)
 #define RT_MAT_HAIR 512           // hair strands (RT_KIND_CURVE)
 #define RT_MAT_PRECIP 1024        // falling rain and snow: passes by its vertices' fade (rtPrecipPasses)
+#define RT_MAT_SEASONAL 2048      // takes the season's colours on its green (the raster's MFT_SeasonTint)
+#define RT_MAT_SNOW 4096          // snow lying settles on what faces up (the raster's MFT_SnowCover)
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16
@@ -603,8 +607,11 @@ float3 rtTerrainDetail(uint64_t detail, float2 uv, float3 position, float coneWi
    return sum;
 }
 
-// The raster's weather on a surface (WeatherState): lighting.hlsl's dampen on every surface, and on the terrain
-// terrain/wetGround.hlsl's puddles (without rain's rings) and terrain/snowCover.hlsl's snow. Same numbers.
+// The raster's weather on a surface (WeatherState): weatherMaterial.hlsl's season colours (MFT_SeasonTint,
+// MFT_TerrainSeason) and snow on what faces up (MFT_SnowCover), lighting.hlsl's dampen on every surface, and on the
+// terrain terrain/wetGround.hlsl's puddles (without rain's rings) and terrain/snowCover.hlsl's snow. Same numbers.
+#include "core/rendering/shaders/weatherMaterial.hlsl"
+
 float rtWetHash(float k, float salt)
 {
    float3 p = frac(float3(k * 0.1031, k * 0.1030 + salt, k * 0.0973 + salt * 0.37));
@@ -628,6 +635,18 @@ void rtWeatherSurface(inout RTSurface s)
    // Rain and snow falling are the weather already
    if (s.flags & RT_MAT_PRECIP)
       return;
+   // The season's colours on what is green (baseColor is gamma, as the G-buffer's albedo); grass only goes gold
+   if (rtSeason.w > 0.0 && (s.flags & (RT_MAT_SEASONAL | RT_MAT_TERRAIN)) != 0)
+      s.baseColor = seasonTint(s.baseColor, rtSeason, s.P, (s.flags & (RT_MAT_TERRAIN | RT_MAT_GROUND_COVER)) != 0 ? 0.0 : 1.0);
+   // Snow lying on what faces up (the terrain has its own, below)
+   if (rtWeather.z > 0.0 && (s.flags & (RT_MAT_SNOW | RT_MAT_TERRAIN)) == RT_MAT_SNOW)
+   {
+      const float lie = materialSnow(float4(s.P, s.Ng.z), float4(rtWeather.zw, 0.0, 0.0));
+      s.baseColor = lerp(s.baseColor, float3(0.86, 0.88, 0.92), lie);
+      s.roughness = lerp(s.roughness, 0.55, lie);
+      s.metalness = lerp(s.metalness, 0.0, lie);
+      s.N = normalize(lerp(s.N, s.Ng, lie * 0.8));
+   }
    // Damp: darker, smoother, never rougher
    const float damp = rtWeather.x;
    if (damp > 0.0)
