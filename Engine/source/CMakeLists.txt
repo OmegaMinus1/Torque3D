@@ -18,6 +18,7 @@ set(TORQUE_LINK_THIRDPARTY ${TORQUE_LINK_THIRDPARTY}
     Ogg::ogg
     Vorbis::vorbis
     Vorbis::vorbisfile
+    Vorbis::vorbisenc
     FLAC::FLAC
     Opus::opus
     unofficial::theora::theora unofficial::theora::theoradec unofficial::theora::theoraenc

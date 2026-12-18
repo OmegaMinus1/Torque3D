@@ -1,6 +1,9 @@
 # Movie maker: sound in the movie (spec)
 
-Status: step 1 done (the loopback device, `movieAudioSelfTest()`, the WAV writer); steps 2 to 5 to do (2026-12-18).
+Status (2026-12-18): steps 1 to 4 done and tested on Vulkan (Linux): the loopback device, the movie
+clock, the mix on each captured frame, the WAV beside the movie and Vorbis inside the `.ogv`. Step 5:
+the sync test passes on Vulkan (below, "Results"); take003 on D3D12 (Windows) and Metal (M5) is still
+to do, and so are tests 4 and 5.
 
 ## Today
 
@@ -107,6 +110,21 @@ for that step: at most one frame (42 ms at 24 fps) early or late. That is under 
 lip-sync tolerance (about 45 ms early, 125 ms late). `$pref::MovieMaker::audioOffsetMs`
 moves the whole track if a constant shift is measured.
 
+**As built:** the mix is pulled in `VideoCapture::capture()`, before each frame goes to the
+encoder, not in a step of its own. A sound starts at whatever sample the loopback device has
+mixed to when the sim plays it, so the track's timing is set by how far ahead of the pictures
+the device is mixed, not by padding the output (padding moves only the first sound). The device
+is mixed `1 + getLatencyFrames()` frames ahead of the pictures, the extra held back, so a sound
+lands on the first frame that shows what made it:
+
+* 1 frame because a sound the sim starts during a step comes in at the step's start, the frame
+  before the one that shows it;
+* plus the frame grabber's lag: Vulkan and D3D12 copy the back buffer at present and hand it over
+  at the next capture (1); GL and Metal read it back at once (0).
+
+`$pref::MovieMaker::audioOffsetMs` adds to that (negative: earlier). At the end the device is
+mixed out to the last picture, so the track is exactly as long as the video.
+
 **Later, if needed:** split each step's mix at the sim's tick boundaries (32 ms), so
 sounds start within a tick instead of within a frame.
 
@@ -123,7 +141,7 @@ wait shows up only in the render time.
 ### 6. Encoding
 
 * **The `.ogv` (THEORA encoder):** `VideoEncoderTheora` gains a Vorbis stream
-  (libvorbis and `vorbisenc` are already built and included): 48 kHz stereo, VBR
+  (libvorbis from vcpkg; the engine now links `Vorbis::vorbisenc` too): 48 kHz stereo, VBR
   quality 0.6 (about 160 kb/s). The pages are interleaved by time as the Ogg spec
   requires: before writing a video page, write every audio page whose granule
   time is earlier. The Vorbis headers go after Theora's first header page.
@@ -132,7 +150,11 @@ wait shows up only in the render time.
 * **A WAV beside it, always:** `<movie>.wav`, 48 kHz stereo 16-bit (or float with
   `$pref::MovieMaker::audioFloat`). It needs no library, and it's what goes to an
   editor or to ffmpeg for YouTube.
-* **The PNG encoder:** `<movie>/audio.wav` beside the frames.
+* **The PNG encoder:** `<movie>/audio.wav` beside the frames. To an mp4:
+
+```
+ffmpeg -framerate 30 -i <movie>/%06d.png -i <movie>/audio.wav -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 256k -shortest movie.mp4
+```
 * `$pref::MovieMaker::audio` (default on) turns all of it off.
 
 For YouTube, the README's ffmpeg line becomes:
@@ -197,6 +219,23 @@ number of stream waits.
    and the SFX update counts per second are unchanged.
 5. **Fallbacks:** `-nosound` or the null provider render silently with one warning;
    F8 mid-render keeps the frames and the sound so far, closed properly.
+
+## Results (2026-12-18, Vulkan, RTX 5060, Linux)
+
+The sync take: Pacific, path traced, 30 fps, 10 s; a full-screen white flash and a 1 kHz click
+(`sfxPlayOnce`) in the same call every 0.9 s, ten times (0.9 s is not a whole number of frames).
+
+| Run | Flash frames vs click onsets | Track length |
+| --- | --- | --- |
+| PNG, 2 samples a frame | all 10 on the same sample (0.0 ms) | 9.967 s = the 299 frames |
+| PNG, 16 samples a frame | all 10 at 0.0 ms; WAV byte-identical to the 2-sample one | 9.967 s |
+| THEORA, 2 samples, decoded by ffmpeg | all 10 at 0.0 ms | Theora 10.0 s, Vorbis 9.967 s |
+
+The `.ogv` holds Theora and Vorbis (48 kHz stereo); ffprobe and ffmpeg read it without warnings.
+Before the device was mixed ahead the sound came 66.7 ms (2 frames) early. 0 Vulkan validation
+errors in every run.
+
+Not done yet: take003 on D3D12 and Metal, the WAVs compared across them; tests 4 and 5.
 
 ## Order of work
 

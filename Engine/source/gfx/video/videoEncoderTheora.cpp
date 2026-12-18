@@ -96,6 +96,99 @@ class VideoEncoderTheora : public VideoEncoder, public Thread
    Semaphore  mSemaphore;    //Semaphore for preventing the encoder from being lagged behind the game
 
    bool mErrorStatus; //Status flag, true if OK, false if an error ocurred
+
+   // Sound (MovieAudio): a Vorbis stream beside the Theora one, its pages written in time order with
+   // the video's, as the Ogg spec asks: a page goes out once every page of the other stream that ends
+   // earlier has. Both are queued here until then.
+   bool mHasAudio;
+   ogg_stream_state vo;     // the Vorbis logical stream
+   vorbis_info      vi;
+   vorbis_comment   vc;
+   vorbis_dsp_state vd;
+   vorbis_block     vb;
+   struct AudioChunk { Vector< F32 > samples; };
+   ThreadSafeDeque< AudioChunk* > mAudioChunks;   // pushed by the game, encoded on the encoder's thread
+   struct Page { Vector< U8 > bytes; F64 time; };
+   Vector< Page > mVideoPages, mAudioPages;
+   F64 mLastVideoTime, mLastAudioTime;
+
+   void queuePage( Vector< Page >& queue, const ogg_page& og, F64 time )
+   {
+      queue.increment();
+      Page& page = queue.last();
+      page.time = time;
+      page.bytes.setSize( og.header_len + og.body_len );
+      dMemcpy( page.bytes.address(), og.header, og.header_len );
+      dMemcpy( page.bytes.address() + og.header_len, og.body, og.body_len );
+   }
+
+   void writePage( Page& page )
+   {
+      mFile.write( page.bytes.size(), page.bytes.address() );
+   }
+
+   /// Writes the pages that are due: without sound, every video page; with it, the earlier of the
+   /// two queues' heads while both have one (all of them at the end).
+   void writePages( bool all )
+   {
+      U32 v = 0, a = 0;
+      while ( v < mVideoPages.size() || a < mAudioPages.size() )
+      {
+         const bool haveV = v < mVideoPages.size(), haveA = a < mAudioPages.size();
+         if ( mHasAudio && !all && !( haveV && haveA ) )
+            break;
+         if ( haveV && ( !haveA || mVideoPages[ v ].time <= mAudioPages[ a ].time ) )
+            writePage( mVideoPages[ v++ ] );
+         else
+            writePage( mAudioPages[ a++ ] );
+      }
+      if ( v ) mVideoPages.erase( 0, v );
+      if ( a ) mAudioPages.erase( 0, a );
+   }
+
+   /// Vorbis packets out of what's been analysed, into pages.
+   void drainVorbis( bool flush )
+   {
+      while ( vorbis_analysis_blockout( &vd, &vb ) == 1 )
+      {
+         vorbis_analysis( &vb, NULL );
+         vorbis_bitrate_addblock( &vb );
+         ogg_packet op;
+         while ( vorbis_bitrate_flushpacket( &vd, &op ) )
+            ogg_stream_packetin( &vo, &op );
+      }
+      ogg_page og;
+      while ( flush ? ogg_stream_flush( &vo, &og ) : ogg_stream_pageout( &vo, &og ) )
+      {
+         const ogg_int64_t gp = ogg_page_granulepos( &og );
+         if ( gp >= 0 )
+            mLastAudioTime = vorbis_granule_time( &vd, gp );
+         queuePage( mAudioPages, og, mLastAudioTime );
+      }
+   }
+
+   /// Encodes the sound pushed so far.
+   void encodeAudio()
+   {
+      AudioChunk* chunk = NULL;
+      while ( mAudioChunks.tryPopFront( chunk ) )
+      {
+         const U32 frames = chunk->samples.size() / 2;
+         if ( frames )
+         {
+            float** buffer = vorbis_analysis_buffer( &vd, (int)frames );
+            const F32* in = chunk->samples.address();
+            for ( U32 i = 0; i < frames; i++ )
+            {
+               buffer[ 0 ][ i ] = in[ i * 2 ];
+               buffer[ 1 ][ i ] = in[ i * 2 + 1 ];
+            }
+            vorbis_analysis_wrote( &vd, (int)frames );
+            drainVorbis( false );
+         }
+         delete chunk;
+      }
+   }
    
    /// Sets our error status
    bool setStatus(bool status)
@@ -141,13 +234,15 @@ class VideoEncoderTheora : public VideoEncoder, public Thread
 
       //Is there a video page flushed? 
       ogg_page videopage;        
-      while (ogg_stream_pageout(&to,&videopage))
+      while (isLast ? ogg_stream_flush(&to,&videopage) : ogg_stream_pageout(&to,&videopage))
       {
-         //Write the video page to disk
-         mFile.write(videopage.header_len, videopage.header);
-         mFile.write(videopage.body_len, videopage.body);
+         // Queued, to go out in time order with the sound's pages (writePages)
+         const ogg_int64_t gp = ogg_page_granulepos(&videopage);
+         if (gp >= 0)
+            mLastVideoTime = th_granule_time(td, gp);
+         queuePage(mVideoPages, videopage, mLastVideoTime);
 
-         F64 videotime = th_granule_time(td,ogg_page_granulepos(&videopage));
+         F64 videotime = mLastVideoTime;
          if (videotime > 0)
          {            
             S32 hundredths=(int)(videotime*100-(long)videotime*100);
@@ -155,6 +250,7 @@ class VideoEncoderTheora : public VideoEncoder, public Thread
             Platform::outputDebugString("Encoding time %g %02i.%02i", videotime, seconds, hundredths);
          }
       }
+      writePages(false);
 
       mSemaphore.release();
    }
@@ -163,6 +259,10 @@ class VideoEncoderTheora : public VideoEncoder, public Thread
    {
       if (!getStatus())
          return false;
+
+      // The sound first: a frame's span of sound is pushed before the frame
+      if (mHasAudio)
+         encodeAudio();
 
       //Try getting a bitmap for encoding         
       GBitmap* bitmap = NULL;      
@@ -193,8 +293,13 @@ class VideoEncoderTheora : public VideoEncoder, public Thread
    
 public:
    VideoEncoderTheora() :
-      mCurrentFrame(0), td(NULL), mLastFrame(NULL)
+      mCurrentFrame(0), td(NULL), mLastFrame(NULL), mHasAudio(false), mLastVideoTime(0.0), mLastAudioTime(0.0)
    {
+      dMemset(&vo, 0, sizeof(vo));
+      dMemset(&vi, 0, sizeof(vi));
+      dMemset(&vc, 0, sizeof(vc));
+      dMemset(&vd, 0, sizeof(vd));
+      dMemset(&vb, 0, sizeof(vb));
       dMemset(&to, 0, sizeof(to));
       dMemset(&ti, 0, sizeof(ti));
       dMemset(&tc, 0, sizeof(tc));
@@ -218,6 +323,8 @@ public:
    {
       mPath += ".ogv";
       mCurrentFrame = 0;
+      mHasAudio = mAudioRate > 0;
+      mLastVideoTime = mLastAudioTime = 0.0;
             
       //Try opening the file for writing
       if ( !mFile.open( mPath, Torque::FS::File::Write ) )
@@ -292,6 +399,39 @@ public:
       mFile.write(og.header_len, og.header);
       mFile.write(og.body_len, og.body);
 
+      // The Vorbis stream's first page next: every stream's first page comes before any other
+      ogg_packet vheader, vcomment, vcode;
+      if (mHasAudio)
+      {
+         vorbis_info_init(&vi);
+         const F32 quality = mClampF(Con::getFloatVariable("$pref::MovieMaker::audioQuality", 0.6f), -0.1f, 1.0f);
+         if (vorbis_encode_init_vbr(&vi, 2, (long)mAudioRate, quality) != 0)
+         {
+            Con::errorf("VideoEncoderTheora: can't encode %u Hz stereo Vorbis; the .ogv has no sound (the WAV has it).", mAudioRate);
+            vorbis_info_clear(&vi);
+            mHasAudio = false;
+         }
+         else
+         {
+            vorbis_comment_init(&vc);
+            vorbis_comment_add_tag(&vc, "ENCODER", "Torque3D movie maker");
+            vorbis_analysis_init(&vd, &vi);
+            vorbis_block_init(&vd, &vb);
+            ogg_stream_init(&vo, (int)(Platform::getRandom() * double(S32_MAX)) ^ 0x5A5A);
+            vorbis_analysis_headerout(&vd, &vc, &vheader, &vcomment, &vcode);
+            ogg_stream_packetin(&vo, &vheader);
+            if (ogg_stream_pageout(&vo, &og) != 1)
+            {
+               Platform::outputDebugString("VideoEncoderTheora::begin() - Internal Ogg library error (Vorbis).");
+               return setStatus(false);
+            }
+            mFile.write(og.header_len, og.header);
+            mFile.write(og.body_len, og.body);
+            ogg_stream_packetin(&vo, &vcomment);
+            ogg_stream_packetin(&vo, &vcode);
+         }
+      }
+
       // create the remaining theora headers    
       while((ret = th_encode_flushheader(td,&tc,&op)) != 0)
       {         
@@ -317,6 +457,16 @@ public:
          mFile.write(og.body_len, og.body);
       }
 
+      // The rest of Vorbis' headers, on pages of their own before any sound
+      if (mHasAudio)
+      {
+         while ((ret = ogg_stream_flush(&vo, &og)) != 0)
+         {
+            mFile.write(og.header_len, og.header);
+            mFile.write(og.body_len, og.body);
+         }
+      }
+
       //Initialize the YUV buffer 
       S32 decimation[] = {0,1,1};
       for (U32 i=0; i<3; i++)
@@ -340,6 +490,22 @@ public:
    }
 
    /// Pushes a new frame into the video stream
+   void pushAudio( const F32* samples, U32 frames ) override
+   {
+      if ( !mHasAudio || !frames )
+         return;
+      AudioChunk* chunk = new AudioChunk;
+      chunk->samples.setSize( frames * 2 );
+      dMemcpy( chunk->samples.address(), samples, frames * 2 * sizeof( F32 ) );
+      mAudioChunks.pushBack( chunk );
+   }
+
+   /// <movie>.wav beside <movie>.ogv
+   String getAudioPath() override
+   {
+      return mPath.endsWith( ".ogv" ) ? mPath.substr( 0, mPath.length() - 4 ) + ".wav" : mPath + ".wav";
+   }
+
    bool pushFrame( GBitmap * bitmap ) override
    {      
                   
@@ -366,6 +532,24 @@ public:
       while (process(true));
 #endif
             
+      // The rest of the sound, its end, and every page out in time order
+      if (mHasAudio)
+      {
+         encodeAudio();
+         vorbis_analysis_wrote(&vd, 0);
+         drainVorbis(true);
+      }
+      writePages(true);
+      if (mHasAudio)
+      {
+         ogg_stream_clear(&vo);
+         vorbis_block_clear(&vb);
+         vorbis_dsp_clear(&vd);
+         vorbis_comment_clear(&vc);
+         vorbis_info_clear(&vi);
+         mHasAudio = false;
+      }
+
       th_encode_free(td);
       ogg_stream_clear(&to);
       th_comment_clear(&tc);
