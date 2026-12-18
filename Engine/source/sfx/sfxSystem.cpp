@@ -698,7 +698,31 @@ bool SFXSystem::createDevice(SFXProvider* provider)
    // Signal system.
 
    getEventSignal().trigger( SFXSystemEvent_CreateDevice );
-   
+
+   // Sounds playing across a device switch (deleteDevice took their voices and buffers): their buffers
+   // loaded now, before voices are given out. A voice started on a buffer still loading comes up
+   // stopped (the movie maker's switch to its loopback device lost the level's loops for seconds).
+   bool loading = false;
+   for( U32 i = 0; i < mSounds.size(); ++ i )
+   {
+      SFXSound* sound = mSounds[ i ];
+      if( sound->getLastStatus() != SFXStatusPlaying || sound->hasVoice() || sound->isStreaming() || !sound->mBuffer.isNull() )
+         continue;
+      SFXProfile* profile = sound->getProfile();
+      SFXBuffer* buffer = profile ? profile->getBuffer() : NULL;
+      if( buffer )
+      {
+         sound->_setBuffer( buffer );
+         loading |= !buffer->isReady();
+      }
+   }
+   if( loading )
+   {
+      using namespace SFXInternal;
+      THREAD_POOL().flushWorkItems( 2000 );
+      UPDATE_LIST().process();
+   }
+
    return true;
 }
 
@@ -732,6 +756,8 @@ void SFXSystem::deleteDevice()
       SFXSound* sound = mSounds[ i ];
       if( sound->hasVoice() && !sound->_releaseVoice() )
          sound->stop();
+      // Its buffer is the device's and goes with it: the next voice reloads it from the profile
+      sound->mBuffer = NULL;
    }
 
    // Signal everyone who cares that the

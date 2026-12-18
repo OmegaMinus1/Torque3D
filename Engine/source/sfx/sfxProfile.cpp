@@ -243,6 +243,12 @@ void SFXProfile::_onDeviceEvent( SFXSystemEventType evt )
          break;
       }
       
+      // The device's buffers go with it: one kept here would be handed to the next device's voices,
+      // which can't play it (a sound playing across a device switch came up stopped).
+      case SFXSystemEvent_DestroyDevice:
+         mBuffer = NULL;
+         break;
+      
       default:
          break;
    }
