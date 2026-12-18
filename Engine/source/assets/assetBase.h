@@ -96,6 +96,11 @@ public:
    AssetBase();
    virtual ~AssetBase();
 
+   /// Deleted by anything but its asset manager (a script's delete()), an
+   /// owned asset's definition forgets it, so the manager loads it again
+   /// when next acquired instead of handing out the deleted object.
+   void onRemove() override;
+
    /// Engine.
    static void initPersistFields();
    void copyTo(SimObject* object) override;

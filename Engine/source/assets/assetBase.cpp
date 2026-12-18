@@ -93,6 +93,16 @@ AssetBase::~AssetBase()
 
 //-----------------------------------------------------------------------------
 
+void AssetBase::onRemove()
+{
+   if (mpOwningAssetManager != NULL && mpAssetDefinition != NULL && mpAssetDefinition->mpAssetBase == this)
+      mpAssetDefinition->mpAssetBase = NULL;
+
+   Parent::onRemove();
+}
+
+//-----------------------------------------------------------------------------
+
 void AssetBase::initPersistFields()
 {
    docsURL;
