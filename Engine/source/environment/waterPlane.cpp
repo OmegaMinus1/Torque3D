@@ -49,6 +49,7 @@
 #include "materials/materialParameters.h"
 #include "gfx/gfxVertexTypes.h"
 #include "scene/rtPathTrace.h"
+#include "scene/rtWaterReflections.h"
 
 extern ColorI gCanvasClearColor;
 
@@ -906,7 +907,14 @@ void WaterPlane::innerRender( SceneRenderState *state )
       {
          MaterialParameters* params = mat->getMaterialParameters();
          params->setSafe( mFFTPatchSizesSC[fftIdx], mFFTSettings.patchSizes );
-         params->setSafe( mFFTParamsSC[fftIdx], Point4F( mFFTSettings.foamBias, mFFTSettings.foamScale, 0, 0 ) );
+         // Ray traced, the ocean lies as the path tracer traces it: flat (z, the displacement's scale, 0), its
+         // slopes alone for its normal (no ripple maps over them, as the path tracer's fftNormal), no crest foam.
+         const bool calm = RTWaterReflections::isCalm( state );
+         params->setSafe( mFFTParamsSC[fftIdx], Point4F( mFFTSettings.foamBias, calm ? 0.0f : mFFTSettings.foamScale,
+                                                         calm ? 0.0f : 1.0f, 0 ) );
+         if ( calm )
+            params->setSafe( matParams.mRippleMagnitudeSC, Point4F( mRippleMagnitude[0], mRippleMagnitude[1],
+                                                                    mRippleMagnitude[2], 0.0f ) );
       }
 
       while( mat->setupPass( state, sgData ) )
