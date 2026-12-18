@@ -31,6 +31,8 @@ uniform float time;
 uniform float3 wind;
 uniform float4 layer;
 uniform float snow;
+uniform float4 roofGrid;
+uniform float4 roofs[64];
 
 out float a;
 
@@ -55,6 +57,17 @@ void main()
    p = ( frac( p / box + 0.5 ) - 0.5 ) * box + eyePos;
    float d = length( p - eyePos );
 
+   bool covered = false;
+   if ( roofGrid.w > 0.0 )
+   {
+      float2 cell = floor( ( p.xy - roofGrid.xy ) / roofGrid.z );
+      if ( cell.x >= 0.0 && cell.y >= 0.0 && cell.x < roofGrid.w && cell.y < roofGrid.w )
+      {
+         int i = int( cell.y * roofGrid.w + cell.x );
+         covered = p.z < roofs[i >> 2][i & 3];
+      }
+   }
+
    float3 along = vel * ( 0.045 * ( 1.0 + max( d - 13.0, 0.0 ) * 0.035 ) );
    float wd = 0.006 + d * 0.0012 + max( d - 13.0, 0.0 ) * 0.0005;
    if ( sn > 0.0 )
@@ -71,5 +84,10 @@ void main()
    gl_Position = tMul( viewProj, float4( p, 1.0 ) );
    a = ( 1.0 - smoothstep( box * 0.3, box * 0.5, d ) ) * smoothstep( layer.y, layer.z, d ) * lerp( 0.4 + 0.6 * t, 2.4, sn );
    a *= 1.0 + max( d - 13.0, 0.0 ) * 0.05;
+   if ( covered )
+   {
+      gl_Position = float4( 2.0, 2.0, 2.0, 1.0 );
+      a = 0.0;
+   }
    correctSSP( gl_Position );
 }

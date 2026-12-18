@@ -34,7 +34,9 @@ uniform float3 eyePos;
 uniform float time;
 uniform float3 wind;     // m/s
 uniform float4 layer;    // x the box (m), y and z where it fades in (m from the eye), w the first streak's number
-uniform float snow;      // 0 rain .. 1 snow
+uniform float snow;
+uniform float4 roofGrid;   // the cover round the eye (Precipitation::_updateRoofs): x, y its corner (m), z a cell (m), w cells a side (0 none)
+uniform float4 roofs[64];  // the cover's underside over each cell (world z), four cells a float4      // 0 rain .. 1 snow
 
 struct Conn
 {
@@ -64,6 +66,18 @@ Conn main( uint vertexID : SV_VertexID )
    p = ( frac( p / box + 0.5 ) - 0.5 ) * box + eyePos;                  // (wrapped round the camera)
    float d = length( p - eyePos );
 
+   // Under cover none falls (the grid's cell has a roof over the drop)
+   bool covered = false;
+   if ( roofGrid.w > 0 )
+   {
+      float2 cell = floor( ( p.xy - roofGrid.xy ) / roofGrid.z );
+      if ( cell.x >= 0 && cell.y >= 0 && cell.x < roofGrid.w && cell.y < roofGrid.w )
+      {
+         int i = int( cell.y * roofGrid.w + cell.x );
+         covered = p.z < roofs[i >> 2][i & 3];
+      }
+   }
+
    float3 along = vel * ( 0.045 * ( 1 + max( d - 13, 0 ) * 0.035 ) );   // (how far it falls while the eye sees it)
    float wd = 0.006 + d * 0.0012 + max( d - 13, 0 ) * 0.0005;           // (no thinner than a pixel or so far off)
    if ( sn > 0 )                                                        // (a flake: as tall as it's wide)
@@ -80,5 +94,10 @@ Conn main( uint vertexID : SV_VertexID )
    o.hpos = mul( viewProj, float4( p, 1 ) );
    o.a = ( 1 - smoothstep( box * 0.3, box * 0.5, d ) ) * smoothstep( layer.y, layer.z, d ) * lerp( 0.4 + 0.6 * t, 2.4, sn );
    o.a *= 1 + max( d - 13, 0 ) * 0.05;                                   // (a far streak, a pixel wide: stronger)
+   if ( covered )                                                        // (every corner the same: nothing drawn)
+   {
+      o.hpos = float4( 2, 2, 2, 1 );
+      o.a = 0;
+   }
    return o;
 }
