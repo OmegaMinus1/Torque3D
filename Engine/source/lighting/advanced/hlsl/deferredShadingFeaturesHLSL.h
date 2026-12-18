@@ -109,7 +109,8 @@ public:
 
 private:
    /// Clips the pixels a see-through strand lets through (vertColor's alpha).
-   void _addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor);
+   void _addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor,
+                   Var* coverage);
 };
 
 /// Material::emissiveColor: added to the scene colour target in the deferred

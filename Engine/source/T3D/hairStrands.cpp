@@ -54,6 +54,7 @@ GFXImplementVertexFormat( GFXVertexHair )
    addElement( "NORMAL", GFXDeclType_Float3 );
    addElement( "COLOR", GFXDeclType_Color );
    addElement( "TANGENT", GFXDeclType_Float3 );
+   addElement( "HAIROFFSET", GFXDeclType_Float4, 0 );
 }
 
 ConsoleDocClass(HairStrands,
@@ -1405,8 +1406,14 @@ void HairStrands::_fillLineVerts(GFXVertexHair* v)
    for (U32 k = 0; k < mCurves.segments.size(); k++)
       if (mCurves.segments[k] < hasNext.size())
          hasNext[mCurves.segments[k]] = 1;
+   U32 strand = 0;
    for (U32 i = 0; i < mCurves.points.size(); i++)
    {
+      // A point after a tip starts the next strand.
+      if (i > 0 && !hasNext[i - 1])
+         strand++;
+      // Spread evenly over 0-1 however many strands there are (golden ratio).
+      const F32 strandRand = mFmod(0.5f + strand * 0.6180339887f, 1.0f);
       Point3F n = mCurves.points[i] - middle;
       n.normalizeSafe();
       // The material multiplies its colour by the vertices'.
@@ -1426,6 +1433,8 @@ void HairStrands::_fillLineVerts(GFXVertexHair* v)
          out.normal = n;
          out.color = color;
          out.tangent = t;
+         out.offset = out.point - mCurves.points[i];
+         out.strandRand = strandRand;
       }
    }
 }

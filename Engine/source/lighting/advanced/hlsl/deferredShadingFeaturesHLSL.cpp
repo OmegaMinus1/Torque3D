@@ -404,6 +404,45 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
       meta->addStatement(new GenOp("   @ = mul(@, float4(@.xyz, 0)).xyz;\r\n", outTangent, objTrans, inTangent));
    else
       meta->addStatement(new GenOp("   @ = mul(@, @.xyz);\r\n", outTangent, objTrans, inTangent));
+
+   if (shadow)
+      return;
+   // Strands narrower than a pixel: rasterized as they are, they'd hit a
+   // pixel here and there, a strand a dotted run of solid pixels. Each
+   // ribbon is widened on screen to half a pixel either side of its axis and keeps the share of its pixels it really covers (the dither in
+   // processPix), so a strand stays one line and fades as it thins, as the
+   // path tracer's do.
+   Var* outCoverage = connectComp->getElement(RT_TEXCOORD);
+   outCoverage->setName("hairCoverage");   // x the share covered, y the strand's number
+   outCoverage->setStructName("OUT");
+   outCoverage->setType("float2");
+   Var* offset = (Var*)LangElement::find("tcHAIROFFSET");
+   Var* outPosition = (Var*)LangElement::find("hpos");
+   Var* inPosition = (Var*)LangElement::find("inPosition");
+   if (!inPosition)
+      inPosition = (Var*)LangElement::find("position");
+   if (!offset || !outPosition || !inPosition)
+   {
+      meta->addStatement(new GenOp("   @ = float2(1.0, -1.0);\r\n", outCoverage));
+      return;
+   }
+   Var* oneOverTargetSize = (Var*)LangElement::find("oneOverTargetSize");
+   if (!oneOverTargetSize)
+   {
+      oneOverTargetSize = new Var("oneOverTargetSize", "float2");
+      oneOverTargetSize->uniform = true;
+      oneOverTargetSize->constSortPos = cspPass;
+   }
+   Var* modelview = getModelView(componentList, fd.features[MFT_UseInstancing], meta);
+   meta->addStatement(new GenOp("   float4 hairAxis = mul(@, float4(@.xyz - @.xyz, 1));\r\n", modelview, inPosition, offset));
+   meta->addStatement(new GenOp("   float2 hairAxisNdc = hairAxis.xy / hairAxis.w;\r\n"));
+   meta->addStatement(new GenOp("   float2 hairSide = @.xy / @.w - hairAxisNdc;\r\n", outPosition, outPosition));
+   meta->addStatement(new GenOp("   float hairHalfPixels = length(hairSide * 0.5 / @);\r\n", oneOverTargetSize));
+   // Lines (no offset) as they are; a ribbon seen edge on (the other one
+   // shows the strand then) up to 8 times, mostly dithered away.
+   meta->addStatement(new GenOp("   float hairWiden = hairHalfPixels > 1e-6 ? clamp(0.5 / hairHalfPixels, 1.0, 8.0) : 1.0;\r\n"));
+   meta->addStatement(new GenOp("   @.xy = (hairAxisNdc + hairSide * hairWiden) * @.w;\r\n", outPosition, outPosition));
+   meta->addStatement(new GenOp("   @ = float2(1.0 / hairWiden, @.w);\r\n", outCoverage, offset));
 }
 
 void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
@@ -431,7 +470,7 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
          vertColor->setStructName("IN");
          vertColor->setType("float4");
       }
-      _addDither(meta, componentList, tangent, vertColor);
+      _addDither(meta, componentList, tangent, vertColor, NULL);
       return;
    }
 
@@ -452,19 +491,43 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
    meta->addStatement(new GenOp("   @.g = @.x * 0.5 + 0.5;\r\n", ormConfig, oct));
    meta->addStatement(new GenOp("   @.a = @.y * 0.5 + 0.5;\r\n", ormConfig, oct));
 
-   _addDither(meta, componentList, tangent, (Var*)LangElement::find("vertColor"));
+   Var* coverage = connectComp->getElement(RT_TEXCOORD);
+   coverage->setName("hairCoverage");
+   coverage->setStructName("IN");
+   coverage->setType("float2");
+   _addDither(meta, componentList, tangent, (Var*)LangElement::find("vertColor"), coverage);
 }
 
-void HairTangentHLSL::_addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor)
+void HairTangentHLSL::_addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor,
+                                 Var* coverage)
 {
    // See-through strands (the vertices' alpha, their opacity): a dither
    // keeps that share of the pixels, by a pattern over the screen (or the
    // shadow map) offset by the strand's direction, so strands over one
    // another don't line up.
-   if (!vertColor)
+   if (!vertColor && !coverage)
       return;
    Var* vpos = getInVpos(meta, componentList);
    meta->addStatement(new GenOp("   float hairDither = frac(52.9829189 * frac(dot(@.xy, float2(0.06711056, 0.00583715))));\r\n", vpos));
    meta->addStatement(new GenOp("   hairDither = frac(hairDither + frac(sin(dot(@, float3(12.9898, 78.233, 37.719))) * 43758.5453));\r\n", tangent));
-   meta->addStatement(new GenOp("   if (@.a < 0.999) clip(@.a - hairDither - 1e-4);\r\n", vertColor, vertColor));
+   // The share kept: the strand's opacity, times the share of the widened
+   // ribbon it covers. With the strand's own number (y, 0-1; below 0 where
+   // there is none) whole strands are kept or not, so each stays one line
+   // and thins out at its tip, where a dither over the pixels would break
+   // every strand into dots (nothing here averages frames).
+   if (vertColor && coverage)
+      meta->addStatement(new GenOp("   float hairKeep = @.a * @.x;\r\n", vertColor, coverage));
+   else if (vertColor)
+      meta->addStatement(new GenOp("   float hairKeep = @.a;\r\n", vertColor));
+   else
+      meta->addStatement(new GenOp("   float hairKeep = @.x;\r\n", coverage));
+   // How much each: the more of a strand is kept, the more it's kept whole
+   // (a line up close); the less, the more by the pixel (a faint, far or
+   // see-through strand as fine fuzz, as the path tracer shows it, not as
+   // fewer, coarser strands). The strands' numbers are spread evenly over
+   // 0-1, so the threshold is too, whatever the pixel's share of it: the
+   // share of pixels kept stays the strand's.
+   if (coverage)
+      meta->addStatement(new GenOp("   if (@.y >= 0.0) hairDither = frac(@.y + hairDither * (1.0 - hairKeep) * (1.0 - hairKeep));\r\n", coverage, coverage));
+   meta->addStatement(new GenOp("   if (hairKeep < 0.999) clip(hairKeep - hairDither - 1e-4);\r\n"));
 }

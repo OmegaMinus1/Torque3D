@@ -51,6 +51,12 @@ GFXDeclareVertexFormat( GFXVertexHair )
    Point3F normal;
    GFXVertexColor color;
    Point3F tangent;
+   /// From the strand's axis to this ribbon corner (0 on lines): the raster
+   /// widens strands narrower than a pixel along it (HairTangentHLSL).
+   Point3F offset;
+   /// The strand's own number, 0-1: the raster draws the strand where the
+   /// share of it it keeps (its opacity, times its coverage) is above it.
+   F32 strandRand;
 };
 
 class BaseMatInstance;
