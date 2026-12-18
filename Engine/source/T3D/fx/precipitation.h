@@ -207,6 +207,7 @@ class Precipitation : public GameBase
    GFXShaderConstHandle* mGpuSnowSC;
    GFXShaderConstHandle* mGpuSkyColorSC;
    GFXShaderConstHandle* mGpuAmbientSC;
+   GFXShaderConstHandle* mGpuStreakSC;
    GFXStateBlockRef mGpuSB;
    GFXVertexBufferHandle<GFXVertexP> mGpuVB;   ///< All zeros: only there for the backends that want a buffer bound
    void initGpuShader();
@@ -214,6 +215,8 @@ class Precipitation : public GameBase
    /// How hard gpuDrops falls (0 .. 1 at the heaviest, density included) and 0 rain .. 1 snow, from the
    /// WeatherState when the level has one.
    void getGpuAmount(F32& amount, F32& snow) const;
+   /// How long a raindrop's seen falling, its streak's length over its speed: $pref::Precipitation::streakExposure (s)
+   static F32 getStreakExposure();
 
    GFXStateBlockRef mDefaultSB;
    GFXStateBlockRef mDistantSB;

@@ -29,10 +29,17 @@ uniform float3 ambient;
 uniform float snow;
 
 in float a;
+in float2 uv;
 
 out float4 OUT_col;
 
 void main()
 {
-   OUT_col = float4( min( skyColor * 1.1 + ambient * ( 0.3 + 0.9 * snow ), float3( 1.0 ) ), min( a * 0.32, 0.85 ) );
+   float across = 1.0 - abs( uv.x * 2.0 - 1.0 );
+   float streakShape = saturate( across * 1.6 ) * smoothstep( 0.0, 0.12, uv.y ) * ( 1.0 - smoothstep( 0.35, 1.0, uv.y ) );
+   float flakeShape = 1.0 - smoothstep( 0.35, 1.0, length( uv * 2.0 - 1.0 ) );
+   float shape = lerp( streakShape, flakeShape, snow );
+   float3 rain = skyColor * 1.1 + ambient * 0.3;
+   float3 flake = skyColor * 1.1 + ambient * 1.2;
+   OUT_col = float4( min( lerp( rain, flake, snow ), float3( 1.0 ) ), min( a * shape * lerp( 1.0, 0.32, snow ), 0.85 ) );
 }

@@ -31,8 +31,10 @@ uniform float time;
 uniform float3 wind;
 uniform float4 layer;
 uniform float snow;
+uniform float4 streak;
 
 out float a;
+out float2 uv;
 
 void main()
 {
@@ -55,8 +57,14 @@ void main()
    p = ( frac( p / box + 0.5 ) - 0.5 ) * box + eyePos;
    float d = length( p - eyePos );
 
-   float3 along = vel * ( 0.045 * ( 1.0 + max( d - 13.0, 0.0 ) * 0.035 ) );
-   float wd = 0.006 + d * 0.0012 + max( d - 13.0, 0.0 ) * 0.0005;
+   float px = d * streak.y;
+   float below = lerp( 0.25, 1.0, smoothstep( -0.6, 0.3, p.z - eyePos.z ) );
+   float len = length( vel ) * streak.x;
+   float lenR = max( len, px * 6.0 );
+   float wdR = max( 0.003, px * 2.0 );
+   float cover = pow( saturate( 0.003 / wdR ) * saturate( len / lenR ), 0.4 );
+   float3 along = normalize( vel ) * lenR;
+   float wd = wdR;
    if ( sn > 0.0 )
    {
       along = lerp( along, float3( 0.0, 0.0, -1.0 ) * ( 0.012 + d * 0.0016 ), sn );
@@ -69,7 +77,8 @@ void main()
    p = p - along * t + side * ( s - 0.5 );
 
    gl_Position = tMul( viewProj, float4( p, 1.0 ) );
-   a = ( 1.0 - smoothstep( box * 0.3, box * 0.5, d ) ) * smoothstep( layer.y, layer.z, d ) * lerp( 0.4 + 0.6 * t, 2.4, sn );
-   a *= 1.0 + max( d - 13.0, 0.0 ) * 0.05;
+   uv = float2( s, t );
+   a = ( 1.0 - smoothstep( box * 0.3, box * 0.5, d ) ) * smoothstep( layer.y, layer.z, d )
+     * lerp( cover * below, 2.4 * ( 1.0 + max( d - 13.0, 0.0 ) * 0.05 ), sn );
    correctSSP( gl_Position );
 }

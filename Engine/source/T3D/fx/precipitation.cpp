@@ -331,6 +331,7 @@ Precipitation::Precipitation()
    mGpuSnowSC = NULL;
    mGpuSkyColorSC = NULL;
    mGpuAmbientSC = NULL;
+   mGpuStreakSC = NULL;
 }
 
 Precipitation::~Precipitation()
@@ -1605,6 +1606,7 @@ void Precipitation::initGpuShader()
    mGpuSnowSC = mGpuShader->getShaderConstHandle( "$snow" );
    mGpuSkyColorSC = mGpuShader->getShaderConstHandle( "$skyColor" );
    mGpuAmbientSC = mGpuShader->getShaderConstHandle( "$ambient" );
+   mGpuStreakSC = mGpuShader->getShaderConstHandle( "$streak" );
 
    GFXStateBlockDesc desc;
    desc.zWriteEnable = false;
@@ -1668,13 +1670,19 @@ void Precipitation::renderGpu(ObjectRenderInst *ri, SceneRenderState *state, Bas
    mGpuConsts->setSafe( mGpuSkyColorSC, Point3F( fog.color.red, fog.color.green, fog.color.blue ) );
    mGpuConsts->setSafe( mGpuAmbientSC, Point3F( ambient.red, ambient.green, ambient.blue ) );
 
+   // The streaks' exposure, and the angle a pixel spans (for the narrowest and shortest they're drawn)
+   const Frustum &frustum = state->getCameraFrustum();
+   const F32 vpHeight = getMax( F32( state->getViewport().extent.y ), 1.0f );
+   const F32 pixelAngle = mFabs( frustum.getNearTop() - frustum.getNearBottom() ) / getMax( frustum.getNearDist(), 1e-4f ) / vpHeight;
+   mGpuConsts->setSafe( mGpuStreakSC, Point4F( getStreakExposure(), pixelAngle, 0.0f, 0.0f ) );
+
    GFX->setShader( mGpuShader );
    GFX->setStateBlock( mGpuSB );
    GFX->setVertexBuffer( mGpuVB );
    GFX->setPrimitiveBuffer( NULL );
 
    // x the box (m), y and z where it fades in (m from the eye), w the first streak's number (each layer its own)
-   const Point4F layers[3] = { Point4F( 26.0f, 0.4f, 1.5f, 0.0f ),
+   const Point4F layers[3] = { Point4F( 26.0f, 0.8f, 2.5f, 0.0f ),
                                Point4F( 90.0f, 26.0f * 0.3f, 26.0f * 0.5f, 20000.0f ),
                                Point4F( 300.0f, 90.0f * 0.3f, 90.0f * 0.5f, 40000.0f ) };
    const U32 counts[3] = { nearN, U32( amount * 5000.0f ), U32( amount * 5000.0f ) };
@@ -1698,6 +1706,11 @@ void Precipitation::getGpuAmount(F32& amount, F32& snow) const
       const F32 r = ws->getRainAmount(), sf = ws->getSnowfallAmount();
       snow = ( r + sf ) > 0.0001f ? sf / ( r + sf ) : ws->getSnow();
    }
+}
+
+F32 Precipitation::getStreakExposure()
+{
+   return mClampF( Con::getFloatVariable( "$pref::Precipitation::streakExposure", 0.025f ), 0.002f, 0.2f );
 }
 
 // precipGpu.hlsl's precipHash, on the CPU
