@@ -1,0 +1,14 @@
+// rtAtomicsSelfTest() (Engine/source/scene/rtAtomicsTest.cpp): checks the
+// buffer atomics of rtAtomics.hlsl on this device.
+
+singleton ShaderData( RTAtomicsTestShader )
+{
+   DXComputeShaderFile = "./rtAtomicsTestC.hlsl";
+   defines = "ATOMICS_STAGE=1";
+};
+
+singleton ShaderData( RTAtomicsReadShader )
+{
+   DXComputeShaderFile = "./rtAtomicsTestC.hlsl";
+   defines = "ATOMICS_STAGE=2";
+};
