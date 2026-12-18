@@ -58,6 +58,7 @@ function Core_Rendering::initClient(%this)
    exec("./scripts/gfxData/terrainBlock." @ $TorqueScriptFileExtension);
    exec("./scripts/gfxData/water." @ $TorqueScriptFileExtension);
    exec("./scripts/gfxData/warningTerrainMat." @ $TorqueScriptFileExtension);
+   exec("./scripts/gfxData/weather." @ $TorqueScriptFileExtension);
 
    //load prefs
    exec("data/defaults." @ $TorqueScriptFileExtension);

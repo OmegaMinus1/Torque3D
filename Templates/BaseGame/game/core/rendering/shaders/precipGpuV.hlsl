@@ -1,0 +1,84 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+// GPU rain and snow (Precipitation's gpuDrops).
+// No vertex buffer: each streak is 6 vertices from SV_VertexID, its place and speed from a hash of its number,
+// in a box round the camera that it wraps round as it falls (so the rain is as thick wherever the camera goes).
+// Slanted by the wind; a thin quad facing the camera; fading toward the box's edge and right at the eye.
+// Snow: slow, wandering, square flakes. Torque is Z up.
+
+#include "shaderModel.hlsl"
+#include "precipGpu.hlsl"
+
+uniform float4x4 viewProj;
+uniform float3 eyePos;
+uniform float time;
+uniform float3 wind;     // m/s
+uniform float4 layer;    // x the box (m), y and z where it fades in (m from the eye), w the first streak's number
+uniform float snow;      // 0 rain .. 1 snow
+
+struct Conn
+{
+   float4 hpos  : TORQUE_POSITION;
+   float  a     : TEXCOORD0;
+};
+
+Conn main( uint vertexID : SV_VertexID )
+{
+   Conn o;
+   uint id = vertexID / 6;
+   uint c = vertexID % 6;
+   float k = float(id) + layer.w;
+   float box = layer.x;
+   float s = ( c == 1 || c == 4 || c == 5 ) ? 1.0 : 0.0;
+   float t = ( c == 2 || c == 3 || c == 5 ) ? 1.0 : 0.0;
+   float sn = snow;
+
+   float3 vel = float3( wind.x, wind.y, -( 7.5 + 2.5 * precipHash( k, 0.71 ) ) );
+   if ( sn > 0 )
+      vel = lerp( vel, float3( vel.x * 0.35, vel.y * 0.35, -( 0.8 + 0.6 * precipHash( k, 0.71 ) ) ), sn );
+   float3 q = float3( precipHash( k, 0.13 ), precipHash( k, 0.29 ), precipHash( k, 0.47 ) ) * box + vel * time;
+   if ( sn > 0 )
+      q += float3( sin( time * 0.9 + k ), cos( time * 0.7 + k * 1.3 ), 0 ) * ( 0.35 * sn );   // (flakes wander)
+
+   float3 p = q - eyePos;
+   p = ( frac( p / box + 0.5 ) - 0.5 ) * box + eyePos;                  // (wrapped round the camera)
+   float d = length( p - eyePos );
+
+   float3 along = vel * ( 0.045 * ( 1 + max( d - 13, 0 ) * 0.035 ) );   // (how far it falls while the eye sees it)
+   float wd = 0.006 + d * 0.0012 + max( d - 13, 0 ) * 0.0005;           // (no thinner than a pixel or so far off)
+   if ( sn > 0 )                                                        // (a flake: as tall as it's wide)
+   {
+      along = lerp( along, float3( 0, 0, -1 ) * ( 0.012 + d * 0.0016 ), sn );
+      wd = lerp( wd, 0.012 + d * 0.0016, sn );
+   }
+   float3 side = cross( normalize( along ), normalize( p - eyePos + float3( 0, 0, 1e-4 ) ) );
+   if ( length( side ) < 0.001 )
+      side = float3( 1, 0, 0 );
+   side = normalize( side ) * wd;
+   p = p - along * t + side * ( s - 0.5 );
+
+   o.hpos = mul( viewProj, float4( p, 1 ) );
+   o.a = ( 1 - smoothstep( box * 0.3, box * 0.5, d ) ) * smoothstep( layer.y, layer.z, d ) * lerp( 0.4 + 0.6 * t, 2.4, sn );
+   o.a *= 1 + max( d - 13, 0 ) * 0.05;                                   // (a far streak, a pixel wide: stronger)
+   return o;
+}

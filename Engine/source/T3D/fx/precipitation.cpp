@@ -42,6 +42,8 @@
 #include "sfx/sfxTypes.h"
 #include "console/engineAPI.h"
 #include "particleEmitter.h"
+#include "environment/weatherState.h"
+#include "gfx/gfxVertexBuffer.h"
 
 static const U32 dropHitMask = 
    TerrainObjectType |
@@ -317,6 +319,18 @@ Precipitation::Precipitation()
    mSplashShaderAmbientSC = NULL;
 
    mMaxVBDrops = 5000;
+
+   mGpuDrops = false;
+   mGpuDensity = 1.0f;
+   mGpuSnow = 0.0f;
+   mGpuViewProjSC = NULL;
+   mGpuEyePosSC = NULL;
+   mGpuTimeSC = NULL;
+   mGpuWindSC = NULL;
+   mGpuLayerSC = NULL;
+   mGpuSnowSC = NULL;
+   mGpuSkyColorSC = NULL;
+   mGpuAmbientSC = NULL;
 }
 
 Precipitation::~Precipitation()
@@ -487,6 +501,22 @@ void Precipitation::initPersistFields()
          "Speed at which precipitation drops spiral when turbulence is enabled." );
 
    endGroup("Turbulence");
+
+   addGroup("GPU");
+
+      addField( "gpuDrops", TypeBool, Offset(mGpuDrops, Precipitation),
+         "@brief Draw the rain (or snow) on the GPU: streaks in three boxes round "
+         "the camera (26, 90 and 300 m), out to about 150 m, slanted by the wind (#useWind), no CPU drops.\n\n"
+         "No splashes and no collision in this mode, and the datablock's drop texture and shaders aren't used. "
+         "With a WeatherState in the level, how hard it falls and whether it's snow follow its weather." );
+
+      addFieldV( "gpuDensity", TypeRangedF32, Offset(mGpuDensity, Precipitation), &CommonValidators::PositiveFloat,
+         "Scales how many streaks #gpuDrops draws: at 1, 14000 near, 5000 mid and 5000 far at the heaviest." );
+
+      addFieldV( "gpuSnow", TypeRangedF32, Offset(mGpuSnow, Precipitation), &CommonValidators::NormalizedFloat,
+         "0 rain .. 1 snow (slow, drifting flakes) for #gpuDrops, when the level has no WeatherState." );
+
+   endGroup("GPU");
 
    Parent::initPersistFields();
 }
@@ -709,6 +739,9 @@ U32 Precipitation::packUpdate(NetConnection* con, U32 mask, BitStream* stream)
       stream->writeFlag(mUseWind);
       stream->writeFlag(mFollowCam);
       stream->writeFlag(mAnimateSplashes);
+      stream->writeFlag(mGpuDrops);
+      stream->write(mGpuDensity);
+      stream->write(mGpuSnow);
    }
 
    if (stream->writeFlag(!(mask & DataMask) && (mask & TurbulenceMask)))
@@ -776,6 +809,12 @@ void Precipitation::unpackUpdate(NetConnection* con, BitStream* stream)
       mUseWind = stream->readFlag();
       mFollowCam = stream->readFlag();
       mAnimateSplashes = stream->readFlag();
+      const bool wasGpu = mGpuDrops;
+      mGpuDrops = stream->readFlag();
+      stream->read(&mGpuDensity);
+      stream->read(&mGpuSnow);
+      if (wasGpu != mGpuDrops)
+         fillDropList();
       mDropHitMask = dropHitMask | 
          ( mDropHitPlayers ? PlayerObjectType : 0 ) | 
          ( mDropHitVehicles ? VehicleObjectType : 0 );
@@ -845,7 +884,7 @@ void Precipitation::fillDropList()
    AssertFatal(isClientObject(), "Precipitation is doing stuff on the server - BAD!");
 
    F32 density = Con::getFloatVariable("$pref::precipitationDensity", 1.0f);
-   U32 newDropCount = (U32)(mNumDrops * mPercentage * density);
+   U32 newDropCount = mGpuDrops ? 0 : (U32)(mNumDrops * mPercentage * density);   // (gpuDrops: none on the CPU)
    U32 dropCount = 0;
 
    if (newDropCount == 0)
@@ -1515,6 +1554,17 @@ void Precipitation::prepRenderImage(SceneRenderState* state)
 {
    PROFILE_SCOPE(Precipitation_prepRenderImage);
 
+   if (mGpuDrops)
+   {
+      if (state->isReflectPass() && !mReflect)
+         return;
+      ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
+      ri->renderDelegate.bind(this, &Precipitation::renderGpu);
+      ri->type = RenderPassManager::RIT_Foliage;
+      state->getRenderPass()->addInst( ri );
+      return;
+   }
+
    // We we have no drops then skip rendering
    // and don't bother with the sound.
    if (mMaxVBDrops == 0)
@@ -1530,6 +1580,113 @@ void Precipitation::prepRenderImage(SceneRenderState* state)
    ri->renderDelegate.bind(this, &Precipitation::renderObject);
    ri->type = RenderPassManager::RIT_Foliage;
    state->getRenderPass()->addInst( ri );
+}
+
+void Precipitation::initGpuShader()
+{
+   mGpuShader = NULL;
+   ShaderData *shaderData;
+   if ( !Sim::findObject( "PrecipGpuShader", shaderData ) || !( mGpuShader = shaderData->getShader() ) )
+   {
+      Con::warnf( "Precipitation: gpuDrops needs the PrecipGpuShader ShaderData (core/rendering/scripts/gfxData/weather)" );
+      return;
+   }
+   mGpuConsts = mGpuShader->allocConstBuffer();
+   mGpuViewProjSC = mGpuShader->getShaderConstHandle( "$viewProj" );
+   mGpuEyePosSC = mGpuShader->getShaderConstHandle( "$eyePos" );
+   mGpuTimeSC = mGpuShader->getShaderConstHandle( "$time" );
+   mGpuWindSC = mGpuShader->getShaderConstHandle( "$wind" );
+   mGpuLayerSC = mGpuShader->getShaderConstHandle( "$layer" );
+   mGpuSnowSC = mGpuShader->getShaderConstHandle( "$snow" );
+   mGpuSkyColorSC = mGpuShader->getShaderConstHandle( "$skyColor" );
+   mGpuAmbientSC = mGpuShader->getShaderConstHandle( "$ambient" );
+
+   GFXStateBlockDesc desc;
+   desc.zWriteEnable = false;
+   desc.setCullMode( GFXCullNone );
+   desc.setBlend( true, GFXBlendSrcAlpha, GFXBlendInvSrcAlpha );
+   mGpuSB = GFX->createStateBlock( desc );
+}
+
+// RainDraw: the near box's streaks, then the same again in two bigger boxes, fewer and longer,
+// each fading in where the one inside it fades out
+void Precipitation::renderGpu(ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* overrideMat)
+{
+   if ( overrideMat )
+      return;
+
+   F32 amount = mPercentage * mGpuDensity * Con::getFloatVariable( "$pref::precipitationDensity", 1.0f );
+   F32 snow = mGpuSnow;
+   if ( WeatherState *ws = WeatherState::getClient() )
+   {
+      amount *= ws->getPrecip();
+      const F32 r = ws->getRainAmount(), sf = ws->getSnowfallAmount();
+      snow = ( r + sf ) > 0.0001f ? sf / ( r + sf ) : ws->getSnow();
+   }
+   const U32 nearN = U32( amount * 14000.0f );
+   if ( nearN < 50 )
+      return;
+
+   if ( mGpuShader.isNull() )
+   {
+      initGpuShader();
+      if ( mGpuShader.isNull() )
+         return;
+   }
+
+   // Something bound as the vertex buffer: D3D12 won't draw without one, and Vulkan builds its pipeline's
+   // inputs from the vertex format. The shader reads only the vertex ID.
+   const U32 most = getMax( nearN, U32( amount * 5000.0f ) ) * 6;
+   if ( mGpuVB.isNull() || mGpuVB->mNumVerts < most )
+   {
+      mGpuVB.set( GFX, most + most / 4, GFXBufferTypeStatic );
+      GFXVertexP *v = mGpuVB.lock();
+      if ( !v )
+         return;
+      dMemset( v, 0, sizeof( GFXVertexP ) * mGpuVB->mNumVerts );
+      mGpuVB.unlock();
+   }
+
+   MatrixF viewProj( GFX->getProjectionMatrix() );
+   viewProj.mul( GFX->getViewMatrix() );
+   viewProj.mul( GFX->getWorldMatrix() );
+
+   // The streaks' colour: the sky at the horizon (what the fog takes), lit by the ambient
+   const FogData &fog = state->getSceneManager()->getFogData();
+   LinearColorF ambient = state->getAmbientLightColor();
+   const LightInfo *sun = LIGHTMGR ? LIGHTMGR->getSpecialLight( LightManager::slSunLightType ) : NULL;
+   if ( sun )
+      ambient = sun->getAmbient();
+
+   // The clock, wrapped every 20 minutes so the streaks' places keep their precision (they rearrange then, once)
+   const F32 time = F32( Platform::getVirtualMilliseconds() % 1200000 ) / 1000.0f;
+
+   mGpuConsts->setSafe( mGpuViewProjSC, viewProj );
+   mGpuConsts->setSafe( mGpuEyePosSC, state->getCameraPosition() );
+   mGpuConsts->setSafe( mGpuTimeSC, time );
+   mGpuConsts->setSafe( mGpuWindSC, Point3F( getWindVelocity() ) );
+   mGpuConsts->setSafe( mGpuSnowSC, snow );
+   mGpuConsts->setSafe( mGpuSkyColorSC, Point3F( fog.color.red, fog.color.green, fog.color.blue ) );
+   mGpuConsts->setSafe( mGpuAmbientSC, Point3F( ambient.red, ambient.green, ambient.blue ) );
+
+   GFX->setShader( mGpuShader );
+   GFX->setStateBlock( mGpuSB );
+   GFX->setVertexBuffer( mGpuVB );
+   GFX->setPrimitiveBuffer( NULL );
+
+   // x the box (m), y and z where it fades in (m from the eye), w the first streak's number (each layer its own)
+   const Point4F layers[3] = { Point4F( 26.0f, 0.4f, 1.5f, 0.0f ),
+                               Point4F( 90.0f, 26.0f * 0.3f, 26.0f * 0.5f, 20000.0f ),
+                               Point4F( 300.0f, 90.0f * 0.3f, 90.0f * 0.5f, 40000.0f ) };
+   const U32 counts[3] = { nearN, U32( amount * 5000.0f ), U32( amount * 5000.0f ) };
+   for ( U32 i = 0; i < 3; i++ )
+   {
+      if ( counts[i] < 1 )
+         continue;
+      mGpuConsts->setSafe( mGpuLayerSC, layers[i] );
+      GFX->setShaderConstBuffer( mGpuConsts );
+      GFX->drawPrimitive( GFXTriangleList, 0, counts[i] * 2 );
+   }
 }
 
 void Precipitation::renderObject(ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* overrideMat)

@@ -33,6 +33,7 @@
 #include "environment/scatterSky.h"
 #include "environment/cloudLayer.h"
 #include "materials/materialManager.h"
+#include "T3D/fx/particleEmitter.h"
 
 WeatherState *WeatherState::smClient = NULL;
 WeatherState *WeatherState::smServer = NULL;
@@ -307,8 +308,10 @@ void WeatherState::_wetTick( F32 dt )
       mWetNow += ( r - mWetNow ) * ( 1.0f - mExp( -dt / getMax( mWetTime, 0.01f ) ) );
    else
    {
+      // The wind (the level's global wind, as ForestWindEmitter sets it; 0 .. 1 at 4.5 m/s) a little more
       const F32 sun = ( 1.0f - mNight ) * ( 1.0f - getOvercast() );
-      const F32 rate = ( 1.0f + 3.0f * sun ) / getMax( mDryTime, 0.01f );
+      const F32 wind = ParticleEmitter::mWindVelocity.len() / 4.5f;
+      const F32 rate = ( 1.0f + 3.0f * sun + 0.1f * wind ) / getMax( mDryTime, 0.01f );
       mWetNow = getMax( r, mWetNow - rate * dt );
    }
 

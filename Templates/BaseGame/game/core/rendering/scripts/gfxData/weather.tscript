@@ -1,0 +1,13 @@
+// The weather's own shaders (see WeatherState).
+
+// Precipitation's gpuDrops: rain and snow streaks drawn from vertex IDs, no vertex buffer
+singleton ShaderData( PrecipGpuShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/precipGpuV.hlsl";
+   DXPixelShaderFile    = $Core::CommonShaderPath @ "/precipGpuP.hlsl";
+
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/gl/precipGpuV.glsl";
+   OGLPixelShaderFile   = $Core::CommonShaderPath @ "/gl/precipGpuP.glsl";
+
+   pixVersion = 3.0;
+};

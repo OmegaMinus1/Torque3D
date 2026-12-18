@@ -193,6 +193,25 @@ class Precipitation : public GameBase
 
    U32 mMaxVBDrops;              ///< The maximum drops allowed in one render batch.
 
+   // GPU rain and snow: no CPU drops, streaks built from vertex IDs
+   bool mGpuDrops;               ///< Draw the rain on the GPU instead (no splashes or collision)
+   F32 mGpuDensity;              ///< Scales the streak counts (14000 near, 5000 mid, 5000 far at 1)
+   F32 mGpuSnow;                 ///< 0 rain .. 1 snow, when the level has no WeatherState
+   GFXShaderRef mGpuShader;
+   GFXShaderConstBufferRef mGpuConsts;
+   GFXShaderConstHandle* mGpuViewProjSC;
+   GFXShaderConstHandle* mGpuEyePosSC;
+   GFXShaderConstHandle* mGpuTimeSC;
+   GFXShaderConstHandle* mGpuWindSC;
+   GFXShaderConstHandle* mGpuLayerSC;
+   GFXShaderConstHandle* mGpuSnowSC;
+   GFXShaderConstHandle* mGpuSkyColorSC;
+   GFXShaderConstHandle* mGpuAmbientSC;
+   GFXStateBlockRef mGpuSB;
+   GFXVertexBufferHandle<GFXVertexP> mGpuVB;   ///< All zeros: only there for the backends that want a buffer bound
+   void initGpuShader();
+   void renderGpu(ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* overrideMat);
+
    GFXStateBlockRef mDefaultSB;
    GFXStateBlockRef mDistantSB;
 

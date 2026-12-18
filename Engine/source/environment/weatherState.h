@@ -84,6 +84,7 @@ public:
    F32 getSnowfallAmount() const;
    F32 getWetness() const { return mWetNow; }
    F32 getNight() const { return mNight; }
+   F32 getSnow() const { return mSnow; }
 
    /// The client's WeatherState, if the level has one (for the other weather objects to read).
    static WeatherState* getClient() { return smClient; }
