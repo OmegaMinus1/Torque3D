@@ -281,9 +281,10 @@ void main(uint3 id : SV_DispatchThreadID)
    const float4 gbuffer = deferredTex.Load(int3(tp, 0));
    const float depth = gbufferDepth(gbuffer);
    const float4 matInfo = matInfoTex.Load(int3(tp, 0));
-   // Only metals show reflections (the probe pass weights the environment
-   // by metalness), and only below the roughness limit.
-   if (isSky(depth) || gbufferMetalness(matInfo) < 0.01 || matInfo.b > maxRoughness)
+   // Only metals and wet weather coats show reflections (the probe pass
+   // weights the environment by metalness, and a coat by its wetness), and
+   // only below the roughness limit.
+   if (isSky(depth) || !gbufferReflects(matInfo) || matInfo.b > maxRoughness)
    {
       outTex[tp] = 0;
       return;

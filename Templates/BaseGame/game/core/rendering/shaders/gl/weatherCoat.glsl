@@ -25,6 +25,8 @@
 // glossier with drops running down its sides and beads on top, and snow settling on what faces up. The shape
 // keeps its own wetness and snow (ShapeBase: drying under cover, melting when the snow stops), so the G-buffer's
 // material info flag 16 keeps the level's dampness (lighting.hlsl dampen) off it.
+// Bits 5-7 of the flags hold how wet it shows (0 .. 7): the probe pass gives a wet non-metal the water
+// film's reflection, and RT reflections trace it (rtCommon.hlsl gbufferReflects).
 //
 // coat:  x wet 0 .. 1, y snow 0 .. 1, z seconds (the drops' clock), w 1 when the shape has a coat (else as before)
 // p:     the object space position (m), w how high it is in the world above the object's origin (m)
@@ -61,13 +63,13 @@ void applyWeatherCoat(inout vec4 albedo, inout vec4 matInfo, vec4 coat, vec4 p, 
       return;
 
    uint flags = uint(round(matInfo.r * 255.0));
-   matInfo.r = float(flags | 16u) / 255.0;
    bool metalHeld = (flags & 6u) == 0u;   // (hair and skin keep other things where metalness is)
    float metal = metalHeld ? matInfo.a : 0.0;
    float n = wxCoatNoise(p.xyz * 7.0);
 
    // Wet: a film darker and glossier (metal darkens less: it doesn't soak)
    float wet = clamp01(coat.x);
+   float wetShow = 0.0;   // how much of it is a water film (for its reflection)
    if (wet > 0.0)
    {
       float film = wet * (0.8 + 0.2 * n);
@@ -92,6 +94,7 @@ void applyWeatherCoat(inout vec4 albedo, inout vec4 matInfo, vec4 coat, vec4 p, 
       float bead = step(hb, 0.5 * wet) * (1.0 - smoothstep(0.18, 0.32, length(fract(cell) - 0.5 - (hb - 0.25) * 0.3)))
                        * smoothstep(0.25, 0.6, up);
       drop = max(drop, bead);
+      wetShow = max(film, drop);
 
       matInfo.b = mix(matInfo.b, 0.02, drop);
       albedo.rgb *= mix(1.0, 0.85, drop);
@@ -106,7 +109,10 @@ void applyWeatherCoat(inout vec4 albedo, inout vec4 matInfo, vec4 coat, vec4 p, 
       matInfo.b = mix(matInfo.b, 0.7, lie);
       if (metalHeld)
          matInfo.a = mix(matInfo.a, 0.0, lie);
+      wetShow *= 1.0 - lie;
    }
+
+   matInfo.r = float(flags | 16u | (uint(round(clamp01(wetShow) * 7.0)) << 5)) / 255.0;
 }
 
 #endif

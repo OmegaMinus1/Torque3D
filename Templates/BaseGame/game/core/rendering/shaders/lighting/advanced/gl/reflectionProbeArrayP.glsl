@@ -307,6 +307,8 @@ void main()
    vec2 envBRDF = textureLod(BRDFTexture, vec2(surface.NdotV, surface.roughness),0).rg;
    vec3 diffuse = irradiance * lerp(surface.baseColor.rgb, vec3(0.04f,0.04f,0.04f), surface.metalness);
    vec3 specularCol = (specular * surface.f0 * envBRDF.x + envBRDF.y)*surface.metalness;
+   // A shape's wet coat: its water film reflects as water does, on non-metal too
+   specularCol += specular * (0.04 * envBRDF.x + envBRDF.y) * (1.0 - surface.metalness) * weatherCoatWetness(surface.matFlag);
    
    float horizonOcclusion = 1.3;
    float horizon = saturate( 1 + horizonOcclusion * dot(surface.R, surface.N));

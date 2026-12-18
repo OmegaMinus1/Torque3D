@@ -141,6 +141,13 @@ bool weatherCoatFlag(float matFlag)
    return (uint(round(matFlag * 255.0)) & 16u) != 0u;
 }
 
+/// How much of a weather coat is a water film, 0 .. 1 (material info bits 5-7), 0 for none.
+float weatherCoatWetness(float matFlag)
+{
+   uint f = uint(round(matFlag * 255.0));
+   return (f & 16u) != 0u ? float((f >> 5) & 7u) / 7.0 : 0.0;
+}
+
 vec3 hairTangentDecode(vec2 e)
 {
    e = e * 2.0 - 1.0;
