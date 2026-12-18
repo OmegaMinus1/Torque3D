@@ -3534,7 +3534,8 @@ void ShapeBase::unpackUpdate(NetConnection *con, BitStream *stream)
             stream->read( &st.position );
             st.atEnd = stream->readFlag();
             F32 transition = 0.f;
-            if (stream->readFlag())
+            // Not in a demo recorded before timelines (12-13).
+            if (!con->demoLacks("TSStaticSequences") && stream->readFlag())
                stream->read(&transition);
             if (st.sequence != seq && st.state != Thread::Destroy && transition > 0.f && st.thread && mShapeInstance)
             {
