@@ -40,8 +40,13 @@
 #include "math/mRandom.h"
 #include "renderInstance/renderPassManager.h"
 #include "scene/sceneRenderState.h"
+#include "materials/shaderData.h"
+#include "console/simBase.h"
+#include "platform/profiler.h"
 
 IMPLEMENT_CO_NETOBJECT_V1(HairStrands);
+
+bool HairStrands::smGpuSkinning = true;
 
 ConsoleDocClass(HairStrands,
    "@brief Strands of hair: a ball of fur grown from a seed, or strands read from a .hair file.\n\n"
@@ -79,6 +84,12 @@ HairStrands::HairStrands()
    mRibbonVersion = U32_MAX;
    mRibbonPose = U32_MAX;
    mLineRibbons = false;
+   mGpuSkin = false;
+   mGpuStrandIndexOffset = mGpuStrandOffset = 0;
+   mGpuPose = mGpuRasterPose = 0;
+   mLineGpu = false;
+   mGpuConstsShader = NULL;
+   mGpuCenter.zero();
    mHairColor.set(0.30f, 0.17f, 0.08f, 1.0f);
    mRoughness = 0.3f;
    mAzimuthalRoughness = 0.3f;
@@ -94,6 +105,10 @@ HairStrands::~HairStrands()
 void HairStrands::initPersistFields()
 {
    docsURL;
+   Con::addVariable("$pref::HairStrands::gpuSkinning", TypeBool, &smGpuSkinning,
+                    "Skinned hair moves in a compute shader where the device reaches buffers by address (Vulkan); "
+                    "off, or elsewhere, on the CPU. Takes effect as hair next binds to its shape.\n"
+                    "@ingroup Rendering");
    addGroup("Strands");
    addField("strandCount", TypeS32, Offset(mStrandCount, HairStrands), "Strands on the ball.");
    addField("segments", TypeS32, Offset(mSegments, HairStrands), "Segments per strand.");
@@ -682,8 +697,9 @@ bool HairStrands::_bindSkin(TSShapeInstance* si)
       for (U32 i = st.first; i < st.first + st.count; i++)
          toSkin.mulP(mRestPoints[i]);
    }
-   Con::printf("HairStrands %d: skinned %u strands to %u bones over %u skin vertices", getId(), mStrandSkin.size(),
-               mSkinBones.size(), verts.size());
+   mGpuSkin = _gpuSkinUsable() && _initGpuSkin();
+   Con::printf("HairStrands %d: skinned %u strands to %u bones over %u skin vertices, on the %s", getId(),
+               mStrandSkin.size(), mSkinBones.size(), verts.size(), mGpuSkin ? "GPU" : "CPU");
    return true;
 }
 
@@ -721,6 +737,46 @@ void HairStrands::_skin(TSShapeInstance* si, SceneObject* mount)
    }
    mLastBones = mats;
    mLastScale = scale;
+   if (mGpuSkin)
+   {
+      // The bones (scaled) for the compute shader, which moves the strands
+      // as it is asked for them (getGpuSkin, the raster); the box holds
+      // every bone's move of the rest box, which holds any blend of them.
+      mGpuBones.setSize(mats.size() * 12);
+      Box3F box;
+      // Where the raster's normals face out of: the rest middle, moved as
+      // the strands move on the whole (as the CPU's, the posed middle).
+      mGpuCenter.zero();
+      const Point3F restMiddle = mGpuRestBox.getCenter();
+      for (U32 b = 0; b < mats.size(); b++)
+      {
+         MatrixF m = mats[b];
+         F32* r = m;
+         for (U32 row = 0; row < 3; row++)
+            for (U32 c = 0; c < 4; c++)
+               r[row * 4 + c] *= scale[row];
+         dMemcpy(mGpuBones.address() + b * 12, r, 12 * sizeof(F32));
+         Point3F middle;
+         m.mulP(restMiddle, &middle);
+         mGpuCenter += middle * (b < mGpuBoneShare.size() ? mGpuBoneShare[b] : 0.0f);
+         Box3F moved = mGpuRestBox;
+         m.mul(moved);
+         if (b == 0)
+            box = moved;
+         else
+         {
+            box.extend(moved.minExtents);
+            box.extend(moved.maxExtents);
+         }
+      }
+      mCurves.pose++;
+      if (mCurves.pose == 0)
+         mCurves.pose = 1;
+      mObjBox = box;
+      Parent::setTransform(world);
+      setRenderTransform(world);
+      return;
+   }
    Vector<Point3F>& out = mCurves.points;
    parallelFor(0, mStrandSkin.size() - 1, [&](S32 from, S32 to)
    {
@@ -924,10 +980,167 @@ void HairStrands::buildRibbons(const Curves& curves, Vector<Point3F>& positions,
    }, 64);
 }
 
+bool HairStrands::_gpuSkinUsable() const
+{
+   return smGpuSkinning && GFXDevice::devicePresent() && GFX->supportsCompute() &&
+          GFX->getRayTracingCaps().bufferDeviceAddress;
+}
+
+bool HairStrands::_initGpuSkin()
+{
+   mGpuInput = NULL;
+   mGpuOutput = NULL;
+   mGpuBones.clear();
+   mGpuPose = mGpuRasterPose = 0;
+   const U32 points = mRestPoints.size();
+   if (!points || mCurves.radii.size() != points || mStrandSkin.empty())
+      return false;
+
+   // The ribbons at rest, in the skin's space: a strand moves as one, so
+   // they move with it.
+   Curves rest;
+   rest.points = mRestPoints;
+   rest.radii = mCurves.radii;
+   rest.segments = mCurves.segments;
+   Vector<Point3F> corners;
+   Vector<U32> indices;
+   buildRibbons(rest, corners, indices);
+   if (corners.size() != points * 4)
+      return false;
+
+   mGpuStrandIndexOffset = points * 64;
+   mGpuStrandOffset = (mGpuStrandIndexOffset + points * 4 + 15) & ~15u;
+   Vector<U8> data;
+   data.setSize(mGpuStrandOffset + mStrandSkin.size() * 32);
+   dMemset(data.address(), 0, data.size());
+   F32 maxRadius = 0.0f;
+   for (U32 i = 0; i < points; i++)
+   {
+      F32* rec = (F32*)(data.address() + i * 64);
+      rec[0] = mRestPoints[i].x;
+      rec[1] = mRestPoints[i].y;
+      rec[2] = mRestPoints[i].z;
+      rec[3] = mCurves.radii[i];
+      for (U32 c = 0; c < 4; c++)
+      {
+         rec[4 + c * 3 + 0] = corners[i * 4 + c].x;
+         rec[4 + c * 3 + 1] = corners[i * 4 + c].y;
+         rec[4 + c * 3 + 2] = corners[i * 4 + c].z;
+      }
+      maxRadius = getMax(maxRadius, mCurves.radii[i]);
+   }
+   U32* strandOf = (U32*)(data.address() + mGpuStrandIndexOffset);
+   mGpuBoneShare.setSize(mSkinBones.size());
+   dMemset(mGpuBoneShare.address(), 0, mGpuBoneShare.memSize());
+   for (U32 s = 0; s < mStrandSkin.size(); s++)
+   {
+      const StrandSkin& st = mStrandSkin[s];
+      for (U32 k = 0; k < st.bones; k++)
+         mGpuBoneShare[st.bone[k]] += st.weight[k] / mStrandSkin.size();
+      for (U32 i = st.first; i < st.first + st.count && i < points; i++)
+         strandOf[i] = s;
+      U32* rec = (U32*)(data.address() + mGpuStrandOffset + s * 32);
+      for (U32 k = 0; k < st.bones; k++)
+      {
+         rec[k] = st.bone[k];
+         dMemcpy(&rec[4 + k], &st.weight[k], sizeof(F32));
+      }
+   }
+   mGpuRestBox = Box3F(mRestPoints[0], mRestPoints[0]);
+   for (U32 i = 1; i < points; i++)
+      mGpuRestBox.extend(mRestPoints[i]);
+   // The ribbons reach a little past the strands.
+   const F32 pad = maxRadius * 1.5f;
+   mGpuRestBox.minExtents -= Point3F(pad, pad, pad);
+   mGpuRestBox.maxExtents += Point3F(pad, pad, pad);
+
+   mGpuInput = GFX->createStorageBuffer(data.address(), data.size());
+   Vector<U8> zeros;
+   zeros.setSize(points * 64);
+   dMemset(zeros.address(), 0, zeros.size());
+   mGpuOutput = GFX->createStorageBuffer(zeros.address(), zeros.size());
+   if (!mGpuInput || !mGpuOutput)
+   {
+      mGpuInput = NULL;
+      mGpuOutput = NULL;
+      return false;
+   }
+   // The raster's buffer is remade as one the GPU writes.
+   mLineVerts = NULL;
+   return true;
+}
+
+static Point2I hairAddressConst(U64 address)
+{
+   return Point2I((S32)(U32)address, (S32)(U32)(address >> 32));
+}
+
+bool HairStrands::_dispatchSkin()
+{
+   if (!mGpuSkin || !mGpuInput || !mGpuOutput || mGpuBones.empty())
+      return false;
+   PROFILE_SCOPE(HairStrands_dispatchSkin);
+   ShaderData* shaderData = NULL;
+   GFXShader* shader = Sim::findObject("HairSkinComputeShader", shaderData) ? shaderData->getShader() : NULL;
+   if (!shader || !shader->isComputeShader())
+   {
+      // No shader: back to the CPU, from the next pose (the raster's buffer
+      // remade for it).
+      Con::errorf("HairStrands %d: HairSkinComputeShader isn't there or didn't compile; skinning on the CPU", getId());
+      mGpuSkin = false;
+      mLastBones.clear();
+      mLineVerts = NULL;
+      return false;
+   }
+   if (!mGpuConsts || mGpuConstsShader != shader)
+   {
+      mGpuConsts = shader->allocConstBuffer();
+      mGpuConstsShader = shader;
+   }
+   const U64 bones = GFX->allocFrameStorage(mGpuBones.address(), mGpuBones.memSize());
+   if (!bones)
+      return false;
+   const U32 points = mCurves.points.size();
+   const U64 raster = mLineGpu && mLineVerts.getPointer() ? mLineVerts->getDeviceAddress() : 0;
+
+   // Earlier work (last frame's rays and draws) reads what this rewrites.
+   GFX->storageBufferWriteBarrier();
+   GFX->setShader(shader);
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairInput"), hairAddressConst(mGpuInput->getAddress()));
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairBones"), hairAddressConst(bones));
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairOutput"), hairAddressConst(mGpuOutput->getAddress()));
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairRaster"), hairAddressConst(raster));
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairLayout"),
+                       Point4I(points, mGpuStrandIndexOffset, mGpuStrandOffset, mLineRibbons ? 4 : 1));
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairCenter"), mGpuCenter);
+   GFX->setShaderConstBuffer(mGpuConsts);
+   GFX->dispatch((points + 63) / 64, 1, 1);
+   // For the structure builds, the rays and the draws.
+   GFX->storageBufferBarrier();
+   mGpuPose = mCurves.pose;
+   if (raster)
+      mGpuRasterPose = mCurves.pose;
+   return true;
+}
+
+bool HairStrands::getGpuSkin(U64& ribbons, U64& points)
+{
+   if (!mGpuSkin || !mGpuOutput || mCurves.pose == 0)
+      return false;
+   if (mGpuPose != mCurves.pose && !_dispatchSkin())
+      return false;
+   ribbons = mGpuOutput->getAddress();
+   points = ribbons + (U64)mCurves.points.size() * 48;
+   return true;
+}
+
 void HairStrands::_updateRibbons()
 {
    const Curves& curves = getCurves();
    if (mRibbonVersion == curves.version && mRibbonPose == curves.pose)
+      return;
+   // Skinned on the GPU: the indices hold, the positions are the GPU's.
+   if (mGpuSkin && mRibbonVersion == curves.version && !mRibbonIndices.empty())
       return;
    mRibbonVersion = curves.version;
    mRibbonPose = curves.pose;
@@ -957,9 +1170,35 @@ void HairStrands::_buildLines()
    mLineRibbons = !mRasterLines;
    const U32 perPoint = mLineRibbons ? 4 : 1;
    const U32 perSeg = mLineRibbons ? 12 : 2;
-   mLineVerts.set(GFX, curves.points.size() * perPoint, curves.pose ? GFXBufferTypeDynamic : GFXBufferTypeStatic);
-   _fillLineVerts(mLineVerts.lock());
-   mLineVerts.unlock();
+   mLineGpu = false;
+   if (mGpuSkin && curves.pose)
+   {
+      // Skinned on the GPU: a buffer the compute shader writes.
+      Vector<GFXVertexPNT> verts;
+      verts.setSize(curves.points.size() * perPoint);
+      _fillLineVerts(verts.address());
+      GFXVertexBuffer* vb = GFX->allocComputeVertexBuffer(verts.size(), getGFXVertexFormat<GFXVertexPNT>(),
+                                                          sizeof(GFXVertexPNT), verts.address());
+      if (vb && vb->getDeviceAddress())
+      {
+         static_cast<StrongRefPtr<GFXVertexBuffer>&>(mLineVerts) = vb;
+         mLineGpu = true;
+         mGpuRasterPose = 0;
+      }
+      else
+      {
+         // Nowhere for it to write: skin on the CPU from the next pose.
+         Con::warnf("HairStrands %d: no vertex buffer the GPU can write; skinning on the CPU", getId());
+         mGpuSkin = false;
+         mLastBones.clear();
+      }
+   }
+   if (!mLineGpu)
+   {
+      mLineVerts.set(GFX, curves.points.size() * perPoint, curves.pose ? GFXBufferTypeDynamic : GFXBufferTypeStatic);
+      _fillLineVerts(mLineVerts.lock());
+      mLineVerts.unlock();
+   }
    mLinePose = curves.pose;
 
    // Segments run strand by strand: a batch ends before the strand that
@@ -1036,8 +1275,11 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
    const Curves& curves = getCurves();
    if (curves.segments.empty())
       return;
-   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0) || mLineRibbons == mRasterLines)
+   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0) || mLineRibbons == mRasterLines ||
+       mLineGpu != (mGpuSkin && curves.pose != 0))
       _buildLines();
+   else if (mLineGpu)
+      mLinePose = curves.pose;
    else if (curves.pose != mLinePose)
    {
       // Skinned: the same lines, moved.
@@ -1047,6 +1289,9 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
    }
    if (mLineVerts.isNull() || mLineIndices.isNull())
       return;
+   // Skinned on the GPU: this pose into the raster's buffer.
+   if (mLineGpu && mGpuRasterPose != curves.pose)
+      _dispatchSkin();
    BaseMatInstance* matInst = state->getOverrideMaterial(mMatInst ? mMatInst : MATMGR->getWarningMatInstance());
    if (!matInst)
       return;

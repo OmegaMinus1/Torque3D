@@ -260,3 +260,10 @@ singleton ShaderData( SkinComputeShader )
 {
    DXComputeShaderFile = $Core::CommonShaderPath @ "/skinC.hlsl";
 };
+
+// Skins hair strands (HairStrands, skinned on a shape) in a compute shader:
+// their points and ribbons for ray tracing, and the raster's vertices.
+singleton ShaderData( HairSkinComputeShader )
+{
+   DXComputeShaderFile = $Core::CommonShaderPath @ "/hairSkinC.hlsl";
+};

@@ -1,0 +1,116 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+// Skins hair strands (HairStrands, skinned on a shape): one thread a point.
+// A strand moves as one, by its root's blend of up to four bones, so its
+// ribbons (HairStrands::buildRibbons, built once at rest) move with it.
+// All buffers are read and written by device address.
+//
+// hairInput, at byte offsets:
+//   0                  64 bytes a point: float4 (rest position, radius),
+//                      then its four ribbon corners at rest (float3 each)
+//   hairLayout.y       per point: its strand (uint)
+//   hairLayout.z       per strand: uint4 bones, float4 weights (0: unused)
+// hairBones: per bone the three rows of its matrix (48 bytes), rest to pose,
+//   the shape's scale in it.
+// hairOutput: the ribbon corners (12 bytes each, four a point), then at
+//   48 bytes a point the points (float4: position, radius); the ray traced
+//   structure is built from the first, hits are shaded from the second.
+// hairRaster: 0, or the raster's vertex buffer (GFXVertexPNT, 32 bytes a
+//   vertex: position, normal facing out of hairCenter, uv): hairLayout.w
+//   vertices a point, its corners (4) or the point itself (1).
+
+uniform uint2 hairInput;
+uniform uint2 hairBones;
+uniform uint2 hairOutput;
+uniform uint2 hairRaster;
+uniform int4 hairLayout;   // points, strand index offset, strand offset (bytes), raster vertices a point
+uniform float3 hairCenter;
+
+uint64_t addr(uint2 a) { return uint64_t(a.y) << 32 | a.x; }
+uint ldu(uint64_t a) { return vk::RawBufferLoad<uint>(a, 4); }
+float ld(uint64_t a) { return asfloat(vk::RawBufferLoad<uint>(a, 4)); }
+float3 ld3(uint64_t a) { return float3(ld(a), ld(a + 4), ld(a + 8)); }
+float4 ld4(uint64_t a) { return float4(ld(a), ld(a + 4), ld(a + 8), ld(a + 12)); }
+void st(uint64_t a, float v) { vk::RawBufferStore<uint>(a, asuint(v), 4); }
+void st3(uint64_t a, float3 v) { st(a, v.x); st(a + 4, v.y); st(a + 8, v.z); }
+
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   const uint i = id.x;
+   const uint points = (uint)hairLayout.x;
+   if (i >= points)
+      return;
+
+   const uint64_t input = addr(hairInput);
+   const uint strand = ldu(input + (uint)hairLayout.y + uint64_t(i) * 4);
+   const uint64_t rec = input + (uint)hairLayout.z + uint64_t(strand) * 32;
+   const uint4 bone = uint4(ldu(rec), ldu(rec + 4), ldu(rec + 8), ldu(rec + 12));
+   const float4 weight = ld4(rec + 16);
+
+   // The strand's blend of bones.
+   const uint64_t bones = addr(hairBones);
+   float4 r0 = 0.0, r1 = 0.0, r2 = 0.0;
+   [unroll]
+   for (uint k = 0; k < 4; k++)
+   {
+      if (weight[k] <= 0.0)
+         continue;
+      const uint64_t b = bones + uint64_t(bone[k]) * 48;
+      r0 += ld4(b) * weight[k];
+      r1 += ld4(b + 16) * weight[k];
+      r2 += ld4(b + 32) * weight[k];
+   }
+
+   const uint64_t prec = input + uint64_t(i) * 64;
+   const float4 rest = ld4(prec);
+   const float3 pos = float3(dot(r0, float4(rest.xyz, 1.0)), dot(r1, float4(rest.xyz, 1.0)), dot(r2, float4(rest.xyz, 1.0)));
+
+   const uint64_t output = addr(hairOutput);
+   const uint64_t pointOut = output + uint64_t(points) * 48 + uint64_t(i) * 16;
+   st3(pointOut, pos);
+   st(pointOut + 12, rest.w);
+
+   const uint perPoint = (uint)hairLayout.w;
+   const bool raster = (hairRaster.x != 0 || hairRaster.y != 0) && perPoint > 0;
+   const float3 n = normalize(pos - hairCenter + 1e-7);
+   if (raster && perPoint == 1)
+   {
+      const uint64_t v = addr(hairRaster) + uint64_t(i) * 32;
+      st3(v, pos);
+      st3(v + 12, n);
+   }
+   [unroll]
+   for (uint c = 0; c < 4; c++)
+   {
+      const float4 corner = float4(ld3(prec + 16 + c * 12), 1.0);
+      const float3 cp = float3(dot(r0, corner), dot(r1, corner), dot(r2, corner));
+      st3(output + (uint64_t(i) * 4 + c) * 12, cp);
+      if (raster && perPoint == 4)
+      {
+         const uint64_t v = addr(hairRaster) + (uint64_t(i) * 4 + c) * 32;
+         st3(v, cp);
+         st3(v + 12, n);
+      }
+   }
+}

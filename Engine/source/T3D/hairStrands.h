@@ -35,6 +35,12 @@
 #ifndef _ITICKABLE_H_
 #include "core/iTickable.h"
 #endif
+#ifndef _GFXSHADER_H_
+#include "gfx/gfxShader.h"
+#endif
+#ifndef _GFXACCELSTRUCTURE_H_
+#include "gfx/gfxAccelStructure.h"
+#endif
 
 class BaseMatInstance;
 class Material;
@@ -96,9 +102,20 @@ public:
    /// point, twelve indices a segment). The ray traced views trace these
    /// where they don't trace curves; the raster draws them too.
    static void buildRibbons(const Curves& curves, Vector<Point3F>& positions, Vector<U32>& indices);
-   /// This hair's, as it stands now (built once a pose).
+   /// This hair's, as it stands now (built once a pose). Skinned on the
+   /// GPU, the positions are the CPU's last (stale): getGpuSkin() has them.
    const Vector<Point3F>& getRibbonPositions();
    const Vector<U32>& getRibbonIndices();
+
+   /// $pref::HairStrands::gpuSkinning: skinned strands move in a compute
+   /// shader (hairSkinC.hlsl) where the device reaches buffers by address.
+   static bool smGpuSkinning;
+   /// Skinned on the GPU: the device addresses of this pose's ribbon
+   /// corners (float3, four a point, as getRibbonIndices() index them) and
+   /// points (float4: position, radius), skinned first if they aren't yet.
+   /// False where the strands are skinned on the CPU (or not at all): their
+   /// curves hold the points then.
+   bool getGpuSkin(U64& ribbons, U64& points);
 
    const LinearColorF& getHairColor() const { return mHairColor; }
    F32 getRoughness() const { return mRoughness; }
@@ -170,6 +187,24 @@ protected:
    U32 mLinePose;                   ///< The pose the raster's lines hold.
    Vector<MatrixF> mLastBones;      ///< The bones it was last skinned by (unchanged: no new pose).
    Point3F mLastScale;
+
+   // Skinning on the GPU.
+   bool _gpuSkinUsable() const;
+   bool _initGpuSkin();
+   bool _dispatchSkin();
+   bool mGpuSkin;                   ///< This binding skins on the GPU.
+   GFXStorageBufferRef mGpuInput;   ///< Rest points, corners, strands (hairSkinC.hlsl's hairInput).
+   GFXStorageBufferRef mGpuOutput;  ///< Skinned corners, then points.
+   U32 mGpuStrandIndexOffset, mGpuStrandOffset;
+   Box3F mGpuRestBox;               ///< The points at rest, in skin space.
+   Vector<F32> mGpuBones;           ///< This pose's bone rows, scaled.
+   Vector<F32> mGpuBoneShare;       ///< Each bone's share of the strands' weights.
+   Point3F mGpuCenter;              ///< The strands' middle as posed, for the raster's normals.
+   U32 mGpuPose;                    ///< The pose last skinned on the GPU.
+   U32 mGpuRasterPose;              ///< And written into the raster's buffer.
+   bool mLineGpu;                   ///< The raster's buffer is one the GPU writes.
+   GFXShaderConstBufferRef mGpuConsts;
+   GFXShader* mGpuConstsShader;
    LinearColorF mHairColor;
    F32 mRoughness;           ///< Longitudinal roughness (beta_m): how far highlights spread along the strand.
    F32 mAzimuthalRoughness;  ///< Azimuthal roughness (beta_n): how far light spreads around it.

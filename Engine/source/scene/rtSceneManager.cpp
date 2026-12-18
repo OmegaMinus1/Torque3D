@@ -2529,12 +2529,16 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    const HairStrands::Curves& full = hair->getCurves();
    if (full.segments.empty())
       return;
-   const U32 step = asCurves ? 1 : (U32)mClamp(smHairRibbonStep, 1, 8);
+   // Skinned strands move every frame: their structure is refit to the new
+   // points (rebuilt now and then), and the points go up again for shading;
+   // skinned on the GPU, both are read where its compute shader wrote them
+   // (at full detail: it skins every point).
+   const bool deforming = full.pose != 0;
+   U64 gpuRibbons = 0, gpuPoints = 0;
+   const bool gpu = deforming && hair->getGpuSkin(gpuRibbons, gpuPoints);
+   const U32 step = asCurves || gpu ? 1 : (U32)mClamp(smHairRibbonStep, 1, 8);
    const U32 version = (full.version * 2 + (asCurves ? 1 : 0)) * 8 + (step - 1);
    const bool hitData = _wantsHitData();
-   // Skinned strands move every frame: their structure is refit to the new
-   // points (rebuilt now and then), and the points go up again for shading.
-   const bool deforming = full.pose != 0;
    const bool build = entry.version != version || !entry.blas;
    if (build && !_canBuild())
    {
@@ -2559,6 +2563,12 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
       {
          geom.type = GFXAccelGeometryDesc::Curves;
          geom.positions = curves.points.address();
+         if (gpu)
+         {
+            geom.positions = NULL;
+            geom.positionAddress = gpuPoints;
+            geom.positionStride = 16;
+         }
          geom.radii = curves.radii.address();
          geom.vertexCount = curves.points.size();
          geom.indices = curves.segments.address();
@@ -2579,6 +2589,12 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          }
          geom.positions = pos->address();
          geom.vertexCount = pos->size();
+         if (gpu)
+         {
+            geom.positions = NULL;
+            geom.positionAddress = gpuRibbons;
+            geom.vertexCount = curves.points.size() * 4;
+         }
          geom.indices = idx->address();
          geom.indexCount = idx->size();
       }
@@ -2635,7 +2651,9 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    // Skinned: this pose's points for shading, each frame (frame storage
    // lasts the frame), as the structure was built from them.
    U64 vertexAddress = 0;
-   if (deforming && hitData)
+   if (gpu && hitData)
+      vertexAddress = gpuPoints;
+   else if (deforming && hitData)
    {
       if (entry.vertexFrame != mFrame)
       {
