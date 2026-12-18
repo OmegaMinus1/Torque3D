@@ -48,6 +48,7 @@ public:
    SFXDeviceType     mDeviceType;
    U32               mIndex;
    bool              mDefault;
+   bool              mLoopback;   ///< A device with no output that mixes only when asked (the movie maker's).
    CreateProviderInstanceDelegate mCreateDeviceInstanceDelegate;
 
    const char*       getName() const { return mName; }
@@ -59,6 +60,7 @@ public:
       mType = NullProvider;
       mIndex = 0;
       mDefault = false;
+      mLoopback = false;
       mDeviceType = Output;
    }
 };

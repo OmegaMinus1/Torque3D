@@ -89,6 +89,10 @@ protected:
    bool mHasSoftHRTF;
    bool mHasSoftReopen;
 
+   /// A loopback device (ALC_SOFT_loopback): no output, mixed by renderLoopback().
+   bool mLoopback;
+   U32 mLoopbackRate;
+
    void _setRolloffFactor( F32 factor );
 
 public:
@@ -105,6 +109,12 @@ public:
    void setSpeedOfSound(F32 speedOfSound) override;
    bool isDeviceConnected() override;
    bool reconnectDevice(U32 providerIndex) override;
+   bool isLoopback() const override { return mLoopback; }
+   U32 getLoopbackRate() const override { return mLoopback ? mLoopbackRate : 0; }
+   bool renderLoopback( F32* out, U32 frames ) override;
+
+   /// The OpenAL device list's name for the loopback device.
+   static const char* smLoopbackName;
 
    ALuint getDeviceAuxSlot() { return mAuxSlot; }
 };

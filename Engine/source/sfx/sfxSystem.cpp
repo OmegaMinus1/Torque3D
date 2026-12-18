@@ -329,7 +329,7 @@ SFXProvider* SFXSystem::getBestProviderChoice()
       {
          SFXProvider* provider = smProviders[i];
 
-         if (provider->mType != providerType)
+         if (provider->mType != providerType || provider->mLoopback)
             continue;
 
          if (String::compare(provider->getName(), preferredDevice.c_str()) == 0)
@@ -343,7 +343,7 @@ SFXProvider* SFXSystem::getBestProviderChoice()
    {
       SFXProvider* provider = smProviders[i];
 
-      if (provider->mType != providerType)
+      if (provider->mType != providerType || provider->mLoopback)
          continue;
 
       if (provider->mDefault)
@@ -354,7 +354,7 @@ SFXProvider* SFXSystem::getBestProviderChoice()
    {
       SFXProvider* provider = smProviders[i];
 
-      if (provider->mType != providerType)
+      if (provider->mType != providerType || provider->mLoopback)
          continue;
 
       return provider;
@@ -1502,6 +1502,8 @@ DefineEngineFunction( sfxGetAvailableDevices, const char*, (),,
 
    for (U32 i = 0; i < providers.size(); i++)
    {
+      if (providers[i]->mLoopback)   // the movie maker's; not a device to listen on
+         continue;
       dSprintf(ptr, len, "%s\t", providers[i]->getName());
       ptr += dStrlen(ptr);
       len = bufferSize - (ptr - deviceList);

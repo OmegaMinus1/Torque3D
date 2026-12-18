@@ -211,6 +211,16 @@ public:
 
       virtual bool isDeviceConnected() { return true; }
       virtual bool reconnectDevice(U32 provider) { return false; }
+
+      /// A loopback device has no output: it mixes only when renderLoopback() asks it to.
+      virtual bool isLoopback() const { return false; }
+
+      /// The loopback device's sample rate (0 when this isn't a loopback device).
+      virtual U32 getLoopbackRate() const { return 0; }
+
+      /// Mix the next @a frames sample frames into @a out, interleaved stereo floats.
+      /// Only a loopback device can; others return false.
+      virtual bool renderLoopback( F32* out, U32 frames ) { return false; }
       
       /// Reset the global reverb environment to its default.
       virtual void resetReverb() {}

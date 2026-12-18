@@ -245,6 +245,9 @@ protected:
 
 public:
 
+   /// The device in use, or NULL (the movie maker asks whether it is the loopback device).
+   SFXDevice* getDevice() const { return mDevice; }
+
    /// Returns the one an only instance of the SFXSystem 
    /// unless it hasn't been initialized or its been disabled
    /// in your build.

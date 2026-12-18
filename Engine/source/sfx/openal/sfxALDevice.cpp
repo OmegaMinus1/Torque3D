@@ -23,6 +23,9 @@
 #include "sfx/openal/sfxALDevice.h"
 #include "sfx/openal/sfxALBuffer.h"
 #include "platform/async/asyncUpdate.h"
+#include "gfx/video/movieAudio.h"
+#include "console/engineAPI.h"
+#include "math/mRandom.h"
 
 #include "AL/al.h"
 #include "AL/alc.h"
@@ -95,6 +98,18 @@ static LPALCGETSTRINGISOFT alcGetStringiSOFT{ nullptr };
 static LPALCRESETDEVICESOFT alcResetDeviceSOFT{ nullptr };
 static LPALCREOPENDEVICESOFT alcReopenDeviceSOFT{ nullptr };
 static LPALCGETINTEGER64VSOFT alcGetInteger64vSOFT{ nullptr };
+static LPALCLOOPBACKOPENDEVICESOFT alcLoopbackOpenDeviceSOFT{ nullptr };
+static LPALCISRENDERFORMATSUPPORTEDSOFT alcIsRenderFormatSupportedSOFT{ nullptr };
+static LPALCRENDERSAMPLESSOFT alcRenderSamplesSOFT{ nullptr };
+
+const char* SFXALDevice::smLoopbackName = "Movie (loopback)";
+
+/// The loopback device's rate: the movie's, 48 kHz unless $pref::MovieMaker::audioRate says otherwise.
+static U32 sLoopbackRate()
+{
+   const S32 rate = Con::getIntVariable("$pref::MovieMaker::audioRate", 48000);
+   return rate >= 8000 && rate <= 192000 ? (U32)rate : 48000;
+}
 
 class SFXALRegisterProvider
 {
@@ -474,12 +489,43 @@ SFXALDevice::SFXALDevice(U32 providerIndex)
       mHasEFX(false),
       mHasSoftReopen(false),
       mHasSoftHRTF(false),
+      mLoopback(false),
+      mLoopbackRate(0),
       mEffect(0),
       mAuxSlot(0)
 {
    SFXProvider* p = SFXSystem::getProvider(providerIndex);
 
-   mDevice = alcOpenDevice(p->getName());
+   // The movie maker's device: no output, stereo floats mixed on request (ALC_SOFT_loopback).
+   ALCint loopbackAttrs[] = {
+      ALC_FORMAT_CHANNELS_SOFT, ALC_STEREO_SOFT,
+      ALC_FORMAT_TYPE_SOFT, ALC_FLOAT_SOFT,
+      ALC_FREQUENCY, 48000,
+      ALC_HRTF_SOFT, ALC_FALSE,
+      0 };
+   if (p->mLoopback)
+   {
+      alcLoopbackOpenDeviceSOFT = FUNCTION_CAST(LPALCLOOPBACKOPENDEVICESOFT, alcGetProcAddress(NULL, "alcLoopbackOpenDeviceSOFT"));
+      alcIsRenderFormatSupportedSOFT = FUNCTION_CAST(LPALCISRENDERFORMATSUPPORTEDSOFT, alcGetProcAddress(NULL, "alcIsRenderFormatSupportedSOFT"));
+      alcRenderSamplesSOFT = FUNCTION_CAST(LPALCRENDERSAMPLESSOFT, alcGetProcAddress(NULL, "alcRenderSamplesSOFT"));
+      if (!alcLoopbackOpenDeviceSOFT || !alcIsRenderFormatSupportedSOFT || !alcRenderSamplesSOFT)
+      {
+         Con::errorf("SFXALDevice - this OpenAL has no loopback device (ALC_SOFT_loopback)");
+         return;
+      }
+      mDevice = alcLoopbackOpenDeviceSOFT(NULL);
+      mLoopbackRate = sLoopbackRate();
+      loopbackAttrs[5] = (ALCint)mLoopbackRate;
+      if (mDevice && !alcIsRenderFormatSupportedSOFT(mDevice, mLoopbackRate, ALC_STEREO_SOFT, ALC_FLOAT_SOFT))
+      {
+         Con::errorf("SFXALDevice - the loopback device can't mix %u Hz stereo floats", mLoopbackRate);
+         alcCloseDevice(mDevice);
+         mDevice = NULL;
+      }
+      mLoopback = mDevice != NULL;
+   }
+   else
+      mDevice = alcOpenDevice(p->getName());
    if (!mDevice)
    {
       Con::errorf("SFXALDevice - Failed to open '%s'", p->getName());
@@ -489,7 +535,7 @@ SFXALDevice::SFXALDevice(U32 providerIndex)
    // Extensions that must be loaded before context creation
    _initExtensions();
 
-   mContext = alcCreateContext(mDevice, NULL);
+   mContext = alcCreateContext(mDevice, mLoopback ? loopbackAttrs : NULL);
    if (!mContext)
    {
       Con::errorf("SFXALDevice - Failed to create context (error %d)",
@@ -517,16 +563,23 @@ SFXALDevice::SFXALDevice(U32 providerIndex)
    _initExtensions();  // second pass picks up AL_* extensions now context is current
    _initEFX();
 
-   // Read back what the device actually settled on
+   // Read back what the device actually settled on. The loopback device is the movie
+   // maker's for a render: it leaves the listening device's prefs alone.
    ALCint freq = 0;
    alcGetIntegerv(mDevice, ALC_FREQUENCY, 1, &freq);
-   Con::setIntVariable("$pref::SFX::frequency", freq > 0 ? freq : 44100);
-   Con::setIntVariable("$pref::SFX::bitrate", (mCaps & CAPS_Float32) ? 32 : 16);
+   if (mLoopback)
+      Con::printf("SFXALDevice - loopback device: %d Hz stereo floats, mixed on request", freq);
+   else
+   {
+      Con::setIntVariable("$pref::SFX::frequency", freq > 0 ? freq : 44100);
+      Con::setIntVariable("$pref::SFX::bitrate", (mCaps & CAPS_Float32) ? 32 : 16);
+   }
 
    printALInfo(mDevice);
 
    mMaxBuffers = getMaxSources();
-   Con::setIntVariable("$pref::SFX::maxSoftwareBuffers", mMaxBuffers);
+   if (!mLoopback)
+      Con::setIntVariable("$pref::SFX::maxSoftwareBuffers", mMaxBuffers);
 }
 
 //-----------------------------------------------------------------------------
@@ -586,6 +639,30 @@ void SFXALDevice::enumerateProviders(Vector<SFXProvider*>& providerList)
       providerList.push_back(toAdd);
    }
 
+   // The movie maker's device, last in the list and never the default: it plays nothing
+   // aloud and mixes only when asked (see gfx/video/MOVIE_AUDIO.md).
+   if (alcIsExtensionPresent(NULL, "ALC_SOFT_loopback") == AL_TRUE)
+   {
+      SFXProvider* loopback = new SFXProvider;
+      loopback->mName = smLoopbackName;
+      loopback->mIndex = index;
+      loopback->mDeviceType = Output;
+      loopback->mType = OpenAL;
+      loopback->mLoopback = true;
+      loopback->mCreateDeviceInstanceDelegate = mCreateDeviceInstance;
+      providerList.push_back(loopback);
+   }
+}
+
+bool SFXALDevice::renderLoopback( F32* out, U32 frames )
+{
+   if (!mLoopback || !mDevice || !alcRenderSamplesSOFT)
+      return false;
+   if (frames == 0)
+      return true;
+   alcMakeContextCurrent(mContext);
+   alcRenderSamplesSOFT(mDevice, out, (ALCsizei)frames);
+   return alcGetError(mDevice) == ALC_NO_ERROR;
 }
 
 SFXBuffer* SFXALDevice::createBuffer( const ThreadSafeRef< SFXStream >& stream, SFXDescription* description )
@@ -871,4 +948,131 @@ bool SFXALDevice::reconnectDevice(U32 providerIndex)
    alcCloseDevice(mDevice);
    mDevice = NULL;
    return false;
+}
+
+//-----------------------------------------------------------------------------
+// The movie maker's loopback mix, checked without a level or a GPU.
+
+DefineEngineFunction( movieAudioSelfTest, bool, ( const char* wavPath ), ( "" ),
+   "Check the movie maker's sound mixing (gfx/video/MOVIE_AUDIO.md): switch to the loopback "
+   "device, play a 1 kHz tone, and mix two seconds of it one 24 fps frame at a time with random "
+   "pauses between frames. The result must have exactly 2 s of samples, no break at any frame's "
+   "edge, and match the same two seconds mixed in one go. The previous sound device comes back after.\n"
+   "@param wavPath Where to write the frame-by-frame mix as a WAV (empty: don't).\n"
+   "@return True if every check passed.\n"
+   "@ingroup SFX" )
+{
+   if ( !SFX )
+   {
+      Con::errorf( "movieAudioSelfTest: no sound system" );
+      return false;
+   }
+
+   // The device to come back to.
+   SFXDevice* before = SFX->getDevice();
+   SFXProvider* beforeProvider = before ? before->getProvider() : NULL;
+
+   if ( !SFX->createDeviceByName( "OpenAL", SFXALDevice::smLoopbackName ) || !SFX->getDevice() || !SFX->getDevice()->isLoopback() )
+   {
+      Con::errorf( "movieAudioSelfTest: no loopback device" );
+      if ( beforeProvider )
+         SFX->createDevice( beforeProvider );
+      return false;
+   }
+   SFXDevice* dev = SFX->getDevice();
+   const U32 rate = dev->getLoopbackRate();
+   const U32 fps = 24;
+   const U32 frames = 48;                                // two seconds
+   const U32 total = rate * frames / fps;
+   const F32 toneHz = 1000.0f, amp = 0.5f;
+
+   // A one-second 1 kHz tone, a whole number of cycles, so it loops without a seam.
+   Vector< S16 > tone( __FILE__, __LINE__ );
+   tone.setSize( rate );
+   for ( U32 i = 0; i < rate; i++ )
+      tone[ i ] = (S16)mRound( amp * 32767.0f * mSin( M_2PI_F * toneHz * (F32)i / (F32)rate ) );
+
+   ALuint buffer = 0, source = 0;
+   alGetError();
+   alGenBuffers( 1, &buffer );
+   alBufferData( buffer, AL_FORMAT_MONO16, tone.address(), (ALsizei)( rate * sizeof( S16 ) ), (ALsizei)rate );
+   alGenSources( 1, &source );
+   alSourcei( source, AL_BUFFER, (ALint)buffer );
+   alSourcei( source, AL_SOURCE_RELATIVE, AL_TRUE );
+   alSource3f( source, AL_POSITION, 0.0f, 0.0f, 0.0f );
+   alSourcei( source, AL_LOOPING, AL_TRUE );
+   alSourcef( source, AL_GAIN, 1.0f );
+   const bool alOk = alGetError() == AL_NO_ERROR;
+
+   Vector< F32 > stepped( __FILE__, __LINE__ ), whole( __FILE__, __LINE__ );
+   stepped.setSize( total * 2 );
+   whole.setSize( total * 2 );
+
+   // Frame by frame, as a render does: each frame's span, with the clock held a random while between.
+   MRandomLCG rand( 1 );
+   bool rendered = alOk;
+   U32 done = 0;
+   alSourcePlay( source );
+   for ( U32 f = 0; rendered && f < frames; f++ )
+   {
+      const U32 end = (U32)( (U64)rate * ( f + 1 ) / fps );
+      rendered = dev->renderLoopback( stepped.address() + done * 2, end - done );
+      done = end;
+      Platform::sleep( rand.randI( 0, 20 ) );
+   }
+
+   // The same two seconds in one go.
+   alSourceStop( source );
+   alSourceRewind( source );
+   alSourcePlay( source );
+   if ( rendered )
+      rendered = dev->renderLoopback( whole.address(), total );
+   alSourceStop( source );
+   alDeleteSources( 1, &source );
+   alDeleteBuffers( 1, &buffer );
+
+   bool pass = rendered && done == total;
+   F32 maxDiff = 0.0f, maxStep = 0.0f, peak = 0.0f, sumSq = 0.0f;
+   if ( rendered )
+   {
+      for ( U32 i = 0; i < total * 2; i++ )
+      {
+         maxDiff = getMax( maxDiff, mFabs( stepped[ i ] - whole[ i ] ) );
+         peak = getMax( peak, mFabs( stepped[ i ] ) );
+         sumSq += stepped[ i ] * stepped[ i ];
+         if ( i >= 2 )
+            maxStep = getMax( maxStep, mFabs( stepped[ i ] - stepped[ i - 2 ] ) );
+      }
+   }
+   const F32 rms = mSqrt( sumSq / getMax( 1u, total * 2 ) );
+   // A sine of this peak can't move more than peak x 2 pi f / rate between samples; a break at
+   // a frame's edge would. 5% for the mixer's resampling.
+   const F32 stepLimit = peak * M_2PI_F * toneHz / (F32)rate * 1.05f;
+   const bool sameAsWhole = maxDiff <= 1.0e-5f;
+   const bool noBreaks = maxStep <= stepLimit;
+   const bool level = peak > 0.05f && mFabs( rms - peak * 0.70710678f ) < peak * 0.05f;
+   pass = pass && sameAsWhole && noBreaks && level;
+
+   Con::printf( "movieAudioSelfTest: %u Hz, %u frames at %u fps = %u samples a channel (want %u)",
+      rate, frames, fps, done, total );
+   Con::printf( "movieAudioSelfTest: frame by frame vs in one go: max difference %g %s", maxDiff, sameAsWhole ? "ok" : "FAILED" );
+   Con::printf( "movieAudioSelfTest: largest step between samples %g, a sine allows %g %s", maxStep, stepLimit, noBreaks ? "ok" : "FAILED" );
+   Con::printf( "movieAudioSelfTest: peak %g, rms %g (a sine: peak x 0.707) %s", peak, rms, level ? "ok" : "FAILED" );
+
+   if ( rendered && wavPath && wavPath[ 0 ] )
+   {
+      if ( MovieAudio::writeWav( wavPath, stepped.address(), total, 2, rate, false ) )
+         Con::printf( "movieAudioSelfTest: wrote %s", wavPath );
+      else
+         pass = false;
+   }
+
+   // Back to the device that was there.
+   if ( beforeProvider )
+      SFX->createDevice( beforeProvider );
+   else
+      SFX->deleteDevice();
+
+   Con::printf( "movieAudioSelfTest: %s", pass ? "passed" : "FAILED" );
+   return pass;
 }

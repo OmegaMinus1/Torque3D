@@ -1,0 +1,216 @@
+# Movie maker: sound in the movie (spec)
+
+Status: step 1 done (the loopback device, `movieAudioSelfTest()`, the WAV writer); steps 2 to 5 to do (2026-12-18).
+
+## Today
+
+The movie maker records a take (a demo, F6) at full speed, then renders it (F8): the
+demo replays with the path tracer, and `VideoCapture::stepTime()` moves game time by
+exactly one frame (`1000 / fps` ms) each time a frame is captured. Time stands still
+while a frame waits for its samples (1 to 2 s a frame on the M5).
+
+Sound is switched off for the render: `movieMakerReplay()` sets the master volume to
+0, because a sound playing on a real device in real time would stutter against a
+clock that holds still. The movies have no sound.
+
+## Goal
+
+The movie's sound is the take's sound, in sync, as if it had been played at full
+speed:
+
+* every sound the replay plays (weapons, footsteps, impacts, ambience, water, music
+  the level starts), positioned for the camera;
+* no clicks, gaps or drift, however long each frame takes to render;
+* the same on Linux, Windows and macOS, and on every renderer;
+* inside the `.ogv` (Theora video + Vorbis audio), and as a WAV beside it;
+* nothing changes for games that don't render movies.
+
+## The idea: mix offline, one frame at a time
+
+The engine uses OpenAL Soft 1.24.3 on every platform (`LoadOAL.cpp`: `libopenal.so`,
+`@rpath/libopenal.1.24.3.dylib`, the Windows DLL). OpenAL Soft has
+**ALC_SOFT_loopback**: a device with no speakers whose mixer runs only when asked,
+with `alcRenderSamplesSOFT(device, buffer, samples)`. Everything else (sources,
+buffers, 3D positioning, distance models, effects, streaming queues) works as on a
+real device.
+
+During a render the SFX system runs on a loopback device, and for each frame the
+movie maker steps, it mixes exactly that frame's span of sound:
+
+```
+48000 Hz / 24 fps = 2000 samples a frame (30 fps: 1600; 60 fps: 800)
+```
+
+While a frame holds, nothing is mixed, so the sound holds with the picture. The mix
+is driven by the movie's clock, not the wall clock, so 1.9 s a frame on the M5 and
+0.3 s on the RTX 5060 give the same soundtrack.
+
+## Design
+
+### 1. A loopback SFX device
+
+* `SFXALDevice` gets a loopback mode: `alcLoopbackOpenDeviceSOFT(NULL)`, then
+  `alcCreateContext` with `ALC_FORMAT_CHANNELS_SOFT = ALC_STEREO_SOFT`,
+  `ALC_FORMAT_TYPE_SOFT = ALC_FLOAT_SOFT`, `ALC_FREQUENCY = 48000`, HRTF off.
+  Check with `alcIsRenderFormatSupportedSOFT`. Load the three entry points through
+  `alcGetProcAddress`, as `sfxALDevice.cpp` already loads its extensions.
+* The OpenAL provider lists it as a device of its own, `"Movie (loopback)"`, so it
+  is picked with the existing `sfxCreateDevice(provider, device, ...)`. No new
+  provider.
+* `SFXALDevice::renderSamples(F32* out, U32 frames)` calls `alcRenderSamplesSOFT`.
+
+### 2. Switching device for the render
+
+* `movieMakerReplay()`, **before** `playDemo`: save the current device
+  (`sfxGetDeviceInfo()`), delete it, and create the loopback device. Doing it before
+  the replay connects means no live sources need moving. Menu music and GUI sounds
+  stop with the old device.
+* `movieMakerFinish()`: delete the loopback device and create the saved one again,
+  as the Options dialog does when the device changes.
+* The master volume is no longer set to 0. The mix uses
+  `$pref::MovieMaker::audioVolume` (default 1) on the master channel, and the user's
+  volume comes back at the end.
+* If the loopback device can't be made (no extension, `-nosound`, the null
+  provider), the render goes on silent as today, with one warning.
+
+### 3. SFX on the movie's clock
+
+The SFX system reads the wall clock in three places. During a render they must read
+the movie clock:
+
+| Where | Today | During a render |
+|---|---|---|
+| `SFXSystem::_update()`: the source, parameter and ambience update intervals | `Platform::getRealMilliseconds()` | the movie clock |
+| `SFXSource::mPlayTimer` (fades, play position, when a play-once source ends) | `GenericTimeSource<RealMSTimer>` | a timer on the movie clock |
+| `SFXSound::mPlayTimer`, `SFXController` delays | real / virtual ms | the movie clock |
+
+The movie clock is a new `SFXSystem::getTimeMs()`: real milliseconds normally, and
+during a render the sum of the steps given to `VideoCapture::stepTime()`. A timer
+type `SFXClockTimer` reads it and replaces `RealMSTimer` in those timers. Outside a
+render it reads real time, so nothing changes.
+
+### 4. When to mix
+
+The order inside one stepped frame:
+
+1. `processTimeEvent()`: `stepTime()` gives `dt = 1000 / fps` ms. The sim advances,
+   the demo's events arrive, and sounds start and move.
+2. `SFX->_update()` runs (as today, after the sim) on the movie clock.
+3. **New:** `MovieAudio::mixStep(dt)` renders the samples for `dt` into the audio
+   queue: `round(total_ms * 48) - samples_so_far`, so fractional rates (23.976)
+   don't drift.
+4. The frame is captured and goes to the encoder.
+
+Audio sample `n` covers movie time `n / 48000`; video frame `k` shows time `k / fps`.
+A sound the sim starts during frame `k`'s step starts at the beginning of the mix
+for that step: at most one frame (42 ms at 24 fps) early or late. That is under the
+lip-sync tolerance (about 45 ms early, 125 ms late). `$pref::MovieMaker::audioOffsetMs`
+moves the whole track if a constant shift is measured.
+
+**Later, if needed:** split each step's mix at the sim's tick boundaries (32 ms), so
+sounds start within a tick instead of within a frame.
+
+### 5. Streaming sounds
+
+Streamed sounds (music, long ambience) are fed to OpenAL's buffer queues by the SFX
+thread pool, which polls in real time. A render uses at most one frame's worth of
+sound per real frame (usually far less than real time), so the queues stay full.
+To be safe, `mixStep` first calls a synchronous top-up: every playing streamed voice
+has at least `dt + 100 ms` queued. If a stream still runs short, `mixStep` waits for
+it (up to 2 s, then mixes and logs it). The take's time holds meanwhile, so the
+wait shows up only in the render time.
+
+### 6. Encoding
+
+* **The `.ogv` (THEORA encoder):** `VideoEncoderTheora` gains a Vorbis stream
+  (libvorbis and `vorbisenc` are already built and included): 48 kHz stereo, VBR
+  quality 0.6 (about 160 kb/s). The pages are interleaved by time as the Ogg spec
+  requires: before writing a video page, write every audio page whose granule
+  time is earlier. The Vorbis headers go after Theora's first header page.
+  Encoding stays on the encoder's own thread. Audio comes in through
+  `pushAudio(const F32*, U32 frames)`, queued like the bitmaps.
+* **A WAV beside it, always:** `<movie>.wav`, 48 kHz stereo 16-bit (or float with
+  `$pref::MovieMaker::audioFloat`). It needs no library, and it's what goes to an
+  editor or to ffmpeg for YouTube.
+* **The PNG encoder:** `<movie>/audio.wav` beside the frames.
+* `$pref::MovieMaker::audio` (default on) turns all of it off.
+
+For YouTube, the README's ffmpeg line becomes:
+
+```
+ffmpeg -i take003_24fps.ogv -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 256k take003.mp4
+```
+
+### 7. What isn't in the movie
+
+* GUI and menu sounds: the device switch happens before the replay, and the
+  render hides every dialog.
+* Sounds the player's client made only locally while recording and that aren't in
+  the demo stream. The client plays everything the server sends, so weapons,
+  footsteps and impacts are all in the demo stream. Purely client-side prediction
+  sounds may differ slightly from what was heard live; acceptable.
+
+## Script surface
+
+| Name | Default | Meaning |
+|---|---|---|
+| `$pref::MovieMaker::audio` | `1` | Record sound into the movie |
+| `$pref::MovieMaker::audioRate` | `48000` | Sample rate |
+| `$pref::MovieMaker::audioVolume` | `1` | Master volume of the mix |
+| `$pref::MovieMaker::audioQuality` | `0.6` | Vorbis VBR quality (-0.1 .. 1) |
+| `$pref::MovieMaker::audioFloat` | `0` | 32-bit float WAV instead of 16-bit |
+| `$pref::MovieMaker::audioOffsetMs` | `0` | Shift the track (+ later) |
+| `getVideoCaptureAudioStats()` | | Samples mixed, peak level, stream waits |
+
+The movie maker's log adds one line at the end: audio seconds, peak dB and the
+number of stream waits.
+
+## Files
+
+* `sfx/openal/sfxALDevice.{h,cpp}`, `sfxALProvider` and `LoadOAL.{h,cpp}`: the
+  loopback device, and the render entry points.
+* `sfx/sfxSystem.{h,cpp}`, `sfxSource.h`, `sfxSound.cpp`, `sfxController.cpp`: the
+  movie clock.
+* `gfx/video/movieAudio.{h,cpp}` (new): the step mixer, sample accounting, WAV
+  writer, stats.
+* `gfx/video/videoCapture.{h,cpp}`: mix on each stepped frame; `pushAudio` to the
+  encoder.
+* `gfx/video/videoEncoderTheora.cpp`: the Vorbis stream and the interleaving.
+* `gfx/video/videoEncoderPNG.cpp`: `audio.wav`.
+* `core/clientServer/scripts/client/movieMaker.tscript`: the device switch in
+  place of the mute, the prefs, and the log line.
+
+## Tests
+
+1. **Self-test, no rendering:** `movieAudioSelfTest()`, run from a script with the
+   OpenAL provider loaded (no level, no GPU work), plays a 1 kHz sine source on the loopback device,
+   mixes 48 frames at 24 fps with random hold times between them, and checks the WAV
+   is exactly 96,000 samples a channel, the sine has no discontinuity at frame edges,
+   and the level matches a straight 2 s mix.
+2. **Sync:** a take that fires a weapon at a wall. Each shot's muzzle flash frame and
+   its sound onset in the WAV must be within one frame. Render it at 4 and 64
+   samples a frame: the two WAVs must be identical.
+3. **take003** on Vulkan (RTX 5060), D3D12 and Metal (M5): the WAVs are identical or
+   differ only within float rounding; the `.ogv` plays in VLC, mpv and the browser
+   with sound in sync; ffmpeg converts it to mp4 without warnings.
+4. **No change outside a render:** a level played with the patch sounds the same,
+   and the SFX update counts per second are unchanged.
+5. **Fallbacks:** `-nosound` or the null provider render silently with one warning;
+   F8 mid-render keeps the frames and the sound so far, closed properly.
+
+## Order of work
+
+1. The loopback device and `renderSamples`, with the self-test (WAV only).
+2. The movie clock in the SFX system.
+3. Device switch and step mixing in the movie maker; WAV beside the movie.
+4. Vorbis inside the `.ogv`.
+5. Sync test, then take003 on all three platforms.
+
+## Risks
+
+* **Old takes:** takes recorded before the sound existed play the same. Sound comes
+  only from what the replay plays.
+* **Device switch on Windows:** some drivers take a moment to reopen. The switch is
+  before the replay starts and after it ends, so it costs a second, not sync.
+* **Very loud mixes clip in 16-bit:** the stats line reports the peak, and the float
+  WAV keeps the full range.
