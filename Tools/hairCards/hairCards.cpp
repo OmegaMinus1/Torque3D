@@ -23,12 +23,13 @@
 // hairCards: grows strands (a .hair file, for HairStrands) from a character's hair cards in a Maya ASCII file.
 //
 // Each card (a connected piece of the hair mesh) has a UV island on the hair texture, its length along u or v.
-// Strands run along the island's length from its root end (the end the cards that clearly reach away from
-// the attach joint start at, the same for every card, as one texture has one way up) to the other, placed
-// across its width where the texture's alpha says hair is painted, each point put on the card through the
-// triangle its UV falls in. Each point takes the texture's colour (alpha-weighted, linear) and its alpha as
-// opacity (transparency = 1 - alpha); a strand stops where the alpha runs out. The points are written in the
-// attach joint's space at bind, in metres, for a HairStrands mounted on the shape with attachNode set to it.
+// Strands run along the island's length from its root end (the end the cards that clearly reach away from the
+// attach joint start at, the same for every card, as one texture has one way up) to the other, placed across its
+// width where the texture's alpha says hair is painted, each point put on the card through the triangle its UV
+// falls in. Each point takes the texture's colour (alpha-weighted, linear) and its opacity from the alpha (opaque
+// from --opaqueAt up, as the cards' alpha test shows them, fading to none at --cut); a strand stops where the alpha
+// runs out. The points are written in the attach joint's space at bind, in metres, for a HairStrands mounted on the
+// shape with attachNode set to it.
 //
 // Build (from the repository root):
 //   g++ -O2 -std=c++17 -IEngine/source -IEngine/lib/assimp/contrib/stb Engine/source/ts/maya/mayaAscii.cpp
@@ -36,13 +37,15 @@
 // Run:
 //   ./hairCards rig.ma Hair head out.hair --texture Hair_BaseColor.png [--opacity Hair_OP.png] [options]
 // Options (lengths in millimetres):
-//   --density N     strands tried per millimetre of card width (2)
+//   --density N     strands tried per millimetre of card width (3)
 //   --accept A      a strand is kept with probability (its mean alpha / A), capped at 1 (0.5)
 //   --cut A         a strand's tip is trimmed to where the alpha last reaches A (0.1)
 //   --step MM       point spacing along a strand (4)
 //   --thickness MM  strand diameter at the root; tips half that (0.12)
 //   --depth MM      strands spread this far either side of the card, so cards gain volume (1.5)
-//   --opacityScale S  transparency is (1 - alpha) * S (1)
+//   --opaqueAt A    alpha from which a point is opaque, as a card material's alpha test makes it (96/255, the
+//                   importer's alphaRef); below it the transparency rises to 1 at the cut
+//   --opacityScale S  the transparency is scaled by S (1)
 //   --seed N        seed of the random placement (1)
 
 #include "ts/maya/mayaAscii.h"
@@ -102,7 +105,8 @@ namespace
 
    struct Options
    {
-      double density = 2.0, accept = 0.5, cut = 0.1, step = 4.0, thickness = 0.12, depth = 1.5, opacityScale = 1.0;
+      double density = 3.0, accept = 0.5, cut = 0.1, opaqueAt = 96.0 / 255.0, step = 4.0, thickness = 0.12, depth = 1.5;
+      double opacityScale = 1.0;
       unsigned seed = 1;
    };
 
@@ -120,7 +124,8 @@ int main(int argc, char** argv)
    if (argc < 5)
    {
       std::fprintf(stderr, "usage: hairCards rig.ma meshName joint out.hair --texture colour.png [--opacity op.png] "
-                           "[--density N] [--accept A] [--cut A] [--step mm] [--thickness mm] [--depth mm] "
+                           "[--density N] [--accept A] [--cut A] [--opaqueAt A] [--step mm] [--thickness mm] "
+                           "[--depth mm] "
                            "[--opacityScale S] [--seed N]\n");
       return 2;
    }
@@ -136,6 +141,7 @@ int main(int argc, char** argv)
       else if (k == "--density") opt.density = std::atof(v);
       else if (k == "--accept") opt.accept = std::atof(v);
       else if (k == "--cut") opt.cut = std::atof(v);
+      else if (k == "--opaqueAt") opt.opaqueAt = std::atof(v);
       else if (k == "--step") opt.step = std::atof(v);
       else if (k == "--thickness") opt.thickness = std::atof(v);
       else if (k == "--depth") opt.depth = std::atof(v);
@@ -452,8 +458,7 @@ int main(int argc, char** argv)
          meanA /= alpha.size();
          if (uni(rng) * opt.accept > meanA)
             continue;
-         // Trim the tip to where the alpha last reaches the cut (the root stays on the scalp, see-through where the
-         // texture fades there).
+         // Trim the tip to where the alpha last reaches the cut (the root stays on the scalp).
          size_t first = 0, last = alpha.size() - 1;
 
          while (last > first && alpha[last] < opt.cut) last--;
@@ -464,7 +469,8 @@ int main(int argc, char** argv)
          {
             out.pts.push_back(s.pts[k]);
             out.color.push_back(s.color[k]);
-            out.transparency.push_back((float)std::clamp((1.0 - alpha[k]) * opt.opacityScale, 0.0, 1.0));
+            const double opacity = std::clamp((alpha[k] - opt.cut) / std::max(opt.opaqueAt - opt.cut, 1e-6), 0.0, 1.0);
+            out.transparency.push_back((float)std::clamp((1.0 - opacity) * opt.opacityScale, 0.0, 1.0));
          }
          strands.push_back(std::move(out));
       }
