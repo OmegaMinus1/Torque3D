@@ -534,6 +534,48 @@ void GFXGLShader::clearShaders()
    mGeometryShader = 0;
 }
 
+/// True if @a path or a file it #includes (as _handleIncludes finds them,
+/// to any depth) was modified after @a time: a cached program built from an
+/// older lighting.glsl is stale even if its stage files are not.
+static bool _shaderSourceNewerThan(const Torque::Path& path, const Torque::Time& time, U32 depth = 0)
+{
+   if (depth > 16)
+      return false;
+   Torque::FS::FileNodeRef node = Torque::FS::GetFileNode(path);
+   if (node == NULL)
+      return true;
+   if (node->getModifiedTime() > time)
+      return true;
+   FileStream stream;
+   if (!stream.open(path, Torque::FS::File::Read))
+      return true;
+   const U32 size = stream.getStreamSize();
+   String text;
+   {
+      char* buffer = (char*)dMalloc(size + 1);
+      stream.read(size, buffer);
+      buffer[size] = 0;
+      text = buffer;
+      dFree(buffer);
+   }
+   for (S32 at = text.find("#include"); at >= 0; at = text.find("#include", at + 8))
+   {
+      const S32 open = text.find('"', at + 8);
+      if (open < 0)
+         break;
+      const S32 close = text.find('"', open + 1);
+      if (close < 0)
+         break;
+      const String file = text.substr(open + 1, close - open - 1);
+      Torque::Path include = Torque::Path::CompressPath(Torque::Path::Join(path.getPath(), '/', file));
+      if (!Torque::FS::IsFile(include))
+         include = Torque::Path::CompressPath(file);
+      if (_shaderSourceNewerThan(include, time, depth + 1))
+         return true;
+   }
+   return false;
+}
+
 bool GFXGLShader::_init()
 {
    PROFILE_SCOPE(GFXGLShader_Init);
@@ -583,16 +625,16 @@ bool GFXGLShader::_init()
       Torque::FS::FileNodeRef rawFile = Torque::FS::GetFileNode(mVertexFile);
       Torque::FS::FileNodeRef cachedFile = Torque::FS::GetFileNode(cachePath);
 
-      // The cache is stale if any of the stage files changed after it was
-      // written, not only the vertex shader (post effects share one).
-      bool cacheCurrent = true;
-      const Torque::Path* stageFiles[] = { &mPixelFile, &mGeometryFile };
-      for (U32 i = 0; i < 2 && cachedFile != NULL; i++)
+      // The cache is stale if any of the stage files, or anything they
+      // include, changed after it was written, not only the vertex shader
+      // (post effects share one; light shaders share lighting.glsl).
+      bool cacheCurrent = cachedFile != NULL;
+      const Torque::Path* stageFiles[] = { &mVertexFile, &mPixelFile, &mGeometryFile };
+      for (U32 i = 0; i < 3 && cacheCurrent; i++)
       {
          if (stageFiles[i]->isEmpty())
             continue;
-         Torque::FS::FileNodeRef stageFile = Torque::FS::GetFileNode(*stageFiles[i]);
-         if (stageFile == NULL || cachedFile->getModifiedTime() < stageFile->getModifiedTime())
+         if (_shaderSourceNewerThan(*stageFiles[i], cachedFile->getModifiedTime()))
             cacheCurrent = false;
       }
 
