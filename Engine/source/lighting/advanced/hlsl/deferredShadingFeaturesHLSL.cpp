@@ -416,9 +416,11 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    // path tracer's do. In a shadow map the same by its texels, so a thin
    // strand casts a faint, unbroken shadow, not a dotted one.
    Var* outCoverage = connectComp->getElement(RT_TEXCOORD);
-   outCoverage->setName("hairCoverage");   // x the share covered, y the strand's number
+   // x the share covered, y the strand's number, z the place along the
+   // strand in pixels' steps (for a dither that stays on the strand)
+   outCoverage->setName("hairCoverage");
    outCoverage->setStructName("OUT");
-   outCoverage->setType("float2");
+   outCoverage->setType("float3");
    Var* offset = (Var*)LangElement::find("tcHAIROFFSET");
    Var* outPosition = (Var*)LangElement::find("hpos");
    Var* inPosition = (Var*)LangElement::find("inPosition");
@@ -426,7 +428,7 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
       inPosition = (Var*)LangElement::find("position");
    if (!offset || !outPosition || !inPosition)
    {
-      meta->addStatement(new GenOp("   @ = float2(1.0, -1.0);\r\n", outCoverage));
+      meta->addStatement(new GenOp("   @ = float3(1.0, -1.0, 0.0);\r\n", outCoverage));
       return;
    }
    // The viewport's pixels: a sun's cascade draws into one tile of its map.
@@ -446,7 +448,19 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    // shows the strand then) up to 8 times, mostly dithered away.
    meta->addStatement(new GenOp("   float hairWiden = hairHalfPixels > 1e-6 ? clamp(0.5 / hairHalfPixels, 1.0, 8.0) : 1.0;\r\n"));
    meta->addStatement(new GenOp("   @.xy = (hairAxisNdc + hairSide * hairWiden) * @.w;\r\n", outPosition, outPosition));
-   meta->addStatement(new GenOp("   @ = float2(1.0 / hairWiden, @.w);\r\n", outCoverage, offset));
+   // Along the strand (the hair's own space, so it moves with it): steps
+   // about a pixel long, their length a power of two of the pixel's size
+   // there, so panning and turning leave them where they are. The pixel's
+   // size from the larger of the strand's width and a step along it on
+   // screen (one of them is seen whole, whichever way the strand points).
+   meta->addStatement(new GenOp("   float3 hairDir = normalize(@.xyz + 1e-12);\r\n", inTangent));
+   meta->addStatement(new GenOp("   float4 hairStep = mul(@, float4(@.xyz - @.xyz + hairDir * length(@.xyz), 1));\r\n",
+                                modelview, inPosition, offset, offset));
+   meta->addStatement(new GenOp("   float hairAlongPixels = length((hairStep.xy / hairStep.w - hairAxisNdc) * 0.5 / @);\r\n", oneOverTargetSize));
+   meta->addStatement(new GenOp("   float hairPixel = length(@.xyz) / max(max(hairHalfPixels, hairAlongPixels), 1e-6);\r\n", offset));
+   meta->addStatement(new GenOp("   float hairAlong = dot(@.xyz - @.xyz, hairDir) / exp2(round(log2(max(hairPixel, 1e-6))));\r\n",
+                                inPosition, offset));
+   meta->addStatement(new GenOp("   @ = float3(1.0 / hairWiden, @.w, hairAlong);\r\n", outCoverage, offset));
 }
 
 void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
@@ -480,7 +494,7 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
          coverage = connectComp->getElement(RT_TEXCOORD);
          coverage->setName("hairCoverage");
          coverage->setStructName("IN");
-         coverage->setType("float2");
+         coverage->setType("float3");
       }
       _addDither(meta, componentList, tangent, vertColor, coverage);
       return;
@@ -506,7 +520,7 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
    Var* coverage = connectComp->getElement(RT_TEXCOORD);
    coverage->setName("hairCoverage");
    coverage->setStructName("IN");
-   coverage->setType("float2");
+   coverage->setType("float3");
    _addDither(meta, componentList, tangent, (Var*)LangElement::find("vertColor"), coverage);
 }
 
@@ -514,14 +528,23 @@ void HairTangentHLSL::_addDither(MultiLine* meta, Vector<ShaderComponent*>& comp
                                  Var* coverage)
 {
    // See-through strands (the vertices' alpha, their opacity): a dither
-   // keeps that share of the pixels, by a pattern over the screen (or the
-   // shadow map) offset by the strand's direction, so strands over one
-   // another don't line up.
+   // keeps that share of the pixels. With the strand's number (ribbons),
+   // by a hash of it and the pixel-sized step along it, so the pattern
+   // stays on the strand as the view moves; else (lines) a pattern over
+   // the screen (or the shadow map) offset by the strand's direction, so
+   // strands over one another don't line up.
    if (!vertColor && !coverage)
       return;
    Var* vpos = getInVpos(meta, componentList);
    meta->addStatement(new GenOp("   float hairDither = frac(52.9829189 * frac(dot(@.xy, float2(0.06711056, 0.00583715))));\r\n", vpos));
    meta->addStatement(new GenOp("   hairDither = frac(hairDither + frac(sin(dot(@, float3(12.9898, 78.233, 37.719))) * 43758.5453));\r\n", tangent));
+   if (coverage)
+   {
+      meta->addStatement(new GenOp("   if (@.y >= 0.0)\r\n   {\r\n", coverage));
+      meta->addStatement(new GenOp("      uint hairH = asuint((int)floor(@.z)) * 0x9E3779B9u ^ (uint)(@.y * 16777216.0) * 0x85EBCA6Bu;\r\n", coverage, coverage));
+      meta->addStatement(new GenOp("      hairH ^= hairH >> 16; hairH *= 0x7FEB352Du; hairH ^= hairH >> 15; hairH *= 0x846CA68Bu; hairH ^= hairH >> 16;\r\n"));
+      meta->addStatement(new GenOp("      hairDither = (hairH >> 8) * (1.0 / 16777216.0);\r\n   }\r\n"));
+   }
    // The share kept: the strand's opacity, times the share of the widened
    // ribbon it covers. With the strand's own number (y, 0-1; below 0 where
    // there is none) whole strands are kept or not, so each stays one line
