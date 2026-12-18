@@ -211,6 +211,9 @@ class Precipitation : public GameBase
    GFXVertexBufferHandle<GFXVertexP> mGpuVB;   ///< All zeros: only there for the backends that want a buffer bound
    void initGpuShader();
    void renderGpu(ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance* overrideMat);
+   /// How hard gpuDrops falls (0 .. 1 at the heaviest, density included) and 0 rain .. 1 snow, from the
+   /// WeatherState when the level has one.
+   void getGpuAmount(F32& amount, F32& snow) const;
 
    GFXStateBlockRef mDefaultSB;
    GFXStateBlockRef mDistantSB;
@@ -286,6 +289,14 @@ class Precipitation : public GameBase
    Precipitation();
    ~Precipitation();
    void inspectPostApply() override;
+
+   /// gpuDrops' near streaks (or flakes) where the raster draws them this frame, for the ray traced scene
+   /// (RTSceneManager): at most @a maxDrops of the near box's, each two quads of four corners into @a corners
+   /// (the raster's quad, facing @a eye, and one square to it: crossed for a streak, flat for a flake), with
+   /// the raster's opacity at each corner into @a opacity, raised by how many drops fall for each one given.
+   /// Widths are scaled by @a widthScale. @a outSnow: 0 rain .. 1 snow. False if none fall here.
+   bool getRTDrops(const Point3F& eye, U32 maxDrops, F32 widthScale, Vector<Point3F>& corners,
+                   Vector<F32>& opacity, F32& outSnow);
 
    enum
    {
