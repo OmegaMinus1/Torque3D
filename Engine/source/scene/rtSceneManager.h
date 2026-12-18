@@ -47,6 +47,7 @@ class ConvexShape;
 class MeshRoad;
 class GroundCover;
 class HairStrands;
+class Precipitation;
 class TSMaterialList;
 class Forest;
 class BaseMatInstance;
@@ -88,6 +89,12 @@ class GFXShaderConstBuffer;
 /// trace both (rtScene and rtDynamicScene); an instance's index in the hit
 /// tables is its InstanceContributionToHitGroupIndex, static instances first.
 ///
+/// Precipitation's gpuDrops rain and snow: the near box's streaks, as many as
+/// smPrecipMax, two crossed quads each, in one BLAS rebuilt every frame. They
+/// are non-opaque: a candidate passes with the chance of its opacity (rtScene.hlsl,
+/// RT_MAT_PRECIP), the same drops for every ray where nothing sets a seed (RT
+/// reflections and shadows), anew each ray in the path tracer.
+///
 /// Not covered yet: billboards.
 class RTSceneManager
 {
@@ -117,6 +124,9 @@ public:
    static bool smHairCurves;         ///< Hair as the device's curves where it has them, not triangle ribbons.
    static S32 smHairRibbonStep;      ///< Ribbons: one segment for this many of the strand's (1 all, up to 8).
    static F32 smFarMinSize;          ///< Far objects whose radius over distance is less are left out.
+   static bool smPrecipitation;      ///< Trace Precipitation's gpuDrops (falling rain and snow).
+   static S32 smPrecipMax;           ///< Drops traced at most (the near box's first ones).
+   static F32 smPrecipWidth;         ///< Scales their widths over the raster's.
    /// @}
 
    static RTSceneManager* get();
@@ -189,6 +199,7 @@ public:
       U32 staticRebuilds = 0;   ///< Since the scene manager started.
       F32 staticBuildMs = 0.0f; ///< CPU time of the last static rebuild.
       U32 farInstances = 0;     ///< Of staticInstances, the far ring's.
+      U32 precipDrops = 0;      ///< Falling drops (or flakes) traced last frame.
    };
    const Stats& getStats() const { return mStats; }
 
@@ -264,6 +275,9 @@ public:
       /// roughness (beta_m), metalness its azimuthal roughness (beta_n), the
       /// base colour its colour (the path tracer's hair BSDF absorbs by it).
       MatHair = BIT(9),
+      /// Falling rain or snow (Precipitation): a candidate passes with the chance of its opacity, the
+      /// vertices' fade (rtScene.hlsl rtAlphaTestPasses).
+      MatPrecip = BIT(10),
    };
 
    struct HitTables
@@ -565,6 +579,19 @@ private:
    /// A material of a colour and roughness alone (no textures), not shared.
    U32 _addPlainMaterial(const LinearColorF& color, F32 roughness, F32 metalness, U32 flags);
    void _addHair(HairStrands* hair, U32 objectIndex);
+   /// Precipitation's falling drops near @a camera (smPrecipMax at most), in one BLAS rebuilt each frame.
+   void _addPrecipitation(Precipitation* precip, const Point3F& camera, U32 objectIndex);
+   struct PrecipEntry
+   {
+      GFXAccelStructureRef blas;
+      HitData hit;               ///< Triangles for capacity drops (their vertices come per frame).
+      U32 capacity = 0;          ///< Drops the BLAS and triangles hold; the unused are collapsed to a point.
+      Vector<U32> indices;       ///< Two quads a drop, for capacity drops.
+      Vector<Point3F> corners;   ///< This frame's, eight a drop.
+      Vector<F32> opacity;
+      Vector<U8> attrs;          ///< This frame's packed hit vertices.
+   };
+   PrecipEntry mPrecip;
    void _uploadHitTables();
    bool _canBuild();
 

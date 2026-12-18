@@ -58,6 +58,7 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_GROUND_COVER 128   // GroundCover's grass: lit as the ground under it, from either side
 #define RT_MAT_DOUBLE_SIDED 256   // the material is drawn from both sides (Material doubleSided)
 #define RT_MAT_HAIR 512           // hair strands (RT_KIND_CURVE)
+#define RT_MAT_PRECIP 1024        // falling rain and snow: passes by its vertices' fade (rtPrecipPasses)
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16
@@ -296,6 +297,20 @@ bool rtHairPasses(RTInstance inst, uint instanceIndex, uint primitiveIndex)
    return float(h >> 8) * (1.0 / 16777216.0) >= transparency;
 }
 
+/// Falling rain and snow (RT_MAT_PRECIP): a candidate on a drop passes with the
+/// chance of its opacity (the vertices' fade at the hit), decided by a hash of
+/// rtHairAlphaSeed and the drop (four triangles each; not the instance, whose
+/// index changes from frame to frame). Where no seed is set (RT reflections and
+/// shadows) the same drops stop every ray, which the denoisers can follow; the
+/// path tracer sets one a ray, so its samples average to the opacity.
+bool rtPrecipPasses(RTMaterial mat, RTInstance inst, uint4 tri, uint primitiveIndex, float2 barycentrics)
+{
+   const float3 w = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
+   const float a = mat.baseColor.a * rtTriangleFade(inst.vertices, tri, w);
+   const uint h = rtHash(rtHairAlphaSeed ^ rtHash((primitiveIndex >> 2) * 0x9E3779B9u + 0x68E31DA4u));
+   return float(h >> 8) * (1.0 / 16777216.0) < a;
+}
+
 /// For a candidate hit on non-opaque geometry: true if the material's alpha
 /// test keeps the surface there (or it has no alpha test). Blended
 /// translucent surfaces (glass, decals) are passed through, unless the
@@ -315,6 +330,8 @@ bool rtAlphaTestPasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
       return true;
    const RTMaterial mat =
       rtLoadMaterial(vk::RawBufferLoad<uint>(rtAddress(rtMaterialSlots) + uint64_t(inst.materialBase + tri.w) * 4, 4));
+   if (mat.flags & RT_MAT_PRECIP)
+      return rtPrecipPasses(mat, inst, tri, primitiveIndex, barycentrics);
    if (mat.flags & RT_MAT_TRANSLUCENT)
    {
 #ifdef RT_TRANSLUCENT_HITS
@@ -608,6 +625,9 @@ float rtWetNoise1(float2 p)
 
 void rtWeatherSurface(inout RTSurface s)
 {
+   // Rain and snow falling are the weather already
+   if (s.flags & RT_MAT_PRECIP)
+      return;
    // Damp: darker, smoother, never rougher
    const float damp = rtWeather.x;
    if (damp > 0.0)
