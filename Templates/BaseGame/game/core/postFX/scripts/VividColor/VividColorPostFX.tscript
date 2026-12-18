@@ -1,0 +1,51 @@
+//-----------------------------------------------------------------------------
+// Vivid colour: the Mac's wide-colour look on other displays.
+//
+// On a Mac the Metal view has no colour space, so macOS shows the frame's sRGB
+// values as the screen's own Display P3 ones: reds and teals much deeper than
+// on a PC monitor. This pass does the same to the finished frame (the scene,
+// the HUD and the menus) at the end of each frame, clipped to the display.
+// Metal is left to macOS, so the pass is skipped there.
+//-----------------------------------------------------------------------------
+
+/// 0 .. 1: how much of the vivid look (0 off).
+if ( $pref::Video::vividColor $= "" )
+   $pref::Video::vividColor = 1.0;
+
+singleton ShaderData( VividColorShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/postFX/postFxV.hlsl";
+   DXPixelShaderFile    = "./vividColorP.hlsl";
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/postFX/gl/postFxV.glsl";
+   OGLPixelShaderFile   = "./vividColorP.glsl";
+
+   samplerNames[0] = "$backBuffer";
+
+   pixVersion = 2.0;
+};
+
+singleton GFXStateBlockData( VividColorStateBlock : PFX_DefaultStateBlock )
+{
+   samplersDefined = true;
+   samplerStates[0] = SamplerClampPoint;
+};
+
+singleton PostEffect( VividColorPostFX )
+{
+   enabled = true;
+   allowReflectPass = false;
+   renderTime = "PFXEndOfFrame";
+   shader = VividColorShader;
+   stateBlock = VividColorStateBlock;
+   texture[0] = "$backBuffer";
+};
+
+function VividColorPostFX::preProcess( %this )
+{
+   %this.skip = getDisplayDeviceType() $= "Metal" || $pref::Video::vividColor <= 0;
+}
+
+function VividColorPostFX::setShaderConsts( %this )
+{
+   %this.setShaderConst( "$vividColor", mClamp( $pref::Video::vividColor, 0, 1 ) );
+}
