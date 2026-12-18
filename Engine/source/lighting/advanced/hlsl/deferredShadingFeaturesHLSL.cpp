@@ -357,12 +357,35 @@ U32 HairTangentHLSL::getOutputTargets(const MaterialFeatureData& fd) const
    return fd.features[MFT_isDeferred] ? ShaderFeature::RenderTarget2 : ShaderFeature::DefaultTarget;
 }
 
+// A shadow map's pass (ShadowMaterialHook): depth out, not the G-buffer.
+static bool hairShadowPass(const MaterialFeatureData& fd)
+{
+   return !fd.features[MFT_isDeferred] && (fd.features[MFT_EyeSpaceDepthOut] || fd.features[MFT_DepthOut]);
+}
+
 void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
 {
-   if (!fd.features[MFT_isDeferred])
+   const bool shadow = hairShadowPass(fd);
+   if (!fd.features[MFT_isDeferred] && !shadow)
       return;
    MultiLine* meta = new MultiLine;
    output = meta;
+
+   // The shadow pass has no vertex colour feature: the opacity in its alpha,
+   // for the dither below.
+   if (shadow && !LangElement::find("vertColor"))
+   {
+      Var* inColor = (Var*)LangElement::find("diffuse");
+      if (inColor)
+      {
+         ShaderConnector* connect = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+         Var* outColor = connect->getElement(RT_COLOR);
+         outColor->setName("vertColor");
+         outColor->setStructName("OUT");
+         outColor->setType("float4");
+         meta->addStatement(new GenOp("   @ = @;\r\n", outColor, inColor));
+      }
+   }
 
    ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
    Var* outTangent = connectComp->getElement(RT_TEXCOORD);
@@ -385,10 +408,32 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
 
 void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
 {
-   if (!fd.features[MFT_isDeferred])
+   const bool shadow = hairShadowPass(fd);
+   if (!fd.features[MFT_isDeferred] && !shadow)
       return;
    MultiLine* meta = new MultiLine;
    output = meta;
+
+   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+   Var* tangent = connectComp->getElement(RT_TEXCOORD);
+   tangent->setName("hairTangent");
+   tangent->setStructName("IN");
+   tangent->setType("float3");
+
+   // In a shadow map, only the dither: strands cast the share of their
+   // shadow their opacity says, as they hide that share of what's behind.
+   if (shadow)
+   {
+      Var* vertColor = (Var*)LangElement::find("vertColor");
+      if (!vertColor && (vertColor = connectComp->getElement(RT_COLOR)) != NULL)
+      {
+         vertColor->setName("vertColor");
+         vertColor->setStructName("IN");
+         vertColor->setType("float4");
+      }
+      _addDither(meta, componentList, tangent, vertColor);
+      return;
+   }
 
    Var* ormConfig = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::RenderTarget2));
    if (!ormConfig)
@@ -398,12 +443,6 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
       ormConfig->setName(getOutputTargetVarName(ShaderFeature::RenderTarget2));
       ormConfig->setStructName("OUT");
    }
-   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
-   Var* tangent = connectComp->getElement(RT_TEXCOORD);
-   tangent->setName("hairTangent");
-   tangent->setStructName("IN");
-   tangent->setType("float3");
-
    // Octahedral, 0-1 (lighting.hlsl's hairTangentDecode undoes it).
    Var* oct = new Var("hairOct", "float2");
    meta->addStatement(new GenOp("   float3 hairT = @ / max(abs(@.x) + abs(@.y) + abs(@.z), 1e-6);\r\n",
@@ -413,15 +452,19 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
    meta->addStatement(new GenOp("   @.g = @.x * 0.5 + 0.5;\r\n", ormConfig, oct));
    meta->addStatement(new GenOp("   @.a = @.y * 0.5 + 0.5;\r\n", ormConfig, oct));
 
+   _addDither(meta, componentList, tangent, (Var*)LangElement::find("vertColor"));
+}
+
+void HairTangentHLSL::_addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor)
+{
    // See-through strands (the vertices' alpha, their opacity): a dither
-   // keeps that share of the pixels, by a pattern over the screen offset by
-   // the strand's direction, so strands over one another don't line up.
-   Var* vertColor = (Var*)LangElement::find("vertColor");
-   if (vertColor)
-   {
-      Var* vpos = getInVpos(meta, componentList);
-      meta->addStatement(new GenOp("   float hairDither = frac(52.9829189 * frac(dot(@.xy, float2(0.06711056, 0.00583715))));\r\n", vpos));
-      meta->addStatement(new GenOp("   hairDither = frac(hairDither + frac(sin(dot(@, float3(12.9898, 78.233, 37.719))) * 43758.5453));\r\n", tangent));
-      meta->addStatement(new GenOp("   if (@.a < 0.999) clip(@.a - hairDither - 1e-4);\r\n", vertColor, vertColor));
-   }
+   // keeps that share of the pixels, by a pattern over the screen (or the
+   // shadow map) offset by the strand's direction, so strands over one
+   // another don't line up.
+   if (!vertColor)
+      return;
+   Var* vpos = getInVpos(meta, componentList);
+   meta->addStatement(new GenOp("   float hairDither = frac(52.9829189 * frac(dot(@.xy, float2(0.06711056, 0.00583715))));\r\n", vpos));
+   meta->addStatement(new GenOp("   hairDither = frac(hairDither + frac(sin(dot(@, float3(12.9898, 78.233, 37.719))) * 43758.5453));\r\n", tangent));
+   meta->addStatement(new GenOp("   if (@.a < 0.999) clip(@.a - hairDither - 1e-4);\r\n", vertColor, vertColor));
 }

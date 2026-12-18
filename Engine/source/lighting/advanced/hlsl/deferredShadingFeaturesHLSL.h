@@ -106,6 +106,10 @@ public:
       const MaterialFeatureData &fd) override;
 
    U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+
+private:
+   /// Clips the pixels a see-through strand lets through (vertColor's alpha).
+   void _addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor);
 };
 
 /// Material::emissiveColor: added to the scene colour target in the deferred

@@ -58,6 +58,8 @@ void ShadowMaterialHook::init( BaseMatInstance *inMat )
    features.addFeature( MFT_TexAnim );
    features.addFeature( MFT_AlphaTest );
    features.addFeature( MFT_Visibility );
+   // Kept only where the material has it (hair: its see-through strands).
+   features.addFeature( MFT_HairTangent );
 
    // Actually we want to include features from the inMat
    // if they operate on the preTransform verts so things
@@ -187,7 +189,8 @@ void ShadowMaterialHook::_overrideFeatures(  ProcessedMaterial *mat,
          type == MFT_DiffuseMap ||
          type == MFT_IsTranslucent ||
          type == MFT_UseInstancing ||
-         type == MFT_EyeSpaceDepthOut)
+         type == MFT_EyeSpaceDepthOut ||
+         type == MFT_HairTangent)   // see-through strands let light through
             newFeatures.addFeature(type);
       else if (type.getGroup() == MFG_PreTransform ||
             type.getGroup() == MFG_Transform ||
