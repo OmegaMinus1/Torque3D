@@ -26,6 +26,8 @@
 #include "core/util/path.h"
 #include "core/volume.h"
 #include "console/console.h"
+#include "console/engineAPI.h"
+#include "core/strings/stringUnit.h"
 
 #include <string>
 #include <vector>
@@ -775,4 +777,42 @@ bool GFXVulkanShaderCompiler::createReflection(const Vector<U8>& reflection, con
    buffer.Size = reflection.size();
    buffer.Encoding = 0;
    return SUCCEEDED(sUtils->CreateReflection(&buffer, *(const IID*)iid, outInterface));
+}
+
+//-----------------------------------------------------------------------------
+
+DefineEngineFunction(dxilCompileFile, bool, (const char* path, const char* profile, const char* defines), ("ps_6_0", ""),
+   "Compiles an HLSL file to DXIL as the D3D12 device does, its rewrites for DXIL included (vk::RawBufferLoad, "
+   "the bindless arrays), and prints the result and the compiler's log. So D3D12's shaders can be checked "
+   "where there is no D3D12 (any device, -dedicated too).\n"
+   "@param path     The .hlsl file (a Torque path).\n"
+   "@param profile  vs_6_0, ps_6_0, cs_6_6...\n"
+   "@param defines  Space-separated NAME=VALUE macros, as the device's: TORQUE_SM=50 TORQUE_D3D12=1, the "
+   "TORQUE_BINDLESS_T0_BASE and T1_BASE of the D3D12 device, and the shader's own.\n"
+   "@return True if it compiled.\n"
+   "@ingroup GFX")
+{
+   if (!GFXVulkanShaderCompiler::isAvailable())
+   {
+      Con::errorf("dxilCompileFile: DXC isn't available");
+      return false;
+   }
+   Vector<GFXVulkanShaderCompiler::Macro> macros;
+   const U32 count = StringUnit::getUnitCount(defines, " \t\n");
+   for (U32 i = 0; i < count; i++)
+   {
+      const String word = StringUnit::getUnit(defines, i, " \t\n");
+      GFXVulkanShaderCompiler::Macro m;
+      const S32 eq = word.find('=');
+      m.name = eq < 0 ? word : word.substr(0, eq);
+      m.value = eq < 0 ? String("1") : word.substr(eq + 1);
+      macros.push_back(m);
+   }
+   Vector<U8> dxil, reflection;
+   String log;
+   const bool ok = GFXVulkanShaderCompiler::compileDxil(String(path), profile, macros, dxil, reflection, log);
+   Con::printf("dxilCompileFile %s (%s): %s, %u bytes of DXIL", path, profile, ok ? "compiled" : "FAILED", dxil.size());
+   if (log.isNotEmpty())
+      Con::printf("%s", log.c_str());
+   return ok;
 }

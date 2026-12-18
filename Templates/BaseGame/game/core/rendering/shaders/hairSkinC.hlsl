@@ -125,8 +125,10 @@ void main(uint3 id : SV_DispatchThreadID)
    // The strand's direction: square to both ribbons' spans.
    const float3 tc = cross(corners[0] - corners[1], corners[2] - corners[3]);
    const float3 tangent = tc / max(length(tc), 1e-12);
-   [unroll]
-   for (uint k = 0; k < perPoint; k++)
+   // Up to 4 (ribbons' corners; 1 for lines): DXIL needs the bound to
+   // unroll a loop over a uniform.
+   [unroll(4)]
+   for (uint k = 0; k < min(perPoint, 4u); k++)
    {
       const uint64_t v = addr(hairRaster) + (uint64_t(i) * perPoint + k) * 56;
       st3(v, perPoint == 1 ? pos : corners[k]);
