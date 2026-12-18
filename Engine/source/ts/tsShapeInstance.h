@@ -295,6 +295,9 @@ protected:
    TSVertexBufferHandle mSoftwareVertexBuffer;
 
    bool            mOwnMaterialList; ///< Does this own the material list pointer?
+   /// The features cloneMaterialList was given (NULL: the default), kept for
+   /// initMaterialList to use again (reSkin). Must outlive the instance.
+   const FeatureSet *mMatFeatures;
    bool            mUseOwnBuffer; ///< Force using our own copy of the vertex buffer
    bool            mHasSkinMeshes; ///< The shape has skinned meshes.
    bool            mComputeBufferFailed; ///< No compute skinning buffer could be made: skin on the CPU.

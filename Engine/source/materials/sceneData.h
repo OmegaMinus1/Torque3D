@@ -86,6 +86,9 @@ struct SceneData
    GFXTexHandle cubemap;
    F32 visibility;
 
+   /// The weather on the shape (MeshRenderInst::weatherCoat), for $weatherCoat.
+   Point4F weatherCoat;
+
    /// Enables wireframe rendering for the object.
    bool wireframe;
 
@@ -100,6 +103,7 @@ struct SceneData
    SceneData()
    {
       accuTex = NULL;
+      weatherCoat.set( 0.0f, 0.0f, 0.0f, 0.0f );
       backBuffTex = NULL;
       binType = RegularBin;
       cubemap = NULL;

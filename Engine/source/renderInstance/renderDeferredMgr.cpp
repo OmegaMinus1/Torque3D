@@ -686,6 +686,10 @@ void ProcessedDeferredMaterial::_determineFeatures( U32 stageNum,
    // Deferred Shading : Material Info Flags
    newFeatures.addFeature( MFT_MatInfoFlags );
 
+   // The weather on a shape of its own (asked for by its material list)
+   if ( features.hasFeature( MFT_WeatherCoat ) && FEATUREMGR->getByType( MFT_WeatherCoat ) )
+      newFeatures.addFeature( MFT_WeatherCoat );
+
    for ( U32 i=0; i < fd.features.getCount(); i++ )
    {
       const FeatureType &type = fd.features.getAt( i );

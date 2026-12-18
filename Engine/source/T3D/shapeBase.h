@@ -78,6 +78,7 @@
 
 class GFXCubemap;
 class TSShapeInstance;
+class FeatureSet;
 class SceneRenderState;
 class TSThread;
 class GameConnection;
@@ -651,6 +652,7 @@ public:
    bool useEyePoint;                ///< Do we use this object's eye point to view from?
    bool isInvincible;               ///< If set, object cannot take damage (won't show up with damage bar either)
    bool renderWhenDestroyed;        ///< If set, will not render this object when destroyed.
+   bool weatherCoat;                ///< Gets wet and snowy itself (with a WeatherState); see ShapeBase's coat.
 
    bool inheritEnergyFromMount;
 
@@ -1010,6 +1012,24 @@ protected:
    bool mCloaked;
    F32  mCloakLevel;
 //   TextureHandle mCloakTexture;
+   /// @}
+
+   /// @name Weather coat (client)
+   /// The shape's own wetness and snow, with a WeatherState: wet in the rain and snowy in the snow where it's
+   /// open to the sky, drying and melting after. The materials draw it (MFT_WeatherCoat), its mounted images
+   /// (the weapons) too, and the ray traced scene.
+   /// @{
+   bool mCoatOn;         ///< The level has weather and this shape takes it
+   bool mCoatSet;        ///< Started (at the weather's level, not dry)
+   bool mCoatSky;        ///< Open to the sky (the last upward ray)
+   F32  mCoatOpen;       ///< How open, 0 .. 1 (eased: no snapping in and out of a doorway)
+   F32  mCoatRayLeft;    ///< Seconds to the next upward ray
+   F32  mCoatWet;
+   F32  mCoatSnow;
+   F32  mCoatClock;      ///< Seconds, for the drops running down
+   /// $pref::Weather::coat: the shapes' materials get the coat (on loading them)
+   static bool smWeatherCoat;
+   void _updateWeatherCoat( F32 dt );
    /// @}
 
    /// @name Fading
@@ -1800,6 +1820,13 @@ public:
 
    /// Returns true if this object is being used as a camera in first person
    bool isFirstPerson() const;
+
+   /// The weather on this shape: x wet, y snow, z seconds (the drops' clock), w 1 if it has a coat.
+   Point4F getWeatherCoat() const { return Point4F( mCoatWet, mCoatSnow, mCoatClock, mCoatOn ? 1.0f : 0.0f ); }
+   void setWeatherCoat( F32 wet, F32 snow ) { mCoatWet = mClampF( wet, 0.0f, 1.0f ); mCoatSnow = mClampF( snow, 0.0f, 1.0f ); mCoatSet = true; }
+   /// The features a shape's material list is cloned with: the default and the weather coat (NULL: the
+   /// default alone, if the coat is off or the datablock leaves it out).
+   static const FeatureSet* getWeatherCoatFeatures( const ShapeBaseData *data );
 
    /// How the first-person control object's mounted images (the view model: weapon, arms) are
    /// drawn in diffuse passes. GuiTSCtrl's wide view renders the scene without them, since its

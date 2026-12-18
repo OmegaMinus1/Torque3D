@@ -153,6 +153,10 @@ DeclareFeatureType( MFT_HairTangent );
 DeclareFeatureType( MFT_SkinScatter );
 /// The stage has a subsurface map (MFT_SkinScatter samples it).
 DeclareFeatureType( MFT_SkinScatterMap );
+/// The weather on a shape of its own (wet, snow), from its $weatherCoat, over
+/// the deferred albedo and material info (weatherCoat.hlsl). Requested by
+/// ShapeBase's material lists; deferred only.
+DeclareFeatureType( MFT_WeatherCoat );
 DeclareFeatureType( MFT_OrmMap );
 DeclareFeatureType( MFT_ORMConfigVars );
 
