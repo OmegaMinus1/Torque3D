@@ -56,7 +56,7 @@ GFXDeclareVertexFormat( GFXVertexHair )
    Point3F offset;
    /// The strand's own number, 0-1: the raster draws the strand where the
    /// share of it it keeps (its opacity, times its coverage) is above it.
-   F32 strandRand;
+   F32 strandRand;   ///< The strand's number (0-1), plus its root's half width in 10 um (whole part; 0 for no LOD).
 };
 
 class BaseMatInstance;
@@ -190,6 +190,8 @@ protected:
    StringTableEntry mAttachNode; ///< Mounted: the mount's node to follow (none: the mount point).
    bool mSkinned;                ///< Mounted: bend with the mount's skin, by its bones' weights.
    bool mRasterLines;            ///< The raster draws one-pixel lines, not the ribbons.
+   bool mRasterLod;              ///< Far ribbons: fewer strands, each covering more (in the vertex shader).
+   bool mLineLod;                ///< mRasterLod as the vertex buffer was filled.
 
    void _updateRibbons();
    Vector<Point3F> mRibbonPositions;

@@ -417,10 +417,11 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    // strand casts a faint, unbroken shadow, not a dotted one.
    Var* outCoverage = connectComp->getElement(RT_TEXCOORD);
    // x the share covered, y the strand's number, z the place along the
-   // strand in pixels' steps (for a dither that stays on the strand)
+   // strand in pixels' steps and w its own number (for a dither that stays
+   // on the strand; y is scaled by the LOD below)
    outCoverage->setName("hairCoverage");
    outCoverage->setStructName("OUT");
-   outCoverage->setType("float3");
+   outCoverage->setType("float4");
    Var* offset = (Var*)LangElement::find("tcHAIROFFSET");
    Var* outPosition = (Var*)LangElement::find("hpos");
    Var* inPosition = (Var*)LangElement::find("inPosition");
@@ -428,7 +429,7 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
       inPosition = (Var*)LangElement::find("position");
    if (!offset || !outPosition || !inPosition)
    {
-      meta->addStatement(new GenOp("   @ = float3(1.0, -1.0, 0.0);\r\n", outCoverage));
+      meta->addStatement(new GenOp("   @ = float4(1.0, -1.0, 0.0, 0.0);\r\n", outCoverage));
       return;
    }
    // The viewport's pixels: a sun's cascade draws into one tile of its map.
@@ -460,7 +461,30 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    meta->addStatement(new GenOp("   float hairPixel = length(@.xyz) / max(max(hairHalfPixels, hairAlongPixels), 1e-6);\r\n", offset));
    meta->addStatement(new GenOp("   float hairAlong = dot(@.xyz - @.xyz, hairDir) / exp2(round(log2(max(hairPixel, 1e-6))));\r\n",
                                 inPosition, offset));
-   meta->addStatement(new GenOp("   @ = float3(1.0 / hairWiden, @.w, hairAlong);\r\n", outCoverage, offset));
+   // LOD: the strand's number (fraction) and root half width (whole part,
+   // 10 um steps; 0 none). Where its root is under a pixel wide, about as
+   // many strands as a pixel holds are drawn (those numbered below that
+   // share, the rest collapsed to nothing) and each kept covers that much
+   // more of its pixels: the same look, far fewer pixels drawn. Decided by
+   // the hair's middle, so a strand goes as one: pixels a unit there,
+   // whichever way it's turned, from its three axes on screen.
+   meta->addStatement(new GenOp("   float hairRand = frac(@.w);\r\n", offset));
+   meta->addStatement(new GenOp("   float hairRootHalf = floor(@.w) * 1e-5;\r\n", offset));
+   meta->addStatement(new GenOp("   float4 hairO = mul(@, float4(0, 0, 0, 1));\r\n", modelview));
+   meta->addStatement(new GenOp("   float hairLod = 1.0;\r\n"));
+   meta->addStatement(new GenOp("   if (hairRootHalf > 0.0 && hairO.w > 1e-4)\r\n   {\r\n"));
+   meta->addStatement(new GenOp("      float2 hairPx = 0.5 / @;\r\n", oneOverTargetSize));
+   meta->addStatement(new GenOp("      float4 hairOX = mul(@, float4(0.01, 0, 0, 1));\r\n", modelview));
+   meta->addStatement(new GenOp("      float4 hairOY = mul(@, float4(0, 0.01, 0, 1));\r\n", modelview));
+   meta->addStatement(new GenOp("      float4 hairOZ = mul(@, float4(0, 0, 0.01, 1));\r\n", modelview));
+   meta->addStatement(new GenOp("      float2 hairO2 = hairO.xy / hairO.w;\r\n"));
+   meta->addStatement(new GenOp("      float2 hairDX = (hairOX.xy / hairOX.w - hairO2) * hairPx;\r\n"));
+   meta->addStatement(new GenOp("      float2 hairDY = (hairOY.xy / hairOY.w - hairO2) * hairPx;\r\n"));
+   meta->addStatement(new GenOp("      float2 hairDZ = (hairOZ.xy / hairOZ.w - hairO2) * hairPx;\r\n"));
+   meta->addStatement(new GenOp("      float hairPerUnit = sqrt((dot(hairDX, hairDX) + dot(hairDY, hairDY) + dot(hairDZ, hairDZ)) * 0.5) * 100.0;\r\n"));
+   meta->addStatement(new GenOp("      hairLod = clamp(2.0 * hairRootHalf * hairPerUnit, 0.05, 1.0);\r\n   }\r\n"));
+   meta->addStatement(new GenOp("   if (hairRand >= hairLod) @ = float4(0, 0, -1, 1);\r\n", outPosition));
+   meta->addStatement(new GenOp("   @ = float4(1.0 / (hairWiden * hairLod), hairRand / hairLod, hairAlong, hairRand);\r\n", outCoverage));
 }
 
 void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
@@ -494,7 +518,7 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
          coverage = connectComp->getElement(RT_TEXCOORD);
          coverage->setName("hairCoverage");
          coverage->setStructName("IN");
-         coverage->setType("float3");
+         coverage->setType("float4");
       }
       _addDither(meta, componentList, tangent, vertColor, coverage);
       return;
@@ -520,7 +544,7 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
    Var* coverage = connectComp->getElement(RT_TEXCOORD);
    coverage->setName("hairCoverage");
    coverage->setStructName("IN");
-   coverage->setType("float3");
+   coverage->setType("float4");
    _addDither(meta, componentList, tangent, (Var*)LangElement::find("vertColor"), coverage);
 }
 
@@ -541,7 +565,7 @@ void HairTangentHLSL::_addDither(MultiLine* meta, Vector<ShaderComponent*>& comp
    if (coverage)
    {
       meta->addStatement(new GenOp("   if (@.y >= 0.0)\r\n   {\r\n", coverage));
-      meta->addStatement(new GenOp("      uint hairH = asuint((int)floor(@.z)) * 0x9E3779B9u ^ (uint)(@.y * 16777216.0) * 0x85EBCA6Bu;\r\n", coverage, coverage));
+      meta->addStatement(new GenOp("      uint hairH = asuint((int)floor(@.z)) * 0x9E3779B9u ^ (uint)(@.w * 16777216.0) * 0x85EBCA6Bu;\r\n", coverage, coverage));
       meta->addStatement(new GenOp("      hairH ^= hairH >> 16; hairH *= 0x7FEB352Du; hairH ^= hairH >> 15; hairH *= 0x846CA68Bu; hairH ^= hairH >> 16;\r\n"));
       meta->addStatement(new GenOp("      hairDither = (hairH >> 8) * (1.0 / 16777216.0);\r\n   }\r\n"));
    }

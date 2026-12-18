@@ -93,6 +93,8 @@ HairStrands::HairStrands()
    mSkinVersion = 0;
    mLinePose = 0;
    mRasterLines = false;
+   mRasterLod = true;
+   mLineLod = true;
    mRibbonVersion = U32_MAX;
    mRibbonPose = U32_MAX;
    mLineRibbons = false;
@@ -156,6 +158,11 @@ void HairStrands::initPersistFields()
    addField("rasterLines", TypeBool, Offset(mRasterLines, HairStrands),
             "The raster draws the strands as one-pixel lines. Off (the default) it draws them with their width, "
             "as the ray traced views trace them: two crossed ribbons a segment.");
+   addField("rasterLod", TypeBool, Offset(mRasterLod, HairStrands),
+            "Ribbons whose strands are under a pixel wide on screen (or in a shadow map) draw a share of their "
+            "strands, as much as a pixel holds of them, each strand drawn covering that much more of its pixels, "
+            "so the hair looks the same for fewer pixels' work. Decided a strand at a time in the vertex shader, "
+            "by the hair's distance and the strand's root width.");
    addField("roughness", TypeF32, Offset(mRoughness, HairStrands),
             "0-1: longitudinal roughness, how far highlights spread along the strands.");
    addField("azimuthalRoughness", TypeF32, Offset(mAzimuthalRoughness, HairStrands),
@@ -232,6 +239,7 @@ U32 HairStrands::packUpdate(NetConnection* conn, U32 mask, BitStream* stream)
       stream->writeFlag(mSkinned);
       stream->writeFlag(mBendWithSkin);
       stream->writeFlag(mRasterLines);
+      stream->writeFlag(mRasterLod);
       stream->write(mHairColor.red);
       stream->write(mHairColor.green);
       stream->write(mHairColor.blue);
@@ -272,6 +280,7 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
       mSkinned = stream->readFlag();
       mBendWithSkin = stream->readFlag();
       mRasterLines = stream->readFlag();
+      mRasterLod = stream->readFlag();
       stream->read(&mHairColor.red);
       stream->read(&mHairColor.green);
       stream->read(&mHairColor.blue);
@@ -1311,6 +1320,7 @@ void HairStrands::_buildLines()
    // Lines: a vertex a point, two indices a segment. Ribbons: four corners
    // a point, two ribbons (four triangles) a segment.
    mLineRibbons = !mRasterLines;
+   mLineLod = mRasterLod;
    const U32 perPoint = mLineRibbons ? 4 : 1;
    const U32 perSeg = mLineRibbons ? 12 : 2;
    mLineGpu = false;
@@ -1407,13 +1417,19 @@ void HairStrands::_fillLineVerts(GFXVertexHair* v)
       if (mCurves.segments[k] < hasNext.size())
          hasNext[mCurves.segments[k]] = 1;
    U32 strand = 0;
+   F32 rootHalfWidth = 0.0f;
    for (U32 i = 0; i < mCurves.points.size(); i++)
    {
       // A point after a tip starts the next strand.
       if (i > 0 && !hasNext[i - 1])
          strand++;
-      // Spread evenly over 0-1 however many strands there are (golden ratio).
-      const F32 strandRand = mFmod(0.5f + strand * 0.6180339887f, 1.0f);
+      // Its root's ribbon half width, for the vertex shader's LOD (10 um
+      // steps in the number's whole part; 0, lines or LOD off, draws all).
+      if ((i == 0 || !hasNext[i - 1]))
+         rootHalfWidth = ribbons && mLineLod ? mFloor(((*ribbons)[i * 4] - mCurves.points[i]).len() * 1e5f) : 0.0f;
+      // Spread evenly over 0-1 however many strands there are (golden ratio):
+      // 10 bits of it at least beside a root up to 16 cm (the LOD's limit).
+      const F32 strandRand = mFmod(0.5f + strand * 0.6180339887f, 1.0f) + mClampF(rootHalfWidth, 0.0f, 16383.0f);
       Point3F n = mCurves.points[i] - middle;
       n.normalizeSafe();
       // The material multiplies its colour by the vertices'.
@@ -1448,7 +1464,7 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
       return;
    if (mMaterial && mMatColored != !curves.colors.empty())
       _updateMaterial();
-   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0) || mLineRibbons == mRasterLines ||
+   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0) || mLineRibbons == mRasterLines || mLineLod != mRasterLod ||
        mLineGpu != (mGpuSkin && curves.pose != 0))
       _buildLines();
    else if (mLineGpu)
