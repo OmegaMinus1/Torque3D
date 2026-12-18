@@ -99,10 +99,12 @@ public:
    static S32 smWaterHistory;
    static S32 smCacheBounce;
    /// "off" or "hash": the radiance cache (RTHashCache), its update pass
-   /// (sparse paths that add to it each frame) and, from Phase 3, paths
-   /// ending in it (scene/RADIANCE_CACHE.md).
+   /// (sparse paths that add to it each frame) and the traced paths ending
+   /// in it (scene/RADIANCE_CACHE.md).
    static const char* smCache;
    static S32 smCacheStride;    ///< The update pass traces one pixel of each block this size a side.
+   static F32 smCacheFootprint; ///< Cells a path's cone covers before it ends in the cache.
+   static S32 smCacheMinSamples;///< Samples a cell holds before paths end in it.
    /// Trace in passes: the camera rays, each bounce and its lighting, then the averages, the
    /// paths kept in a storage buffer between them (mPaths), instead of one
    /// kernel taking each path to its end.

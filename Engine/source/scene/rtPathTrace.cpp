@@ -60,6 +60,8 @@ S32 RTPathTrace::smWaterHistory = 4;
 S32 RTPathTrace::smCacheBounce = 0;
 const char* RTPathTrace::smCache = "off";
 S32 RTPathTrace::smCacheStride = 4;
+F32 RTPathTrace::smCacheFootprint = 2.0f;
+S32 RTPathTrace::smCacheMinSamples = 8;
 bool RTPathTrace::smSplit = true;
 F32 RTPathTrace::smCoverReach = 3.0f;
 S32 RTPathTrace::smStillFrames = 8;
@@ -118,7 +120,9 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
-         { "$RTPathTrace::cache", TypeString, &RTPathTrace::smCache, "The path tracer's radiance cache: \"off\" (the default) or \"hash\", a hash grid of the light leaving surfaces that sparse paths add to each frame ($RTPathTrace::cacheSize, cacheScale, cacheAngle, cacheSamples, cacheStale, cacheStride). Paths don't end in it yet: scene/RADIANCE_CACHE.md.\n@ingroup Rendering" },
+         { "$RTPathTrace::cache", TypeString, &RTPathTrace::smCache, "The path tracer's radiance cache: \"off\" (the default) or \"hash\", a hash grid of the light reaching surfaces, which sparse paths add to each frame (cacheStride) and the traced paths end in past their first hit (cacheFootprint, cacheMinSamples): fewer rays for the same light, a little blur in it. Its cells: cacheSize, cacheScale, cacheAngle, cacheSamples, cacheStale. scene/RADIANCE_CACHE.md.\n@ingroup Rendering" },
+         { "$RTPathTrace::cacheFootprint", TypeF32, &RTPathTrace::smCacheFootprint, "With cache \"hash\": a path takes its diffuse light from the cache only where its cone has grown this many cells wide (2 by default). Higher traces more of the light near corners and contact, where a cell would leak; lower ends paths sooner.\n@ingroup Rendering" },
+         { "$RTPathTrace::cacheMinSamples", TypeS32, &RTPathTrace::smCacheMinSamples, "With cache \"hash\": samples a cell's average holds before paths end in it (8 by default); till then they trace on.\n@ingroup Rendering" },
          { "$RTPathTrace::cacheStride", TypeS32, &RTPathTrace::smCacheStride, "The radiance cache's update paths: one from a pixel of each block this many traced pixels a side, a different one each frame (1-16; 4 by default, one pixel in 16).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
          { "$RTPathTrace::coverReach", TypeF32, &RTPathTrace::smCoverReach, "Metres along a diffuse first bounce ray within which it meets ground cover; past them it goes on without (0: all the way; 3 by default). Glossy rays see all of it; later bounces none.\n@ingroup Rendering" },
@@ -750,7 +754,7 @@ void RTPathTrace::_render(const SceneRenderState* state)
                         fog.x, fog.y, fog.z, fogColor.x, fogColor.y, fogColor.z,
                         godRays.x, godRays.y, godRays.z, godRays.w, (F32)smDebug, smFoliage, (F32)scale, (F32)autoRotate,
                         (F32)(dStricmp(smSampler, "hash") != 0),
-                     (F32)smCacheBounce, smCoverReach};
+                     (F32)smCacheBounce, smCoverReach, (F32)_cacheOn(), smCacheFootprint, (F32)smCacheMinSamples};
    for (U32 i = 0; i < sizeof(rest) / sizeof(rest[0]); i++)
       sig.push_back(rest[i]);
    for (U32 i = 0; i < waterCount; i++)
@@ -942,12 +946,15 @@ void RTPathTrace::_render(const SceneRenderState* state)
 
       // Paths.
       {
-         GFX->beginGpuTimer("RTPathTrace/Trace");
          // The GI volume, if it runs, for the path cache.
          GFXTextureObject* giIrradiance = RTGI::get()->getIrradianceAtlas();
          GFXTextureObject* giDistance = RTGI::get()->getDistanceAtlas();
          GFXTextureObject* giOffsets = RTGI::get()->getOffsets();
          const bool gi = smCacheBounce > 0 && giIrradiance && giDistance && giOffsets;
+         // The radiance cache: this frame's update paths add to it, then the
+         // traced paths end in it.
+         const bool cacheRun = _cacheOn() && smDebug == 0 && mCache.prepare();
+         const bool cacheRead = cacheRun;
          // The passes' constants (all the same, but for the split passes'
          // own).
          auto setConsts = [&](Pass& p)
@@ -977,6 +984,11 @@ void RTPathTrace::_render(const SceneRenderState* state)
             c->setSafe(p.shader->getShaderConstHandle("$giEnabled"), (S32)gi);
             c->setSafe(p.shader->getShaderConstHandle("$cacheBounce"), gi ? smCacheBounce : 0);
             c->setSafe(p.shader->getShaderConstHandle("$coverReach"), smCoverReach);
+            c->setSafe(p.shader->getShaderConstHandle("$ptCache"), (S32)cacheRead);
+            c->setSafe(p.shader->getShaderConstHandle("$cacheFootprint"), getMax(smCacheFootprint, 0.0f));
+            c->setSafe(p.shader->getShaderConstHandle("$cacheMinSamples"), getMax(smCacheMinSamples, 1));
+            if (cacheRun)
+               mCache.setConsts(p.shader, c, eye);
             if (gi)
                RTGI::get()->setVolumeConsts(p.shader, c);
             c->setSafe(p.shader->getShaderConstHandle("$fullViewport"), fullViewportParam);
@@ -1065,13 +1077,14 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setStorageTexture(4, gi ? giOffsets : NULL);
          // The radiance cache: this frame's update paths, then each cell's
          // average, ahead of the trace that will read it.
-         if (_cacheOn() && smDebug == 0 && mCache.prepare())
+         if (cacheRun)
          {
             GFX->beginGpuTimer("RTPathTrace/CacheUpdate");
             Pass& u = mCacheUpdate;
             GFX->setShader(u.shader);
             setConsts(u);
-            mCache.setConsts(u.shader, u.consts, eye);
+            // Its own paths trace to their end: what the cache learns.
+            u.consts->setSafe(u.shader->getShaderConstHandle("$ptCache"), 0);
             const S32 stride = mClamp(smCacheStride, 1, 16);
             u.consts->setSafe(u.shader->getShaderConstHandle("$cacheStride"), stride);
             u.consts->setSafe(u.shader->getShaderConstHandle("$cacheFrame"), (S32)mCacheFrame++);
@@ -1089,6 +1102,8 @@ void RTPathTrace::_render(const SceneRenderState* state)
                GFX->setShaderConstBuffer(p.consts);
             }
          }
+         // The trace alone (the cache's passes are timed apart).
+         GFX->beginGpuTimer("RTPathTrace/Trace");
          if (split)
          {
             // Each sample: its camera rays, every bounce and its lighting,

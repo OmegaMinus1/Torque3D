@@ -179,6 +179,12 @@ static const float PT_FAR = 1.0e5;
 #include "rtGIVolume.hlsl"
 uniform int giEnabled;
 uniform int cacheBounce;   // $RTPathTrace::cacheBounce: 0 off
+// The radiance cache ($RTPathTrace::cache "hash", rtHashCache.hlsl): past
+// the first hit, a path whose cone has grown cacheFootprint cells wide
+// takes its diffuse light from the cell, once that holds cacheMinSamples.
+uniform int ptCache;
+uniform float cacheFootprint;
+uniform int cacheMinSamples;
 
 uniform int ptSampler;   // $RTPathTrace::sampler: 0 hashed, 1 Sobol (Owen scrambled)
 
@@ -311,11 +317,11 @@ static bool ptSkipCover = false;
 uniform float coverReach;
 static float ptCoverReach = 1.0e30;
 
+#include "rtHashCache.hlsl"
 #ifdef PT_CACHE_UPDATE
 // The radiance cache's update pass (below): the surface a bounce met, and
 // whether its light belongs in the cache (not water, hair, or a ray on
 // through a leaf: its diffuse lobe, on its own side).
-#include "rtHashCache.hlsl"
 static float3 ptVertexP = 0;
 static float3 ptVertexN = 0;
 static bool ptVertexCached = false;
@@ -1742,6 +1748,33 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          const float3 f0c = lerp(0.04, max(rtToLinear(s.baseColor), 0.04), s.metalness);
          rad += thr * clampLight(s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e, bounce);
          cached = true;
+      }
+   }
+   // The radiance cache, the same way: the cell's average is the light
+   // reaching the surface (the update pass's samples of it), lit by the
+   // surface's own diffuse colour, so texture detail stays. Only where the
+   // path's cone covers cacheFootprint cells: nearer hits (corners, the
+   // foot of a wall) trace on, where a cell's light would leak. Read at a
+   // point jittered within the surface's plane, so neighbouring cells
+   // blend instead of showing as blocks.
+   if (!cached && ptCache != 0 && bounce >= 1 && inWater < 0 && (s.flags & RT_MAT_HAIR) == 0)
+   {
+      uint level;
+      if (hit.coneWidth >= cacheFootprint * hcCellSize(s.P, level))
+      {
+         const float3 j = float3(rnd(pix, smp, dim + 5), rnd(pix, smp, dim + 6), rnd(pix, smp, dim + 7)) - 0.5;
+         float3 e;
+         uint n;
+         if (hcGetJittered(s.P, s.Ng, j, e, n) && n >= (uint)max(cacheMinSamples, 1))
+         {
+            float3 back;
+            uint nb;
+            if (foliage > 0.0 && isFoliage(s) && hcGetJittered(s.P, -s.Ng, j, back, nb))
+               e += foliage * back;
+            const float3 f0c = lerp(0.04, max(rtToLinear(s.baseColor), 0.04), s.metalness);
+            rad += thr * clampLight(s.baseColor * s.ao * (1.0 - s.metalness) * (1.0 - f0c) * e, bounce);
+            cached = true;
+         }
       }
    }
 

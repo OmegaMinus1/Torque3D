@@ -2,7 +2,7 @@
 
 Goal: `$RTPathTrace::cache = "hash"`. Paths past their first bounce end in a hash-grid radiance cache, the way NVIDIA's SHaRC works, built here from the published technique. It sits next to today's `cacheBounce` (which ends paths in the RTGI probe volume) on Vulkan, D3D12 and Metal.
 
-**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phase 2 (the update pass) runs on Vulkan (RTX 5060, Pacific, 0 validation errors) and compiles for D3D12 and Metal. Phases 3 to 6 haven't started.
+**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phase 2 (the update pass) and Phase 3 (paths ending in the cache) run on Vulkan (RTX 5060, Pacific, 0 validation errors) and compile for D3D12 and Metal. Phases 3 to 6 haven't started.
 
 ## Licence: clean room, nothing from NVIDIA's code
 
@@ -102,16 +102,33 @@ This fork is MIT and ships its HLSL as source, so none of SHaRC's code may be co
   * Turning the camera 1.5 rad: 33.9 k cells after 8 s. The old view's cells were evicted as stale after 64 frames.
   * GPU time at stride 4:
     - update 0.85 ms, resolve 0.02 ms;
-    - trace 10.6 ms without the cache, 11.5 ms with it (the same view at 41 and 40 fps).
+    - the trace itself the same either way (the `RTPathTrace/Trace` timer then wrapped the update: its 10.6 → 11.5 was the update's 0.85 ms; Phase 3 times them apart).
   * At stride 1 (every pixel): update 8.0 ms, 85.5 k cells. Stride 4 is the right default.
   * The picture is unchanged, as expected, since nothing reads the cache yet. Shots 15 s apart differed only by accumulation noise (1.7/255 on average).
 - [ ] Not yet run on the 2080 Ti, D3D12 or Metal.
 
-## Phase 3: query
+## Phase 3: query (runs on Vulkan)
 
-* `$RTPathTrace::cache`: `off | volume | hash`. `volume` is today's `cacheBounce`.
-* With `hash`, past the first bounce and once the cone spread passes a threshold, the path reads the cell and stops.
-* Same exclusions as `volume`: hair, under water, and the foliage transmission term.
+- [x] **Where a path ends in it:** in `ptBounceBody`, beside the GI volume's `cacheBounce` read and the same way.
+  * Past the first hit (bounce ≥ 1), not under water, not hair, and only where the hit's cone (`hit.coneWidth`) is at least `cacheFootprint` cells wide (2 by default). Nearer hits trace on: corners and contact, where a cell's light would leak.
+  * The cell must hold `cacheMinSamples` (8 by default); till then the path traces on.
+  * Read at a point jittered within the surface's plane by up to half a cell (`hcGetJittered`, random dimensions 5-7 of the bounce), so cells blend instead of showing as blocks.
+  * The light: the cell's average (the light reaching the surface) times the surface's own diffuse colour, AO and (1 − F0), as `cacheBounce` does; a leaf adds `foliage` × its back face's cell. Then only the glossy lobe goes on (`cached`).
+- [x] **Settings:** `$RTPathTrace::cache "hash"` now also ends paths in it. New: `cacheFootprint`, `cacheMinSamples`. Both, and the cache on or off, are in the settings signature, so changing them starts the average over.
+  * `cache` stays `off | hash`: `cacheBounce` keeps its own setting rather than becoming `cache "volume"` (no reason to break existing prefs).
+- [x] **The update paths don't read it** (`$ptCache` 0 on that pass): what the cache learns comes from paths traced to their end.
+- [x] **The cache's passes are timed apart from the trace:** `RTPathTrace/Trace` now starts after `CacheUpdate` and `CacheResolve`.
+- [x] **Off is unchanged:** an 8-sample shot with `HEAD`'s shader and one with this one differ in 531 of 1.44 M pixels; two runs of the same shader differ in 514 (the trace isn't bit-for-bit repeatable at a few thin edges). Compiles everywhere: all ten path tracer and cache variants pass `spirv-val`, compile to DXIL through the real rewriter, and compile as MSL on the M5.
+- [x] **GPU run, 2026-12-18:** RTX 5060, Vulkan with validation, Pacific at 1600×900, rtcompare's frozen view, the GPU to itself. 0 validation errors over 3768 frames.
+
+  | Shot | RMSE against 256 samples without the cache | Bias |
+  |---|---|---|
+  | 8 samples, cache off | 5.707 | +0.007 |
+  | 8 samples, cache on | 5.706 | +0.001 |
+  | 256 samples, cache on | 0.278 | −0.006 |
+
+  * Trace 10.59 ms a frame off, 10.55 on (plus the update's 0.86 and resolve's 0.02).
+  * **On Pacific it does nothing, as expected:** open sand under the sky, where bounces off the ground mostly reach the sky, and what they hit (palms, dunes) is mostly too near for the footprint. With `cacheFootprint` 0 (every hit past the first ends in it) the 8-sample shot changes by 0.15/255 on average and its mean stays put, so the read works and adds no visible bias. Phase 6 measures where it should matter: Outpost and an interior.
 
 ## Phase 4: unbiased stills
 
