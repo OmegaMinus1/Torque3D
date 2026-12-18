@@ -61,6 +61,13 @@ singleton ShaderData( RTPathTraceShader )
    DXComputeShaderFile = "./rtPathTraceC.hlsl";
 };
 
+// $RTPathTrace::cache "hash": paths that add to the radiance cache (RTHashCache.tscript).
+singleton ShaderData( RTPathTraceCacheUpdateShader )
+{
+   DXComputeShaderFile = "./rtPathTraceC.hlsl";
+   defines = "PT_CACHE_UPDATE=1";
+};
+
 // $RTPathTrace::split: the path tracer in passes.
 singleton ShaderData( RTPathTraceCameraShader )
 {

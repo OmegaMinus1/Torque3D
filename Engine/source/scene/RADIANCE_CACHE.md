@@ -2,7 +2,7 @@
 
 Goal: `$RTPathTrace::cache = "hash"`. Paths past their first bounce end in a hash-grid radiance cache, the way NVIDIA's SHaRC works, built here from the published technique. It sits next to today's `cacheBounce` (which ends paths in the RTGI probe volume) on Vulkan, D3D12 and Metal.
 
-**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phases 2 to 6 haven't started.
+**Status 2026-12-18:** Phase 0 (buffer atomics) passes on Vulkan (RTX 5060) and compiles for D3D12 and Metal. It hasn't run yet on D3D12, Metal or the 2080 Ti. Phase 1 (the cache core) passes its self-test on Vulkan (RTX 5060) and compiles for D3D12 and Metal. Phase 2 (the update pass) runs on Vulkan (RTX 5060, Pacific, 0 validation errors) and compiles for D3D12 and Metal. Phases 3 to 6 haven't started.
 
 ## Licence: clean room, nothing from NVIDIA's code
 
@@ -67,11 +67,45 @@ This fork is MIT and ships its HLSL as source, so none of SHaRC's code may be co
 - [ ] Run it on the 2080 Ti, D3D12 and Metal (ask first).
 - [ ] No occupancy stats yet: there's no buffer readback. Add a counter for Phase 5's debug view.
 
-## Phase 2: update pass
+## Phase 2: update pass (runs on Vulkan)
 
-* Sparse paths: one pixel per 4×4 or 5×5 block, rotating each frame, about 4–6% of pixels.
-* Each segment writes the radiance it found to the cell it hit, with the throughput reset per segment.
-* Built on the split-mode passes (`mCamera`, `mBounce`, `mLight` in `rtPathTrace.cpp`).
+- [x] **What it adds.** When a path leaves a surface on its diffuse lobe (not water, hair, or a leaf's light from behind), the light that came back along that ray is one cosine-weighted sample of the light reaching the surface: `(the path's light at its end − its light before the ray) ÷ its throughput along the ray`. Every later light is scaled by that throughput, so dividing it back out gives the incoming radiance.
+  * The cell's average is then E/π, the same quantity `giSampleVolume` gives `cacheBounce` (it multiplies by the hit's own diffuse albedo). So the cache keeps texture detail, and the query is a drop-in for the volume.
+  * This needs no change to how paths add up light. A surface whose throughput is under 1e-4 in a channel is skipped, because it can't be divided back out.
+  * Up to 8 surfaces a path, Ng facing the ray as the face.
+- [x] **The kernel:** `rtPathTraceC.hlsl` with `PT_CACHE_UPDATE` (`RTPathTraceCacheUpdateShader`).
+  * One pixel of each `cacheStride`² block (4 → 1 in 16), a different one each frame, one path each, traced to its end.
+  * Its own sample indices (0x10000000 + frame).
+  * Static globals inside `ptBounceBody` record the surface, only in this variant.
+- [x] **The trace is unchanged:** without `PT_CACHE_UPDATE`, the single kernel and all four split stages compile to byte-identical SPIR-V (checked against `HEAD`).
+- [x] **`RTPathTrace`:**
+  * `$RTPathTrace::cache` (`"off"` / `"hash"`) and `cacheStride`.
+  * With `"hash"`, each traced frame runs the update pass, then `RTHashCache::resolve()`, before the trace (GPU timers `RTPathTrace/CacheUpdate` and `CacheResolve`).
+  * Not with `debug` views. The cache is freed on device destroy.
+- [x] **`getPathTraceCacheStats()`:** "cells samples fresh slots updates", read back through a count pass (`RTHashCache::getStats`, `HC_STAGE` 3/4).
+- [x] **Compile-checked on 2026-12-18:**
+  * SPIR-V passes `spirv-val`.
+  * DXIL compiles through the real rewriter (the update kernel is 257 KB of DXIL).
+  * MSL compiles with `newLibraryWithSource` on the M5, translated with set 2 as a device argument buffer (the bindless tables), as the engine does. The unchanged trace compiles the same way.
+- [x] **GPU run, 2026-12-18:** RTX 5060, Vulkan with validation, Pacific at 1600×900 from rtcompare's frozen view, the default settings (2^20 slots, 36 MB).
+  * Validation: 0 errors over 4366 frames.
+  * Cells in use, then samples in their averages:
+
+    | When | Cells | Samples |
+    |---|---|---|
+    | 1 s after the cache went on | 19.6 k | 94 k |
+    | 5 s | 78.2 k | 3.7 M |
+    | 15 s | 78.3 k | 9.4 M |
+
+  * At 15 s that is 7.5% of the slots and about 120 samples a cell, still climbing toward the 1024 cap.
+  * About 12.9 k cells got samples each frame.
+  * Turning the camera 1.5 rad: 33.9 k cells after 8 s. The old view's cells were evicted as stale after 64 frames.
+  * GPU time at stride 4:
+    - update 0.85 ms, resolve 0.02 ms;
+    - trace 10.6 ms without the cache, 11.5 ms with it (the same view at 41 and 40 fps).
+  * At stride 1 (every pixel): update 8.0 ms, 85.5 k cells. Stride 4 is the right default.
+  * The picture is unchanged, as expected, since nothing reads the cache yet. Shots 15 s apart differed only by accumulation noise (1.7/255 on average).
+- [ ] Not yet run on the 2080 Ti, D3D12 or Metal.
 
 ## Phase 3: query
 

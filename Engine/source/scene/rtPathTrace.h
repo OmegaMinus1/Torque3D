@@ -44,6 +44,9 @@
 #ifndef _RTLOCALLIGHTS_H_
 #include "scene/rtLocalLights.h"
 #endif
+#ifndef _RTHASHCACHE_H_
+#include "scene/rtHashCache.h"
+#endif
 
 class SceneRenderState;
 class RenderBinManager;
@@ -95,6 +98,11 @@ public:
    /// water holds still while a still view gathers, moving on only with the camera.
    static S32 smWaterHistory;
    static S32 smCacheBounce;
+   /// "off" or "hash": the radiance cache (RTHashCache), its update pass
+   /// (sparse paths that add to it each frame) and, from Phase 3, paths
+   /// ending in it (scene/RADIANCE_CACHE.md).
+   static const char* smCache;
+   static S32 smCacheStride;    ///< The update pass traces one pixel of each block this size a side.
    /// Trace in passes: the camera rays, each bounce and its lighting, then the averages, the
    /// paths kept in a storage buffer between them (mPaths), instead of one
    /// kernel taking each path to its end.
@@ -152,6 +160,8 @@ public:
    /// scene moved or animated, 2 a reset() or new targets.
    S32 getLastReset() const { return mLastReset; }
    bool shadersFailed() const { return mShadersFailed; }
+   /// getPathTraceCacheStats(): "cells samples fresh slots updates", empty without the cache.
+   String getCacheStats();
 
 private:
    RTPathTrace();
@@ -185,6 +195,10 @@ private:
    Pass mBounce;              ///< smSplit: one bounce of every path.
    Pass mLight;               ///< smSplit: the sun and the lights at what a bounce met.
    Pass mFinish;              ///< smSplit: a sample's light into the averages.
+   Pass mCacheUpdate;         ///< smCache "hash": paths that add to the radiance cache.
+   RTHashCache mCache;
+   U32 mCacheFrame = 0;       ///< Update passes run (picks each frame's pixels and samples).
+   bool _cacheOn() const;
    GFXStorageBufferRef mPaths;   ///< smSplit: 8 float4 slots of mPathPixels each.
    U32 mPathPixels = 0;
    bool _sizePaths(U32 pixels);

@@ -58,6 +58,8 @@ S32 RTPathTrace::smMoveHistory = 32;
 S32 RTPathTrace::smObjectHistory = 8;
 S32 RTPathTrace::smWaterHistory = 4;
 S32 RTPathTrace::smCacheBounce = 0;
+const char* RTPathTrace::smCache = "off";
+S32 RTPathTrace::smCacheStride = 4;
 bool RTPathTrace::smSplit = true;
 F32 RTPathTrace::smCoverReach = 3.0f;
 S32 RTPathTrace::smStillFrames = 8;
@@ -116,6 +118,8 @@ MODULE_BEGIN( RTPathTrace )
          { "$RTPathTrace::sampler", TypeString, &RTPathTrace::smSampler, "The random numbers paths draw: sobol (a Sobol sequence, Owen scrambled per pixel: each pixel's samples spread evenly, so noise falls faster as they gather) or hash (each independent). sobol by default.\n@ingroup Rendering" },
          { "$RTPathTrace::reproject", TypeBool, &RTPathTrace::smReproject, "Keep the picture as the camera moves: each pixel takes what last frame's picture had where its surface (the raster's depth) was, where the first hits match it, and gathers on from there; anything else that changes still starts over (true by default).\n@ingroup Rendering" },
          { "$RTPathTrace::moveHistory", TypeS32, &RTPathTrace::smMoveHistory, "With reproject: the most samples a pixel keeps when the camera moves, so new ones count and light doesn't trail behind (32 by default).\n@ingroup Rendering" },
+         { "$RTPathTrace::cache", TypeString, &RTPathTrace::smCache, "The path tracer's radiance cache: \"off\" (the default) or \"hash\", a hash grid of the light leaving surfaces that sparse paths add to each frame ($RTPathTrace::cacheSize, cacheScale, cacheAngle, cacheSamples, cacheStale, cacheStride). Paths don't end in it yet: scene/RADIANCE_CACHE.md.\n@ingroup Rendering" },
+         { "$RTPathTrace::cacheStride", TypeS32, &RTPathTrace::smCacheStride, "The radiance cache's update paths: one from a pixel of each block this many traced pixels a side, a different one each frame (1-16; 4 by default, one pixel in 16).\n@ingroup Rendering" },
          { "$RTPathTrace::cacheBounce", TypeS32, &RTPathTrace::smCacheBounce, "From this bounce on (1: where the first bounce lands), a path's diffuse light comes from the GI volume's probes and only its glossy lobe goes on; 0 traces every bounce.\n@ingroup Rendering" },
          { "$RTPathTrace::coverReach", TypeF32, &RTPathTrace::smCoverReach, "Metres along a diffuse first bounce ray within which it meets ground cover; past them it goes on without (0: all the way; 3 by default). Glossy rays see all of it; later bounces none.\n@ingroup Rendering" },
          { "$RTPathTrace::split", TypeBool, &RTPathTrace::smSplit, "Trace in passes: every pixel's camera ray, then each bounce of every path and its lighting by the sun and the lights, then the averages, the paths kept in a buffer between them. Each pass holds less, so more threads run at once than in the one kernel that takes each path to its end (true by default).\n@ingroup Rendering" },
@@ -167,6 +171,19 @@ MODULE_BEGIN( RTPathTrace )
 
 MODULE_END;
 
+String RTPathTrace::getCacheStats()
+{
+   U32 cells, samples, fresh;
+   if (!mCache.isReady() || !mCache.getStats(cells, samples, fresh))
+      return String();
+   return String::ToString("%u %u %u %u %u", cells, samples, fresh, mCache.getCells(), mCacheFrame);
+}
+
+bool RTPathTrace::_cacheOn() const
+{
+   return mCacheUpdate.shader && dStricmp(smCache, "hash") == 0;
+}
+
 RTPathTrace* RTPathTrace::get()
 {
    if (!smInstance)
@@ -210,6 +227,8 @@ void RTPathTrace::_release()
    _releaseRotate();
    mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
    mCamera = mBounce = mLight = mFinish = Pass();
+   mCacheUpdate = Pass();
+   mCache.release();
    mSamplers = NULL;
    mPaths = NULL;
    mPathPixels = 0;
@@ -337,6 +356,9 @@ bool RTPathTrace::_initShaders()
       if (!_initPass(mCamera, "RTPathTraceCameraShader") || !_initPass(mBounce, "RTPathTraceBounceShader") ||
           !_initPass(mLight, "RTPathTraceLightShader") || !_initPass(mFinish, "RTPathTraceFinishShader"))
          mCamera = mBounce = mLight = mFinish = Pass();
+      // Optional: without it, no radiance cache.
+      if (!_initPass(mCacheUpdate, "RTPathTraceCacheUpdateShader"))
+         mCacheUpdate = Pass();
       // s0 material textures, s2 the skylight's cubemap.
       GFXStateBlockDesc desc;
       desc.samplersDefined = true;
@@ -349,6 +371,7 @@ bool RTPathTrace::_initShaders()
    }
    mTrace = mDemod = mAtrous = mResolve = mUpscale = mFill = mReproject = mBench = Pass();
    mCamera = mBounce = mLight = mFinish = Pass();
+   mCacheUpdate = Pass();
    mShadersFailed = true;
    return false;
 }
@@ -1040,6 +1063,32 @@ void RTPathTrace::_render(const SceneRenderState* state)
          GFX->setTexture(0, gi ? giIrradiance : NULL);
          GFX->setTexture(1, gi ? giDistance : NULL);
          GFX->setStorageTexture(4, gi ? giOffsets : NULL);
+         // The radiance cache: this frame's update paths, then each cell's
+         // average, ahead of the trace that will read it.
+         if (_cacheOn() && smDebug == 0 && mCache.prepare())
+         {
+            GFX->beginGpuTimer("RTPathTrace/CacheUpdate");
+            Pass& u = mCacheUpdate;
+            GFX->setShader(u.shader);
+            setConsts(u);
+            mCache.setConsts(u.shader, u.consts, eye);
+            const S32 stride = mClamp(smCacheStride, 1, 16);
+            u.consts->setSafe(u.shader->getShaderConstHandle("$cacheStride"), stride);
+            u.consts->setSafe(u.shader->getShaderConstHandle("$cacheFrame"), (S32)mCacheFrame++);
+            GFX->setShaderConstBuffer(u.consts);
+            GFX->dispatch(((S32)viewportParam.z + stride * 8 - 1) / (stride * 8),
+                          ((S32)viewportParam.w + stride * 8 - 1) / (stride * 8), 1);
+            GFX->storageBufferBarrier();
+            GFX->endGpuTimer();
+            GFX->beginGpuTimer("RTPathTrace/CacheResolve");
+            mCache.resolve();
+            GFX->endGpuTimer();
+            if (!split)
+            {
+               GFX->setShader(p.shader);
+               GFX->setShaderConstBuffer(p.consts);
+            }
+         }
          if (split)
          {
             // Each sample: its camera rays, every bounce and its lighting,
@@ -1234,6 +1283,15 @@ void RTPathTrace::_render(const SceneRenderState* state)
    mPrevCamera = cameraToWorld;
    mPrevWorldToScreen = worldToScreen;
    mPrevCameraValid = true;
+}
+
+DefineEngineFunction( getPathTraceCacheStats, String, (), ,
+   "What the path tracer's radiance cache ($RTPathTrace::cache \"hash\") holds: \"cells samples fresh slots "
+   "updates\": cells in use, the samples in their averages, the cells that had samples on the last frame, "
+   "the slots it has, and the update passes run. Waits for the GPU. Empty if the cache isn't running.\n"
+   "@ingroup Rendering" )
+{
+   return RTPathTrace::get()->getCacheStats();
 }
 
 DefineEngineFunction( resetPathTrace, void, (), ,

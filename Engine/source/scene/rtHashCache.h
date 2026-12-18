@@ -77,6 +77,11 @@ public:
    /// it, so it must be the same for the frame's adds and reads).
    void setConsts(GFXShader* shader, GFXShaderConstBuffer* consts, const Point3F& camera) const;
 
+   /// What the cache holds: @a cells in use, the @a samples in their
+   /// averages, and the @a fresh cells that had samples on the last
+   /// resolve. Waits for the GPU (a debugging aid). False if it can't.
+   bool getStats(U32& cells, U32& samples, U32& fresh);
+
    bool isReady() const { return mBuffer.isValid(); }
    U32 getCells() const { return mCells; }
    U32 getBytes() const { return mCells * 36; }
@@ -95,6 +100,8 @@ private:
 
    Pass mClear;
    Pass mResolve;
+   Pass mStats;          ///< getStats(), made when first asked.
+   Pass mStatsRead;
    bool mShadersFailed;
    GFXStorageBufferRef mBuffer;
    U32 mCells;

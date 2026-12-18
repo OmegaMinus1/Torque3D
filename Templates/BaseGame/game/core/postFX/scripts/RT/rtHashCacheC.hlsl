@@ -24,6 +24,10 @@
 // HC_THREADS threads striding over the buffer:
 //    HC_STAGE 1   clear: every word 0
 //    HC_STAGE 2   resolve: each cell's frame of samples into its average
+//    HC_STAGE 3   stats, into words at hcStats: 0 cells in use, 1 samples in
+//                 their averages, 2 cells that had samples on the last
+//                 resolve (RTHashCache::getStats)
+//    HC_STAGE 4   stats words 0-2 into texels 0-2, a byte a channel
 
 #include "rtHashCache.hlsl"
 
@@ -40,6 +44,53 @@ void main(uint3 id : SV_DispatchThreadID)
    for (uint i = id.x; i < quads; i += HC_THREADS)
       vk::RawBufferStore<uint4>(hcBase() + uint64_t(i) * 16, uint4(0, 0, 0, 0), 16);
 }
+
+#elif HC_STAGE == 3 || HC_STAGE == 4
+
+uniform uint2 hcStats;
+
+uint64_t hcStatsWord(uint i)
+{
+   return ((uint64_t(hcStats.y) << 32) | uint64_t(hcStats.x)) + uint64_t(i) * 4;
+}
+
+#if HC_STAGE == 3
+
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   uint used = 0, samples = 0, fresh = 0;
+   for (uint slot = id.x; slot < hcCells; slot += HC_THREADS)
+   {
+      if (vk::RawBufferLoad<uint>(hcKeyAddress(slot), 4) == 0u)
+         continue;
+      const uint w = vk::RawBufferLoad<uint4>(hcResolvedAddress(slot), 16).w;
+      used++;
+      samples += w & 0xFFFFu;
+      fresh += (w >> 16) == 0u && (w & 0xFFFFu) != 0u ? 1u : 0u;
+   }
+   if (used != 0u)
+   {
+      rtAtomicAdd(hcStatsWord(0), used);
+      rtAtomicAdd(hcStatsWord(1), samples);
+      rtAtomicAdd(hcStatsWord(2), fresh);
+   }
+}
+
+#else
+
+RWTexture2D<float4> hcStatsOut : register(u0);
+
+[numthreads(8, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   if (id.x > 2)
+      return;
+   const uint w = vk::RawBufferLoad<uint>(hcStatsWord(id.x), 4);
+   hcStatsOut[int2(id.x, 0)] = float4(uint4(w & 0xFFu, (w >> 8) & 0xFFu, (w >> 16) & 0xFFu, w >> 24)) / 255.0;
+}
+
+#endif
 
 #else
 

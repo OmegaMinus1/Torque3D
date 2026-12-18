@@ -13,6 +13,19 @@ singleton ShaderData( RTHashCacheResolveShader )
    defines = "HC_STAGE=2";
 };
 
+// RTHashCache::getStats (getPathTraceCacheStats()).
+singleton ShaderData( RTHashCacheStatsShader )
+{
+   DXComputeShaderFile = "./rtHashCacheC.hlsl";
+   defines = "HC_STAGE=3";
+};
+
+singleton ShaderData( RTHashCacheStatsReadShader )
+{
+   DXComputeShaderFile = "./rtHashCacheC.hlsl";
+   defines = "HC_STAGE=4";
+};
+
 // rtHashCacheSelfTest() (Engine/source/scene/rtHashCacheTest.cpp).
 singleton ShaderData( RTHashCacheTestUpdateShader )
 {

@@ -24,10 +24,20 @@
 #include "scene/rtHashCache.h"
 
 #include "materials/shaderData.h"
+#include "gfx/gfxTextureHandle.h"
+#include "gfx/gfxTextureProfile.h"
+#include "gfx/bitmap/gBitmap.h"
 #include "console/consoleTypes.h"
 #include "console/sim.h"
 #include "console/engineAPI.h"
 #include "core/module.h"
+
+GFX_ImplementTextureProfile( RTHashCacheStatsProfile,
+                             GFXTextureProfile::DiffuseMap,
+                             GFXTextureProfile::PreserveSize |
+                             GFXTextureProfile::RenderTarget |
+                             GFXTextureProfile::UnorderedAccess,
+                             GFXTextureProfile::NONE );
 
 S32 RTHashCache::smSize = 20;
 F32 RTHashCache::smScale = 0.25f;
@@ -172,4 +182,49 @@ void RTHashCache::resolve()
 {
    if (mBuffer)
       _run(mResolve);
+}
+
+bool RTHashCache::getStats(U32& cells, U32& samples, U32& fresh)
+{
+   cells = samples = fresh = 0;
+   if (!mBuffer)
+      return false;
+   if (!mStats.shader && (!_initPass(mStats, "RTHashCacheStatsShader") ||
+                          !_initPass(mStatsRead, "RTHashCacheStatsReadShader")))
+   {
+      mStats = mStatsRead = Pass();
+      return false;
+   }
+   U8 zeros[16];
+   dMemset(zeros, 0, sizeof(zeros));
+   GFXStorageBufferRef counters = GFX->createStorageBuffer(zeros, sizeof(zeros));
+   GFXTexHandle out;
+   if (!counters || !out.set(4, 1, GFXFormatR8G8B8A8, &RTHashCacheStatsProfile, "RTHashCache stats"))
+      return false;
+   const U64 address = counters->getAddress();
+   const Point2I addressParam((S32)(U32)address, (S32)(U32)(address >> 32));
+
+   mStats.consts->setSafe(mStats.shader->getShaderConstHandle("$hcStats"), addressParam);
+   _run(mStats);
+   GFX->setShader(mStatsRead.shader);
+   setConsts(mStatsRead.shader, mStatsRead.consts, Point3F(0.0f, 0.0f, 0.0f));
+   mStatsRead.consts->setSafe(mStatsRead.shader->getShaderConstHandle("$hcStats"), addressParam);
+   GFX->setShaderConstBuffer(mStatsRead.consts);
+   GFX->setStorageTexture(0, out);
+   GFX->dispatch(1, 1, 1);
+   GFX->setStorageTexture(0, NULL);
+
+   GBitmap bmp(4, 1, false, GFXFormatR8G8B8A8);
+   if (!out->copyToBmp(&bmp))
+      return false;
+   U32 w[3];
+   for (U32 i = 0; i < 3; i++)
+   {
+      const U8* b = bmp.getAddress(i, 0);
+      w[i] = U32(b[0]) | (U32(b[1]) << 8) | (U32(b[2]) << 16) | (U32(b[3]) << 24);
+   }
+   cells = w[0];
+   samples = w[1];
+   fresh = w[2];
+   return true;
 }

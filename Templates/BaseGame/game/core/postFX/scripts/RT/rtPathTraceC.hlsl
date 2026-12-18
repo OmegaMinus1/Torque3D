@@ -311,6 +311,16 @@ static bool ptSkipCover = false;
 uniform float coverReach;
 static float ptCoverReach = 1.0e30;
 
+#ifdef PT_CACHE_UPDATE
+// The radiance cache's update pass (below): the surface a bounce met, and
+// whether its light belongs in the cache (not water, hair, or a ray on
+// through a leaf: its diffuse lobe, on its own side).
+#include "rtHashCache.hlsl"
+static float3 ptVertexP = 0;
+static float3 ptVertexN = 0;
+static bool ptVertexCached = false;
+#endif
+
 bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float coneStart, float spread,
                   out RTHitInput hit, out float hitT)
 {
@@ -1416,6 +1426,9 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
    if (max(thr.x, max(thr.y, thr.z)) <= 0.0)
       return false;
    const uint dim = 32 + bounce * 16;
+#ifdef PT_CACHE_UPDATE
+   ptVertexCached = false;
+#endif
    // Seen from in the water, all of it is lit through the moving waves
    // (caustics, the shafts): kept short like the surface itself, or the
    // still view gathered them like a long exposure.
@@ -1594,6 +1607,13 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
          firstHits += 1.0;
          firstGuide += float4(s.N, hitT);
       }
+#ifdef PT_CACHE_UPDATE
+      // The face the ray met (Ng, turned toward it above): the query looks
+      // it up by the same.
+      ptVertexP = s.P;
+      ptVertexN = s.Ng;
+      ptVertexCached = (s.flags & RT_MAT_HAIR) == 0;
+#endif
       sh = s;
       own = s.emission;
       if (bounce == 0 && ptDebug > 0)
@@ -1804,6 +1824,9 @@ bool ptBounceBody(uint bounce, uint pix, uint smp, inout float3 o, inout float3 
       coneStart = hit.coneWidth;
       spread = 0.5;
       diffuseRay = true;
+#ifdef PT_CACHE_UPDATE
+      ptVertexCached = false;   // the light from behind the leaf
+#endif
       o = s.P - s.Ng * (0.002 + hitT * 1e-4);
       d = normalize(L);
       tMin = 0.0;
@@ -1972,7 +1995,68 @@ void ptStore(uint2 id, int2 tp, float done, float count, float3 sum, float weigh
    }
 }
 
-#ifndef PT_STAGE
+#ifdef PT_CACHE_UPDATE
+
+// The radiance cache's update pass ($RTPathTrace::cache "hash", RTHashCache):
+// one path from one pixel of each cacheStride square block, a different
+// pixel each frame, traced to its end as the trace's paths are. Where it
+// left a surface on its diffuse lobe, the light that came back along that
+// ray is a sample of the light reaching the surface, weighted by the cosine
+// as the lobe draws its rays. That light is what the path gathered by its
+// end, less what it had before the ray, over the path's throughput along
+// the ray (every light after it is scaled by that). It goes into the
+// surface's cell, which the query reads as what the diffuse lobe there
+// would gather.
+uniform int cacheStride;
+uniform int cacheFrame;
+
+/// The most surfaces a path adds to the cache.
+#define PT_CACHE_VERTICES 8
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+   const uint stride = (uint)max(cacheStride, 1);
+   const uint pick = hcMix((id.y * 65521u + id.x) ^ ((uint)cacheFrame * 0x9E3779B9u)) % (stride * stride);
+   const uint2 px = id.xy * stride + uint2(pick % stride, pick / stride);
+   if (!inViewport(px))
+      return;
+   const uint pix = px.y * (uint)viewport.z + px.x;
+   // Sample indices of their own, apart from the trace's.
+   const uint smp = 0x10000000u + (uint)cacheFrame;
+   PTPath p = ptCamera(px, pix, smp);
+
+   float3 vertexP[PT_CACHE_VERTICES];
+   float3 vertexN[PT_CACHE_VERTICES];
+   float3 radBefore[PT_CACHE_VERTICES];
+   float3 thrAlong[PT_CACHE_VERTICES];
+   uint n = 0;
+   for (uint bounce = 0; bounce <= (uint)tracing.x; bounce++)
+   {
+      if (!ptBounce(p, bounce, pix, smp))
+         break;
+      if (n < PT_CACHE_VERTICES && ptVertexCached && p.diffuseRay)
+      {
+         vertexP[n] = ptVertexP;
+         vertexN[n] = ptVertexN;
+         radBefore[n] = p.rad;
+         thrAlong[n] = p.thr;
+         n++;
+      }
+   }
+   const float3 radEnd = p.rad;
+   if (!all(isfinite(radEnd)))
+      return;
+   for (uint i = 0; i < n; i++)
+   {
+      // A channel the surface barely passes on can't be divided back out.
+      if (any(thrAlong[i] < 1e-4))
+         continue;
+      hcAdd(vertexP[i], vertexN[i], (radEnd - radBefore[i]) / thrAlong[i], rnd(pix, smp, 4000 + i));
+   }
+}
+
+#elif !defined(PT_STAGE)
 
 // The whole path tracer in one kernel: each thread its pixel's samples, each
 // path to its end.
