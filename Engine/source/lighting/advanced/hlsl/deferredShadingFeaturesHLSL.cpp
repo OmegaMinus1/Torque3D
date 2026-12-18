@@ -405,10 +405,12 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    else
       meta->addStatement(new GenOp("   @ = mul(@, @.xyz);\r\n", outTangent, objTrans, inTangent));
 
-   // A point light's paraboloid map isn't a linear projection, so the
-   // widening below can't place it: its strands stay as they are.
-   if (shadow && fd.features[MFT_ParaboloidVertTransform])
-      return;
+   // A point light's paraboloid map isn't a linear projection: there the
+   // strand's axis and the points the LOD measures go through the same
+   // mapping as the vertex (ParaboloidVertTransform's, before this), on the
+   // vertex's side of the map.
+   const bool paraboloid = shadow && fd.features[MFT_ParaboloidVertTransform];
+   const bool singlePass = fd.features[MFT_IsSinglePassParaboloid];
    // Strands narrower than a pixel: rasterized as they are, they'd hit a
    // pixel here and there, a strand a dotted run of solid pixels. Each
    // ribbon is widened on screen to half a pixel either side of its axis and keeps the share of its pixels it really covers (the dither in
@@ -440,9 +442,27 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
       oneOverTargetSize->uniform = true;
       oneOverTargetSize->constSortPos = cspPass;
    }
-   Var* modelview = getModelView(componentList, fd.features[MFT_UseInstancing], meta);
-   meta->addStatement(new GenOp("   float4 hairAxis = mul(@, float4(@.xyz - @.xyz, 1));\r\n", modelview, inPosition, offset));
-   meta->addStatement(new GenOp("   float2 hairAxisNdc = hairAxis.xy / hairAxis.w;\r\n"));
+   Var* modelview = paraboloid ? getWorldView(componentList, fd.features[MFT_UseInstancing], meta) :
+                                 getModelView(componentList, fd.features[MFT_UseInstancing], meta);
+   // A point in the hair's space onto the map (paraboloid) or the screen, in
+   // its normalized coordinates.
+   auto project = [&](const char* name, const char* point)
+   {
+      if (!paraboloid)
+      {
+         meta->addStatement(new GenOp(String::ToString("   float4 %s4 = mul(@, float4(%s, 1));\r\n", name, point).c_str(), modelview));
+         meta->addStatement(new GenOp(String::ToString("   float2 %s = %s4.xy / %s4.w;\r\n", name, name, name).c_str()));
+         return;
+      }
+      meta->addStatement(new GenOp(String::ToString("   float4 %s4 = mul(@, float4(%s, 1)).xzyw;\r\n", name, point).c_str(), modelview));
+      if (singlePass)
+         meta->addStatement(new GenOp(String::ToString("   if (isBack) %s4.z = -%s4.z;\r\n", name, name).c_str()));
+      meta->addStatement(new GenOp(String::ToString("   %s4.xyz /= length(%s4.xyz);\r\n   %s4.z += 1.0;\r\n", name, name, name).c_str()));
+      meta->addStatement(new GenOp(String::ToString("   float2 %s = %s4.xy / %s4.z * atlasScale.xy + %s;\r\n", name, name, name,
+         singlePass ? "float2(isBack ? 0.5 : -0.5, 0.0)" : "atlasXOffset").c_str()));
+   };
+   meta->addStatement(new GenOp("   float3 hairAxisPoint = @.xyz - @.xyz;\r\n", inPosition, offset));
+   project("hairAxisNdc", "hairAxisPoint");
    meta->addStatement(new GenOp("   float2 hairSide = @.xy / @.w - hairAxisNdc;\r\n", outPosition, outPosition));
    meta->addStatement(new GenOp("   float hairHalfPixels = length(hairSide * 0.5 / @);\r\n", oneOverTargetSize));
    // Lines (no offset) as they are; a ribbon seen edge on (the other one
@@ -455,9 +475,9 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    // size from the larger of the strand's width and a step along it on
    // screen (one of them is seen whole, whichever way the strand points).
    meta->addStatement(new GenOp("   float3 hairDir = normalize(@.xyz + 1e-12);\r\n", inTangent));
-   meta->addStatement(new GenOp("   float4 hairStep = mul(@, float4(@.xyz - @.xyz + hairDir * length(@.xyz), 1));\r\n",
-                                modelview, inPosition, offset, offset));
-   meta->addStatement(new GenOp("   float hairAlongPixels = length((hairStep.xy / hairStep.w - hairAxisNdc) * 0.5 / @);\r\n", oneOverTargetSize));
+   meta->addStatement(new GenOp("   float3 hairStepPoint = hairAxisPoint + hairDir * length(@.xyz);\r\n", offset));
+   project("hairStepNdc", "hairStepPoint");
+   meta->addStatement(new GenOp("   float hairAlongPixels = length((hairStepNdc - hairAxisNdc) * 0.5 / @);\r\n", oneOverTargetSize));
    meta->addStatement(new GenOp("   float hairPixel = length(@.xyz) / max(max(hairHalfPixels, hairAlongPixels), 1e-6);\r\n", offset));
    meta->addStatement(new GenOp("   float hairAlong = dot(@.xyz - @.xyz, hairDir) / exp2(round(log2(max(hairPixel, 1e-6))));\r\n",
                                 inPosition, offset));
@@ -470,17 +490,24 @@ void HairTangentHLSL::processVert(Vector<ShaderComponent*> &componentList, const
    // whichever way it's turned, from its three axes on screen.
    meta->addStatement(new GenOp("   float hairRand = frac(@.w);\r\n", offset));
    meta->addStatement(new GenOp("   float hairRootHalf = floor(@.w) * 1e-5;\r\n", offset));
-   meta->addStatement(new GenOp("   float4 hairO = mul(@, float4(0, 0, 0, 1));\r\n", modelview));
    meta->addStatement(new GenOp("   float hairLod = 1.0;\r\n"));
-   meta->addStatement(new GenOp("   if (hairRootHalf > 0.0 && hairO.w > 1e-4)\r\n   {\r\n"));
+   // The hair's middle on the map or screen (one behind the camera: no LOD).
+   if (paraboloid)
+      meta->addStatement(new GenOp("   bool hairLodOn = hairRootHalf > 0.0;\r\n"));
+   else
+   {
+      meta->addStatement(new GenOp("   float4 hairO = mul(@, float4(0, 0, 0, 1));\r\n", modelview));
+      meta->addStatement(new GenOp("   bool hairLodOn = hairRootHalf > 0.0 && hairO.w > 1e-4;\r\n"));
+   }
+   meta->addStatement(new GenOp("   if (hairLodOn)\r\n   {\r\n"));
    meta->addStatement(new GenOp("      float2 hairPx = 0.5 / @;\r\n", oneOverTargetSize));
-   meta->addStatement(new GenOp("      float4 hairOX = mul(@, float4(0.01, 0, 0, 1));\r\n", modelview));
-   meta->addStatement(new GenOp("      float4 hairOY = mul(@, float4(0, 0.01, 0, 1));\r\n", modelview));
-   meta->addStatement(new GenOp("      float4 hairOZ = mul(@, float4(0, 0, 0.01, 1));\r\n", modelview));
-   meta->addStatement(new GenOp("      float2 hairO2 = hairO.xy / hairO.w;\r\n"));
-   meta->addStatement(new GenOp("      float2 hairDX = (hairOX.xy / hairOX.w - hairO2) * hairPx;\r\n"));
-   meta->addStatement(new GenOp("      float2 hairDY = (hairOY.xy / hairOY.w - hairO2) * hairPx;\r\n"));
-   meta->addStatement(new GenOp("      float2 hairDZ = (hairOZ.xy / hairOZ.w - hairO2) * hairPx;\r\n"));
+   project("hairO2", "float3(0, 0, 0)");
+   project("hairOXn", "float3(0.01, 0, 0)");
+   project("hairOYn", "float3(0, 0.01, 0)");
+   project("hairOZn", "float3(0, 0, 0.01)");
+   meta->addStatement(new GenOp("      float2 hairDX = (hairOXn - hairO2) * hairPx;\r\n"));
+   meta->addStatement(new GenOp("      float2 hairDY = (hairOYn - hairO2) * hairPx;\r\n"));
+   meta->addStatement(new GenOp("      float2 hairDZ = (hairOZn - hairO2) * hairPx;\r\n"));
    meta->addStatement(new GenOp("      float hairPerUnit = sqrt((dot(hairDX, hairDX) + dot(hairDY, hairDY) + dot(hairDZ, hairDZ)) * 0.5) * 100.0;\r\n"));
    meta->addStatement(new GenOp("      hairLod = clamp(2.0 * hairRootHalf * hairPerUnit, 0.05, 1.0);\r\n   }\r\n"));
    meta->addStatement(new GenOp("   if (hairRand >= hairLod) @ = float4(0, 0, -1, 1);\r\n", outPosition));
@@ -513,7 +540,6 @@ void HairTangentHLSL::processPix(Vector<ShaderComponent*> &componentList, const 
          vertColor->setType("float4");
       }
       Var* coverage = NULL;
-      if (!fd.features[MFT_ParaboloidVertTransform])
       {
          coverage = connectComp->getElement(RT_TEXCOORD);
          coverage->setName("hairCoverage");
