@@ -38,6 +38,7 @@
 #include "materials/sceneData.h"
 #include "gfx/util/screenspace.h"
 #include "lighting/advanced/advancedLightBinManager.h"
+#include "environment/weatherState.h"
 
 S32 sgMaxTerrainMaterialsPerPass = 32;
 
@@ -218,6 +219,23 @@ void TerrainCellMaterial::setTransformAndEye(   const MatrixF &modelXfm,
    mConsts->setSafe(mObjTransConst, modelXfm);
    mConsts->setSafe(mWorldToObjConst, invModelXfm);
    mConsts->setSafe(mVEyeConst, vEye);
+
+   // The wet ground: how wet, how hard it rains, the clock, where the terrain is, and the world's axes in view space
+   if (mWetDataConst->isValid())
+   {
+      WeatherState *ws = WeatherState::getClient();
+      const F32 wet = ws ? ws->getWetness() : 0.0f;
+      const F32 rain = ws ? ws->getRainAmount() : 0.0f;
+      const F32 clock = F32(Platform::getVirtualMilliseconds() % 3600000) / 1000.0f;
+      mConsts->setSafe(mWetDataConst, Point4F(wet, rain, clock, mTerrain->getWorldBlockSize()));
+      const Point3F corner = modelXfm.getPosition();
+      mConsts->setSafe(mWetPosConst, Point4F(corner.x, corner.y, eyePos.x, eyePos.y));
+      VectorF up(0.0f, 0.0f, 1.0f), ax(1.0f, 0.0f, 0.0f);
+      viewXfm.mulV(up);
+      viewXfm.mulV(ax);
+      mConsts->setSafe(mWetUpConst, up);
+      mConsts->setSafe(mWetXConst, ax);
+   }
 }
 
 TerrainCellMaterial* TerrainCellMaterial::getDeferredMat()
@@ -433,6 +451,10 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
       if (matCount > 0 && !Con::getBoolVariable("$Terrain::LerpBlend", false))
       {
          features.addFeature(MFT_TerrainHeightBlend);
+
+         // The wet ground while it rains (it does nothing while dry, past one test)
+         if (deferredMat && Con::getBoolVariable("$pref::Weather::wetGround", true))
+            features.addFeature(MFT_TerrainWetness);
       }
 
       MaterialFeatureData featureData;
@@ -519,6 +541,10 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
    mLayerTexConst = mShader->getShaderConstHandle("$layerTex");
    mFogDataConst = mShader->getShaderConstHandle("$fogData");
    mFogColorConst = mShader->getShaderConstHandle("$fogColor");
+   mWetDataConst = mShader->getShaderConstHandle("$wetData");
+   mWetPosConst = mShader->getShaderConstHandle("$wetPos");
+   mWetUpConst = mShader->getShaderConstHandle("$wetUpVS");
+   mWetXConst = mShader->getShaderConstHandle("$wetXVS");
    mLightMapTexConst = mShader->getShaderConstHandle("$lightMapTex");
    mOneOverTerrainSizeConst = mShader->getShaderConstHandle("$oneOverTerrainSize");
    mSquareSizeConst = mShader->getShaderConstHandle("$squareSize");

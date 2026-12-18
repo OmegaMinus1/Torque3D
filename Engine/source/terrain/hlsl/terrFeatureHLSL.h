@@ -197,4 +197,20 @@ public:
    String getName() override { return "Terrain Heightmap Blend"; }
 };
 
+/// The wet ground while it rains (WeatherState): puddles on flat ground, the ground smoother; after the layers
+/// are blended, on the G-buffer's colour, roughness and normal
+class TerrainWetnessFeatHLSL : public TerrainFeatHLSL
+{
+protected:
+   ShaderIncludeDependency mWetDep;
+
+public:
+   TerrainWetnessFeatHLSL();
+
+   void processPix( Vector<ShaderComponent*> &componentList,
+                    const MaterialFeatureData &fd ) override;
+
+   String getName() override { return "Terrain Wetness"; }
+};
+
 #endif // _TERRFEATUREHLSL_H_

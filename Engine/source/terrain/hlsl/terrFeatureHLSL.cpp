@@ -50,6 +50,7 @@ namespace
       FEATUREMGR->registerFeature( MFT_TerrainLightMap, new TerrainLightMapFeatHLSL );
       FEATUREMGR->registerFeature( MFT_TerrainSideProject, new NamedFeatureHLSL( "Terrain Side Projection" ) );
       FEATUREMGR->registerFeature( MFT_TerrainHeightBlend, new TerrainHeightMapBlendHLSL );
+      FEATUREMGR->registerFeature( MFT_TerrainWetness, new TerrainWetnessFeatHLSL );
       FEATUREMGR->registerFeature( MFT_TerrainORMMap, new TerrainORMMapFeatHLSL );
       FEATUREMGR->registerFeature( MFT_DeferredTerrainBlankInfoMap, new TerrainBlankInfoMapFeatHLSL );
    }
@@ -1585,5 +1586,47 @@ void TerrainHeightMapBlendHLSL::processPix(Vector<ShaderComponent*>& componentLi
    else
       meta->addStatement(new GenOp("   @ = ", gbNormal));
    meta->addStatement(new GenOp("mul(normalize(@),@);\r\n", bumpSum, viewToTangent));
+   output = meta;
+}
+
+//-----------------------------------------------------------------------------
+
+TerrainWetnessFeatHLSL::TerrainWetnessFeatHLSL()
+   : mWetDep( ShaderGen::smCommonShaderPath + String( "/terrain/wetGround.hlsl" ) )
+{
+   addDependency( &mWetDep );
+}
+
+// After the layers are blended (TerrainHeightBlend), where the G-buffer's colour, ORM and normal are in hand.
+// Only the deferred pass with detail layers has the normal and viewToTangent; any other leaves the ground dry.
+void TerrainWetnessFeatHLSL::processPix( Vector<ShaderComponent*> &componentList,
+                                       const MaterialFeatureData &fd )
+{
+   Var *outColor = (Var*)LangElement::find( getOutputTargetVarName( RenderTarget1 ) );
+   Var *orm = (Var*)LangElement::find( getOutputTargetVarName( RenderTarget2 ) );
+   Var *gbNormal = (Var*)LangElement::find( "gbNormal" );
+   Var *viewToTangent = (Var*)LangElement::find( "viewToTangent" );
+   Var *texCoord = (Var*)LangElement::find( "texCoord" );
+   if ( !fd.features[MFT_isDeferred] || !outColor || !orm || !gbNormal || !viewToTangent || !texCoord )
+   {
+      output = NULL;
+      return;
+   }
+
+   // x how wet, y how hard it rains, z the clock (s), w the terrain's size (m)
+   Var *wetData = _getUniformVar( "wetData", "float4", cspPass );
+   // xy the terrain's corner in the world, zw the camera's x, y
+   Var *wetPos = _getUniformVar( "wetPos", "float4", cspPass );
+   // The world's up and x in view space
+   Var *wetUp = _getUniformVar( "wetUpVS", "float3", cspPass );
+   Var *wetX = _getUniformVar( "wetXVS", "float3", cspPass );
+
+   MultiLine *meta = new MultiLine;
+   meta->addStatement( new GenOp( "   if ( @.x > 0.0 )\r\n   {\r\n", wetData ) );
+   meta->addStatement( new GenOp( "      float3 wetAlbedo = @.rgb;\r\n      float wetRough = @.b;\r\n      float3 wetN = @;\r\n", outColor, orm, gbNormal ) );
+   meta->addStatement( new GenOp( "      float2 wetXY = @.xy * @.w + @.xy;\r\n", texCoord, wetData, wetPos ) );
+   meta->addStatement( new GenOp( "      terrainWet( wetAlbedo, wetRough, wetN, normalize( mul( float3( 0.0, 0.0, 1.0 ), @ ) ), @, @, wetXY, length( wetXY - @.zw ), @.xyz );\r\n",
+      viewToTangent, wetUp, wetX, wetPos, wetData ) );
+   meta->addStatement( new GenOp( "      @.rgb = wetAlbedo;\r\n      @.b = wetRough;\r\n      @ = wetN;\r\n   }\r\n", outColor, orm, gbNormal ) );
    output = meta;
 }

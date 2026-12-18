@@ -122,6 +122,12 @@ protected:
    GFXShaderConstHandle* mBlendDepthConst;
    GFXShaderConstHandle* mBlendHeightFloorConst;
 
+   // The wet ground (MFT_TerrainWetness, from the WeatherState)
+   GFXShaderConstHandle *mWetDataConst;
+   GFXShaderConstHandle *mWetPosConst;
+   GFXShaderConstHandle *mWetUpConst;
+   GFXShaderConstHandle *mWetXConst;
+
    TerrainBlock *mTerrain;
 
    U32 mCurrPass;
