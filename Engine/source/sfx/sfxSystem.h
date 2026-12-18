@@ -131,6 +131,10 @@ protected:
    /// The one and only instance of the SFXSystem.
    static SFXSystem* smSingleton;
 
+   static bool smMovieClock;   ///< The movie clock is on.
+   static U32 smMovieMs;       ///< getTimeMs() while it is.
+   static S32 smClockOffset;   ///< getTimeMs() - real milliseconds otherwise.
+
    /// The protected constructor.
    ///
    /// @see SFXSystem::init()
@@ -247,6 +251,20 @@ public:
 
    /// The device in use, or NULL (the movie maker asks whether it is the loopback device).
    SFXDevice* getDevice() const { return mDevice; }
+
+   /// @name The SFX clock
+   /// The sound system's own milliseconds: update intervals and every source's play timer
+   /// (fades, play position, when a play-once sound ends) read it. Normally it runs with real
+   /// time. While the movie clock is on (a movie with sound renders, gfx/video/MOVIE_AUDIO.md)
+   /// it stands still and moves only by advanceMovieClock(), the captured frames' steps, so sound
+   /// keeps time with the picture however long a frame takes. It never jumps: switched off, it
+   /// goes on from where the movie clock left it, at real time's rate.
+   /// @{
+   static U32 getTimeMs();
+   static void setMovieClock( bool on );
+   static bool isMovieClock() { return smMovieClock; }
+   static void advanceMovieClock( U32 ms );
+   /// @}
 
    /// Returns the one an only instance of the SFXSystem 
    /// unless it hasn't been initialized or its been disabled

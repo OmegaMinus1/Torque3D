@@ -56,6 +56,13 @@ class SFXModifier;
 class EaseF;
 
 
+/// The SFX clock (SFXSystem::getTimeMs): real time, or the movie's while one with sound renders.
+struct SFXClockTimer
+{
+   typedef U32 TickType;
+   static TickType getTick();
+};
+
 /// Baseclass for sources and controllers.
 class SFXSource : public SimGroup
 {
@@ -68,7 +75,7 @@ class SFXSource : public SimGroup
    protected:
 
       typedef Torque::List< SFXModifier* > ModifierList;
-      typedef GenericTimeSource< RealMSTimer > TimeSource;
+      typedef GenericTimeSource< SFXClockTimer > TimeSource;
       
       enum Flags
       {

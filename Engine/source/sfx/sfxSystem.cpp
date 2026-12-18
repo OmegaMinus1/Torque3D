@@ -70,6 +70,36 @@ MODULE_END;
 
 
 SFXSystem* SFXSystem::smSingleton = NULL;
+bool SFXSystem::smMovieClock = false;
+U32 SFXSystem::smMovieMs = 0;
+S32 SFXSystem::smClockOffset = 0;
+
+U32 SFXSystem::getTimeMs()
+{
+   return smMovieClock ? smMovieMs : Platform::getRealMilliseconds() + (U32)smClockOffset;
+}
+
+void SFXSystem::setMovieClock( bool on )
+{
+   if ( on == smMovieClock )
+      return;
+   if ( on )
+      smMovieMs = getTimeMs();
+   else
+      smClockOffset = (S32)( smMovieMs - Platform::getRealMilliseconds() );
+   smMovieClock = on;
+}
+
+void SFXSystem::advanceMovieClock( U32 ms )
+{
+   if ( smMovieClock )
+      smMovieMs += ms;
+}
+
+U32 SFXClockTimer::getTick()
+{
+   return SFXSystem::getTimeMs();
+}
 
 /// Default SFXAmbience used to reset the global soundscape.
 SFXAmbience *sDefaultAmbience;
@@ -964,7 +994,7 @@ void SFXSystem::_update()
 
    // The update of the sources can be a bit expensive
    // and it does not need to be updated every frame.
-   const U32 currentTime = Platform::getRealMilliseconds();
+   const U32 currentTime = getTimeMs();   // (the movie clock while a movie with sound renders)
    if( ( currentTime - mLastSourceUpdateTime ) >= SOURCE_UPDATE_MS )
    {
       S32 tick = sTimer->getElapsedMs();
