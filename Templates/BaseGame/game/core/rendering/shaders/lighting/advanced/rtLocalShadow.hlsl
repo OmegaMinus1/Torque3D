@@ -183,7 +183,9 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), ray);
    while (query.Proceed())
    {
-      if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+      // Not a triangle: a see-through hair strand's swept sphere, which
+      // casts these lights' shadows whole, as its ribbons do.
+      if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE ||
           rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
@@ -194,7 +196,9 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), ray);
    while (query.Proceed())
    {
-      if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+      // Not a triangle: a see-through hair strand's swept sphere, which
+      // casts these lights' shadows whole, as its ribbons do.
+      if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE ||
           rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(),
                               query.CandidateTriangleBarycentrics()))
          query.CommitNonOpaqueTriangleHit();
@@ -243,7 +247,9 @@ float rtLocalShadowHair(float3 position, float3 normal, float3 lightPos)
             query.TraceRayInline(rtScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), r);
          while (query.Proceed())
          {
-            if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            // Not a triangle: a see-through hair strand's swept sphere, which
+            // casts these lights' shadows whole, as its ribbons do.
+            if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE ||
                 rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(),
                                     query.CandidateTriangleBarycentrics()))
                query.CommitNonOpaqueTriangleHit();

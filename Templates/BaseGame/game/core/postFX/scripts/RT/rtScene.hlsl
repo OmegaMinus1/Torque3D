@@ -390,12 +390,21 @@ bool rtCandidatePasses(uint instanceIndex, uint primitiveIndex, float2 barycentr
 /// An instance's index in the hit tables is its
 /// InstanceContributionToHitGroupIndex: the scene is two structures
 /// (rtScene, rtDynamicScene), and InstanceIndex() counts within one.
+///
+/// A candidate that isn't a triangle is a see-through hair strand's swept
+/// sphere (RT_KIND_CURVE; the scene has no procedural boxes): Vulkan reports
+/// it as a candidate of neither kind, its primitive the segment. It passes
+/// by the strand's opacity (rtAlphaTestPasses, not the foliage shortcut).
 #define RT_RESOLVE_ALPHA_TEST(q) \
    while (q.Proceed()) \
    { \
-      if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE && \
-          RT_CANDIDATE_PASSES(RT_HIT_GROUP_INDEX(q, Candidate), q.CandidatePrimitiveIndex(), \
-                              q.CandidateTriangleBarycentrics())) \
+      bool rtPasses_; \
+      if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) \
+         rtPasses_ = RT_CANDIDATE_PASSES(RT_HIT_GROUP_INDEX(q, Candidate), q.CandidatePrimitiveIndex(), \
+                                         q.CandidateTriangleBarycentrics()); \
+      else \
+         rtPasses_ = rtAlphaTestPasses(RT_HIT_GROUP_INDEX(q, Candidate), q.CandidatePrimitiveIndex(), 0.0); \
+      if (rtPasses_) \
          q.CommitNonOpaqueTriangleHit(); \
    }
 

@@ -2596,6 +2596,11 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          geom.vertexCount = curves.points.size();
          geom.indices = curves.segments.address();
          geom.indexCount = curves.segments.size();
+         // See-through strands, as the ribbons below. A swept sphere's
+         // candidate is neither a triangle nor a procedural box to a ray
+         // query, its primitive the segment: RT_RESOLVE_ALPHA_TEST passes
+         // such candidates by the strand's opacity.
+         geom.opaque = !(hitData && full.isTransparent());
       }
       else
       {
@@ -2622,7 +2627,6 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
          geom.indexCount = idx->size();
          // See-through strands: each ray's candidate hits on them pass by
          // their opacity (rtAlphaTestPasses), so it needs their records.
-         // Curves stay opaque: their candidates aren't triangles.
          geom.opaque = !(hitData && full.isTransparent());
       }
       if (!build)
