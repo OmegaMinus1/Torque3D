@@ -38,15 +38,19 @@
 #include "collision/collision.h"
 #include "environment/weatherState.h"
 #include "gfx/gfxDevice.h"
+#include "math/mRandom.h"
 
 IMPLEMENT_CO_NETOBJECT_V1( AmbientLife );
 
 ConsoleDocClass( AmbientLife,
-   "@brief Small life round the camera: flocks of birds circling by day (all drawn "
-   "procedurally, no models).\n\n"
+   "@brief Small life round the camera: flocks of birds circling by day, fireflies on warm nights, fish jumping "
+   "out of deep water (all drawn procedurally, no models).\n\n"
    "Each flock keeps to its own cell of a 3 x 3 round the camera's, so they stay put in the world as the camera "
    "moves and there are always some about. Fewer as it clouds over, none in rain or at night: with a WeatherState "
    "in the level they follow its weather; the night comes from the sun's height either way.\n\n"
+   "Fireflies blink yellow-green at night within 19 m of the camera, each on its own spot of ground; none in rain, "
+   "none in a cold season. Fish jump now and then where the water is deep (over 1.5 m) 12 to 60 m from the camera, "
+   "a ring spreading where each went out and back in.\n\n"
    "@tsexample\n"
    "new AmbientLife(theLife) {};\n"
    "@endtsexample\n\n"
@@ -66,6 +70,20 @@ namespace
    {
       return F32( Platform::getVirtualMilliseconds() % 21600000 ) / 1000.0f;
    }
+
+   // The shaders' lifeHash, on the CPU
+   inline F32 lifeFrac( F32 x ) { return x - mFloor( x ); }
+   F32 lifeHash( F32 k, F32 salt )
+   {
+      Point3F p( lifeFrac( k * 0.1031f + salt * 0.71f ), lifeFrac( k * 0.1030f + salt ), lifeFrac( k * 0.0973f + salt * 0.37f ) );
+      const F32 d = p.x * ( p.y + 33.33f ) + p.y * ( p.z + 33.33f ) + p.z * ( p.x + 33.33f );
+      p += Point3F( d, d, d );
+      return lifeFrac( ( p.x + p.y ) * p.z );
+   }
+
+   const F32 FireflyCell = 10.0f;     // (m; 5 x 5 cells round the camera's)
+   const U32 FirefliesACell = 20;
+   const F32 FishTime = 0.9f;         // (s in the air)
 }
 
 AmbientLife::AmbientLife()
@@ -77,6 +95,23 @@ AmbientLife::AmbientLife()
    mBirdRadius.set( 10.0f, 28.0f );
    mBirdSpeed.set( 9.0f, 12.0f );
    mBirdColor.set( 0.08f, 0.08f, 0.09f, 1.0f );
+   mFireflies = true;
+   mFireflyColor.set( 0.75f, 1.0f, 0.35f, 1.0f );
+   mFish = true;
+
+   mFlyViewProjSC = mFlyEyePosSC = mFlyTimeSC = mFlyColorSC = NULL;
+   mFlyCount = 0;
+   mFlyCX = mFlyCY = 0;
+   mFlyMade = false;
+   mFishViewProjSC = mFishEyePosSC = mFishTimeSC = mFishAtSC = mFishWaySC = mFishTintSC = NULL;
+   mFishFogDataSC = mFishFogColorSC = NULL;
+   for ( U32 i = 0; i < FishMost; i++ )
+   {
+      mFishAt[i].set( 0, 0, 0, 0 );
+      mFishWay[i].set( 1, 0 );
+   }
+   mFishNext = 0.0f;
+   mFishJumps = 0;
 
    mBirdViewProjSC = NULL;
    mBirdEyePosSC = NULL;
@@ -117,6 +152,17 @@ void AmbientLife::initPersistFields()
 
    endGroup( "Birds" );
 
+   addGroup( "Fireflies" );
+      addField( "fireflies", TypeBool, Offset( mFireflies, AmbientLife ),
+         "Fireflies blinking near the camera on warm nights (WeatherState's season; none in rain)." );
+      addField( "fireflyColor", TypeColorF, Offset( mFireflyColor, AmbientLife ), "Their glow." );
+   endGroup( "Fireflies" );
+
+   addGroup( "Fish" );
+      addField( "fish", TypeBool, Offset( mFish, AmbientLife ),
+         "Now and then a fish jumps out of deep water near the camera (a WaterPlane's or WaterBlock's, over 1.5 m)." );
+   endGroup( "Fish" );
+
    Parent::initPersistFields();
 }
 
@@ -156,6 +202,9 @@ U32 AmbientLife::packUpdate( NetConnection *conn, U32 mask, BitStream *stream )
       mathWrite( *stream, mBirdRadius );
       mathWrite( *stream, mBirdSpeed );
       stream->write( mBirdColor );
+      stream->writeFlag( mFireflies );
+      stream->write( mFireflyColor );
+      stream->writeFlag( mFish );
    }
 
    return retMask;
@@ -174,6 +223,9 @@ void AmbientLife::unpackUpdate( NetConnection *conn, BitStream *stream )
       mathRead( *stream, &mBirdRadius );
       mathRead( *stream, &mBirdSpeed );
       stream->read( &mBirdColor );
+      mFireflies = stream->readFlag();
+      stream->read( &mFireflyColor );
+      mFish = stream->readFlag();
    }
 }
 
@@ -195,6 +247,26 @@ F32 AmbientLife::getBirdsShow() const
    if ( WeatherState *ws = WeatherState::getClient() )
       show *= ( 1.0f - 0.6f * ws->getOvercast() ) * ( 1.0f - ws->getPrecip() ) * getMin( ws->getSeasonBirds(), 1.0f );
    return show;
+}
+
+// LifeFireflies
+F32 AmbientLife::getFirefliesShow() const
+{
+   F32 show = _night();
+   if ( WeatherState *ws = WeatherState::getClient() )
+      show *= ( 1.0f - ws->getPrecip() ) * ( 1.0f - 0.5f * ws->getOvercast() ) * ws->getSeasonWarm();
+   return show;
+}
+
+// The first of what's in mask straight down at (x, y) from top
+bool AmbientLife::_hitDown( F32 x, F32 y, F32 top, U32 mask, F32 *z )
+{
+   SceneContainer *container = getContainer();
+   RayInfo ri;
+   if ( !container || !container->castRay( Point3F( x, y, top ), Point3F( x, y, top - 4000.0f ), mask, &ri ) )
+      return false;
+   *z = ri.point.z;
+   return true;
 }
 
 // The ground under p: the terrain, or the water if that's higher
@@ -229,15 +301,189 @@ void AmbientLife::_initShaders()
    else
       Con::warnf( "AmbientLife: no LifeBirdShader (core/rendering/scripts/gfxData/weather)" );
 
+   if ( Sim::findObject( "LifeFireflyShader", sd ) && ( mFlyShader = sd->getShader() ) )
+   {
+      mFlyConsts = mFlyShader->allocConstBuffer();
+      mFlyViewProjSC = mFlyShader->getShaderConstHandle( "$viewProj" );
+      mFlyEyePosSC = mFlyShader->getShaderConstHandle( "$eyePos" );
+      mFlyTimeSC = mFlyShader->getShaderConstHandle( "$time" );
+      mFlyColorSC = mFlyShader->getShaderConstHandle( "$flyColor" );
+   }
+   else
+      Con::warnf( "AmbientLife: no LifeFireflyShader (core/rendering/scripts/gfxData/weather)" );
+
+   if ( Sim::findObject( "LifeFishShader", sd ) && ( mFishShader = sd->getShader() ) )
+   {
+      mFishConsts = mFishShader->allocConstBuffer();
+      mFishViewProjSC = mFishShader->getShaderConstHandle( "$viewProj" );
+      mFishEyePosSC = mFishShader->getShaderConstHandle( "$eyePos" );
+      mFishTimeSC = mFishShader->getShaderConstHandle( "$time" );
+      mFishAtSC = mFishShader->getShaderConstHandle( "$fishAt" );
+      mFishWaySC = mFishShader->getShaderConstHandle( "$fishWay" );
+      mFishTintSC = mFishShader->getShaderConstHandle( "$tint" );
+      mFishFogDataSC = mFishShader->getShaderConstHandle( "$fogData" );
+      mFishFogColorSC = mFishShader->getShaderConstHandle( "$fogColor" );
+   }
+   else
+      Con::warnf( "AmbientLife: no LifeFishShader (core/rendering/scripts/gfxData/weather)" );
+
    GFXStateBlockDesc desc;
    desc.setCullMode( GFXCullNone );
    mSolidSB = GFX->createStateBlock( desc );
+
+   GFXStateBlockDesc add;
+   add.setCullMode( GFXCullNone );
+   add.setZReadWrite( true, false );
+   add.setBlend( true, GFXBlendOne, GFXBlendOne );
+   mAddSB = GFX->createStateBlock( add );
+
+   GFXStateBlockDesc blend;
+   blend.setCullMode( GFXCullNone );
+   blend.setZReadWrite( true, false );
+   blend.setBlend( true, GFXBlendSrcAlpha, GFXBlendInvSrcAlpha );
+   mBlendSB = GFX->createStateBlock( blend );
+}
+
+// A buffer of at least verts zeros, bound for the backends that want one (the shaders read only the vertex ID)
+bool AmbientLife::_zeroVB( U32 verts )
+{
+   if ( !mZeroVB.isNull() && mZeroVB->mNumVerts >= verts )
+      return true;
+   mZeroVB.set( GFX, verts, GFXBufferTypeStatic );
+   GFXVertexP *v = mZeroVB.lock();
+   if ( !v )
+   {
+      mZeroVB = NULL;
+      return false;
+   }
+   dMemset( v, 0, sizeof( GFXVertexP ) * verts );
+   mZeroVB.unlock();
+   return true;
+}
+
+// FirefliesPlace: each 10 m cell's fireflies from its own numbers (so a cell always has the same ones),
+// each on the ground (or the water) at its own spot, not the camera's; again only when the camera goes into another cell
+void AmbientLife::_placeFireflies( const Point3F &eye )
+{
+   const S32 cx = S32( mFloor( eye.x / FireflyCell ) ), cy = S32( mFloor( eye.y / FireflyCell ) );
+   if ( mFlyMade && cx == mFlyCX && cy == mFlyCY )
+      return;
+   mFlyMade = true;
+   mFlyCX = cx;
+   mFlyCY = cy;
+
+   const U32 most = 25 * FirefliesACell;
+   if ( mFlyVB.isNull() )
+      mFlyVB.set( GFX, most * 6, GFXBufferTypeStatic );
+   GFXVertexPT *v = mFlyVB.lock();
+   if ( !v )
+   {
+      mFlyMade = false;
+      return;
+   }
+   mFlyCount = 0;
+   for ( S32 j = -2; j <= 2; j++ )
+      for ( S32 i = -2; i <= 2; i++ )
+      {
+         const S64 kx = ( ( S64( cx + i ) % 30011 ) + 30011 ) % 30011, ky = ( ( S64( cy + j ) % 30011 ) + 30011 ) % 30011;
+         const S32 kc = S32( ( kx * 7919 + ky * 104729 ) % 2039 );
+         for ( U32 n = 0; n < FirefliesACell; n++ )
+         {
+            const F32 k = F32( kc * 32 + n );
+            const F32 x = ( F32( cx + i ) + lifeHash( k, 0.13f ) ) * FireflyCell;
+            const F32 y = ( F32( cy + j ) + lifeHash( k, 0.47f ) ) * FireflyCell;
+            F32 g;
+            if ( !_hitDown( x, y, eye.z + 300.0f, TerrainObjectType | WaterObjectType | StaticShapeObjectType, &g ) )
+               continue;
+            for ( U32 c = 0; c < 6; c++ )
+            {
+               v[mFlyCount * 6 + c].point.set( x, y, g );
+               v[mFlyCount * 6 + c].texCoord.set( k, F32( c ) );
+            }
+            mFlyCount++;
+         }
+      }
+   mFlyVB.unlock();
+}
+
+// Fish: a new jump now and then, where the water is deep, mostly across the view (seen side on)
+void AmbientLife::_pickFish( const Point3F &eye )
+{
+   const F32 now = lifeClock();
+   if ( now < mFishNext - 60.0f )   // (the clock wrapped)
+   {
+      mFishNext = 0.0f;
+      for ( U32 i = 0; i < FishMost; i++ )
+         mFishAt[i].w = 0.0f;
+   }
+   if ( now < mFishNext )
+      return;
+   mFishNext = now + 0.8f + gRandGen.randF() * 2.5f;
+
+   for ( U32 i = 0; i < FishMost; i++ )
+   {
+      if ( mFishAt[i].w != 0.0f && now - mFishAt[i].w <= FishTime * 3.0f )
+         continue;
+      F32 a = gRandGen.randF() * M_2PI_F;
+      const F32 r = 12.0f + gRandGen.randF() * 48.0f;
+      const F32 x = eye.x + mCos( a ) * r, y = eye.y + mSin( a ) * r;
+      F32 water, ground;
+      if ( _hitDown( x, y, eye.z + 500.0f, WaterObjectType, &water ) &&
+           ( !_hitDown( x, y, water + 0.01f, TerrainObjectType | StaticShapeObjectType, &ground ) || ground < water - 1.5f ) )
+      {
+         a += M_HALFPI_F + ( gRandGen.randF() - 0.5f ) * 1.2f + ( gRandGen.randF() < 0.5f ? 0.0f : M_PI_F );
+         mFishAt[i].set( x, y, water, now );
+         mFishWay[i].set( mCos( a ), mSin( a ) );
+         mFishJumps++;
+      }
+      break;
+   }
 }
 
 void AmbientLife::prepRenderImage( SceneRenderState *state )
 {
    if ( !state->isDiffusePass() )
       return;
+
+   const Point3F eye = state->getCameraPosition();
+   const F32 now = lifeClock();
+   bool rings = false, fishUp = false;
+   if ( mFish )
+   {
+      _pickFish( eye );
+      for ( U32 i = 0; i < FishMost; i++ )
+      {
+         if ( mFishAt[i].w <= 0.0f )
+            continue;
+         const F32 age = now - mFishAt[i].w;
+         fishUp |= age < FishTime;
+         rings |= age < FishTime * 3.0f;
+      }
+   }
+   const bool flies = mFireflies && getFirefliesShow() > 0.02f;
+   if ( flies )
+      _placeFireflies( eye );
+
+   if ( fishUp )
+   {
+      ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
+      ri->renderDelegate.bind( this, &AmbientLife::_renderFish );
+      ri->type = RenderPassManager::RIT_Object;
+      ri->defaultKey = 0;
+      ri->defaultKey2 = 0;
+      state->getRenderPass()->addInst( ri );
+   }
+   if ( rings || ( flies && mFlyCount ) )
+   {
+      ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
+      ri->renderDelegate.bind( this, &AmbientLife::_renderGlow );
+      ri->type = RenderPassManager::RIT_ObjectTranslucent;
+      ri->translucentSort = true;
+      ri->sortDistSq = 0.0f;
+      ri->defaultKey = 0;
+      ri->defaultKey2 = 0;
+      state->getRenderPass()->addInst( ri );
+   }
 
    if ( mBirds && getBirdsShow() > 0.02f )
    {
@@ -263,15 +509,8 @@ void AmbientLife::_renderBirds( ObjectRenderInst *ri, SceneRenderState *state, B
 
    const U32 perFlock = mClamp( mBirdsPerFlock, 1, 32 );
    const U32 verts = 9 * perFlock * 6;
-   if ( mZeroVB.isNull() || mZeroVB->mNumVerts < verts )
-   {
-      mZeroVB.set( GFX, verts, GFXBufferTypeStatic );
-      GFXVertexP *v = mZeroVB.lock();
-      if ( !v )
-         return;
-      dMemset( v, 0, sizeof( GFXVertexP ) * verts );
-      mZeroVB.unlock();
-   }
+   if ( !_zeroVB( verts ) )
+      return;
 
    MatrixF viewProj( GFX->getProjectionMatrix() );
    viewProj.mul( GFX->getViewMatrix() );
@@ -300,6 +539,143 @@ void AmbientLife::_renderBirds( ObjectRenderInst *ri, SceneRenderState *state, B
    GFX->setVertexBuffer( mZeroVB );
    GFX->setPrimitiveBuffer( NULL );
    GFX->drawPrimitive( GFXTriangleList, 0, verts / 3 );
+}
+
+// The fish's and its rings' constants: where and when it jumped, its way, mode (0 the fish, 1 the ring where it went
+// out, 2 where it went back in); lit by the ambient and the sun (FishFrag, RingVert)
+void AmbientLife::_setFishConsts( SceneRenderState *state, U32 i, F32 mode )
+{
+   mFishConsts->setSafe( mFishAtSC, mFishAt[i] );
+   mFishConsts->setSafe( mFishWaySC, Point4F( mFishWay[i].x, mFishWay[i].y, mode, 0.0f ) );
+}
+
+namespace
+{
+   void lifeLights( SceneRenderState *state, LinearColorF &ambient, LinearColorF &sunColor, F32 &sunUp )
+   {
+      ambient = state->getAmbientLightColor();
+      sunColor = LinearColorF::BLACK;
+      sunUp = 0.0f;
+      if ( const LightInfo *sun = LIGHTMGR ? LIGHTMGR->getSpecialLight( LightManager::slSunLightType ) : NULL )
+      {
+         ambient = sun->getAmbient();
+         sunColor = sun->getColor();
+         sunUp = getMax( -sun->getDirection().z, 0.0f );
+      }
+   }
+}
+
+void AmbientLife::_renderFish( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat )
+{
+   if ( overrideMat )
+      return;
+   if ( !mShadersTried )
+      _initShaders();
+   if ( mFishShader.isNull() || !_zeroVB( 6 ) )
+      return;
+
+   MatrixF viewProj( GFX->getProjectionMatrix() );
+   viewProj.mul( GFX->getViewMatrix() );
+   viewProj.mul( GFX->getWorldMatrix() );
+   const FogData &fog = state->getSceneManager()->getFogData();
+   LinearColorF ambient, sunColor;
+   F32 sunUp;
+   lifeLights( state, ambient, sunColor, sunUp );
+   Point3F c( 0.62f * ( ambient.red * 1.4f + sunColor.red * sunUp * 0.35f ),
+              0.66f * ( ambient.green * 1.4f + sunColor.green * sunUp * 0.35f ),
+              0.70f * ( ambient.blue * 1.4f + sunColor.blue * sunUp * 0.35f ) );
+   c.set( 1.0f - mExp( -c.x ), 1.0f - mExp( -c.y ), 1.0f - mExp( -c.z ) );   // (silver, never past white)
+
+   mFishConsts->setSafe( mFishViewProjSC, viewProj );
+   mFishConsts->setSafe( mFishEyePosSC, state->getCameraPosition() );
+   mFishConsts->setSafe( mFishTimeSC, lifeClock() );
+   mFishConsts->setSafe( mFishTintSC, Point4F( c.x, c.y, c.z, 1.0f ) );
+   mFishConsts->setSafe( mFishFogDataSC, Point3F( fog.density, fog.densityOffset, fog.atmosphereHeight > 0.0f ? 1.0f / fog.atmosphereHeight : 0.0f ) );
+   mFishConsts->setSafe( mFishFogColorSC, Point3F( fog.color.red, fog.color.green, fog.color.blue ) );
+
+   GFX->setShader( mFishShader );
+   GFX->setStateBlock( mSolidSB );
+   GFX->setVertexBuffer( mZeroVB );
+   GFX->setPrimitiveBuffer( NULL );
+   const F32 now = lifeClock();
+   for ( U32 i = 0; i < FishMost; i++ )
+   {
+      if ( mFishAt[i].w <= 0.0f || now - mFishAt[i].w >= FishTime )
+         continue;
+      _setFishConsts( state, i, 0.0f );
+      GFX->setShaderConstBuffer( mFishConsts );
+      GFX->drawPrimitive( GFXTriangleList, 0, 2 );
+   }
+}
+
+// What glows or is see-through, after the solid scene: the fish's rings, blended; the fireflies, added on
+void AmbientLife::_renderGlow( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat )
+{
+   if ( overrideMat )
+      return;
+   if ( !mShadersTried )
+      _initShaders();
+
+   MatrixF viewProj( GFX->getProjectionMatrix() );
+   viewProj.mul( GFX->getViewMatrix() );
+   viewProj.mul( GFX->getWorldMatrix() );
+   const F32 now = lifeClock();
+
+   if ( mFish && !mFishShader.isNull() && _zeroVB( 6 ) )
+   {
+      LinearColorF ambient, sunColor;
+      F32 sunUp;
+      lifeLights( state, ambient, sunColor, sunUp );
+      const Point4F tint( getMin( ambient.red * 1.6f + sunColor.red * 0.3f, 1.0f ), getMin( ambient.green * 1.6f + sunColor.green * 0.3f, 1.0f ),
+                          getMin( ambient.blue * 1.6f + sunColor.blue * 0.3f, 1.0f ), 0.6f );
+      const FogData &fog = state->getSceneManager()->getFogData();
+      mFishConsts->setSafe( mFishViewProjSC, viewProj );
+      mFishConsts->setSafe( mFishEyePosSC, state->getCameraPosition() );
+      mFishConsts->setSafe( mFishTimeSC, now );
+      mFishConsts->setSafe( mFishTintSC, tint );
+      mFishConsts->setSafe( mFishFogDataSC, Point3F( fog.density, fog.densityOffset, fog.atmosphereHeight > 0.0f ? 1.0f / fog.atmosphereHeight : 0.0f ) );
+      mFishConsts->setSafe( mFishFogColorSC, Point3F( fog.color.red, fog.color.green, fog.color.blue ) );
+      GFX->setShader( mFishShader );
+      GFX->setStateBlock( mBlendSB );
+      GFX->setVertexBuffer( mZeroVB );
+      GFX->setPrimitiveBuffer( NULL );
+      for ( U32 i = 0; i < FishMost; i++ )
+      {
+         if ( mFishAt[i].w <= 0.0f || now - mFishAt[i].w >= FishTime * 3.0f )
+            continue;
+         for ( U32 k = 1; k <= 2; k++ )
+         {
+            _setFishConsts( state, i, F32( k ) );
+            GFX->setShaderConstBuffer( mFishConsts );
+            GFX->drawPrimitive( GFXTriangleList, 0, 2 );
+         }
+      }
+   }
+
+   const F32 show = mFireflies ? getFirefliesShow() : 0.0f;
+   if ( show > 0.02f && mFlyCount && !mFlyShader.isNull() && !mFlyVB.isNull() )
+   {
+      mFlyConsts->setSafe( mFlyViewProjSC, viewProj );
+      mFlyConsts->setSafe( mFlyEyePosSC, state->getCameraPosition() );
+      mFlyConsts->setSafe( mFlyTimeSC, now );
+      mFlyConsts->setSafe( mFlyColorSC, Point4F( mFireflyColor.red, mFireflyColor.green, mFireflyColor.blue, show ) );
+      GFX->setShader( mFlyShader );
+      GFX->setShaderConstBuffer( mFlyConsts );
+      GFX->setStateBlock( mAddSB );
+      GFX->setVertexBuffer( mFlyVB );
+      GFX->setPrimitiveBuffer( NULL );
+      GFX->drawPrimitive( GFXTriangleList, 0, mFlyCount * 2 );
+   }
+}
+
+DefineEngineMethod( AmbientLife, getFirefliesShow, F32, (), , "How much of the fireflies show now, 0 .. 1 (the night, the weather, the season).\n" )
+{
+   return object->getFirefliesShow();
+}
+
+DefineEngineMethod( AmbientLife, getFishJumps, S32, (), , "How many fish have jumped so far (this client's).\n" )
+{
+   return S32( object->getFishJumps() );
 }
 
 DefineEngineMethod( AmbientLife, getBirdsShow, F32, (), , "How much of the birds show now, 0 .. 1 (the day, the weather).\n" )

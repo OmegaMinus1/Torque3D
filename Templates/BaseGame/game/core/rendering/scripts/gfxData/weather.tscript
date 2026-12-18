@@ -23,3 +23,27 @@ singleton ShaderData( LifeBirdShader )
 
    pixVersion = 3.0;
 };
+
+// AmbientLife's fireflies
+singleton ShaderData( LifeFireflyShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/lifeFireflyV.hlsl";
+   DXPixelShaderFile    = $Core::CommonShaderPath @ "/lifeFireflyP.hlsl";
+
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/gl/lifeFireflyV.glsl";
+   OGLPixelShaderFile   = $Core::CommonShaderPath @ "/gl/lifeFireflyP.glsl";
+
+   pixVersion = 3.0;
+};
+
+// AmbientLife's fish jumping and their rings
+singleton ShaderData( LifeFishShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/lifeFishV.hlsl";
+   DXPixelShaderFile    = $Core::CommonShaderPath @ "/lifeFishP.hlsl";
+
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/gl/lifeFishV.glsl";
+   OGLPixelShaderFile   = $Core::CommonShaderPath @ "/gl/lifeFishP.glsl";
+
+   pixVersion = 3.0;
+};

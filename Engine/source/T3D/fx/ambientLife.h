@@ -43,6 +43,10 @@ class BaseMatInstance;
 ///  - birds: flocks circling over the ground by day, each in its own cell of a 3 x 3 round the camera's, so they
 ///    stay put as the camera moves and there are always some about; gliding and flapping in bursts; fewer as it
 ///    clouds over, none in rain or at night (WeatherState's weather and the sun's height)
+///  - fireflies: on warm nights, each on its own spot of ground in 10 m cells fixed in the world round the camera's
+///    (placed again only when the camera goes into another cell), drifting a little, bobbing and blinking
+///  - fish: now and then one jumps out of deep water near the camera and falls back, a ring spreading where it went
+///    out and where it went back in
 ///
 /// One per level, render only (nothing on the server but the fields). Not in the path-traced view.
 class AmbientLife : public SceneObject
@@ -76,12 +80,23 @@ public:
 
    /// How much of the birds show now, 0 .. 1 (the day, the weather).
    F32 getBirdsShow() const;
+   /// How much of the fireflies show now, 0 .. 1 (the night, the weather, the season).
+   F32 getFirefliesShow() const;
+   /// How many fish have jumped so far (this client).
+   U32 getFishJumps() const { return mFishJumps; }
 
 protected:
 
    void _initShaders();
    void _renderBirds( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );
+   void _renderFish( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );
+   void _renderGlow( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );
+   void _placeFireflies( const Point3F &eye );
+   void _pickFish( const Point3F &eye );
+   void _setFishConsts( SceneRenderState *state, U32 i, F32 mode );
    F32 _groundUnder( const Point3F &p );
+   bool _zeroVB( U32 verts );
+   bool _hitDown( F32 x, F32 y, F32 top, U32 mask, F32 *z );
    static F32 _night();
 
    // Fields
@@ -92,6 +107,9 @@ protected:
    Point2F mBirdRadius;      ///< Each bird's circle (m): least, most
    Point2F mBirdSpeed;       ///< m/s: least, most
    LinearColorF mBirdColor;
+   bool mFireflies;
+   LinearColorF mFireflyColor;
+   bool mFish;
 
    // Rendering (client)
    GFXShaderRef mBirdShader;
@@ -106,6 +124,36 @@ protected:
    GFXShaderConstHandle *mBirdFogDataSC;
    GFXShaderConstHandle *mBirdFogColorSC;
    GFXStateBlockRef mSolidSB;
+   GFXStateBlockRef mAddSB;       ///< Fireflies: added on, no depth written
+   GFXStateBlockRef mBlendSB;     ///< The rings: blended, no depth written
+
+   GFXShaderRef mFlyShader;
+   GFXShaderConstBufferRef mFlyConsts;
+   GFXShaderConstHandle *mFlyViewProjSC;
+   GFXShaderConstHandle *mFlyEyePosSC;
+   GFXShaderConstHandle *mFlyTimeSC;
+   GFXShaderConstHandle *mFlyColorSC;
+   GFXVertexBufferHandle<GFXVertexPT> mFlyVB;   ///< Each firefly's spot (its ground) x 6, uv: its number, the corner
+   U32 mFlyCount;
+   S32 mFlyCX, mFlyCY;
+   bool mFlyMade;
+
+   GFXShaderRef mFishShader;
+   GFXShaderConstBufferRef mFishConsts;
+   GFXShaderConstHandle *mFishViewProjSC;
+   GFXShaderConstHandle *mFishEyePosSC;
+   GFXShaderConstHandle *mFishTimeSC;
+   GFXShaderConstHandle *mFishAtSC;
+   GFXShaderConstHandle *mFishWaySC;
+   GFXShaderConstHandle *mFishTintSC;
+   GFXShaderConstHandle *mFishFogDataSC;
+   GFXShaderConstHandle *mFishFogColorSC;
+   enum { FishMost = 4 };
+   Point4F mFishAt[FishMost];     ///< Where (the water's level) and when (lifeClock) each jumped; w 0: none
+   Point2F mFishWay[FishMost];
+   F32 mFishNext;
+   U32 mFishJumps;                ///< How many so far (getFishJumps)
+
    GFXVertexBufferHandle<GFXVertexP> mZeroVB;   ///< Bound for the backends that want a buffer; the shaders read only the vertex ID
    bool mShadersTried;
    F32 mGround;              ///< Under the camera, this frame
