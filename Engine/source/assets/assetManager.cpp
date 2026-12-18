@@ -124,7 +124,9 @@ void AssetManager::onRemove()
     for (Vector<AssetDefinition*>::iterator assetItr = assetDefinitions.begin(); assetItr != assetDefinitions.end(); ++assetItr)
     {
        AssetDefinition* pAssetDefinition = *assetItr;
-       unloadAsset(pAssetDefinition);
+       // Only those loaded: a declared asset never acquired has nothing to unload.
+       if (pAssetDefinition->mpAssetBase != NULL)
+          unloadAsset(pAssetDefinition);
     }
 
     // Do we have an asset tags manifest?
@@ -3409,9 +3411,14 @@ void AssetManager::unloadAsset( AssetDefinition* pAssetDefinition )
 
     pAssetDefinition->mpAssetBase->unloadAsset();
 
-    // Destroy the asset.
+    // Destroy the asset, and forget it: the definition no longer has it
+    // loaded, and removeDeclaredAsset (a private asset's, below) mustn't
+    // delete it again.
     if(pAssetDefinition->mpAssetBase->isProperlyAdded())
+    {
       pAssetDefinition->mpAssetBase->deleteObject();
+      pAssetDefinition->mpAssetBase = NULL;
+    }
 
     // Increase unloaded count.
     pAssetDefinition->mAssetUnloadedCount++;
