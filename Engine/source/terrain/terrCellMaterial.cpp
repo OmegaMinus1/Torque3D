@@ -222,7 +222,7 @@ void TerrainCellMaterial::setTransformAndEye(   const MatrixF &modelXfm,
 
    // The wet ground and the snow (WeatherState): how wet, how hard it rains, the clock, how much snow lies and
    // its line, where the terrain is, and the world's axes in view space
-   if (mWetDataConst->isValid() || mSnowDataConst->isValid())
+   if (mWetDataConst->isValid() || mSnowDataConst->isValid() || mSeasonTintConst->isValid())
    {
       WeatherState *ws = WeatherState::getClient();
       const F32 wet = ws ? ws->getWetness() : 0.0f;
@@ -234,6 +234,7 @@ void TerrainCellMaterial::setTransformAndEye(   const MatrixF &modelXfm,
       mConsts->setSafe(mWetPosConst, Point4F(corner.x, corner.y, eyePos.x, eyePos.y));
       mConsts->setSafe(mSnowDataConst, Point4F(cover.x, cover.y, corner.x, corner.y));
       mConsts->setSafe(mSnowSizeConst, mTerrain->getWorldBlockSize());
+      mConsts->setSafe(mSeasonTintConst, ws ? ws->getSeasonTint() : Point4F::Zero);
       VectorF up(0.0f, 0.0f, 1.0f), ax(1.0f, 0.0f, 0.0f);
       viewXfm.mulV(up);
       viewXfm.mulV(ax);
@@ -456,6 +457,10 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
       {
          features.addFeature(MFT_TerrainHeightBlend);
 
+         // The season's colours on the grass (nothing past one test in summer)
+         if (deferredMat && Con::getBoolVariable("$pref::Weather::seasonColours", true))
+            features.addFeature(MFT_TerrainSeason);
+
          // The wet ground while it rains (it does nothing while dry, past one test)
          if (deferredMat && Con::getBoolVariable("$pref::Weather::wetGround", true))
             features.addFeature(MFT_TerrainWetness);
@@ -555,6 +560,7 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
    mWetXConst = mShader->getShaderConstHandle("$wetXVS");
    mSnowDataConst = mShader->getShaderConstHandle("$snowData");
    mSnowSizeConst = mShader->getShaderConstHandle("$snowSize");
+   mSeasonTintConst = mShader->getShaderConstHandle("$seasonColours");
    mLightMapTexConst = mShader->getShaderConstHandle("$lightMapTex");
    mOneOverTerrainSizeConst = mShader->getShaderConstHandle("$oneOverTerrainSize");
    mSquareSizeConst = mShader->getShaderConstHandle("$squareSize");

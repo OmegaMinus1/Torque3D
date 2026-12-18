@@ -49,6 +49,7 @@
 
 #include "gui/controls/guiTreeViewCtrl.h"
 #include "ts/tsShape.h"
+#include "environment/weatherState.h"
 
 ///
 /// ShaderConstHandles
@@ -95,6 +96,7 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
    mOneOverFarplane = shader->getShaderConstHandle(ShaderGenVars::oneOverFarplane);
    mAccumTimeSC = shader->getShaderConstHandle(ShaderGenVars::accumTime);
    mDampnessSC = shader->getShaderConstHandle(ShaderGenVars::dampness);
+   mSeasonTintSC = shader->getShaderConstHandle("$seasonColours");
    mMinnaertConstantSC = shader->getShaderConstHandle(ShaderGenVars::minnaertConstant);
    mSubSurfaceParamsSC = shader->getShaderConstHandle(ShaderGenVars::subSurfaceParams);
    mDiffuseAtlasParamsSC = shader->getShaderConstHandle(ShaderGenVars::diffuseAtlasParams);
@@ -1141,6 +1143,12 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
    shaderConsts->setSafe( handles->mAccumTimeSC, MATMGR->getTotalTime() );
 
    shaderConsts->setSafe(handles->mDampnessSC, MATMGR->getDampnessClamped());
+   // The season's colours (MFT_SeasonTint): nothing without a WeatherState
+   if (handles->mSeasonTintSC->isValid())
+   {
+      const WeatherState* ws = WeatherState::getClient();
+      shaderConsts->setSafe(handles->mSeasonTintSC, ws ? ws->getSeasonTint() : Point4F::Zero);
+   }
    const bool isCapturing = state->isCapturing();
    shaderConsts->setSafe(handles->mIsCapturingSC, (S32)isCapturing);
    if (isCapturing)

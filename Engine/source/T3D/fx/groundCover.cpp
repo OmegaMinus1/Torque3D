@@ -885,6 +885,7 @@ void GroundCover::_initMaterial()
    // Add our special feature that makes it all work...
    FeatureSet features = MATMGR->getDefaultFeatures();
    features.addFeature( MFT_Foliage );
+   features.addFeature( MFT_Seasonal );   // (the season's colours)
    
    // Our feature requires a pointer back to this object
    // to properly setup its shader consts.

@@ -153,6 +153,11 @@ DeclareFeatureType( MFT_HairTangent );
 DeclareFeatureType( MFT_SkinScatter );
 /// The stage has a subsurface map (MFT_SkinScatter samples it).
 DeclareFeatureType( MFT_SkinScatterMap );
+/// The season's colours (WeatherState season) on what is green: fresh in spring, gold and red in autumn, brown and
+/// grey in winter. Deferred only; vegetation asks for it (MFT_Seasonal) and so does a Material with seasonal set.
+DeclareFeatureType( MFT_SeasonTint );
+/// Asked for by vegetation (GroundCover, forest items, imposters): the material takes MFT_SeasonTint.
+DeclareFeatureType( MFT_Seasonal );
 DeclareFeatureType( MFT_OrmMap );
 DeclareFeatureType( MFT_ORMConfigVars );
 

@@ -686,6 +686,11 @@ void ProcessedDeferredMaterial::_determineFeatures( U32 stageNum,
    // Deferred Shading : Material Info Flags
    newFeatures.addFeature( MFT_MatInfoFlags );
 
+   // The weather (WeatherState): the season's colours on vegetation. Nothing past one test in summer, or when the
+   // level has no WeatherState.
+   if ( mMaterial->takesSeason( features ) && Con::getBoolVariable( "$pref::Weather::seasonColours", true ) )
+      newFeatures.addFeature( MFT_SeasonTint );
+
    for ( U32 i=0; i < fd.features.getCount(); i++ )
    {
       const FeatureType &type = fd.features.getAt( i );

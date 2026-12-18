@@ -83,6 +83,7 @@ public:
    GFXShaderConstHandle* mOneOverFarplane;
    GFXShaderConstHandle* mAccumTimeSC;
    GFXShaderConstHandle* mDampnessSC;
+   GFXShaderConstHandle* mSeasonTintSC;  ///< The season's colours (MFT_SeasonTint)
    GFXShaderConstHandle* mMinnaertConstantSC;
    GFXShaderConstHandle* mSubSurfaceParamsSC;
    GFXShaderConstHandle* mDiffuseAtlasParamsSC;
