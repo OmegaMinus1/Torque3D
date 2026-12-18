@@ -115,7 +115,7 @@ void main()
 
    //create surface
    Surface surface = createSurface(normDepth, colorBuffer, matInfoBuffer, IN_uv0.xy, eyePosWorld, IN_wsEyeRay, cameraToWorld);
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    { 
       OUT_col = vec4(0,0,0,0);
       return;

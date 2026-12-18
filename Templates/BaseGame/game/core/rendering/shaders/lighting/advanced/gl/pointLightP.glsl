@@ -154,7 +154,7 @@ void main()
    Surface surface = createSurface( normDepth, colorBuffer, matInfoBuffer,
                                     uvScene, eyePosWorld, wsEyeRay, cameraToWorld);
 
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    { 
       OUT_col = surface.baseColor;
       return;

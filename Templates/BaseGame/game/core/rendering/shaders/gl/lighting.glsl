@@ -99,6 +99,8 @@ struct Surface
 	float matFlag;       // material flag - use getFlag to retreive 
    bool hair;           // hair strands (material info flag 2): lit as fibres along T
    vec3 T;              // hair: the strand's direction (world space)
+   bool skin;           // skin (material info flag 4): light scatters under it
+   float sss;           // skin: the scattering amount [0 -> 1] (thin parts high)
 
 	float NdotV;			// cos(angle between normal and view vector)
 	vec3 f0;				// fresnel value (rgb)
@@ -125,6 +127,13 @@ void updateSurface(inout Surface surface)
 }
 
 /// The octahedral strand direction the HairTangent shader feature writes.
+/// Material info flag 3, ignore lighting: the lights and probes leave the
+/// surface at its base colour. (getFlag(flags, 2) also matched flag 4.)
+bool ignoreLightingFlag(float matFlag)
+{
+   return (uint(round(matFlag * 255.0)) & 8u) != 0u;
+}
+
 vec3 hairTangentDecode(vec2 e)
 {
    e = e * 2.0 - 1.0;
@@ -151,12 +160,21 @@ Surface createSurface(vec4 gbuffer0, sampler2D gbufferTex1, sampler2D gbufferTex
    surface.matFlag = gbuffer2.r;
    surface.hair = false;
    surface.T = vec3(0.0, 0.0, 1.0);
+   surface.skin = false;
+   surface.sss = 0.0;
    // Hair keeps its strands' direction where others keep AO and metalness.
    if ((uint(round(gbuffer2.r * 255.0)) & 2u) != 0u)
    {
       surface.hair = true;
       surface.T = hairTangentDecode(gbuffer2.ga);
       surface.ao = 1.0;
+      surface.metalness = 0.0;
+   }
+   // Skin keeps its scattering amount where others keep metalness.
+   else if ((uint(round(gbuffer2.r * 255.0)) & 4u) != 0u)
+   {
+      surface.skin = true;
+      surface.sss = gbuffer2.a;
       surface.metalness = 0.0;
    }
 
@@ -179,6 +197,8 @@ Surface createForwardSurface(vec4 baseColor, vec3 normal, vec4 pbrProperties, in
    surface.matFlag = pbrProperties.r;
    surface.hair = false;
    surface.T = vec3(0.0, 0.0, 1.0);
+   surface.skin = false;
+   surface.sss = 0.0;
 
    updateSurface(surface);
    return surface;
@@ -308,6 +328,39 @@ vec3 evaluateHairBRDF(Surface surface, SurfaceToLight surfaceToLight)
    return (diffuse + specular) * volume;
 }
 
+/// Skin under one light, for the raster (as lighting.hlsl's): the standard
+/// BRDF in the light, with the diffuse wrapped past the terminator per
+/// colour channel (red travels furthest under skin), wider where the skin
+/// scatters more; and light through thin parts lit from behind, which the
+/// shadow doesn't stop. Times the light's colour, intensity and
+/// attenuation; shadow inside.
+vec3 evaluateSkinBRDF(Surface surface, SurfaceToLight surfaceToLight, float shadow)
+{
+   if (surface.depth >= 0.9999f)
+      return vec3(0.0, 0.0, 0.0);
+   vec3 L = surfaceToLight.L;
+   float NdotL = dot(surface.N, L);
+   vec3 profile = vec3(1.0, 0.45, 0.25);
+   vec3 w = profile * (0.15 + 0.35 * surface.sss);
+   // Green's wrapped diffuse, energy kept: (N.L + w) / (1 + w)^2.
+   vec3 wrapped = saturate((vec3(NdotL) + w) / ((1.0 + w) * (1.0 + w)));
+   float lambert = saturate(NdotL);
+
+   vec3 standard = evaluateStandardBRDF(surface, surfaceToLight);
+   vec3 F = F_Schlick(surface.f0, surfaceToLight.HdotV);
+   vec3 diffuseBRDF = (1.0 - F) * surface.baseColor.rgb * surface.ao * M_HALFPI_F;
+   vec3 light = standard * lambert * shadow;
+   light += diffuseBRDF * max(wrapped - vec3(lambert), vec3(0.0)) * sqrt(saturate(shadow));
+
+   // Through thin skin, where the light grazes the far side.
+   vec3 Lt = normalize(L + surface.N * 0.25);
+   float VdotLt = saturate(dot(surface.V, -Lt));
+   float thin = surface.sss * surface.sss * 0.25;
+   float graze = saturate(1.0 - abs(NdotL + 0.3) / 0.6);
+   light += surface.baseColor.rgb * profile * (thin * pow(VdotLt, 6.0) * graze);
+   return light;
+}
+
 vec3 getDirectionalLight(Surface surface, SurfaceToLight surfaceToLight, vec3 lightColor, float lightIntensity, float shadow)
 {
    float lightfloor = captureLightFloor;
@@ -316,6 +369,8 @@ vec3 getDirectionalLight(Surface surface, SurfaceToLight surfaceToLight, vec3 li
       
    if (surface.hair)
       return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity, lightfloor);
+   if (surface.skin)
+      return evaluateSkinBRDF(surface, surfaceToLight, shadow) * lightColor * max(lightIntensity, lightfloor);
 
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    vec3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
@@ -336,6 +391,8 @@ vec3 getPunctualLight(Surface surface, SurfaceToLight surfaceToLight, vec3 light
    
    if (surface.hair)
       return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity * attenuation, lightfloor);
+   if (surface.skin)
+      return evaluateSkinBRDF(surface, surfaceToLight, shadow) * lightColor * max(lightIntensity * attenuation, lightfloor);
 
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    vec3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
@@ -358,6 +415,8 @@ vec3 getSpotlight(Surface surface, SurfaceToLight surfaceToLight, vec3 lightColo
    
    if (surface.hair)
       return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity * attenuation, lightfloor);
+   if (surface.skin)
+      return evaluateSkinBRDF(surface, surfaceToLight, shadow) * lightColor * max(lightIntensity * attenuation, lightfloor);
 
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    vec3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
@@ -398,7 +457,7 @@ vec4 compute4Lights( Surface surface,
                      vec4 vectorLightingColor,
                      float  vectorLightBrightness )
 {
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    {
       return surface.baseColor;
    } 
@@ -580,7 +639,7 @@ vec4 computeForwardProbes(Surface surface,
     vec3 wsEyePos, float skylightCubemapIdx, int SkylightDamp, sampler2D BRDFTexture, sampler2D WetnessTexture, float accumTime, float dampness,
 	samplerCubeArray irradianceCubemapAR, samplerCubeArray specularCubemapAR)
 {
-   if (getFlag(surface.matFlag, 2))
+   if (ignoreLightingFlag(surface.matFlag))
    {
       return vec4(0,0,0,surface.baseColor.a);
    }
