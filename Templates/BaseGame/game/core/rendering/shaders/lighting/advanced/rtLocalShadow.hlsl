@@ -206,6 +206,33 @@ float rtLocalShadow(float3 position, float3 normal, float3 lightPos)
    return query.CommittedStatus() != COMMITTED_NOTHING ? 0.0 : 1.0;
 }
 
+// On Metal, one trace of rtLocalShadowHair into @a scene, with a query
+// object of its own: the nearest hit's distance and instance into @a t and
+// @a inst. Elsewhere one query object serves both scenes, but SPIRV-Cross's
+// Metal declared it inside the first scene's branch and the second didn't
+// compile (every point and spot light in RT mode failed on Metal).
+#ifdef TORQUE_METAL
+#define RT_LOCAL_HAIR_TRACE_(scene, r, t, inst) \
+   { \
+      RayQuery<RAY_FLAG_NONE> query; \
+      query.TraceRayInline(scene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), r); \
+      while (query.Proceed()) \
+      { \
+         /* Not a triangle: a see-through hair strand's swept sphere, which */ \
+         /* casts these lights' shadows whole, as its ribbons do. */ \
+         if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE || \
+             rtShadowAlphaPasses(RT_HIT_GROUP_INDEX(query, Candidate), query.CandidatePrimitiveIndex(), \
+                                 query.CandidateTriangleBarycentrics())) \
+            query.CommitNonOpaqueTriangleHit(); \
+      } \
+      if (query.CommittedStatus() != COMMITTED_NOTHING) \
+      { \
+         t = query.CommittedRayT(); \
+         inst = RT_HIT_GROUP_INDEX(query, Committed); \
+      } \
+   }
+#endif
+
 // How much of the light at @a lightPos reaches hair at @a position: strands
 // in the way (hair instances) let a share through each, as light scatters on
 // through hair, up to RT_HAIR_SHADOW_CROSSINGS of them (as RT mode's sun,
@@ -229,7 +256,9 @@ float rtLocalShadowHair(float3 position, float3 normal, float3 lightPos)
    if (!all(isfinite(ray.Origin)) || !all(isfinite(ray.Direction)) || isnan(ray.TMax))
       return 1.0;
    float visibility = 1.0;
+#ifndef TORQUE_METAL
    RayQuery<RAY_FLAG_NONE> query;
+#endif
    [loop]
    for (int k = 0; k <= RT_HAIR_SHADOW_CROSSINGS; k++)
    {
@@ -241,6 +270,12 @@ float rtLocalShadowHair(float3 position, float3 normal, float3 lightPos)
       {
          RayDesc r = ray;
          r.TMax = t;
+#ifdef TORQUE_METAL
+         if (s == 0)
+            RT_LOCAL_HAIR_TRACE_(rtDynamicScene, r, t, instanceIndex)
+         else
+            RT_LOCAL_HAIR_TRACE_(rtScene, r, t, instanceIndex)
+#else
          if (s == 0)
             query.TraceRayInline(rtDynamicScene, RAY_FLAG_NONE, rtLocalShadowMask(ray.Direction), r);
          else
@@ -259,6 +294,7 @@ float rtLocalShadowHair(float3 position, float3 normal, float3 lightPos)
             t = query.CommittedRayT();
             instanceIndex = RT_HIT_GROUP_INDEX(query, Committed);
          }
+#endif
       }
       if (instanceIndex == 0xFFFFFFFFu)
          return visibility;
