@@ -1334,6 +1334,8 @@ void ScatterSky::_interpolateColors()
       LinearColorF grey( mLerp( 0.64f, 0.40f, dark ), mLerp( 0.67f, 0.42f, dark ), mLerp( 0.71f, 0.46f, dark ), 1.0f );
       const F32 horizon = mFogColor.red * 0.3f + mFogColor.green * 0.5f + mFogColor.blue * 0.2f;
       mWxGrey = grey * ( horizon / 0.67f );
+      // (the horizon read is the day's scattering: at night the cloud has no light behind it)
+      mWxGrey *= mLerp( 1.0f, 0.08f, mClampF( mCurves[3].getVal( mTimeOfDay ), 0.0f, 1.0f ) );
       mWxGrey.alpha = 1.0f;
 
       const F32 sunLum = mSunColor.red * 0.3f + mSunColor.green * 0.5f + mSunColor.blue * 0.2f;
@@ -1353,10 +1355,23 @@ void ScatterSky::_interpolateColors()
    moonTemp.interpolate( mNightColor, mMoonTint, mCurves[4].getVal( mTimeOfDay ) );
    nightTemp.interpolate( mMoonTint, mNightColor, mCurves[4].getVal( mTimeOfDay ) );
 
-   mFogColor.interpolate( mFogColor, mNightFogColor, mCurves[3].getVal( mTimeOfDay ) );//mNightInterpolant );
+   // Weather at night: no moon or starlight through the cloud, so the night's fog and sky light go dark with
+   // it (the rain's fog thickens over the sky: lit with the clear night's fog colour, a storm's sky read as dusk)
+   LinearColorF nightFog = mNightFogColor, nightAmbient = mNightColor;
+   if ( mWxOvercast > 0.0f )
+   {
+      const F32 dark = mClampF( mWxRain + 0.4f * mWxSnow, 0.0f, 1.0f );
+      const F32 fogScale = mLerp( 1.0f, mLerp( 0.45f, 0.18f, dark ), mWxOvercast );
+      const F32 ambientScale = mLerp( 1.0f, mLerp( 0.7f, 0.5f, dark ), mWxOvercast );
+      nightFog *= fogScale;
+      nightAmbient *= ambientScale;
+      nightFog.alpha = nightAmbient.alpha = 1.0f;
+   }
+
+   mFogColor.interpolate( mFogColor, nightFog, mCurves[3].getVal( mTimeOfDay ) );//mNightInterpolant );
    mFogColor.alpha = 1.0f;
 
-   mAmbientColor.interpolate( mAmbientColor, mNightColor, mCurves[3].getVal( mTimeOfDay ) );//mNightInterpolant );
+   mAmbientColor.interpolate( mAmbientColor, nightAmbient, mCurves[3].getVal( mTimeOfDay ) );//mNightInterpolant );
    mSunColor.interpolate( mSunColor, mMoonTint, mCurves[3].getVal( mTimeOfDay ) );//mNightInterpolant );
 }
 
