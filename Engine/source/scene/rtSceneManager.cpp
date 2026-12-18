@@ -48,6 +48,8 @@
 #include "T3D/fx/groundCover.h"
 #include "T3D/hairStrands.h"
 #include "scene/rtPathTrace.h"
+#include "environment/weatherState.h"
+#include "materials/materialManager.h"
 #include "forest/forest.h"
 #include "forest/forestDataFile.h"
 #include "forest/ts/tsForestItemData.h"
@@ -3247,6 +3249,11 @@ bool RTSceneManager::setHitTableConsts(GFXShader* shader, GFXShaderConstBuffer* 
    consts->setSafe(shader->getShaderConstHandle("$rtSlotCount"), (S32)mHitTables.slotCount);
    consts->setSafe(shader->getShaderConstHandle("$rtMaterialCount"), (S32)mHitTables.materialCount);
    consts->setSafe(shader->getShaderConstHandle("$rtTablesValid"), (S32)valid);
+   // The weather, as the raster's surfaces have it (rtScene.hlsl's rtWeatherSurface)
+   const WeatherState* ws = WeatherState::getClient();
+   const Point2F cover = ws ? ws->getSnowCover() : Point2F::Zero;
+   consts->setSafe(shader->getShaderConstHandle("$rtWeather"),
+                   Point4F(MATMGR->getDampnessClamped(), ws ? ws->getWetness() : 0.0f, cover.x, cover.y));
    return valid;
 }
 

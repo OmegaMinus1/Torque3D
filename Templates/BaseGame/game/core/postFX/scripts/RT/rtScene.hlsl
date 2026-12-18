@@ -35,6 +35,10 @@ uniform int rtInstanceCount;
 uniform int rtSlotCount;
 uniform int rtMaterialCount;
 uniform int rtTablesValid;
+// The weather (WeatherState), as the raster's surfaces get it: x the dampness every surface darkens and smooths
+// by (lighting.hlsl's dampen), y how wet the ground is (the terrain's puddles), z how much snow lies on the terrain
+// and w its snow line (world z, m).
+uniform float4 rtWeather;
 
 // The device's bindless table of every texture.
 Texture2D rtTextures[] : register(t0, space2);
@@ -582,6 +586,68 @@ float3 rtTerrainDetail(uint64_t detail, float2 uv, float3 position, float coneWi
    return sum;
 }
 
+// The raster's weather on a surface (WeatherState): lighting.hlsl's dampen on every surface, and on the terrain
+// terrain/wetGround.hlsl's puddles (without rain's rings) and terrain/snowCover.hlsl's snow. Same numbers.
+float rtWetHash(float k, float salt)
+{
+   float3 p = frac(float3(k * 0.1031, k * 0.1030 + salt, k * 0.0973 + salt * 0.37));
+   p += dot(p, p.yzx + 33.33);
+   return frac((p.x + p.y) * p.z);
+}
+
+float rtWetNoise1(float2 p)
+{
+   const float2 i = floor(p);
+   float2 f = frac(p);
+   f = f * f * (3.0 - 2.0 * f);
+   const float k = i.x * 57.0 + i.y * 113.0;
+   const float a = rtWetHash(k, 0.17), b = rtWetHash(k + 57.0, 0.17);
+   const float c = rtWetHash(k + 113.0, 0.17), d = rtWetHash(k + 170.0, 0.17);
+   return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+void rtWeatherSurface(inout RTSurface s)
+{
+   // Damp: darker, smoother, never rougher
+   const float damp = rtWeather.x;
+   if (damp > 0.0)
+   {
+      s.roughness = min(s.roughness, lerp(s.roughness, 0.18, damp * 0.85));
+      s.baseColor *= lerp(1.0, 0.62, damp);
+   }
+   if ((s.flags & RT_MAT_TERRAIN) == 0)
+      return;
+   const float upness = s.Ng.z;   // (the terrain's own normal, no detail bumps)
+
+   // Puddles on flat ground, more the wetter
+   const float wet = rtWeather.y;
+   if (wet > 0.0)
+   {
+      const float flatness = smoothstep(0.95, 0.99, upness);
+      const float lvl = lerp(0.72, 0.5, wet);
+      const float2 q = s.P.xy / 9.0;
+      const float n = rtWetNoise1(q) * 0.65 + rtWetNoise1(q * 2.13 + 7.3) * 0.35;
+      const float puddle = smoothstep(lvl, lvl + 0.06, n) * flatness * min(wet * 2.0, 1.0);
+      s.roughness = lerp(s.roughness, 0.03, puddle);
+      s.baseColor *= lerp(1.0, 0.55, puddle);
+      s.N = normalize(lerp(s.N, float3(0, 0, 1), puddle));
+   }
+
+   // Snow over a ragged snow line, on ground facing up enough
+   const float cover = rtWeather.z;
+   if (cover > 0.0)
+   {
+      const float3 p = s.P;
+      const float r = sin(p.x * 0.021 + sin(p.y * 0.013) * 2.0) * sin(p.y * 0.019 - p.x * 0.007) * 6.0
+                    + sin(p.x * 0.17 + p.y * 0.11) * 1.2;
+      const float high = smoothstep(rtWeather.w - 2.0, rtWeather.w + 2.0, p.z + r);
+      const float snow = cover * high * smoothstep(0.38, 0.68, upness);
+      s.baseColor = lerp(s.baseColor, float3(0.86, 0.88, 0.92), snow);
+      s.roughness = lerp(s.roughness, 0.55, snow);
+      s.N = normalize(lerp(s.N, s.Ng, snow * 0.8));
+   }
+}
+
 RTSurface rtGetSurface(RTHitInput hit)
 {
    RTSurface s;
@@ -748,6 +814,7 @@ RTSurface rtGetSurface(RTHitInput hit)
          s.N = normalize(mapped);
    }
    s.flags = mat.flags;
+   rtWeatherSurface(s);
    s.valid = true;
    return s;
 }
