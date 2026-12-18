@@ -85,7 +85,16 @@ public:
 
    void onImageChanged() {}
 
+   /// Client only, from WeatherState each tick: how overcast and how hard it rains (0 .. 1).
+   /// The cloud closes over the sky and darkens; 0 is the layer as set.
+   void setWeather( F32 overcast, F32 rain ) { mWxOvercast = mClampF( overcast, 0.0f, 1.0f ); mWxRain = mClampF( rain, 0.0f, 1.0f ); }
+
 protected:
+
+   F32 _coverageNow() const { return mLerp( mCoverage, 1.0f, mWxOvercast ); }
+
+   F32 mWxOvercast;   ///< WeatherState's, client only, not networked or saved
+   F32 mWxRain;
 
    void _initBuffers();
 

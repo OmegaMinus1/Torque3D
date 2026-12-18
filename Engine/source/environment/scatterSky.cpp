@@ -183,6 +183,12 @@ ScatterSky::ScatterSky()
 
    mColorizeAmt = 0;
    mColorize.set(0,0,0);
+
+   mWxOvercast = 0.0f;
+   mWxRain = 0.0f;
+   mWxSnow = 0.0f;
+   mWxGrey.set( 0.0f, 0.0f, 0.0f, 1.0f );
+   mWeatherSC = NULL;
 }
 
 ScatterSky::~ScatterSky()
@@ -259,7 +265,8 @@ void ScatterSky::_conformLights()
       lightDirection = -mMoonLightDir;
 
    mLight->setDirection( -lightDirection );
-   mLight->setBrightness( brightness * mBrightness );
+   // Through cloud the sun comes in at a fifth
+   mLight->setBrightness( brightness * mBrightness * ( 1.0f - 0.8f * mWxOvercast ) );
    mLightDir = lightDirection;
 
    // Have to do interpolation
@@ -288,6 +295,19 @@ void ScatterSky::submitLights( LightManager *lm, bool staticLighting )
 
    // The sun is a special light and needs special registration.
    lm->setSpecialLight( LightManager::slSunLightType, mLight );
+}
+
+void ScatterSky::setWeather( F32 overcast, F32 rain, F32 snow )
+{
+   overcast = mClampF( overcast, 0.0f, 1.0f );
+   rain = mClampF( rain, 0.0f, 1.0f );
+   snow = mClampF( snow, 0.0f, 1.0f );
+   if ( mFabs( overcast - mWxOvercast ) < 1e-4f && mFabs( rain - mWxRain ) < 1e-4f && mFabs( snow - mWxSnow ) < 1e-4f )
+      return;
+   mWxOvercast = overcast;
+   mWxRain = rain;
+   mWxSnow = snow;
+   mDirty = true;
 }
 
 void ScatterSky::setAzimuth( F32 azimuth )
@@ -758,6 +778,7 @@ bool ScatterSky::_initShader()
    mNightInterpolantAndExposureSC = mShader->getShaderConstHandle( "$nightInterpAndExposure" );
    mUseCubemapSC = mShader->getShaderConstHandle( "$useCubemap" );
    mColorizeSC = mShader->getShaderConstHandle( "$colorize" );
+   mWeatherSC = mShader->getShaderConstHandle( "$weather" );
 
    return true;
 }
@@ -1079,6 +1100,7 @@ void ScatterSky::_render( ObjectRenderInst *ri, SceneRenderState *state, BaseMat
    mShaderConsts->setSafe( mInverseWavelengthSC, invWavelength );
    mShaderConsts->setSafe( mNightInterpolantAndExposureSC, Point2F( mExposure, mNightInterpolant ) );
    mShaderConsts->setSafe( mColorizeSC, mColorize*mColorizeAmt );
+   mShaderConsts->setSafe( mWeatherSC, Point4F( mWxGrey.red, mWxGrey.green, mWxGrey.blue, mWxOvercast ) );
 
    if ( GFXDevice::getWireframe() )
    {
@@ -1277,6 +1299,27 @@ void ScatterSky::_interpolateColors()
    mAmbientColor *= mAmbientScale;
    mSunColor *= mSunScale;
    mFogColor *= mFogScale;
+
+   // Weather: the sky and the fog go grey as it clouds over, darker in rain,
+   // the sun's light greys too and the sky's light comes up a little. The grey is scaled by
+   // this sky's own horizon brightness, so a sky set bright or dim stays as bright or dim overcast.
+   if ( mWxOvercast > 0.0f )
+   {
+      const F32 oc = mWxOvercast;
+      const F32 dark = mClampF( mWxRain + 0.4f * mWxSnow, 0.0f, 1.0f );
+      LinearColorF grey( mLerp( 0.64f, 0.40f, dark ), mLerp( 0.67f, 0.42f, dark ), mLerp( 0.71f, 0.46f, dark ), 1.0f );
+      const F32 horizon = mFogColor.red * 0.3f + mFogColor.green * 0.5f + mFogColor.blue * 0.2f;
+      mWxGrey = grey * ( horizon / 0.67f );
+      mWxGrey.alpha = 1.0f;
+
+      const F32 sunLum = mSunColor.red * 0.3f + mSunColor.green * 0.5f + mSunColor.blue * 0.2f;
+      LinearColorF sunGrey( sunLum * 0.97f, sunLum * 0.99f, sunLum * 1.03f, mSunColor.alpha );
+      mSunColor.interpolate( mSunColor, sunGrey, oc );
+
+      LinearColorF fogTo = mWxGrey;
+      mFogColor.interpolate( mFogColor, fogTo, oc * 0.92f );
+      mAmbientColor *= 1.0f + 0.3f * oc;
+   }
 
    mMieScattering = (mCurves[1].getVal( mTimeOfDay) * mSunSize ); //Scale the size of the sun's disk
 

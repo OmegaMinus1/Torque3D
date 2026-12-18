@@ -38,6 +38,7 @@ uniform float2 nightInterpAndExposure;
 uniform float useCubemap;
 uniform float3 lightDir;
 uniform float3 sunDir;
+uniform float4 weather;   // xyz: the overcast sky's grey; w: how overcast (WeatherState)
 
 float4 main( Conn In ) : TORQUE_TARGET0
 { 
@@ -50,13 +51,16 @@ float4 main( Conn In ) : TORQUE_TARGET0
 
    float fMiePhase = 1.5 * ((1.0 - g2) / (2.0 + g2)) * (1.0 + fCos2) / pow(abs(1.0 + g2 - 2.0*g*fCos), 1.5);
    
-   float4 color = In.rayleighColor + fMiePhase * In.mieColor;
+   // overcast: no sun's glow through cloud, the sky grey and the stars hidden
+   float4 color = In.rayleighColor + fMiePhase * In.mieColor * (1.0 - weather.w);
+   color.rgb = lerp( color.rgb, weather.rgb, weather.w * 0.92 );
    color.a = color.b;
   
    float4 Out; 
    
    float4 nightSkyColor = TORQUE_TEXCUBE(nightSky, -In.v3Direction);
    nightSkyColor = lerp( nightColor, nightSkyColor, useCubemap );
+   nightSkyColor.rgb = lerp( nightSkyColor.rgb, weather.rgb * 0.06, weather.w * 0.92 );
    
    Out = lerp( color, nightSkyColor, nightInterpAndExposure.y );
    

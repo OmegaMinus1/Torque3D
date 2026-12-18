@@ -1,0 +1,477 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#include "platform/platform.h"
+#include "environment/weatherState.h"
+
+#include "console/consoleTypes.h"
+#include "console/engineAPI.h"
+#include "console/typeValidators.h"
+#include "core/stream/bitStream.h"
+#include "T3D/gameBase/processList.h"
+#include "scene/sceneManager.h"
+#include "scene/sceneContainer.h"
+#include "environment/scatterSky.h"
+#include "environment/cloudLayer.h"
+#include "materials/materialManager.h"
+
+WeatherState *WeatherState::smClient = NULL;
+WeatherState *WeatherState::smServer = NULL;
+
+IMPLEMENT_CO_NETOBJECT_V1( WeatherState );
+
+ConsoleDocClass( WeatherState,
+   "@brief The level's weather as one value: 0 clear, 0.5 overcast, 1 rain (or snow).\n\n"
+   "Greys the ScatterSky and CloudLayers as it clouds over, dims the sun, closes in the fog, and wets the "
+   "materials (their dampness) while it rains, drying slowly after. Drives the level's own objects, blending "
+   "from what each was set to and giving it back when the weather clears.\n\n"
+   "@tsexample\n"
+   "new WeatherState(theWeather)\n"
+   "{\n"
+   "   weather = \"0.3\";\n"
+   "};\n"
+   "theWeather.setWeather(1, 20); // rain in 20 seconds\n"
+   "@endtsexample\n\n"
+   "@ingroup enviroMisc"
+);
+
+namespace
+{
+   inline F32 wxSmoothStep( F32 a, F32 b, F32 x )
+   {
+      F32 t = mClampF( ( x - a ) / ( b - a ), 0.0f, 1.0f );
+      return t * t * ( 3.0f - 2.0f * t );
+   }
+}
+
+WeatherState::WeatherState()
+{
+   mWeather = 0.0f;
+   mSnow = 0.0f;
+   mWetTime = 6.0f;
+   mDryTime = 360.0f;
+   mDriveSky = true;
+   mDriveClouds = true;
+   mDriveFog = true;
+   mDriveDampness = true;
+
+   mCurrent = 0.0f;
+   mBlendLeft = 0.0f;
+   mWetNow = 0.0f;
+   mWetSet = false;
+   mNight = 0.0f;
+   mFindTicks = 0;
+
+   mFogSeen = false;
+   mFogBase = 0.0f;
+   mFogLast = 0.0f;
+   mDampSeen = false;
+   mDampBase = 0.0f;
+   mDampLast = 0.0f;
+
+   mNetFlags.set( Ghostable | ScopeAlways );
+   mTypeMask |= EnvironmentObjectType;
+}
+
+WeatherState::~WeatherState()
+{
+}
+
+void WeatherState::initPersistFields()
+{
+   docsURL;
+   addGroup( "Weather" );
+
+      addProtectedFieldV( "weather", TypeRangedF32, Offset( mWeather, WeatherState ), &_setWeatherField, &defaultProtectedGetFn,
+         &CommonValidators::NormalizedFloat, "0 clear, 0.5 overcast, 1 rain (or snow). Setting it here changes the weather at once; "
+         "setWeather(value, seconds) moves it over time." );
+
+      addFieldV( "snow", TypeRangedF32, Offset( mSnow, WeatherState ), &CommonValidators::NormalizedFloat,
+         "0: what falls is rain; 1: snow (no wetting). In between, some of each." );
+
+      addFieldV( "wetTime", TypeRangedF32, Offset( mWetTime, WeatherState ), &CommonValidators::PositiveFloat,
+         "Seconds: how quickly things get wet in rain (the time constant)." );
+
+      addFieldV( "dryTime", TypeRangedF32, Offset( mDryTime, WeatherState ), &CommonValidators::PositiveFloat,
+         "Seconds to dry from soaked under cloud or at night; about a quarter of that in clear sunshine." );
+
+   endGroup( "Weather" );
+
+   addGroup( "Drives" );
+
+      addField( "driveSky", TypeBool, Offset( mDriveSky, WeatherState ), "Grey the ScatterSky and dim its sun as it clouds over." );
+      addField( "driveClouds", TypeBool, Offset( mDriveClouds, WeatherState ), "Close and darken the CloudLayers as it clouds over." );
+      addField( "driveFog", TypeBool, Offset( mDriveFog, WeatherState ), "Bring the level's fog closer as it clouds over and rains." );
+      addField( "driveDampness", TypeBool, Offset( mDriveDampness, WeatherState ), "Wet the materials (dampness) while it rains, drying after." );
+
+   endGroup( "Drives" );
+
+   Parent::initPersistFields();
+}
+
+bool WeatherState::_setWeatherField( void *object, const char *index, const char *data )
+{
+   WeatherState *ws = static_cast<WeatherState*>( object );
+   ws->setWeather( dAtof( data ), 0.0f );
+   return false;
+}
+
+void WeatherState::inspectPostApply()
+{
+   Parent::inspectPostApply();
+   setMaskBits( WeatherMask );
+}
+
+bool WeatherState::onAdd()
+{
+   if ( !Parent::onAdd() )
+      return false;
+
+   setGlobalBounds();
+   resetWorldBox();
+   addToScene();
+
+   if ( isServerObject() )
+   {
+      mCurrent = mWeather;
+      mBlendLeft = 0.0f;
+      if ( !smServer )
+         smServer = this;
+   }
+   else if ( !smClient )
+      smClient = this;
+
+   setProcessTick( true );
+   return true;
+}
+
+void WeatherState::onRemove()
+{
+   if ( isClientObject() )
+      _giveBack();
+
+   if ( smClient == this )
+      smClient = NULL;
+   if ( smServer == this )
+      smServer = NULL;
+
+   removeFromScene();
+   Parent::onRemove();
+}
+
+U32 WeatherState::packUpdate( NetConnection *conn, U32 mask, BitStream *stream )
+{
+   U32 retMask = Parent::packUpdate( conn, mask, stream );
+
+   if ( stream->writeFlag( mask & WeatherMask ) )
+   {
+      stream->write( mCurrent );
+      stream->write( mWeather );
+      stream->write( mBlendLeft );
+      stream->write( mSnow );
+      stream->write( mWetTime );
+      stream->write( mDryTime );
+      stream->writeFlag( mDriveSky );
+      stream->writeFlag( mDriveClouds );
+      stream->writeFlag( mDriveFog );
+      stream->writeFlag( mDriveDampness );
+   }
+
+   return retMask;
+}
+
+void WeatherState::unpackUpdate( NetConnection *conn, BitStream *stream )
+{
+   Parent::unpackUpdate( conn, stream );
+
+   if ( stream->readFlag() )   // WeatherMask
+   {
+      stream->read( &mCurrent );
+      stream->read( &mWeather );
+      stream->read( &mBlendLeft );
+      stream->read( &mSnow );
+      stream->read( &mWetTime );
+      stream->read( &mDryTime );
+
+      const bool sky = stream->readFlag();
+      const bool clouds = stream->readFlag();
+      const bool fog = stream->readFlag();
+      const bool damp = stream->readFlag();
+
+      // A drive turned off gives its object back as the level set it
+      if ( ( mDriveSky && !sky ) || ( mDriveClouds && !clouds ) || ( mDriveFog && !fog ) || ( mDriveDampness && !damp ) )
+         _giveBack();
+
+      mDriveSky = sky;
+      mDriveClouds = clouds;
+      mDriveFog = fog;
+      mDriveDampness = damp;
+   }
+}
+
+void WeatherState::setWeather( F32 target, F32 seconds )
+{
+   mWeather = mClampF( target, 0.0f, 1.0f );
+   mBlendLeft = getMax( seconds, 0.0f );
+   if ( mBlendLeft <= 0.0f )
+      mCurrent = mWeather;
+   if ( isServerObject() )
+      setMaskBits( WeatherMask );
+}
+
+F32 WeatherState::getOvercast() const
+{
+   return wxSmoothStep( 0.0f, 0.6f, mCurrent );
+}
+
+F32 WeatherState::getPrecip() const
+{
+   return wxSmoothStep( 0.45f, 1.0f, mCurrent );
+}
+
+F32 WeatherState::getRainAmount() const
+{
+   return getPrecip() * ( 1.0f - mSnow );
+}
+
+F32 WeatherState::getSnowfallAmount() const
+{
+   return getPrecip() * mSnow;
+}
+
+void WeatherState::processTick( const Move *move )
+{
+   Parent::processTick( move );
+
+   const F32 dt = TickSec;
+
+   // On the way to the target: the same straight line on both sides (the client starts from the server's
+   // value each update, so the two never drift apart for long)
+   if ( mBlendLeft > 0.0f )
+   {
+      const F32 step = getMin( dt, mBlendLeft );
+      mCurrent += ( mWeather - mCurrent ) * ( step / mBlendLeft );
+      mBlendLeft -= step;
+      if ( mBlendLeft <= 0.0f )
+      {
+         mBlendLeft = 0.0f;
+         mCurrent = mWeather;
+      }
+   }
+   else
+      mCurrent = mWeather;
+
+   if ( mFindTicks == 0 )
+      _findObjects();
+   mFindTicks = ( mFindTicks + 1 ) % 32;
+
+   _readNight();
+   _wetTick( dt );
+
+   if ( isClientObject() )
+      _push();
+}
+
+// WetTick: up toward the rain over wetTime (a time constant); when it stops or eases, down
+// toward it in a straight line, dryTime from soaked under cloud or at night, four times as quick in full sun
+void WeatherState::_wetTick( F32 dt )
+{
+   const F32 r = getRainAmount();
+   if ( !mWetSet )
+   {
+      mWetNow = r;
+      mWetSet = true;
+      return;
+   }
+
+   if ( r >= mWetNow )
+      mWetNow += ( r - mWetNow ) * ( 1.0f - mExp( -dt / getMax( mWetTime, 0.01f ) ) );
+   else
+   {
+      const F32 sun = ( 1.0f - mNight ) * ( 1.0f - getOvercast() );
+      const F32 rate = ( 1.0f + 3.0f * sun ) / getMax( mDryTime, 0.01f );
+      mWetNow = getMax( r, mWetNow - rate * dt );
+   }
+
+   if ( mWetNow < 0.002f )
+      mWetNow = 0.0f;
+}
+
+void WeatherState::_findObjects()
+{
+   mSkies.clear();
+   mClouds.clear();
+
+   SceneContainer *container = getContainer();
+   if ( !container )
+      return;
+
+   Vector<SceneObject*> found;
+   container->findObjectList( EnvironmentObjectType, &found );
+   for ( U32 i = 0; i < found.size(); i++ )
+   {
+      if ( ScatterSky *sky = dynamic_cast<ScatterSky*>( found[i] ) )
+         mSkies.push_back( sky );
+      else if ( CloudLayer *cl = dynamic_cast<CloudLayer*>( found[i] ) )
+         mClouds.push_back( cl );
+   }
+}
+
+// Night from the first sky's sun: day while it's over the horizon, night once it's 6 degrees under
+void WeatherState::_readNight()
+{
+   for ( U32 i = 0; i < mSkies.size(); i++ )
+   {
+      if ( mSkies[i].isNull() )
+         continue;
+      const F32 h = mSin( mDegToRad( mSkies[i]->getElevation() ) );
+      mNight = 1.0f - wxSmoothStep( -0.1f, 0.05f, h );
+      return;
+   }
+   mNight = 0.0f;
+}
+
+void WeatherState::_push()
+{
+   const F32 oc = getOvercast();
+   const F32 rain = getRainAmount();
+   const F32 snow = getSnowfallAmount();
+
+   if ( mDriveSky )
+      for ( U32 i = 0; i < mSkies.size(); i++ )
+         if ( !mSkies[i].isNull() )
+            mSkies[i]->setWeather( oc, rain, snow );
+
+   if ( mDriveClouds )
+      for ( U32 i = 0; i < mClouds.size(); i++ )
+         if ( !mClouds[i].isNull() )
+            mClouds[i]->setWeather( oc, rain );
+
+   // The fog: the haze is mix(1, 0.4, overcast) x mix(1, 0.5, precip) as far, so the density over that.
+   // Whatever else sets the density (the LevelInfo) becomes the new base the next time it's seen changed.
+   SceneManager *sm = getSceneManager();
+   if ( mDriveFog && sm )
+   {
+      FogData fog = sm->getFogData();
+      if ( !mFogSeen || mFabs( fog.density - mFogLast ) > 1e-7f )
+      {
+         mFogBase = fog.density;
+         mFogSeen = true;
+      }
+      const F32 nearer = mLerp( 1.0f, 0.4f, oc ) * mLerp( 1.0f, 0.5f, getPrecip() );
+      fog.density = mFogBase / nearer;
+      mFogLast = fog.density;
+      sm->setFogData( fog );
+   }
+
+   // The materials' dampness: the level's as the least, the wetness over it
+   if ( mDriveDampness && MATMGR )
+   {
+      const F32 cur = MATMGR->getDampness();
+      if ( !mDampSeen || mFabs( cur - mDampLast ) > 1e-6f )
+      {
+         mDampBase = cur;
+         mDampSeen = true;
+      }
+      const F32 out = getMax( mDampBase, mWetNow );
+      MATMGR->setDampness( out );
+      mDampLast = out;
+   }
+}
+
+void WeatherState::_giveBack()
+{
+   for ( U32 i = 0; i < mSkies.size(); i++ )
+      if ( !mSkies[i].isNull() )
+         mSkies[i]->setWeather( 0.0f, 0.0f, 0.0f );
+   for ( U32 i = 0; i < mClouds.size(); i++ )
+      if ( !mClouds[i].isNull() )
+         mClouds[i]->setWeather( 0.0f, 0.0f );
+
+   SceneManager *sm = getSceneManager();
+   if ( mFogSeen && sm )
+   {
+      FogData fog = sm->getFogData();
+      if ( mFabs( fog.density - mFogLast ) <= 1e-7f )
+         fog.density = mFogBase;
+      sm->setFogData( fog );
+      mFogSeen = false;
+   }
+
+   if ( mDampSeen && MATMGR )
+   {
+      if ( mFabs( MATMGR->getDampness() - mDampLast ) <= 1e-6f )
+         MATMGR->setDampness( mDampBase );
+      mDampSeen = false;
+   }
+}
+
+//-----------------------------------------------------------------------------
+
+DefineEngineMethod( WeatherState, setWeather, void, ( F32 value, F32 seconds ), ( 0.0f ),
+   "Move the weather to value (0 clear, 0.5 overcast, 1 rain or snow) over seconds (0: at once).\n" )
+{
+   object->setWeather( value, seconds );
+}
+
+DefineEngineMethod( WeatherState, getWeather, F32, (), , "The weather now (0 .. 1), on its way to the target.\n" )
+{
+   return object->getWeather();
+}
+
+DefineEngineMethod( WeatherState, getOvercast, F32, (), , "How overcast, 0 .. 1.\n" )
+{
+   return object->getOvercast();
+}
+
+DefineEngineMethod( WeatherState, getPrecip, F32, (), , "How hard it rains or snows, 0 .. 1.\n" )
+{
+   return object->getPrecip();
+}
+
+DefineEngineMethod( WeatherState, getRainAmount, F32, (), , "How hard it rains, 0 .. 1.\n" )
+{
+   return object->getRainAmount();
+}
+
+DefineEngineMethod( WeatherState, getSnowfallAmount, F32, (), , "How hard it snows, 0 .. 1.\n" )
+{
+   return object->getSnowfallAmount();
+}
+
+DefineEngineMethod( WeatherState, getWetness, F32, (), , "How wet things are, 0 .. 1: up with the rain, drying slowly after.\n" )
+{
+   return object->getWetness();
+}
+
+DefineEngineMethod( WeatherState, report, void, (), , "Print the weather's numbers to the console.\n" )
+{
+   Con::printf( "weather: %s now %.3f (to %.3f), overcast %.3f, precip %.3f, rain %.3f, snow %.3f, wet %.3f, night %.2f",
+      object->isServerObject() ? "server" : "client", object->getWeather(), object->getTarget(), object->getOvercast(),
+      object->getPrecip(), object->getRainAmount(), object->getSnowfallAmount(), object->getWetness(), object->getNight() );
+}
+
+DefineEngineFunction( getClientWeatherState, S32, (), , "The client's WeatherState's id, or 0 if the level has none.\n" )
+{
+   WeatherState *ws = WeatherState::getClient();
+   return ws ? ws->getId() : 0;
+}

@@ -1,0 +1,136 @@
+//-----------------------------------------------------------------------------
+// Copyright (c) Torque3D contributors
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to
+// deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+// sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+// IN THE SOFTWARE.
+//-----------------------------------------------------------------------------
+
+#ifndef _WEATHERSTATE_H_
+#define _WEATHERSTATE_H_
+
+#ifndef _SCENEOBJECT_H_
+#include "scene/sceneObject.h"
+#endif
+
+class ScatterSky;
+class CloudLayer;
+
+/// The level's weather as one value:
+/// 0 clear, 0.5 overcast, 1 rain (or snow, with `snow` at 1).
+///
+/// Everything else is worked out from it:
+///  - overcast  smoothstep(0, 0.6, weather): the ScatterSky and CloudLayers grey over, the sun dims to a fifth,
+///              the fog closes in
+///  - precip    smoothstep(0.45, 1, weather), split into rain and snowfall by `snow`
+///  - wetness   up with the rain over a few seconds (wetTime), drying back over dryTime seconds when it stops or
+///              eases, about four times as quick in sunshine; drives the materials' dampness (MATMGR)
+///
+/// It drives the level's own objects rather than replacing them: each pushed value is blended from what that
+/// object was set to, and given back when the weather clears or the WeatherState goes. Run on both sides (so
+/// script on the server can read the wetness); only the client pushes into the sky, clouds, fog and materials.
+/// Later phases read it too: precipitation, lightning, birds.
+class WeatherState : public SceneObject
+{
+   typedef SceneObject Parent;
+
+   enum NetMaskBits
+   {
+      WeatherMask = Parent::NextFreeMask << 0,
+      NextFreeMask = Parent::NextFreeMask << 1
+   };
+
+public:
+
+   WeatherState();
+   virtual ~WeatherState();
+
+   DECLARE_CONOBJECT( WeatherState );
+   DECLARE_CATEGORY( "Environment \t Weather" );
+
+   static void initPersistFields();
+   void inspectPostApply() override;
+
+   bool onAdd() override;
+   void onRemove() override;
+
+   U32 packUpdate( NetConnection *conn, U32 mask, BitStream *stream ) override;
+   void unpackUpdate( NetConnection *conn, BitStream *stream ) override;
+
+   void processTick( const Move *move ) override;
+
+   /// Move the weather to `target` (0 .. 1) over `seconds` (0: at once).
+   void setWeather( F32 target, F32 seconds );
+
+   F32 getWeather() const { return mCurrent; }
+   F32 getTarget() const { return mWeather; }
+   F32 getOvercast() const;
+   F32 getPrecip() const;
+   F32 getRainAmount() const;
+   F32 getSnowfallAmount() const;
+   F32 getWetness() const { return mWetNow; }
+   F32 getNight() const { return mNight; }
+
+   /// The client's WeatherState, if the level has one (for the other weather objects to read).
+   static WeatherState* getClient() { return smClient; }
+   /// The server's.
+   static WeatherState* getServer() { return smServer; }
+
+protected:
+
+   static bool _setWeatherField( void *object, const char *index, const char *data );
+
+   void _wetTick( F32 dt );
+   void _findObjects();
+   void _readNight();
+   void _push();
+   void _giveBack();
+
+   // Fields
+   F32 mWeather;          ///< Where the weather is going (saved)
+   F32 mSnow;             ///< 0 rain, 1 snow (until the seasons come)
+   F32 mWetTime;          ///< Seconds: wetting's time constant
+   F32 mDryTime;          ///< Seconds to dry from soaked under cloud or at night
+   bool mDriveSky;
+   bool mDriveClouds;
+   bool mDriveFog;
+   bool mDriveDampness;
+
+   // Runtime
+   F32 mCurrent;          ///< The weather now
+   F32 mBlendLeft;        ///< Seconds left on the way to mWeather
+   F32 mWetNow;
+   bool mWetSet;
+   F32 mNight;            ///< 0 day .. 1 night, from the sky's sun
+   U32 mFindTicks;
+
+   Vector< SimObjectPtr<ScatterSky> > mSkies;
+   Vector< SimObjectPtr<CloudLayer> > mClouds;
+
+   // What the level set, to blend from and give back (client)
+   bool mFogSeen;
+   F32 mFogBase;
+   F32 mFogLast;
+   bool mDampSeen;
+   F32 mDampBase;
+   F32 mDampLast;
+
+   static WeatherState *smClient;
+   static WeatherState *smServer;
+};
+
+#endif // _WEATHERSTATE_H_

@@ -81,6 +81,8 @@ CloudLayer::CloudLayer()
   mCoverage( 0.5f ),
   mWindSpeed( 1.0f )
 {
+   mWxOvercast = 0.0f;
+   mWxRain = 0.0f;
    mTypeMask |= EnvironmentObjectType | StaticObjectType;
    mNetFlags.set(Ghostable | ScopeAlways);
 
@@ -297,7 +299,7 @@ void CloudLayer::prepRenderImage( SceneRenderState *state )
 {
    PROFILE_SCOPE( CloudLayer_prepRenderImage );
 
-   if ( mCoverage <= 0.0f )
+   if ( _coverageNow() <= 0.0f )
       return;
 
    if ( state->isDiffusePass() )
@@ -382,9 +384,10 @@ void CloudLayer::renderObject( ObjectRenderInst *ri, SceneRenderState *state, Ba
 
    Point3F color;
    color.set( mBaseColor.red, mBaseColor.green, mBaseColor.blue );
+   color *= mLerp( 1.0f, 0.62f, mWxOvercast ) * mLerp( 1.0f, 0.75f, mWxRain );   // (greyer and darker overcast, more in rain)
    mShaderConsts->setSafe( mBaseColorSC, color );
 
-   mShaderConsts->setSafe( mCoverageSC, mCoverage );
+   mShaderConsts->setSafe( mCoverageSC, _coverageNow() );
 
    mShaderConsts->setSafe( mExposureSC, mExposure );
 

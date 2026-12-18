@@ -39,6 +39,7 @@ uniform vec2 nightInterpAndExposure;
 uniform float useCubemap;
 uniform vec3 lightDir;
 uniform vec3 sunDir;
+uniform vec4 weather;   // xyz: the overcast sky's grey; w: how overcast (WeatherState)
 
 out vec4 OUT_col;
 
@@ -53,11 +54,14 @@ void main()
 
    float fMiePhase = 1.5 * ((1.0 - g2) / (2.0 + g2)) * (1.0 + fCos2) / pow(abs(1.0 + g2 - 2.0*g*fCos), 1.5);
    
-   vec4 color = IN_rayleighColor + fMiePhase * IN_mieColor;
+   // overcast: no sun's glow through cloud, the sky grey and the stars hidden
+   vec4 color = IN_rayleighColor + fMiePhase * IN_mieColor * (1.0 - weather.w);
+   color.rgb = mix( color.rgb, weather.rgb, weather.w * 0.92 );
    color.a = color.b;
    
    vec4 nightSkyColor = texture(nightSky, -v3Direction);
    nightSkyColor = mix(nightColor, nightSkyColor, useCubemap);
+   nightSkyColor.rgb = mix( nightSkyColor.rgb, weather.rgb * 0.06, weather.w * 0.92 );
 
    OUT_col = mix( color, nightSkyColor, nightInterpAndExposure.y );
 

@@ -105,6 +105,11 @@ public:
    ///
    F32 getElevation() const { return mSunElevation; }
 
+   /// Client only, from WeatherState each tick: how overcast (0 .. 1) and how hard it
+   /// rains and snows (0 .. 1). Greys the sky, the fog and the sun's light; 0 is the sky as set.
+   void setWeather( F32 overcast, F32 rain, F32 snow );
+   F32 getWeatherOvercast() const { return mWxOvercast; }
+
    struct SphereVertex
    {
       Point3F pos;
@@ -269,6 +274,13 @@ protected:
    F32 mColorizeAmt;
    LinearColorF mColorize;
    GFXShaderConstHandle *mColorizeSC;
+
+   // Weather (WeatherState, client only, not networked or saved)
+   F32 mWxOvercast;
+   F32 mWxRain;
+   F32 mWxSnow;
+   LinearColorF mWxGrey;               ///< The overcast sky's grey, scaled to this sky's brightness
+   GFXShaderConstHandle *mWeatherSC;   ///< $weather: xyz the grey, w how overcast
 
 };
 
