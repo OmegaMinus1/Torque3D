@@ -103,4 +103,25 @@ public:
    U32 getOutputTargets(const MaterialFeatureData& fd) const override;
 };
 
+/// Hair: the strand's direction (octahedral) into the material info
+/// target's g and a, the see-through dither, the widening of strands under a
+/// pixel and the far strands' LOD, as HairTangentHLSL does (see it).
+class HairTangentGLSL : public ShaderFeatureGLSL
+{
+public:
+   String getName() override { return "Hair Tangent"; }
+
+   void processVert(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   void processPix(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+
+private:
+   void _addDither(MultiLine* meta, Vector<ShaderComponent*>& componentList, Var* tangent, Var* vertColor,
+                   Var* coverage);
+};
+
 #endif

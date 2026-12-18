@@ -97,6 +97,8 @@ struct Surface
 	float depth;         // depth: [0:near -> 1:far] (linear)
 	float ao;            // ambient occlusion [0 -> 1]
 	float matFlag;       // material flag - use getFlag to retreive 
+   bool hair;           // hair strands (material info flag 2): lit as fibres along T
+   vec3 T;              // hair: the strand's direction (world space)
 
 	float NdotV;			// cos(angle between normal and view vector)
 	vec3 f0;				// fresnel value (rgb)
@@ -122,6 +124,16 @@ void updateSurface(inout Surface surface)
 	surface.F = F_Schlick(surface.f0, surface.NdotV);
 }
 
+/// The octahedral strand direction the HairTangent shader feature writes.
+vec3 hairTangentDecode(vec2 e)
+{
+   e = e * 2.0 - 1.0;
+   vec3 t = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+   if (t.z < 0.0)
+      t.xy = (1.0 - abs(t.yx)) * vec2(t.x >= 0.0 ? 1.0 : -1.0, t.y >= 0.0 ? 1.0 : -1.0);
+   return normalize(t);
+}
+
 Surface createSurface(vec4 gbuffer0, sampler2D gbufferTex1, sampler2D gbufferTex2, in vec2 uv, in vec3 wsEyePos, in vec3 wsEyeRay, in mat4 invView)
 {
    Surface surface;// = Surface();
@@ -137,6 +149,16 @@ Surface createSurface(vec4 gbuffer0, sampler2D gbufferTex1, sampler2D gbufferTex
    surface.metalness = gbuffer2.a;
    surface.ao = gbuffer2.g;
    surface.matFlag = gbuffer2.r;
+   surface.hair = false;
+   surface.T = vec3(0.0, 0.0, 1.0);
+   // Hair keeps its strands' direction where others keep AO and metalness.
+   if ((uint(round(gbuffer2.r * 255.0)) & 2u) != 0u)
+   {
+      surface.hair = true;
+      surface.T = hairTangentDecode(gbuffer2.ga);
+      surface.ao = 1.0;
+      surface.metalness = 0.0;
+   }
 
       updateSurface(surface);
    return surface;
@@ -155,6 +177,8 @@ Surface createForwardSurface(vec4 baseColor, vec3 normal, vec4 pbrProperties, in
    surface.metalness = pbrProperties.a;
    surface.ao = pbrProperties.g;
    surface.matFlag = pbrProperties.r;
+   surface.hair = false;
+   surface.T = vec3(0.0, 0.0, 1.0);
 
    updateSurface(surface);
    return surface;
@@ -255,12 +279,44 @@ vec3 evaluateStandardBRDF(Surface surface, SurfaceToLight surfaceToLight)
       return returnBRDF;
 }
 
+/// Hair under one light, as lighting.hlsl's evaluateHairBRDF: Kajiya and
+/// Kay's fibre with Scheuermann's two shifted highlights, the G-buffer
+/// normal shading the tuft as a volume. Times the light's colour and
+/// intensity; the caller's NdotL is left out.
+vec3 evaluateHairBRDF(Surface surface, SurfaceToLight surfaceToLight)
+{
+   if (surface.depth >= 0.9999f)
+      return vec3(0.0, 0.0, 0.0);
+   vec3 T = surface.T;
+   vec3 L = surfaceToLight.L;
+   vec3 H = surfaceToLight.H;
+   float volume = saturate(dot(surface.N, L) * 0.5 + 0.5);
+
+   float TdotL = dot(T, L);
+   float sinTL = sqrt(saturate(1.0 - TdotL * TdotL));
+   vec3 diffuse = surface.baseColor.rgb * M_HALFPI_F * mix(0.5, 1.0, sinTL);
+
+   float e1 = clamp(2.0 / max(surface.roughness * surface.roughness, 0.002) - 2.0, 2.0, 2000.0);
+   float e2 = e1 * 0.5;
+   vec3 t1 = normalize(T - surface.N * 0.05);
+   vec3 t2 = normalize(T + surface.N * 0.1);
+   float th1 = dot(t1, H);
+   float th2 = dot(t2, H);
+   float s1 = smoothstep(-1.0, 0.0, th1) * pow(sqrt(saturate(1.0 - th1 * th1)), e1) * (e1 + 2.0) * M_1OVER_PI_F * 0.5;
+   float s2 = smoothstep(-1.0, 0.0, th2) * pow(sqrt(saturate(1.0 - th2 * th2)), e2) * (e2 + 2.0) * M_1OVER_PI_F * 0.5;
+   vec3 specular = 0.05 * s1 + surface.baseColor.rgb * surface.baseColor.rgb * 0.5 * s2;
+   return (diffuse + specular) * volume;
+}
+
 vec3 getDirectionalLight(Surface surface, SurfaceToLight surfaceToLight, vec3 lightColor, float lightIntensity, float shadow)
 {
    float lightfloor = captureLightFloor;
    if(isCapturing != 1)
       lightfloor = 0.0;
       
+   if (surface.hair)
+      return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity, lightfloor);
+
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    vec3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
 
@@ -278,6 +334,9 @@ vec3 getPunctualLight(Surface surface, SurfaceToLight surfaceToLight, vec3 light
       
    float attenuation = getDistanceAtt(surfaceToLight.Lu, radius);
    
+   if (surface.hair)
+      return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity * attenuation, lightfloor);
+
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    vec3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
    
@@ -297,6 +356,9 @@ vec3 getSpotlight(Surface surface, SurfaceToLight surfaceToLight, vec3 lightColo
    attenuation *= getDistanceAtt(surfaceToLight.Lu, radius);
    attenuation *= getSpotAngleAtt(-surfaceToLight.L, lightDir, lightSpotParams.xy);
    
+   if (surface.hair)
+      return evaluateHairBRDF(surface, surfaceToLight) * lightColor * max(shadow * lightIntensity * attenuation, lightfloor);
+
    // Calculate both specular and diffuse lighting in one BRDF evaluation
    vec3 directLighting = evaluateStandardBRDF(surface, surfaceToLight);
    
