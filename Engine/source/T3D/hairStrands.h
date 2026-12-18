@@ -91,6 +91,15 @@ public:
    };
    const Curves& getCurves();
 
+   /// The strands as triangles: each segment two ribbons through its axis,
+   /// square to each other, a little wider than the strand (four corners a
+   /// point, twelve indices a segment). The ray traced views trace these
+   /// where they don't trace curves; the raster draws them too.
+   static void buildRibbons(const Curves& curves, Vector<Point3F>& positions, Vector<U32>& indices);
+   /// This hair's, as it stands now (built once a pose).
+   const Vector<Point3F>& getRibbonPositions();
+   const Vector<U32>& getRibbonIndices();
+
    const LinearColorF& getHairColor() const { return mHairColor; }
    F32 getRoughness() const { return mRoughness; }
    F32 getAzimuthalRoughness() const { return mAzimuthalRoughness; }
@@ -133,6 +142,13 @@ protected:
    bool mFileYUp;                ///< Its y axis up (turned to z up).
    StringTableEntry mAttachNode; ///< Mounted: the mount's node to follow (none: the mount point).
    bool mSkinned;                ///< Mounted: bend with the mount's skin, by its bones' weights.
+   bool mRasterLines;            ///< The raster draws one-pixel lines, not the ribbons.
+
+   void _updateRibbons();
+   Vector<Point3F> mRibbonPositions;
+   Vector<U32> mRibbonIndices;
+   U32 mRibbonVersion, mRibbonPose;  ///< Of the strands they were built from.
+   bool mLineRibbons;                ///< The raster's buffers hold ribbons (else lines).
 
    struct SkinBone
    {

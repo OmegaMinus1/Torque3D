@@ -75,6 +75,10 @@ HairStrands::HairStrands()
    mSkinShape = NULL;
    mSkinVersion = 0;
    mLinePose = 0;
+   mRasterLines = false;
+   mRibbonVersion = U32_MAX;
+   mRibbonPose = U32_MAX;
+   mLineRibbons = false;
    mHairColor.set(0.30f, 0.17f, 0.08f, 1.0f);
    mRoughness = 0.3f;
    mAzimuthalRoughness = 0.3f;
@@ -118,6 +122,9 @@ void HairStrands::initPersistFields()
    endGroup("Attach");
    addGroup("Look");
    addField("hairColor", TypeColorF, Offset(mHairColor, HairStrands), "Colour of the strands.");
+   addField("rasterLines", TypeBool, Offset(mRasterLines, HairStrands),
+            "The raster draws the strands as one-pixel lines. Off (the default) it draws them with their width, "
+            "as the ray traced views trace them: two crossed ribbons a segment.");
    addField("roughness", TypeF32, Offset(mRoughness, HairStrands),
             "0-1: longitudinal roughness, how far highlights spread along the strands.");
    addField("azimuthalRoughness", TypeF32, Offset(mAzimuthalRoughness, HairStrands),
@@ -192,6 +199,7 @@ U32 HairStrands::packUpdate(NetConnection* conn, U32 mask, BitStream* stream)
       stream->writeFlag(mFileYUp);
       stream->writeString(mAttachNode);
       stream->writeFlag(mSkinned);
+      stream->writeFlag(mRasterLines);
       stream->write(mHairColor.red);
       stream->write(mHairColor.green);
       stream->write(mHairColor.blue);
@@ -230,6 +238,7 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
       mFileYUp = stream->readFlag();
       mAttachNode = stream->readSTString();
       mSkinned = stream->readFlag();
+      mRasterLines = stream->readFlag();
       stream->read(&mHairColor.red);
       stream->read(&mHairColor.green);
       stream->read(&mHairColor.blue);
@@ -821,11 +830,120 @@ void HairStrands::_updateMaterial()
    mMaterial->mDiffuse[0] = mHairColor;
    mMaterial->mRoughness[0] = mClampF(mRoughness, 0.0f, 1.0f);
    mMaterial->mMetalness[0] = 0.0f;
+   // Ribbons are seen from either face.
+   mMaterial->mDoubleSided = true;
    mMaterial->flush();
    mMatInst = mMaterial->createMatInstance();
    mMatInst->init(MATMGR->getDefaultFeatures(), getGFXVertexFormat<GFXVertexPNT>());
    if (!mMatInst->isValid())
       SAFE_DELETE(mMatInst);
+}
+
+void HairStrands::buildRibbons(const Curves& curves, Vector<Point3F>& positions, Vector<U32>& indices)
+{
+   // Two ribbons a point, through the strand's axis and square to each
+   // other: four corners a point, the ribbons' sides. Their frame is
+   // carried along each strand (turned only as much as the strand turns),
+   // so neighbouring segments meet edge to edge. Seen from the side, two
+   // ribbons of half width w show between 0.71 w and w (0.90 w on average):
+   // a little wider than the strand, they show its width on average.
+   const F32 widen = 1.1f;
+   const Vector<Point3F>& pts = curves.points;
+   const Vector<U32>& segs = curves.segments;
+   positions.setSize(pts.size() * 4);
+   for (U32 i = 0; i < pts.size(); i++)
+      for (U32 k = 0; k < 4; k++)
+         positions[i * 4 + k] = pts[i];
+   indices.setSize(segs.size() * 12);
+   // Strand by strand, on as many threads as there are (skinned hair does
+   // this every frame).
+   Vector<U32> strands;
+   for (U32 s = 0; s < segs.size(); s++)
+      if (s == 0 || segs[s - 1] + 1 != segs[s])
+         strands.push_back(s);
+   strands.push_back(segs.size());
+   parallelFor(0, (S32)strands.size() - 2, [&](S32 from, S32 to)
+   {
+   for (S32 strand = from; strand <= to; strand++)
+   {
+   Point3F ref(0, 0, 1);
+   for (U32 s = strands[strand]; s < strands[strand + 1]; s++)
+   {
+      const U32 p = segs[s];
+      const bool start = s == strands[strand];
+      const bool goesOn = s + 1 < segs.size() && segs[s + 1] == p + 1;
+      Point3F dir = pts[p + 1] - pts[p];
+      if (dir.lenSquared() < 1e-20f)
+         dir.set(0, 0, 1);
+      dir.normalize();
+      // The point's own direction: between its segments.
+      for (U32 end = start ? 0 : 1; end < 2; end++)
+      {
+         const U32 q = p + end;
+         Point3F t = dir;
+         if (end == 1 && goesOn)
+         {
+            Point3F next = pts[q + 1] - pts[q];
+            if (next.lenSquared() > 1e-20f)
+            {
+               next.normalize();
+               t += next;
+               if (t.lenSquared() < 1e-12f)
+                  t = dir;
+               t.normalize();
+            }
+         }
+         if (end == 0)
+            ref = mFabs(t.z) < 0.9f ? Point3F(0, 0, 1) : Point3F(1, 0, 0);
+         Point3F e1 = ref - t * mDot(ref, t);
+         if (e1.lenSquared() < 1e-12f)
+            e1 = mFabs(t.z) < 0.9f ? mCross(t, Point3F(0, 0, 1)) : mCross(t, Point3F(1, 0, 0));
+         e1.normalize();
+         ref = e1;
+         Point3F e2 = mCross(t, e1);
+         const F32 w = curves.radii[q] * widen;
+         positions[q * 4 + 0] = pts[q] + e1 * w;
+         positions[q * 4 + 1] = pts[q] - e1 * w;
+         positions[q * 4 + 2] = pts[q] + e2 * w;
+         positions[q * 4 + 3] = pts[q] - e2 * w;
+      }
+      const U32 a = p * 4, b = (p + 1) * 4;
+      U32* idx = indices.address() + s * 12;
+      for (U32 r = 0; r < 2; r++)
+      {
+         const U32 o = r * 2;
+         idx[r * 6 + 0] = a + o;
+         idx[r * 6 + 1] = a + o + 1;
+         idx[r * 6 + 2] = b + o;
+         idx[r * 6 + 3] = a + o + 1;
+         idx[r * 6 + 4] = b + o + 1;
+         idx[r * 6 + 5] = b + o;
+      }
+   }
+   }
+   }, 64);
+}
+
+void HairStrands::_updateRibbons()
+{
+   const Curves& curves = getCurves();
+   if (mRibbonVersion == curves.version && mRibbonPose == curves.pose)
+      return;
+   mRibbonVersion = curves.version;
+   mRibbonPose = curves.pose;
+   buildRibbons(curves, mRibbonPositions, mRibbonIndices);
+}
+
+const Vector<Point3F>& HairStrands::getRibbonPositions()
+{
+   _updateRibbons();
+   return mRibbonPositions;
+}
+
+const Vector<U32>& HairStrands::getRibbonIndices()
+{
+   _updateRibbons();
+   return mRibbonIndices;
 }
 
 void HairStrands::_buildLines()
@@ -834,14 +952,19 @@ void HairStrands::_buildLines()
    mLineBatches.clear();
    if (curves.segments.empty())
       return;
-   mLineVerts.set(GFX, curves.points.size(), curves.pose ? GFXBufferTypeDynamic : GFXBufferTypeStatic);
+   // Lines: a vertex a point, two indices a segment. Ribbons: four corners
+   // a point, two ribbons (four triangles) a segment.
+   mLineRibbons = !mRasterLines;
+   const U32 perPoint = mLineRibbons ? 4 : 1;
+   const U32 perSeg = mLineRibbons ? 12 : 2;
+   mLineVerts.set(GFX, curves.points.size() * perPoint, curves.pose ? GFXBufferTypeDynamic : GFXBufferTypeStatic);
    _fillLineVerts(mLineVerts.lock());
    mLineVerts.unlock();
    mLinePose = curves.pose;
 
    // Segments run strand by strand: a batch ends before the strand that
    // would take it past 16-bit indices.
-   mLineIndices.set(GFX, curves.segments.size() * 2, 0, GFXBufferTypeStatic);
+   mLineIndices.set(GFX, curves.segments.size() * perSeg, 0, GFXBufferTypeStatic);
    U16* idx;
    mLineIndices.lock(&idx);
    LineBatch batch = { curves.segments[0], 0, 0, 0 };
@@ -849,16 +972,35 @@ void HairStrands::_buildLines()
    {
       const U32 first = curves.segments[i];
       const bool newStrand = i > 0 && first != curves.segments[i - 1] + 1;
-      if (newStrand && first + 1 - batch.firstPoint > 0xFFFF)
+      if (newStrand && (first + 2 - batch.firstPoint) * perPoint > 0xFFFF)
       {
          batch.pointCount = curves.segments[i - 1] + 2 - batch.firstPoint;
          mLineBatches.push_back(batch);
          batch.firstPoint = first;
-         batch.firstIndex = i * 2;
+         batch.firstIndex = i * perSeg;
          batch.segmentCount = 0;
       }
-      idx[i * 2 + 0] = (U16)(first - batch.firstPoint);
-      idx[i * 2 + 1] = (U16)(first + 1 - batch.firstPoint);
+      U16* out = idx + i * perSeg;
+      if (!mLineRibbons)
+      {
+         out[0] = (U16)(first - batch.firstPoint);
+         out[1] = (U16)(first + 1 - batch.firstPoint);
+      }
+      else
+      {
+         // As buildRibbons lays them out.
+         const U32 a = (first - batch.firstPoint) * 4, b = a + 4;
+         for (U32 r = 0; r < 2; r++)
+         {
+            const U32 o = r * 2;
+            out[r * 6 + 0] = (U16)(a + o);
+            out[r * 6 + 1] = (U16)(a + o + 1);
+            out[r * 6 + 2] = (U16)(b + o);
+            out[r * 6 + 3] = (U16)(a + o + 1);
+            out[r * 6 + 4] = (U16)(b + o + 1);
+            out[r * 6 + 5] = (U16)(b + o);
+         }
+      }
       batch.segmentCount++;
    }
    batch.pointCount = curves.segments.last() + 2 - batch.firstPoint;
@@ -871,12 +1013,19 @@ void HairStrands::_fillLineVerts(GFXVertexPNT* v)
    // Each point faces out of the strands' middle, for a lit look: a strand
    // has no single side, and the traced views shade it as round.
    const Point3F middle = mObjBox.getCenter();
+   const Vector<Point3F>* ribbons = mLineRibbons ? &getRibbonPositions() : NULL;
+   const U32 perPoint = mLineRibbons ? 4 : 1;
    for (U32 i = 0; i < mCurves.points.size(); i++)
    {
-      v[i].point = mCurves.points[i];
-      v[i].normal = mCurves.points[i] - middle;
-      v[i].normal.normalizeSafe();
-      v[i].texCoord.set(0.0f, 0.0f);
+      Point3F n = mCurves.points[i] - middle;
+      n.normalizeSafe();
+      for (U32 k = 0; k < perPoint; k++)
+      {
+         GFXVertexPNT& out = v[i * perPoint + k];
+         out.point = ribbons ? (*ribbons)[i * 4 + k] : mCurves.points[i];
+         out.normal = n;
+         out.texCoord.set(0.0f, 0.0f);
+      }
    }
 }
 
@@ -887,7 +1036,7 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
    const Curves& curves = getCurves();
    if (curves.segments.empty())
       return;
-   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0))
+   if (mLineVerts.isNull() || (curves.pose != 0) != (mLinePose != 0) || mLineRibbons == mRasterLines)
       _buildLines();
    else if (curves.pose != mLinePose)
    {
@@ -920,12 +1069,13 @@ void HairStrands::prepRenderImage(SceneRenderState* state)
       ri->vertBuff = &mLineVerts;
       ri->primBuff = &mLineIndices;
       ri->prim = renderPass->allocPrim();
-      ri->prim->type = GFXLineList;
+      const U32 perPoint = mLineRibbons ? 4 : 1;
+      ri->prim->type = mLineRibbons ? GFXTriangleList : GFXLineList;
       ri->prim->minIndex = 0;
       ri->prim->startIndex = batch.firstIndex;
-      ri->prim->numPrimitives = batch.segmentCount;
-      ri->prim->startVertex = batch.firstPoint;
-      ri->prim->numVertices = batch.pointCount;
+      ri->prim->numPrimitives = batch.segmentCount * (mLineRibbons ? 4 : 1);
+      ri->prim->startVertex = batch.firstPoint * perPoint;
+      ri->prim->numVertices = batch.pointCount * perPoint;
       ri->defaultKey = matInst->getStateHint();
       ri->defaultKey2 = (U32)(uintptr_t)ri->vertBuff;
       renderPass->addInst(ri);

@@ -2515,91 +2515,6 @@ static void coarsenHair(const HairStrands::Curves& in, U32 step, HairStrands::Cu
    out.version = in.version;
 }
 
-static void buildHairRibbons(const HairStrands::Curves& curves, Vector<Point3F>& positions, Vector<U32>& indices)
-{
-   // Two ribbons a point, through the strand's axis and square to each
-   // other: four corners a point, the ribbons' sides. Their frame is
-   // carried along each strand (turned only as much as the strand turns),
-   // so neighbouring segments meet edge to edge. Seen from the side, two
-   // ribbons of half width w show between 0.71 w and w (0.90 w on average):
-   // a little wider than the strand, they show its width on average.
-   const F32 widen = 1.1f;
-   const Vector<Point3F>& pts = curves.points;
-   const Vector<U32>& segs = curves.segments;
-   positions.setSize(pts.size() * 4);
-   for (U32 i = 0; i < pts.size(); i++)
-      for (U32 k = 0; k < 4; k++)
-         positions[i * 4 + k] = pts[i];
-   indices.setSize(segs.size() * 12);
-   // Strand by strand, on as many threads as there are (skinned hair does
-   // this every frame).
-   Vector<U32> strands;
-   for (U32 s = 0; s < segs.size(); s++)
-      if (s == 0 || segs[s - 1] + 1 != segs[s])
-         strands.push_back(s);
-   strands.push_back(segs.size());
-   parallelFor(0, (S32)strands.size() - 2, [&](S32 from, S32 to)
-   {
-   for (S32 strand = from; strand <= to; strand++)
-   {
-   Point3F ref(0, 0, 1);
-   for (U32 s = strands[strand]; s < strands[strand + 1]; s++)
-   {
-      const U32 p = segs[s];
-      const bool start = s == strands[strand];
-      const bool goesOn = s + 1 < segs.size() && segs[s + 1] == p + 1;
-      Point3F dir = pts[p + 1] - pts[p];
-      if (dir.lenSquared() < 1e-20f)
-         dir.set(0, 0, 1);
-      dir.normalize();
-      // The point's own direction: between its segments.
-      for (U32 end = start ? 0 : 1; end < 2; end++)
-      {
-         const U32 q = p + end;
-         Point3F t = dir;
-         if (end == 1 && goesOn)
-         {
-            Point3F next = pts[q + 1] - pts[q];
-            if (next.lenSquared() > 1e-20f)
-            {
-               next.normalize();
-               t += next;
-               if (t.lenSquared() < 1e-12f)
-                  t = dir;
-               t.normalize();
-            }
-         }
-         if (end == 0)
-            ref = mFabs(t.z) < 0.9f ? Point3F(0, 0, 1) : Point3F(1, 0, 0);
-         Point3F e1 = ref - t * mDot(ref, t);
-         if (e1.lenSquared() < 1e-12f)
-            e1 = mFabs(t.z) < 0.9f ? mCross(t, Point3F(0, 0, 1)) : mCross(t, Point3F(1, 0, 0));
-         e1.normalize();
-         ref = e1;
-         Point3F e2 = mCross(t, e1);
-         const F32 w = curves.radii[q] * widen;
-         positions[q * 4 + 0] = pts[q] + e1 * w;
-         positions[q * 4 + 1] = pts[q] - e1 * w;
-         positions[q * 4 + 2] = pts[q] + e2 * w;
-         positions[q * 4 + 3] = pts[q] - e2 * w;
-      }
-      const U32 a = p * 4, b = (p + 1) * 4;
-      U32* idx = indices.address() + s * 12;
-      for (U32 r = 0; r < 2; r++)
-      {
-         const U32 o = r * 2;
-         idx[r * 6 + 0] = a + o;
-         idx[r * 6 + 1] = a + o + 1;
-         idx[r * 6 + 2] = b + o;
-         idx[r * 6 + 3] = a + o + 1;
-         idx[r * 6 + 4] = b + o + 1;
-         idx[r * 6 + 5] = b + o;
-      }
-   }
-   }
-   }, 64);
-}
-
 void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
 {
    // As the device's curves where it has them and they're wanted; on every
@@ -2651,11 +2566,21 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
       }
       else
       {
-         buildHairRibbons(curves, ribbon, tris);
-         geom.positions = ribbon.address();
-         geom.vertexCount = ribbon.size();
-         geom.indices = tris.address();
-         geom.indexCount = tris.size();
+         // The hair's own ribbons (the raster draws them too), or ones of
+         // the coarser strands.
+         const Vector<Point3F>* pos = &ribbon;
+         const Vector<U32>* idx = &tris;
+         if (step > 1)
+            HairStrands::buildRibbons(curves, ribbon, tris);
+         else
+         {
+            pos = &hair->getRibbonPositions();
+            idx = &hair->getRibbonIndices();
+         }
+         geom.positions = pos->address();
+         geom.vertexCount = pos->size();
+         geom.indices = idx->address();
+         geom.indexCount = idx->size();
       }
       if (!build)
       {
