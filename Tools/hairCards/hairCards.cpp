@@ -27,9 +27,10 @@
 // attach joint start at, the same for every card, as one texture has one way up) to the other, placed across its
 // width where the texture's alpha says hair is painted, each point put on the card through the triangle its UV
 // falls in. Each point takes the texture's colour (alpha-weighted, linear) and its opacity from the alpha (opaque
-// from --opaqueAt up, as the cards' alpha test shows them, fading to none at --cut); a strand stops where the alpha
-// runs out. The points are written in the attach joint's space at bind, in metres, for a HairStrands mounted on the
-// shape with attachNode set to it.
+// from --opaqueAt up, as the cards' alpha test shows them, fading to none at --cut, the root as opaque as the
+// strand gets further on, the texture's alpha taking over toward the tip); a strand stops where the alpha runs out.
+// The points are written in the attach joint's space at bind, in metres, for a HairStrands mounted on the shape
+// with attachNode set to it.
 //
 // Build (from the repository root):
 //   g++ -O2 -std=c++17 -IEngine/source -IEngine/lib/assimp/contrib/stb Engine/source/ts/maya/mayaAscii.cpp
@@ -45,6 +46,8 @@
 //   --depth MM      strands spread this far either side of the card, so cards gain volume (1.5)
 //   --opaqueAt A    alpha from which a point is opaque, as a card material's alpha test makes it (96/255, the
 //                   importer's alphaRef); below it the transparency rises to 1 at the cut
+//   --alphaRamp P   from root to tip a point takes the texture's alpha by (distance along)^P, the rest the
+//                   strand's most opaque further on (1: evenly; higher keeps more of the strand solid)
 //   --opacityScale S  the transparency is scaled by S (1)
 //   --seed N        seed of the random placement (1)
 
@@ -106,7 +109,7 @@ namespace
    struct Options
    {
       double density = 3.0, accept = 0.5, cut = 0.1, opaqueAt = 96.0 / 255.0, step = 4.0, thickness = 0.12, depth = 1.5;
-      double opacityScale = 1.0;
+      double opacityScale = 1.0, alphaRamp = 1.0;
       unsigned seed = 1;
    };
 
@@ -124,7 +127,7 @@ int main(int argc, char** argv)
    if (argc < 5)
    {
       std::fprintf(stderr, "usage: hairCards rig.ma meshName joint out.hair --texture colour.png [--opacity op.png] "
-                           "[--density N] [--accept A] [--cut A] [--opaqueAt A] [--step mm] [--thickness mm] "
+                           "[--density N] [--accept A] [--cut A] [--opaqueAt A] [--alphaRamp P] [--step mm] [--thickness mm] "
                            "[--depth mm] "
                            "[--opacityScale S] [--seed N]\n");
       return 2;
@@ -142,6 +145,7 @@ int main(int argc, char** argv)
       else if (k == "--accept") opt.accept = std::atof(v);
       else if (k == "--cut") opt.cut = std::atof(v);
       else if (k == "--opaqueAt") opt.opaqueAt = std::atof(v);
+      else if (k == "--alphaRamp") opt.alphaRamp = std::atof(v);
       else if (k == "--step") opt.step = std::atof(v);
       else if (k == "--thickness") opt.thickness = std::atof(v);
       else if (k == "--depth") opt.depth = std::atof(v);
@@ -465,11 +469,22 @@ int main(int argc, char** argv)
          if (last - first < 1)
             continue;
          Strand out;
+         // The texture fades its strands out toward the scalp, to blend the cards into it; a strand is whole
+         // there, so from the root on it is as opaque as it gets further along (the most opaque point between
+         // it and the tip), and only the tip fades.
+         std::vector<double> held(alpha.size());
+         double most = 0;
+         for (size_t k = last + 1; k-- > first;)
+            held[k] = most = std::max(most, alpha[k]);
          for (size_t k = first; k <= last; k++)
          {
             out.pts.push_back(s.pts[k]);
             out.color.push_back(s.color[k]);
-            const double opacity = std::clamp((alpha[k] - opt.cut) / std::max(opt.opaqueAt - opt.cut, 1e-6), 0.0, 1.0);
+            // Solid at the root, the texture's own alpha more and more toward the tip: no band where the
+            // held opacity would end, and the tips fade as the texture paints them.
+            const double along = last > 0 ? (double)k / last : 1.0;
+            const double a = held[k] + (alpha[k] - held[k]) * std::pow(along, opt.alphaRamp);
+            const double opacity = std::clamp((a - opt.cut) / std::max(opt.opaqueAt - opt.cut, 1e-6), 0.0, 1.0);
             out.transparency.push_back((float)std::clamp((1.0 - opacity) * opt.opacityScale, 0.0, 1.0));
          }
          strands.push_back(std::move(out));
