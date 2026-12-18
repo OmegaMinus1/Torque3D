@@ -77,6 +77,11 @@ namespace GFXVulkanShaderCompiler
 
    /// True once DXC has loaded; false if the library is missing.
    bool isAvailable();
+
+   /// A shader stage the Vulkan device loaded (its file, the stage's
+   /// profile prefix, vs ps gs or cs, and its own and the global macros),
+   /// kept so dxilCheckShaders() can compile the same set as D3D12 would.
+   void noteLoaded(const String& path, const char* stage, const Vector<Macro>& macros);
 }
 
 #endif // _GFXVULKANSHADERCOMPILER_H_

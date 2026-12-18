@@ -28,6 +28,7 @@
 #include "console/console.h"
 #include "console/engineAPI.h"
 #include "core/strings/stringUnit.h"
+#include "core/util/tDictionary.h"
 
 #include <string>
 #include <vector>
@@ -815,4 +816,87 @@ DefineEngineFunction(dxilCompileFile, bool, (const char* path, const char* profi
    if (log.isNotEmpty())
       Con::printf("%s", log.c_str());
    return ok;
+}
+
+//-----------------------------------------------------------------------------
+
+namespace
+{
+   struct LoadedStage
+   {
+      String path;
+      String stage;
+      Vector<GFXVulkanShaderCompiler::Macro> macros;
+   };
+   Vector<LoadedStage> sLoadedStages;
+   HashMap<String, bool> sLoadedKeys;
+}
+
+void GFXVulkanShaderCompiler::noteLoaded(const String& path, const char* stage, const Vector<Macro>& macros)
+{
+   String key = path + "|" + stage;
+   for (U32 i = 0; i < macros.size(); i++)
+      key += "|" + macros[i].name + "=" + macros[i].value;
+   if (sLoadedKeys.find(key) != sLoadedKeys.end())
+      return;
+   sLoadedKeys.insert(key, true);
+   LoadedStage loaded;
+   loaded.path = path;
+   loaded.stage = stage;
+   loaded.macros = macros;
+   sLoadedStages.push_back(loaded);
+}
+
+DefineEngineFunction(dxilCheckShaders, S32, (const char* defines), ("TORQUE_BINDLESS_T0_BASE=4096u TORQUE_BINDLESS_T1_BASE=20480u"),
+   "Compiles every shader stage the Vulkan device has loaded this run to DXIL, as the D3D12 device would "
+   "(shader model 6.6, TORQUE_SM=50 and TORQUE_D3D12=1 in place of TORQUE_VULKAN, the shader's own macros), "
+   "and prints each that fails with the compiler's log. So a level played on Vulkan checks D3D12's shaders "
+   "where there is no D3D12.\n"
+   "@param defines  Space-separated NAME=VALUE macros added to each: by default the D3D12 device's bindless "
+   "table bases (GFXD3D12Device::Bindless2DBase, BindlessCubeBase).\n"
+   "@return The number that failed (-1 if DXC isn't available).\n"
+   "@ingroup GFX")
+{
+   if (!GFXVulkanShaderCompiler::isAvailable())
+   {
+      Con::errorf("dxilCheckShaders: DXC isn't available");
+      return -1;
+   }
+   Vector<GFXVulkanShaderCompiler::Macro> extra;
+   const U32 count = StringUnit::getUnitCount(defines, " \t\n");
+   for (U32 i = 0; i < count; i++)
+   {
+      const String word = StringUnit::getUnit(defines, i, " \t\n");
+      GFXVulkanShaderCompiler::Macro m;
+      const S32 eq = word.find('=');
+      m.name = eq < 0 ? word : word.substr(0, eq);
+      m.value = eq < 0 ? String("1") : word.substr(eq + 1);
+      extra.push_back(m);
+   }
+   S32 failed = 0;
+   for (U32 i = 0; i < sLoadedStages.size(); i++)
+   {
+      const LoadedStage& s = sLoadedStages[i];
+      Vector<GFXVulkanShaderCompiler::Macro> macros;
+      for (U32 k = 0; k < s.macros.size(); k++)
+         if (s.macros[k].name != String("TORQUE_VULKAN") && s.macros[k].name != String("TORQUE_SM"))
+            macros.push_back(s.macros[k]);
+      GFXVulkanShaderCompiler::Macro sm = { "TORQUE_SM", "50" };
+      GFXVulkanShaderCompiler::Macro d3d12 = { "TORQUE_D3D12", "1" };
+      macros.push_back(sm);
+      macros.push_back(d3d12);
+      macros.merge(extra);
+      const String profile = s.stage + "_6_6";
+      Vector<U8> dxil, reflection;
+      String log;
+      if (!GFXVulkanShaderCompiler::compileDxil(s.path, profile.c_str(), macros, dxil, reflection, log))
+      {
+         failed++;
+         Con::errorf("dxilCheckShaders: %s (%s) FAILED", s.path.c_str(), profile.c_str());
+         if (log.isNotEmpty())
+            Con::printf("%s", log.c_str());
+      }
+   }
+   Con::printf("dxilCheckShaders: %d of %u stages failed", failed, sLoadedStages.size());
+   return failed;
 }

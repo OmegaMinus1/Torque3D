@@ -473,6 +473,18 @@ bool GFXVulkanShader::_init()
       if (files[i]->isEmpty() || compute != (i == StageCompute))
          continue;
       ok = _loadStage(*files[i], (Stage)i, macros, stages[i]);
+      if (ok)
+      {
+         // For dxilCheckShaders(): the same file and macros, as D3D12's.
+         static const char* const kStagePrefixes[StageCount] = { "vs", "ps", "gs", "cs" };
+         Vector<GFXVulkanShaderCompiler::Macro> noted;
+         for (U32 k = 0; k < macros.size(); k++)
+         {
+            GFXVulkanShaderCompiler::Macro m = { macros[k].name, macros[k].value };
+            noted.push_back(m);
+         }
+         GFXVulkanShaderCompiler::noteLoaded(files[i]->getFullPath(), kStagePrefixes[i], noted);
+      }
    }
    if (ok && compute && !VKDEVICE->supportsCompute())
    {
