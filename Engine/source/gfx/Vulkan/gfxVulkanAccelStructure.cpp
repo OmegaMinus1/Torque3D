@@ -98,6 +98,8 @@ GFXVulkanAccelStructure::~GFXVulkanAccelStructure()
    {
       device->onAccelMemory(true, -(S64)mBottom.size, -1);
       releaseStorage(mBottom);
+      if (mKept.buffer)
+         device->deferDestroyBuffer(mKept.buffer, mKept.allocation);
       return;
    }
 
@@ -431,10 +433,18 @@ struct BottomInput
    U32 triangles = 0; ///< Primitives: triangles and curve segments.
 };
 
-static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count, BottomInput& out)
+/// @a keep: the build of an updatable structure, whose indices and radii go
+/// in a buffer of their own that it keeps. @a kept: an update of one, which
+/// sends only positions and points at the indices and radii it kept.
+static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count, BottomInput& out,
+                               GFXVulkanAccelStructure::KeptInput* keep = NULL, const GFXVulkanAccelStructure* kept = NULL)
 {
-   // Positions (tightly packed) and indices of every geometry in one buffer.
-   VkDeviceSize total = 0;
+   if (kept && (kept->mKept.indices.size() != count || !kept->mKept.buffer))
+      kept = NULL;
+   // Positions (tightly packed), radii and indices of every geometry in one
+   // buffer; or radii and indices in a second (keep), or none (kept).
+   VkDeviceSize total = 0, staticTotal = 0;
+   VkDeviceSize& fixedTotal = keep ? staticTotal : total;
    Vector<VkDeviceSize> positionOffsets, radiusOffsets, indexOffsets;
    for (U32 i = 0; i < count; i++)
    {
@@ -442,21 +452,51 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
       if (!geometries[i].positionAddress)
          total += (VkDeviceSize)geometries[i].vertexCount * sizeof(Point3F);
       total = (total + 15) & ~VkDeviceSize(15);
-      radiusOffsets.push_back(total);
+      if (kept)
+      {
+         radiusOffsets.push_back(0);
+         indexOffsets.push_back(0);
+         continue;
+      }
+      radiusOffsets.push_back(fixedTotal);
       if (geometries[i].type == GFXAccelGeometryDesc::Curves)
-         total += (VkDeviceSize)geometries[i].vertexCount * sizeof(F32);
-      total = (total + 15) & ~VkDeviceSize(15);
-      indexOffsets.push_back(total);
-      total += (VkDeviceSize)geometries[i].indexCount * sizeof(U32);
-      total = (total + 15) & ~VkDeviceSize(15);
+         fixedTotal += (VkDeviceSize)geometries[i].vertexCount * sizeof(F32);
+      fixedTotal = (fixedTotal + 15) & ~VkDeviceSize(15);
+      indexOffsets.push_back(fixedTotal);
+      fixedTotal += (VkDeviceSize)geometries[i].indexCount * sizeof(U32);
+      fixedTotal = (fixedTotal + 15) & ~VkDeviceSize(15);
    }
-   if (total == 0)
-      return false;
+   // (Positions all on the GPU still want a buffer: keep it simple.)
+   total = std::max<VkDeviceSize>(total, 16);
 
    void* mapped = NULL;
    if (!createInputBuffer(total, out.buffer, out.allocation, mapped))
       return false;
    const VkDeviceAddress inputAddress = bufferAddress(out.buffer);
+   // Where radii and indices are written, and the address they are read at.
+   U8* fixedMapped = (U8*)mapped;
+   VkDeviceAddress fixedAddress = inputAddress;
+   if (keep)
+   {
+      void* staticMapped = NULL;
+      if (!createInputBuffer(std::max<VkDeviceSize>(staticTotal, 16), keep->buffer, keep->allocation, staticMapped))
+      {
+         vmaDestroyBuffer(VKDEVICE->getAllocator(), out.buffer, out.allocation);
+         out.buffer = VK_NULL_HANDLE;
+         return false;
+      }
+      fixedMapped = (U8*)staticMapped;
+      fixedAddress = bufferAddress(keep->buffer);
+      keep->indices.setSize(count);
+      keep->radii.setSize(count);
+      for (U32 i = 0; i < count; i++)
+      {
+         keep->indices[i] = fixedAddress + indexOffsets[i];
+         keep->radii[i] = fixedAddress + radiusOffsets[i];
+      }
+   }
+   auto indexAddress = [&](U32 i) { return kept ? kept->mKept.indices[i] : fixedAddress + indexOffsets[i]; };
+   auto radiusAddress = [&](U32 i) { return kept ? kept->mKept.radii[i] : fixedAddress + radiusOffsets[i]; };
    // Geometry records point at these: no reallocation past here.
    out.curves.reserve(count);
 
@@ -474,23 +514,28 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
       if (!desc.positionAddress)
       {
          const U8* src = (const U8*)desc.positions;
-         for (U32 v = 0; v < desc.vertexCount; v++)
-            dMemcpy(dst + positionOffsets[i] + v * sizeof(Point3F), src + (dsize_t)v * desc.positionStride, sizeof(Point3F));
+         if (desc.positionStride == sizeof(Point3F))
+            dMemcpy(dst + positionOffsets[i], src, (dsize_t)desc.vertexCount * sizeof(Point3F));
+         else
+            for (U32 v = 0; v < desc.vertexCount; v++)
+               dMemcpy(dst + positionOffsets[i] + v * sizeof(Point3F), src + (dsize_t)v * desc.positionStride, sizeof(Point3F));
       }
-      dMemcpy(dst + indexOffsets[i], desc.indices, (dsize_t)prims * (curves ? 1 : 3) * sizeof(U32));
+      if (!kept)
+         dMemcpy(fixedMapped + indexOffsets[i], desc.indices, (dsize_t)prims * (curves ? 1 : 3) * sizeof(U32));
 
       if (curves)
       {
-         dMemcpy(dst + radiusOffsets[i], desc.radii, (dsize_t)desc.vertexCount * sizeof(F32));
+         if (!kept)
+            dMemcpy(fixedMapped + radiusOffsets[i], desc.radii, (dsize_t)desc.vertexCount * sizeof(F32));
          VkAccelerationStructureGeometryLinearSweptSpheresDataNV lss = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_LINEAR_SWEPT_SPHERES_DATA_NV };
          lss.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
          lss.vertexData.deviceAddress = desc.positionAddress ? desc.positionAddress : inputAddress + positionOffsets[i];
          lss.vertexStride = desc.positionAddress ? desc.positionStride : sizeof(Point3F);
          lss.radiusFormat = VK_FORMAT_R32_SFLOAT;
-         lss.radiusData.deviceAddress = inputAddress + radiusOffsets[i];
+         lss.radiusData.deviceAddress = radiusAddress(i);
          lss.radiusStride = sizeof(F32);
          lss.indexType = VK_INDEX_TYPE_UINT32;
-         lss.indexData.deviceAddress = inputAddress + indexOffsets[i];
+         lss.indexData.deviceAddress = indexAddress(i);
          lss.indexStride = sizeof(U32);
          // Each index a segment's first point, the next point its second;
          // a strand's inner joints are capped once, between its segments.
@@ -523,7 +568,7 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
       tri.vertexStride = desc.positionAddress ? desc.positionStride : sizeof(Point3F);
       tri.maxVertex = desc.vertexCount - 1;
       tri.indexType = VK_INDEX_TYPE_UINT32;
-      tri.indexData.deviceAddress = inputAddress + indexOffsets[i];
+      tri.indexData.deviceAddress = indexAddress(i);
       out.geoms.push_back(geom);
 
       VkAccelerationStructureBuildRangeInfoKHR range = {};
@@ -533,10 +578,17 @@ static bool prepareBottomInput(const GFXAccelGeometryDesc* geometries, U32 count
       out.triangles += prims;
    }
    vmaFlushAllocation(VKDEVICE->getAllocator(), out.allocation, 0, VK_WHOLE_SIZE);
+   if (keep)
+      vmaFlushAllocation(VKDEVICE->getAllocator(), keep->allocation, 0, VK_WHOLE_SIZE);
    if (out.geoms.empty())
    {
       vmaDestroyBuffer(VKDEVICE->getAllocator(), out.buffer, out.allocation);
       out.buffer = VK_NULL_HANDLE;
+      if (keep && keep->buffer)
+      {
+         vmaDestroyBuffer(VKDEVICE->getAllocator(), keep->buffer, keep->allocation);
+         *keep = GFXVulkanAccelStructure::KeptInput();
+      }
       return false;
    }
    return true;
@@ -550,7 +602,8 @@ GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc
    const auto started = std::chrono::steady_clock::now();
 
    BottomInput input;
-   if (!prepareBottomInput(geometries, count, input))
+   GFXVulkanAccelStructure::KeptInput kept;
+   if (!prepareBottomInput(geometries, count, input, allowUpdate ? &kept : NULL))
       return NULL;
 
    allowCompaction = !allowUpdate && allowCompaction && mCompactionQueries && !mCompactionFree.empty();
@@ -573,9 +626,12 @@ GFXAccelStructure* GFXVulkanDevice::createBottomAccel(const GFXAccelGeometryDesc
                                                sizes.accelerationStructureSize, accel->mBottom))
    {
       vmaDestroyBuffer(mAllocator, input.buffer, input.allocation);
+      if (kept.buffer)
+         vmaDestroyBuffer(mAllocator, kept.buffer, kept.allocation);
       delete accel;
       return NULL;
    }
+   accel->mKept = kept;
    accel->mPrimitiveCount = input.triangles;
    accel->mAllowUpdate = allowUpdate;
    accel->mUpdateScratch = sizes.updateScratchSize;
@@ -643,7 +699,7 @@ bool GFXVulkanDevice::updateBottomAccel(GFXAccelStructure* bottom, const GFXAcce
    const auto started = std::chrono::steady_clock::now();
 
    BottomInput input;
-   if (!prepareBottomInput(geometries, count, input))
+   if (!prepareBottomInput(geometries, count, input, NULL, accel))
       return false;
    if (input.triangles != accel->mPrimitiveCount)
    {

@@ -67,6 +67,17 @@ public:
    /// Device address of a bottom-level structure, for instance records.
    VkDeviceAddress getAddress() const { return mBottom.address; }
 
+   /// An updatable structure's indices and curve radii, kept from its build:
+   /// an update moves only the positions, so only they are sent again.
+   struct KeptInput
+   {
+      VkBuffer buffer = VK_NULL_HANDLE;
+      VmaAllocation allocation = VK_NULL_HANDLE;
+      Vector<VkDeviceAddress> indices; ///< A geometry's indices (0 where it was skipped).
+      Vector<VkDeviceAddress> radii;   ///< Its curve radii.
+   };
+   KeptInput mKept;
+
    /// Creates an acceleration structure with its own device-local buffer.
    static bool createStorage(VkAccelerationStructureTypeKHR type, VkDeviceSize size, Storage& out);
    /// Destroys it once the frames in flight are done with it.
