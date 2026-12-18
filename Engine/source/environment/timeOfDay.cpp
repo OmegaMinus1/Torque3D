@@ -65,6 +65,7 @@ TimeOfDay::TimeOfDay()
    :  mStartTimeOfDay( 0.5f ),   // Elevation 180 degrees (sun on the horizon) with the default azimuthOverride
       mDayLen( 120.0f ),         // 2 minutes
       mAxisTilt( 23.44f ),       // 23.44 degree tilt (Earth's)
+      mSeasonTilt( 0.0f ),
       mAzimuth( 0.0f ),
       mElevation( 0.0f ),
       mTimeOfDay( 0.0f ),        // initialized to StartTimeOfDay in onAdd
@@ -347,7 +348,7 @@ void TimeOfDay::_updatePosition()
 
       // Simplified azimuth/elevation calculation.
       // calculate sun decline and meridian angle (in radians)
-      F32 sunDecline = mDegToRad( mAxisTilt );
+      F32 sunDecline = mDegToRad( mClampF( mAxisTilt + mSeasonTilt, -89.0f, 89.0f ) );
       F32 meridianAngle = mTimeOfDay * M_2PI;
 
       // calculate the elevation and azimuth (in radians)

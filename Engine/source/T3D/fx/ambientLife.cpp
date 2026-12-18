@@ -188,12 +188,12 @@ F32 AmbientLife::_night()
    return 1.0f - lifeSmoothStep( -0.1f, 0.05f, -sun->getDirection().z );
 }
 
-// LifeBirds (the season comes with the seasons)
+// LifeBirds
 F32 AmbientLife::getBirdsShow() const
 {
    F32 show = 1.0f - _night();
    if ( WeatherState *ws = WeatherState::getClient() )
-      show *= ( 1.0f - 0.6f * ws->getOvercast() ) * ( 1.0f - ws->getPrecip() );
+      show *= ( 1.0f - 0.6f * ws->getOvercast() ) * ( 1.0f - ws->getPrecip() ) * getMin( ws->getSeasonBirds(), 1.0f );
    return show;
 }
 

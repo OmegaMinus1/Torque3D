@@ -29,6 +29,7 @@
 
 class ScatterSky;
 class CloudLayer;
+class TimeOfDay;
 
 /// The level's weather as one value:
 /// 0 clear, 0.5 overcast, 1 rain (or snow, with `snow` at 1).
@@ -39,6 +40,9 @@ class CloudLayer;
 ///  - precip    smoothstep(0.45, 1, weather), split into rain and snowfall by `snow`
 ///  - wetness   up with the rain over a few seconds (wetTime), drying back over dryTime seconds when it stops or
 ///              eases, about four times as quick in sunshine; drives the materials' dampness (MATMGR)
+///  - season    0 spring, 1 summer, 2 autumn, 3 winter: what falls turns to snow late in autumn,
+///              the sun runs lower (a TimeOfDay's path), fewer birds in winter, warm nights from spring to autumn
+///  - snowLying 0 .. 1: the snow line comes down the terrain from its top as it rises, snow lying on what faces up
 ///
 /// It drives the level's own objects rather than replacing them: each pushed value is blended from what that
 /// object was set to, and given back when the weather clears or the WeatherState goes. Run on both sides (so
@@ -86,6 +90,17 @@ public:
    F32 getNight() const { return mNight; }
    F32 getSnow() const { return mSnow; }
 
+   // The season
+   F32 getSeason() const { return mSeason; }
+   F32 getSnowCold() const;          ///< Cold enough that what falls is snow, 0 .. 1 (late autumn on)
+   F32 getSnowFraction() const;      ///< What falls: 0 rain .. 1 snow (the season's cold, or `snow`)
+   F32 getSeasonBirds() const;       ///< Birds against summer's (more in spring, few in winter)
+   F32 getSeasonWarm() const;        ///< Warm nights, 0 .. 1 (crickets, fireflies)
+   F32 getSeasonSunTilt() const;     ///< Degrees the sun's path runs lower than summer's
+   F32 getSnowLying() const { return mSnowLying; }
+   /// Snow lying: x how much (0 .. 1), y the snow line (world z, m). Client: from the terrains' heights.
+   Point2F getSnowCover() const;
+
    /// The client's WeatherState, if the level has one (for the other weather objects to read).
    static WeatherState* getClient() { return smClient; }
    /// The server's.
@@ -94,6 +109,8 @@ public:
 protected:
 
    static bool _setWeatherField( void *object, const char *index, const char *data );
+   static bool _setSeasonField( void *object, const char *index, const char *data );
+   static bool _setSnowLyingField( void *object, const char *index, const char *data );
 
    void _wetTick( F32 dt );
    void _findObjects();
@@ -106,6 +123,8 @@ protected:
    F32 mSnow;             ///< 0 rain, 1 snow (until the seasons come)
    F32 mWetTime;          ///< Seconds: wetting's time constant
    F32 mDryTime;          ///< Seconds to dry from soaked under cloud or at night
+   F32 mSeason;           ///< 0 spring, 1 summer, 2 autumn, 3 winter
+   F32 mSnowLying;        ///< 0 none .. 1 everywhere
    bool mDriveSky;
    bool mDriveClouds;
    bool mDriveFog;
@@ -121,6 +140,8 @@ protected:
 
    Vector< SimObjectPtr<ScatterSky> > mSkies;
    Vector< SimObjectPtr<CloudLayer> > mClouds;
+   Vector< SimObjectPtr<TimeOfDay> > mTimes;
+   Point2F mTerrainSpan;  ///< The terrains' lowest and highest z (from their boxes)
 
    // What the level set, to blend from and give back (client)
    bool mFogSeen;

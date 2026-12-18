@@ -51,6 +51,7 @@ namespace
       FEATUREMGR->registerFeature( MFT_TerrainSideProject, new NamedFeatureHLSL( "Terrain Side Projection" ) );
       FEATUREMGR->registerFeature( MFT_TerrainHeightBlend, new TerrainHeightMapBlendHLSL );
       FEATUREMGR->registerFeature( MFT_TerrainWetness, new TerrainWetnessFeatHLSL );
+      FEATUREMGR->registerFeature( MFT_TerrainSnow, new TerrainSnowFeatHLSL );
       FEATUREMGR->registerFeature( MFT_TerrainORMMap, new TerrainORMMapFeatHLSL );
       FEATUREMGR->registerFeature( MFT_DeferredTerrainBlankInfoMap, new TerrainBlankInfoMapFeatHLSL );
    }
@@ -1628,5 +1629,64 @@ void TerrainWetnessFeatHLSL::processPix( Vector<ShaderComponent*> &componentList
    meta->addStatement( new GenOp( "      terrainWet( wetAlbedo, wetRough, wetN, normalize( mul( float3( 0.0, 0.0, 1.0 ), @ ) ), @, @, wetXY, length( wetXY - @.zw ), @.xyz );\r\n",
       viewToTangent, wetUp, wetX, wetPos, wetData ) );
    meta->addStatement( new GenOp( "      @.rgb = wetAlbedo;\r\n      @.b = wetRough;\r\n      @ = wetN;\r\n   }\r\n", outColor, orm, gbNormal ) );
+   output = meta;
+}
+
+//-----------------------------------------------------------------------------
+
+TerrainSnowFeatHLSL::TerrainSnowFeatHLSL()
+   : mSnowDep( ShaderGen::smCommonShaderPath + String( "/terrain/snowCover.hlsl" ) )
+{
+   addDependency( &mSnowDep );
+}
+
+// The snow line wants the world height: it goes in outTexCoord.z, which only side projection uses (with that,
+// snow lies by the slope alone)
+void TerrainSnowFeatHLSL::processVert( Vector<ShaderComponent*> &componentList,
+                                     const MaterialFeatureData &fd )
+{
+   if ( fd.features.hasFeature( MFT_TerrainSideProject ) )
+      return;
+
+   Var *outTex = (Var*)LangElement::find( "outTexCoord" );
+   Var *inPos = (Var*)LangElement::find( "inPosition" );
+   if ( !inPos )
+      inPos = (Var*)LangElement::find( "position" );
+   if ( !outTex || !inPos )
+      return;
+
+   MultiLine *meta = new MultiLine;
+   Var *objTrans = getObjTrans( componentList, false, meta );
+   meta->addStatement( new GenOp( "   @.z = mul( @, float4( @.xyz, 1.0 ) ).z;\r\n", outTex, objTrans, inPos ) );
+   output = meta;
+}
+
+void TerrainSnowFeatHLSL::processPix( Vector<ShaderComponent*> &componentList,
+                                    const MaterialFeatureData &fd )
+{
+   Var *outColor = (Var*)LangElement::find( getOutputTargetVarName( RenderTarget1 ) );
+   Var *orm = (Var*)LangElement::find( getOutputTargetVarName( RenderTarget2 ) );
+   Var *gbNormal = (Var*)LangElement::find( "gbNormal" );
+   Var *viewToTangent = (Var*)LangElement::find( "viewToTangent" );
+   Var *texCoord = (Var*)LangElement::find( "texCoord" );
+   if ( !fd.features[MFT_isDeferred] || !outColor || !orm || !gbNormal || !viewToTangent || !texCoord )
+   {
+      output = NULL;
+      return;
+   }
+
+   // x how much lies, y the snow line (world z), z w the terrain's corner (x, y); and its size
+   Var *snowData = _getUniformVar( "snowData", "float4", cspPass );
+   Var *snowSize = _getUniformVar( "snowSize", "float", cspPass );
+   Var *wetUp = _getUniformVar( "wetUpVS", "float3", cspPass );
+   const char *hasHeight = fd.features.hasFeature( MFT_TerrainSideProject ) ? "0.0" : "1.0";
+
+   MultiLine *meta = new MultiLine;
+   meta->addStatement( new GenOp( "   if ( @.x > 0.0 )\r\n   {\r\n", snowData ) );
+   meta->addStatement( new GenOp( "      float3 snowAlbedo = @.rgb;\r\n      float snowRough = @.b;\r\n      float3 snowN = @;\r\n", outColor, orm, gbNormal ) );
+   meta->addStatement( new GenOp( "      float3 snowP = float3( @.xy * @ + @.zw, @.z );\r\n", texCoord, snowSize, snowData, texCoord ) );
+   meta->addStatement( new GenOp( avar( "      terrainSnow( snowAlbedo, snowRough, snowN, normalize( mul( float3( 0.0, 0.0, 1.0 ), @ ) ), @, snowP, %s, @.xy );\r\n", hasHeight ),
+      viewToTangent, wetUp, snowData ) );
+   meta->addStatement( new GenOp( "      @.rgb = snowAlbedo;\r\n      @.b = snowRough;\r\n      @ = snowN;\r\n   }\r\n", outColor, orm, gbNormal ) );
    output = meta;
 }

@@ -32,6 +32,8 @@
 #include "scene/sceneContainer.h"
 #include "environment/scatterSky.h"
 #include "environment/cloudLayer.h"
+#include "environment/timeOfDay.h"
+#include "terrain/terrData.h"
 #include "materials/materialManager.h"
 #include "T3D/fx/particleEmitter.h"
 
@@ -70,6 +72,9 @@ WeatherState::WeatherState()
    mSnow = 0.0f;
    mWetTime = 6.0f;
    mDryTime = 360.0f;
+   mSeason = 1.0f;
+   mSnowLying = 0.0f;
+   mTerrainSpan.set( 0.0f, 0.0f );
    mDriveSky = true;
    mDriveClouds = true;
    mDriveFog = true;
@@ -117,6 +122,24 @@ void WeatherState::initPersistFields()
 
    endGroup( "Weather" );
 
+   addGroup( "Season" );
+
+      addProtectedField( "season", TypeF32, Offset( mSeason, WeatherState ), &_setSeasonField, &defaultProtectedGetFn,
+         "0 spring, 1 summer, 2 autumn, 3 winter, anything between on the way from one to the next (clamped to "
+         "0 .. 3). From late autumn what falls is snow; the sun runs lower (a TimeOfDay's path) outside summer; "
+         "fewer birds in winter. Summer is the level as it was." );
+
+      addProtectedFieldV( "snowLying", TypeRangedF32, Offset( mSnowLying, WeatherState ), &_setSnowLyingField, &defaultProtectedGetFn,
+         &CommonValidators::NormalizedFloat,
+         "Snow lying, 0 none .. 1 everywhere: the snow line comes down the terrain from its top as it rises, and "
+         "snow lies only on ground facing up enough." );
+
+   endGroup( "Season" );
+
+   addGroup( "Weather" );
+
+   endGroup( "Weather" );
+
    addGroup( "Drives" );
 
       addField( "driveSky", TypeBool, Offset( mDriveSky, WeatherState ), "Grey the ScatterSky and dim its sun as it clouds over." );
@@ -133,6 +156,25 @@ bool WeatherState::_setWeatherField( void *object, const char *index, const char
 {
    WeatherState *ws = static_cast<WeatherState*>( object );
    ws->setWeather( dAtof( data ), 0.0f );
+   return false;
+}
+
+// Set from script on the server: the clients get it at once
+bool WeatherState::_setSeasonField( void *object, const char *index, const char *data )
+{
+   WeatherState *ws = static_cast<WeatherState*>( object );
+   ws->mSeason = mClampF( dAtof( data ), 0.0f, 3.0f );
+   if ( ws->isServerObject() )
+      ws->setMaskBits( WeatherMask );
+   return false;
+}
+
+bool WeatherState::_setSnowLyingField( void *object, const char *index, const char *data )
+{
+   WeatherState *ws = static_cast<WeatherState*>( object );
+   ws->mSnowLying = mClampF( dAtof( data ), 0.0f, 1.0f );
+   if ( ws->isServerObject() )
+      ws->setMaskBits( WeatherMask );
    return false;
 }
 
@@ -169,6 +211,9 @@ void WeatherState::onRemove()
 {
    if ( isClientObject() )
       _giveBack();
+   for ( U32 i = 0; i < mTimes.size(); i++ )
+      if ( !mTimes[i].isNull() )
+         mTimes[i]->setSeasonTilt( 0.0f );
 
    if ( smClient == this )
       smClient = NULL;
@@ -191,6 +236,8 @@ U32 WeatherState::packUpdate( NetConnection *conn, U32 mask, BitStream *stream )
       stream->write( mSnow );
       stream->write( mWetTime );
       stream->write( mDryTime );
+      stream->write( mSeason );
+      stream->write( mSnowLying );
       stream->writeFlag( mDriveSky );
       stream->writeFlag( mDriveClouds );
       stream->writeFlag( mDriveFog );
@@ -212,6 +259,8 @@ void WeatherState::unpackUpdate( NetConnection *conn, BitStream *stream )
       stream->read( &mSnow );
       stream->read( &mWetTime );
       stream->read( &mDryTime );
+      stream->read( &mSeason );
+      stream->read( &mSnowLying );
 
       const bool sky = stream->readFlag();
       const bool clouds = stream->readFlag();
@@ -251,12 +300,52 @@ F32 WeatherState::getPrecip() const
 
 F32 WeatherState::getRainAmount() const
 {
-   return getPrecip() * ( 1.0f - mSnow );
+   return getPrecip() * ( 1.0f - getSnowFraction() );
 }
 
 F32 WeatherState::getSnowfallAmount() const
 {
-   return getPrecip() * mSnow;
+   return getPrecip() * getSnowFraction();
+}
+
+// The season runs 0 spring .. 3 winter
+F32 WeatherState::getSnowCold() const
+{
+   return wxSmoothStep( 2.4f, 2.8f, mClampF( mSeason, 0.0f, 3.0f ) );
+}
+
+F32 WeatherState::getSnowFraction() const
+{
+   return getMax( mSnow, getSnowCold() );
+}
+
+F32 WeatherState::getSeasonBirds() const
+{
+   const F32 s = mClampF( mSeason, 0.0f, 3.0f );
+   const F32 spring = mClampF( 1.0f - s, 0.0f, 1.0f );
+   const F32 winter = mClampF( s - 2.0f, 0.0f, 1.0f );
+   return ( 1.0f + 0.3f * spring ) * ( 1.0f - 0.7f * winter );
+}
+
+F32 WeatherState::getSeasonWarm() const
+{
+   const F32 s = mClampF( mSeason, 0.0f, 3.0f );
+   return wxSmoothStep( -0.5f, 0.7f, s ) * ( 1.0f - wxSmoothStep( 1.6f, 2.6f, s ) );
+}
+
+// None in summer, 11.7 degrees in spring and autumn, 23.4 in winter
+F32 WeatherState::getSeasonSunTilt() const
+{
+   const F32 s = mClampF( mSeason, 0.0f, 3.0f );
+   return 23.44f * ( 1.0f - mCos( ( s - 1.0f ) * M_HALFPI_F ) ) * 0.5f;
+}
+
+// SnowLine: from over the terrain's top (none) down past its bottom (all) as the snow lying rises
+Point2F WeatherState::getSnowCover() const
+{
+   const F32 lo = mTerrainSpan.x, hi = getMax( mTerrainSpan.y, mTerrainSpan.x + 4.0f );
+   return Point2F( wxSmoothStep( 0.0f, 0.06f, mSnowLying ),
+                   mLerp( lo + ( hi - lo ) * 0.8f, lo - 3.0f, mClampF( mSnowLying, 0.0f, 1.0f ) ) );
 }
 
 void WeatherState::processTick( const Move *move )
@@ -287,6 +376,12 @@ void WeatherState::processTick( const Move *move )
 
    _readNight();
    _wetTick( dt );
+
+   // The season's sun, on both sides (each works out its own sun from the TimeOfDay)
+   const F32 tilt = getSeasonSunTilt();
+   for ( U32 i = 0; i < mTimes.size(); i++ )
+      if ( !mTimes[i].isNull() )
+         mTimes[i]->setSeasonTilt( tilt );
 
    if ( isClientObject() )
       _push();
@@ -323,6 +418,7 @@ void WeatherState::_findObjects()
 {
    mSkies.clear();
    mClouds.clear();
+   mTimes.clear();
 
    SceneContainer *container = getContainer();
    if ( !container )
@@ -336,6 +432,22 @@ void WeatherState::_findObjects()
          mSkies.push_back( sky );
       else if ( CloudLayer *cl = dynamic_cast<CloudLayer*>( found[i] ) )
          mClouds.push_back( cl );
+      else if ( TimeOfDay *tod = dynamic_cast<TimeOfDay*>( found[i] ) )
+         mTimes.push_back( tod );
+   }
+
+   // The terrains' span, for the snow line
+   found.clear();
+   container->findObjectList( TerrainObjectType, &found );
+   bool any = false;
+   for ( U32 i = 0; i < found.size(); i++ )
+   {
+      const Box3F &box = found[i]->getWorldBox();
+      if ( !any )
+         mTerrainSpan.set( box.minExtents.z, box.maxExtents.z );
+      else
+         mTerrainSpan.set( getMin( mTerrainSpan.x, box.minExtents.z ), getMax( mTerrainSpan.y, box.maxExtents.z ) );
+      any = true;
    }
 }
 
@@ -471,6 +583,10 @@ DefineEngineMethod( WeatherState, report, void, (), , "Print the weather's numbe
    Con::printf( "weather: %s now %.3f (to %.3f), overcast %.3f, precip %.3f, rain %.3f, snow %.3f, wet %.3f, night %.2f",
       object->isServerObject() ? "server" : "client", object->getWeather(), object->getTarget(), object->getOvercast(),
       object->getPrecip(), object->getRainAmount(), object->getSnowfallAmount(), object->getWetness(), object->getNight() );
+   const Point2F cover = object->getSnowCover();
+   Con::printf( "weather: season %.2f (snow cold %.2f, birds %.2f, warm %.2f, sun %.1f deg lower), snow lying %.2f (%.2f, line %.1f m)",
+      object->getSeason(), object->getSnowCold(), object->getSeasonBirds(), object->getSeasonWarm(), object->getSeasonSunTilt(),
+      object->getSnowLying(), cover.x, cover.y );
 }
 
 DefineEngineFunction( getClientWeatherState, S32, (), , "The client's WeatherState's id, or 0 if the level has none.\n" )

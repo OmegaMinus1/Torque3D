@@ -220,16 +220,20 @@ void TerrainCellMaterial::setTransformAndEye(   const MatrixF &modelXfm,
    mConsts->setSafe(mWorldToObjConst, invModelXfm);
    mConsts->setSafe(mVEyeConst, vEye);
 
-   // The wet ground: how wet, how hard it rains, the clock, where the terrain is, and the world's axes in view space
-   if (mWetDataConst->isValid())
+   // The wet ground and the snow (WeatherState): how wet, how hard it rains, the clock, how much snow lies and
+   // its line, where the terrain is, and the world's axes in view space
+   if (mWetDataConst->isValid() || mSnowDataConst->isValid())
    {
       WeatherState *ws = WeatherState::getClient();
       const F32 wet = ws ? ws->getWetness() : 0.0f;
       const F32 rain = ws ? ws->getRainAmount() : 0.0f;
       const F32 clock = F32(Platform::getVirtualMilliseconds() % 3600000) / 1000.0f;
-      mConsts->setSafe(mWetDataConst, Point4F(wet, rain, clock, mTerrain->getWorldBlockSize()));
+      const Point2F cover = ws ? ws->getSnowCover() : Point2F::Zero;
       const Point3F corner = modelXfm.getPosition();
+      mConsts->setSafe(mWetDataConst, Point4F(wet, rain, clock, mTerrain->getWorldBlockSize()));
       mConsts->setSafe(mWetPosConst, Point4F(corner.x, corner.y, eyePos.x, eyePos.y));
+      mConsts->setSafe(mSnowDataConst, Point4F(cover.x, cover.y, corner.x, corner.y));
+      mConsts->setSafe(mSnowSizeConst, mTerrain->getWorldBlockSize());
       VectorF up(0.0f, 0.0f, 1.0f), ax(1.0f, 0.0f, 0.0f);
       viewXfm.mulV(up);
       viewXfm.mulV(ax);
@@ -455,6 +459,10 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
          // The wet ground while it rains (it does nothing while dry, past one test)
          if (deferredMat && Con::getBoolVariable("$pref::Weather::wetGround", true))
             features.addFeature(MFT_TerrainWetness);
+
+         // Snow lying (likewise nothing past one test while there's none)
+         if (deferredMat && Con::getBoolVariable("$pref::Weather::snowCover", true))
+            features.addFeature(MFT_TerrainSnow);
       }
 
       MaterialFeatureData featureData;
@@ -545,6 +553,8 @@ bool TerrainCellMaterial::_initShader(bool deferredMat,
    mWetPosConst = mShader->getShaderConstHandle("$wetPos");
    mWetUpConst = mShader->getShaderConstHandle("$wetUpVS");
    mWetXConst = mShader->getShaderConstHandle("$wetXVS");
+   mSnowDataConst = mShader->getShaderConstHandle("$snowData");
+   mSnowSizeConst = mShader->getShaderConstHandle("$snowSize");
    mLightMapTexConst = mShader->getShaderConstHandle("$lightMapTex");
    mOneOverTerrainSizeConst = mShader->getShaderConstHandle("$oneOverTerrainSize");
    mSquareSizeConst = mShader->getShaderConstHandle("$squareSize");

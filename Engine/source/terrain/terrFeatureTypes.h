@@ -37,6 +37,8 @@ DeclareFeatureType( MFT_TerrainSideProject );
 DeclareFeatureType( MFT_TerrainHeightBlend );
 /// The wet ground while it rains: puddles, smoother ground (WeatherState)
 DeclareFeatureType( MFT_TerrainWetness );
+/// Snow lying on what faces up, over a snow line (WeatherState's season)
+DeclareFeatureType( MFT_TerrainSnow );
 //Deferred Shading
 DeclareFeatureType( MFT_TerrainORMMap );
 DeclareFeatureType( MFT_DeferredTerrainBlankInfoMap );

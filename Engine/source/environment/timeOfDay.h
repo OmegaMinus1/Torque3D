@@ -117,6 +117,10 @@ public:
    void setPlay( bool play ) { mPlay = play; setMaskBits( OrbitMask ); }
    void setDayLength( F32 length ) { mDayLen = length; setMaskBits( OrbitMask ); }
 
+   /// From WeatherState's season, on both sides: degrees the sun's path runs lower than as set (0 in summer,
+   /// 23.4 in winter). Not networked or saved.
+   void setSeasonTilt( F32 degrees ) { mSeasonTilt = degrees; }
+
    void animate( F32 time, F32 speed );
 
 protected:
@@ -178,6 +182,7 @@ protected:
 
 	// Global positioning stuff
 	F32 mAxisTilt; // angle between global equator and tropic
+   F32 mSeasonTilt; ///< WeatherState's season: degrees lower than axisTilt makes the sun's path
 
 	F32 mAzimuth; // Angle from true north of celestial object in radians
 	F32 mElevation; // Angle from horizon of celestial object in radians

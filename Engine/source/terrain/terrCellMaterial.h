@@ -127,6 +127,8 @@ protected:
    GFXShaderConstHandle *mWetPosConst;
    GFXShaderConstHandle *mWetUpConst;
    GFXShaderConstHandle *mWetXConst;
+   GFXShaderConstHandle *mSnowDataConst;
+   GFXShaderConstHandle *mSnowSizeConst;
 
    TerrainBlock *mTerrain;
 

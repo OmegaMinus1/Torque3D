@@ -213,4 +213,23 @@ public:
    String getName() override { return "Terrain Wetness"; }
 };
 
+/// Snow lying on the terrain (WeatherState's snowLying): over a ragged snow line, on ground facing up enough;
+/// after the wet ground, on the G-buffer's colour, roughness and normal
+class TerrainSnowFeatHLSL : public TerrainFeatHLSL
+{
+protected:
+   ShaderIncludeDependency mSnowDep;
+
+public:
+   TerrainSnowFeatHLSL();
+
+   void processVert( Vector<ShaderComponent*> &componentList,
+                     const MaterialFeatureData &fd ) override;
+
+   void processPix( Vector<ShaderComponent*> &componentList,
+                    const MaterialFeatureData &fd ) override;
+
+   String getName() override { return "Terrain Snow"; }
+};
+
 #endif // _TERRFEATUREHLSL_H_
