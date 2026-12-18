@@ -11,3 +11,15 @@ singleton ShaderData( PrecipGpuShader )
 
    pixVersion = 3.0;
 };
+
+// AmbientLife's birds: drawn from vertex IDs, no vertex buffer read
+singleton ShaderData( LifeBirdShader )
+{
+   DXVertexShaderFile   = $Core::CommonShaderPath @ "/lifeBirdV.hlsl";
+   DXPixelShaderFile    = $Core::CommonShaderPath @ "/lifeBirdP.hlsl";
+
+   OGLVertexShaderFile  = $Core::CommonShaderPath @ "/gl/lifeBirdV.glsl";
+   OGLPixelShaderFile   = $Core::CommonShaderPath @ "/gl/lifeBirdP.glsl";
+
+   pixVersion = 3.0;
+};

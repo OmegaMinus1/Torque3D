@@ -13,6 +13,7 @@ function AssetBrowser::loadCreatorClasses(%this)
    
    //World Editor Creator Groups
    %this.beginCreatorGroup( "Environment" );
+      %this.addCreatorClass( "AmbientLife",        "Ambient Life" );
       %this.addCreatorClass( "BasicClouds",        "Basic Clouds" );
       %this.addCreatorClass( "PxCloth",            "Cloth" );
       %this.addCreatorClass( "CloudLayer",         "Cloud Layer" );
@@ -33,6 +34,7 @@ function AssetBrowser::loadCreatorClasses(%this)
       %this.addCreatorClass( "TimeOfDay",          "Time of Day" );
       %this.addCreatorClass( "WaterBlock",         "Water Block" );
       %this.addCreatorClass( "WaterPlane",         "Water Plane" );
+      %this.addCreatorClass( "WeatherState",       "Weather" );
        %this.addCreatorClass( "ForestWindEmitter",  "Wind Emitter" );
    %this.endCreatorGroup();
    
