@@ -67,6 +67,7 @@ VideoCapture::VideoCapture() :
    mResolution(0,0),
    mWaitingForCanvas(false),
    mFrameTaken(false),
+   mStepDrawn(false),
    mHoldStart(0),
    mAudioOn(false),
    mBitmapsPushed(0),
@@ -166,6 +167,7 @@ void VideoCapture::begin( GuiCanvas* canvas )
    mIsRecording = true;
    mNextFramePosition = 0.0f;
    mFrameTaken = false;
+   mStepDrawn = false;
    mHoldStart = 0;
    getFrameAdvanceSignal().trigger();
 }
@@ -196,6 +198,7 @@ S32 VideoCapture::stepTime()
    if (!mFrameTaken)
       return 0;
    mFrameTaken = false;
+   mStepDrawn = false;
    getFrameAdvanceSignal().trigger();
    const S32 ms = getMsPerFrame();
    // The sound's clock steps with the game's (its mix is taken as the next frame is captured).
@@ -222,10 +225,11 @@ void VideoCapture::end()
    if (!mIsRecording)
       return;
 
-   // The sound to the last picture's end: as long as the video.
+   // The sound to the last picture's end, as many frames as the video holds.
    if (mAudioOn)
    {
-      mixAudioTo((F32)mBitmapsPushed, true);
+      const S32 videoFrames = mEncoder ? mEncoder->finishFrames() : -1;
+      mixAudioTo((F32)(videoFrames >= 0 ? (U32)videoFrames : mBitmapsPushed), true);
       if (mWav)
       {
          const F32 peak = MovieAudio::getPeak();
@@ -252,6 +256,16 @@ void VideoCapture::end()
 
 void VideoCapture::capture()
 {   
+   // The canvas asks before it draws, so the back buffer holds what the last loop drew. After a step
+   // that is the time before it, unless the frame was held (a path traced frame waiting for its
+   // samples is drawn again meanwhile): the first loop after each step only draws, so every frame
+   // is read as drawn at its own time, held or not, and the sound's timing is the same either way.
+   if (!mStepDrawn)
+   {
+      mStepDrawn = true;
+      return;
+   }
+
    // A frame not ready yet (game time holds still meanwhile, see stepTime) isn't captured.
    if (!isFrameReady())
       return;
@@ -261,34 +275,48 @@ void VideoCapture::capture()
    // sounds as they played): frame k shows time k / fps.
    mixAudioTo(mNextFramePosition);
 
-   // If this is the first frame, capture and encode it right away   
-   if (mNextFramePosition == 0.0f)
+   // Game time steps one frame for each frame captured (stepTime), so each capture is the next
+   // frame. (Placing it by the virtual clock went wrong: steps are whole milliseconds, 33, 34, 33 at
+   // 30 fps, so frame 1 came at 0.99 frames, made nothing, and the next capture made frames 1 and 2
+   // from the same picture: one frame in three a frame late, the sound with it a frame off.)
+   if (!Journal::IsPlaying())
    {
-      mVideoCaptureStartTime = Platform::getVirtualMilliseconds();
-      mCapturedFramePos = -1.0f;
+      mFrameGrabber->captureBackBuffer();
+      mFrameGrabber->makeBitmap();
+      mNextFramePosition++;
    }
-
-   // Calculate the frame position for this captured frame
-   U32 frameTimeMs = Platform::getVirtualMilliseconds() - mVideoCaptureStartTime;
-   F32 framePosition = (F32)frameTimeMs / mMsPerFrame;
-
-   // Repeat until the current frame is captured
-   while (framePosition > mCapturedFramePos)
+   else
    {
-      // If the frame position is closer to the next frame position 
-      // than the previous one capture it
-      if ( mFabs(framePosition - mNextFramePosition) < mFabs(mCapturedFramePos - mNextFramePosition) )
+      // Replaying a journal, game time runs on its own: frames are placed by the virtual clock.
+      // If this is the first frame, capture and encode it right away
+      if (mNextFramePosition == 0.0f)
       {
-         mFrameGrabber->captureBackBuffer();      
-         mCapturedFramePos  = framePosition;
+         mVideoCaptureStartTime = Platform::getVirtualMilliseconds();
+         mCapturedFramePos = -1.0f;
       }
-      
-      // If the new frame position is greater or equal than the next frame time
-      // tell the framegrabber to make bitmaps out from the last captured backbuffer until the video catches up
-      while ( framePosition >= mNextFramePosition )
+
+      // Calculate the frame position for this captured frame
+      U32 frameTimeMs = Platform::getVirtualMilliseconds() - mVideoCaptureStartTime;
+      F32 framePosition = (F32)frameTimeMs / mMsPerFrame;
+
+      // Repeat until the current frame is captured
+      while (framePosition > mCapturedFramePos)
       {
-         mFrameGrabber->makeBitmap();        
-         mNextFramePosition++;
+         // If the frame position is closer to the next frame position
+         // than the previous one capture it
+         if ( mFabs(framePosition - mNextFramePosition) < mFabs(mCapturedFramePos - mNextFramePosition) )
+         {
+            mFrameGrabber->captureBackBuffer();
+            mCapturedFramePos  = framePosition;
+         }
+
+         // If the new frame position is greater or equal than the next frame time
+         // tell the framegrabber to make bitmaps out from the last captured backbuffer until the video catches up
+         while ( framePosition >= mNextFramePosition )
+         {
+            mFrameGrabber->makeBitmap();
+            mNextFramePosition++;
+         }
       }
    }
 

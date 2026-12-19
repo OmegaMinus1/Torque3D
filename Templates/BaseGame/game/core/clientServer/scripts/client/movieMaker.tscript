@@ -14,6 +14,12 @@
 //
 // movieMakerRenderTake( "take001.rec", seconds ) renders a saved take again, from the console.
 //
+// A movie is always path traced, whatever the game was showing: ray tracing and the path traced
+// view go on once the take's level is in (so its scripts and prefs can't turn them off), stay on
+// (anything switching them off is undone, with a warning), and the settings the game had come back
+// when the render ends or stops. The console says at the start which it is and how many samples;
+// a device that can't ray trace renders the raster picture, with a warning.
+//
 // Nothing changes detail while it renders: terrain is traced at full detail
 // at every distance, and the ray traced scene reaches out as far as the far
 // ring (whose objects are otherwise at their lowest detail), so nothing is
@@ -153,14 +159,16 @@ function movieMakerStop()
 
    // Leave the level, then replay the take.
    $MovieMaker::rendering = true;
+   $MovieMaker::samples = "";
    disconnect();
    schedule( 1000, 0, movieMakerReplay );
 }
 
 /// Replays the take with the path traced view.
 /// Render a saved take (a .rec in $pref::MovieMaker::folder or a path), from the main menu or a
-/// level. %seconds, its length, only sizes the progress shown; %view is the play view (PlayGui).
-function movieMakerRenderTake( %file, %seconds, %view )
+/// level. %seconds, its length, only sizes the progress shown; %view is the play view (PlayGui);
+/// %samples, paths a pixel a frame, for this render only ($pref::MovieMaker::samples if left out).
+function movieMakerRenderTake( %file, %seconds, %view, %samples )
 {
    if ( $MovieMaker::rendering || movieMakerIsRecording() )
       return;
@@ -176,6 +184,7 @@ function movieMakerRenderTake( %file, %seconds, %view )
    $MovieMaker::view = %view;
    $MovieMaker::take = %file;
    $MovieMaker::seconds = %seconds;
+   $MovieMaker::samples = %samples;
    $MovieMaker::rendering = true;
    movieMakerHoldF8( true );
    echo( "MovieMaker: rendering the take " @ %file );
@@ -216,7 +225,7 @@ function movieMakerReplay()
    $MovieMaker::saved = %view.letterbox TAB $RTPathTrace::captureSamples TAB $RTPathTrace::resolution TAB
                         $RTPathTrace::rotate TAB $RTPathTrace::shutterAngle TAB
                         ( isObject( RTPathTracePostFX ) && RTPathTracePostFX.isEnabled() ) TAB $pref::Video::RT::enable TAB
-                        $pref::Video::RT::radius TAB $pref::Video::RT::terrainLodDistance;
+                        $pref::Video::RT::radius TAB $pref::Video::RT::terrainLodDistance TAB $RTPathTrace::maxSamples;
    %view.letterbox = $pref::MovieMaker::aspect;
    // Full speed with the window out of focus too (the default sleeps 200 ms a frame there).
    $MovieMaker::bgSleep = $platform::backgroundSleepTime;
@@ -230,7 +239,6 @@ function movieMakerReplay()
       sfxSetMasterVolume( $MovieMaker::audio ? $pref::MovieMaker::audioVolume : 0 );
    if ( isRayTracingSupported() )
    {
-      $RTPathTrace::captureSamples = $pref::MovieMaker::samples;
       $RTPathTrace::resolution = "full";
       $RTPathTrace::rotate = false;
       $RTPathTrace::shutterAngle = $pref::MovieMaker::shutterAngle;
@@ -239,11 +247,8 @@ function movieMakerReplay()
       $pref::Video::RT::terrainLodDistance = 0;
       if ( $pref::Video::RT::farRadius > $pref::Video::RT::radius )
          $pref::Video::RT::radius = $pref::Video::RT::farRadius;
-      setRTLighting( true );
-      togglePathTrace( true );
    }
-   else
-      warn( "MovieMaker: this device can't ray trace; the movie is rendered by the raster." );
+   movieMakerPathTrace();
 
    // The capture starts once the take's camera is in, so it opens on the scene.
    $MovieMaker::waitStart = getRealTime();
@@ -265,6 +270,8 @@ function movieMakerStartCapture()
       schedule( 50, 0, movieMakerStartCapture );
       return;
    }
+   // The level is in: path traced from here on, whatever its scripts and the prefs did meanwhile.
+   movieMakerPathTrace();
    %folder = $pref::MovieMaker::folder;
    $MovieMaker::movie = %folder @ "/" @ fileBase( $MovieMaker::take ) @ "_" @ $pref::MovieMaker::fps @ "fps";
    $MovieMaker::frames = mCeil( $MovieMaker::seconds * $pref::MovieMaker::fps );
@@ -275,6 +282,7 @@ function movieMakerStartCapture()
    $PostFX::HDRPostFX::adaptReset = true;
    startVideoCapture( Canvas, $MovieMaker::movie, $pref::MovieMaker::encoder, $pref::MovieMaker::fps );
    echo( "MovieMaker: rendering about " @ $MovieMaker::frames @ " frames to " @ $MovieMaker::movie );
+   echo( "MovieMaker: " @ movieMakerMode() );
    // Timing in the console: where a render loses time (a slow start, stalls later).
    $MovieMaker::lastFrames = 0;
    $MovieMaker::lastFrameTime = $MovieMaker::renderStart;
@@ -285,6 +293,45 @@ function movieMakerStartCapture()
    $MovieMaker::slowestMark = 0;
    $MovieMaker::slowestMarkMs = 0;
    movieMakerProgress();
+}
+
+/// Ray tracing and the path traced view on, each frame held for the render's samples. Where the
+/// device can't ray trace (OpenGL, hardware without it), the raster picture, with a warning.
+function movieMakerPathTrace()
+{
+   %samples = $MovieMaker::samples !$= "" ? $MovieMaker::samples : $pref::MovieMaker::samples;
+   if ( %samples < 1 )
+      %samples = 16;
+   $MovieMaker::pathTraced = isFunction( "isRayTracingSupported" ) && isRayTracingSupported() && isObject( RTPathTracePostFX );
+   if ( !$MovieMaker::pathTraced )
+   {
+      if ( !$MovieMaker::rasterWarned )
+         warn( "MovieMaker: WARNING: this device can't ray trace (" @ getDisplayDeviceInformation() @
+               "); the movie is rendered by the raster, not path traced." );
+      $MovieMaker::rasterWarned = true;
+      return;
+   }
+   $MovieMaker::rasterWarned = false;
+   $RTPathTrace::captureSamples = %samples;
+   if ( $RTPathTrace::maxSamples < %samples )
+      $RTPathTrace::maxSamples = %samples;
+   if ( !$pref::Video::RT::enable )
+      setRTLighting( true );
+   if ( !RTPathTracePostFX.isEnabled() )
+      togglePathTrace( true );
+}
+
+/// What the movie is rendered with, for the console.
+function movieMakerMode()
+{
+   if ( !$MovieMaker::pathTraced )
+      return "mode RASTER (no ray tracing on " @ getDisplayDeviceInformation() @ ")";
+   %stats = getPathTraceStats();
+   %mode = "mode PATH TRACED, " @ $RTPathTrace::captureSamples @ " samples a pixel a frame (maxSamples " @
+           $RTPathTrace::maxSamples @ "), " @ getDisplayDeviceInformation();
+   if ( getField( %stats, 5 ) )
+      %mode = %mode @ "; WARNING: the path tracer's shaders failed, the frames won't be traced";
+   return %mode;
 }
 
 /// Logs a line every 100 frames, the first frame, and any 5 s or more without a new frame.
@@ -330,6 +377,13 @@ function movieMakerProgress()
 {
    if ( !$MovieMaker::rendering )
       return;
+   // Path traced throughout: anything that switched it off (a level script, a pref, a key) is undone.
+   if ( $MovieMaker::pathTraced && ( !RTPathTracePostFX.isEnabled() || !$pref::Video::RT::enable ||
+        $RTPathTrace::captureSamples < 1 ) )
+   {
+      warn( "MovieMaker: the path traced view was switched off mid-render; on again" );
+      movieMakerPathTrace();
+   }
    %elapsed = ( getRealTime() - $MovieMaker::renderStart ) / 1000;
    %done = getVideoCaptureFrames();
    movieMakerTiming( %done, getRealTime() );
@@ -360,6 +414,8 @@ function movieMakerFinish( %stopped, %exiting )
    cancel( $MovieMaker::progress );
    movieMakerHoldF8( false );
    movieMakerTiming( getVideoCaptureFrames(), getRealTime() );
+   if ( $MovieMaker::renderStart !$= "" )
+      echo( "MovieMaker: rendered " @ ( $MovieMaker::pathTraced ? "path traced (" @ getPathTraceStats() @ ")" : "by the raster" ) );
    stopVideoCapture();
    %sound = getVideoCaptureAudioStats();   // (before the device goes back)
    if ( $MovieMaker::audio )
@@ -381,10 +437,13 @@ function movieMakerFinish( %stopped, %exiting )
          togglePathTrace( false );
       $pref::Video::RT::radius = getField( %saved, 7 );
       $pref::Video::RT::terrainLodDistance = getField( %saved, 8 );
+      $RTPathTrace::maxSamples = getField( %saved, 9 );
       if ( isRayTracingSupported() )
          setRTLighting( getField( %saved, 6 ) );
    }
    $MovieMaker::saved = "";
+   $MovieMaker::samples = "";
+   $MovieMaker::pathTraced = false;
    if ( $MovieMaker::bgSleep !$= "" )
       $platform::backgroundSleepTime = $MovieMaker::bgSleep;
    $MovieMaker::bgSleep = "";

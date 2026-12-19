@@ -92,8 +92,10 @@ protected:
    /// Releases internal textures
    virtual void releaseTextures() {};
 
-   /// Captures a frame's picture comes out after (Vulkan and D3D12 copy the back buffer at present
-   /// and hand it over at the next capture: 1). The sound is delayed to match.
+   /// Frames a picture comes out after the frame it was captured for; the sound is delayed to match.
+   /// 0 for every grabber so far: GL and Metal read the back buffer at once, and Vulkan and D3D12,
+   /// which copy it at the present after a capture and hand it over at the next one, have no picture
+   /// for the first capture, so every picture after it still lands at its own frame.
    virtual U32 getLatencyFrames() const { return 0; }
 
 public:
@@ -160,6 +162,9 @@ private:
 
    /// The current frame was captured: the next step of game time moves on to the next frame.
    bool mFrameTaken;
+
+   /// The canvas has drawn the frame since game time last stepped (capture waits one loop for it).
+   bool mStepDrawn;
 
    /// Real time (ms) the current frame has been held waiting to be ready, 0 if not held.
    U32 mHoldStart;
@@ -300,6 +305,10 @@ public:
    /// also gets a WAV at getAudioPath().
    virtual void setAudio( U32 rate ) { mAudioRate = rate; }
    virtual void pushAudio( const F32* samples, U32 frames ) {}
+   /// Finishes the pictures before the sound is (end() comes after) and returns how many frames
+   /// the video holds, or -1 if it's the frames pushed. Theora encodes on a thread of its own and
+   /// adds the last frame again to mark the stream's end: the sound is mixed to match.
+   virtual S32 finishFrames() { return -1; }
    /// Where the WAV goes, once begin() has set the path: beside the movie, <movie>.wav.
    virtual String getAudioPath() { return mPath + ".wav"; }
 
