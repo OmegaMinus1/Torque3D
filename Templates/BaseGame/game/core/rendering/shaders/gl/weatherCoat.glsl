@@ -100,11 +100,11 @@ void applyWeatherCoat(inout vec4 albedo, inout vec4 matInfo, vec4 coat, vec4 p, 
       albedo.rgb *= mix(1.0, 0.85, drop);
    }
 
-   // Snow on what faces up, raggedly, coming further round the sides the more of it there is
+   // Snow on what faces up, raggedly, further down the slopes the more of it there is (never on the sides)
    float snow = clamp01(coat.y);
    if (snow > 0.0)
    {
-      float lie = clamp01((up - (1.0 - snow * 1.3)) * 4.0 + (n - 0.5) * 0.9) * smoothstep(0.0, 0.15, snow);
+      float lie = clamp01((up - (1.0 - snow * 0.75)) * 4.0 + (n - 0.5) * 0.9) * smoothstep(0.0, 0.15, snow);
       albedo.rgb = mix(albedo.rgb, vec3(0.92, 0.93, 0.95), lie);
       matInfo.b = mix(matInfo.b, 0.7, lie);
       if (metalHeld)
