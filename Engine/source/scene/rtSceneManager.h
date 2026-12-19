@@ -105,6 +105,11 @@ public:
    static F32 smRadius;         ///< Objects within this distance are traced.
    static S32 smLodDrop;        ///< Detail levels below the highest to trace.
    static S32 smBuildBudget;    ///< BLAS builds per frame; the rest wait.
+   /// While a video is captured with RT lighting and no path traced view: rendered frames each
+   /// captured frame holds for, so the lighting's history settles as at play's frame rates.
+   static S32 smCaptureFrames;
+   static void _onCaptureReady(bool& ready);
+   static void _onCaptureAdvance();
    /// While path tracing: its frames are long, and its average starts over
    /// each frame until nothing waits, so it builds more of them per frame.
    static S32 smPathTraceBuildBudget;
@@ -677,6 +682,8 @@ private:
    Stats mStats;
 
    static RTSceneManager* smInstance;
+   /// The frame counter when a captured video's game time last moved on (captureFrames).
+   static U32 smCaptureFrameStart;
 };
 
 #endif // _RTSCENEMANAGER_H_

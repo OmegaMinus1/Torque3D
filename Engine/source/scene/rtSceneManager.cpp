@@ -49,6 +49,7 @@
 #include "T3D/hairStrands.h"
 #include "T3D/fx/precipitation.h"
 #include "scene/rtPathTrace.h"
+#include "gfx/video/videoCapture.h"
 #include "environment/weatherState.h"
 #include "materials/materialManager.h"
 #include "forest/forest.h"
@@ -199,12 +200,25 @@ MODULE_BEGIN( RTSceneManager )
          "ends thin leaves short; a cell passes where any texel in it does.\n"
          "@ingroup Rendering" );
 
+      Con::addVariable( "$pref::Video::RT::captureFrames", TypeS32, &RTSceneManager::smCaptureFrames,
+         "While a video is captured (startVideoCapture) with RT lighting on and the path traced view off: "
+         "each frame holds, game time standing still, for this many rendered frames before it's captured. "
+         "RT's lighting history and GI probes blend over frames, so at a movie's few frames a second they "
+         "trail what moved (light held under the first person weapon as it bobs, a roof's shade arriving "
+         "late) for several times as long as in play; held, they settle on each frame as they do at the "
+         "frame rates of play. 1 or less: frames are captured as they come.\n"
+         "@ingroup Rendering" );
+
       // Listens from the start; it does nothing until RT is switched on.
       RTSceneManager::get();
+      VideoCapture::getFrameReadySignal().notify(&RTSceneManager::_onCaptureReady);
+      VideoCapture::getFrameAdvanceSignal().notify(&RTSceneManager::_onCaptureAdvance);
    }
 
    MODULE_SHUTDOWN
    {
+      VideoCapture::getFrameReadySignal().remove(&RTSceneManager::_onCaptureReady);
+      VideoCapture::getFrameAdvanceSignal().remove(&RTSceneManager::_onCaptureAdvance);
       RTSceneManager::shutdown();
    }
 
@@ -322,6 +336,26 @@ DefineEngineFunction( isRTSceneSettled, bool, (), ,
    "@ingroup Rendering" )
 {
    return RTSceneManager::get()->isSettled();
+}
+
+S32 RTSceneManager::smCaptureFrames = 8;
+U32 RTSceneManager::smCaptureFrameStart = 0;
+
+// Game time moved on to the next frame of a captured video: its hold counts from here.
+void RTSceneManager::_onCaptureAdvance()
+{
+   if (smInstance)
+      smCaptureFrameStart = smInstance->mFrame;
+}
+
+// A captured video's frame waits captureFrames rendered frames while RT lighting is on and the
+// path traced view isn't (that holds its frames for its samples instead).
+void RTSceneManager::_onCaptureReady(bool& ready)
+{
+   if (smCaptureFrames <= 1 || !smInstance || !isActive() || RTPathTrace::smEnabled)
+      return;
+   if (smInstance->mFrame - smCaptureFrameStart < (U32)smCaptureFrames)
+      ready = false;
 }
 
 SimObjectId RTSceneManager::getInstanceObject(U32 customIndex) const
