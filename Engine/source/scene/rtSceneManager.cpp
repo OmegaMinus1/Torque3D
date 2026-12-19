@@ -3100,6 +3100,9 @@ static void initGpuMaterial(RTSceneManager::GPUMaterial& m)
    m.diffuseTex = m.ormTex = m.normalTex = m.glowTex = U32_MAX;
    m.normalStrength = 1.0f;
    m.aoStrength = 1.0f;
+   m.skinScatter = 0.0f;
+   m.skinMapTex = U32_MAX;
+   m.pad[0] = 0;
 }
 // rtScene.hlsl's rtLoadMaterial and rtLocalShadow.hlsl read them this size apart.
 static_assert(sizeof(RTSceneManager::GPUMaterial) == 96, "GPUMaterial must match rtLoadMaterial's stride");
@@ -3139,6 +3142,12 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
                 (mat->mGlow[0] ? MatGlow : 0) | (mat->isDoubleSided() ? MatDoubleSided : 0) |
                 // As the raster bins it: translucent with blend op None draws as an opaque cut-out (foliage).
                 (mat->isTranslucent() ? MatTranslucent : 0);
+      // As the deferred SkinScatter feature marks it (hair shading wins).
+      if (!mat->mHairShading && mat->mSubSurfaceScatter[0] > 0.0f)
+      {
+         m.flags |= MatSkin;
+         m.skinScatter = mat->mSubSurfaceScatter[0];
+      }
    }
    // The textures the material renders with, once it has been processed.
    if (MatInstance* inst = dynamic_cast<MatInstance*>(matInst))
@@ -3169,6 +3178,8 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
             m.flags |= normalMap->mFormat == GFXFormatBC3 ? MatNormalBC3 :
                        normalMap->mFormat == GFXFormatBC5 ? MatNormalBC5 : 0;
          m.glowTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_GlowMap));
+         if (m.flags & MatSkin)
+            m.skinMapTex = GFX->getBindlessIndex(pm->getStageTexture(0, MFT_SkinScatterMap));
       }
    }
    const U32 index = mGpuMaterials.size();

@@ -127,7 +127,7 @@ bool rtLocalLight(int i, RTSurface s, float3 V, float through, out float3 light,
       return false;
    dist = sqrt(sqrDist);
    Ln = L / max(dist, 1e-4);
-   const bool behind = dot(s.N, Ln) <= 0.0;
+   const bool behind = dot(s.N, Ln) <= rtLitReach(s);
    if (behind && (through <= 0.0 || dot(s.Ng, Ln) >= 0.0))
       return false;
    const float f = saturate(1.0 - (sqrDist / sqrRadius) * (sqrDist / sqrRadius));

@@ -521,7 +521,8 @@ float3 directLight(RTSurface s, float3 V, uint pix, uint smp, uint dim, int whic
             const float st = sqrt(max(1.0 - ct * ct, 0.0));
             const float phi = 2.0 * RT_PI * u2;
             L = normalize(sunDir * ct + t * (st * cos(phi)) + b * (st * sin(phi)));
-            const bool front = dot(s.N, L) > 0.0 && dot(s.Ng, L) > 0.0;
+            const bool front = (s.flags & RT_MAT_SKIN) ? dot(s.N, L) > rtLitReach(s)
+                                                       : dot(s.N, L) > 0.0 && dot(s.Ng, L) > 0.0;
             if (hair)
             {
                l = rtHairEval(H, s.N, s.T, V, L) * sunColor * PT_HAIR_LIGHT;
@@ -1232,10 +1233,13 @@ void ptSaveLight(uint pix, uint bounce, uint mode, int which, RTSurface s, float
 {
    // Hair (bit 64) keeps its fibre's direction where others keep Ng (its own Ng is N).
    const bool hair = (s.flags & RT_MAT_HAIR) != 0;
+   // Skin (bit 128) keeps its scattering amount where others keep metalness (its own is 0).
+   const bool skin = (s.flags & RT_MAT_SKIN) != 0;
    const uint bits = mode | (uint(which) << 2) | (isFoliageFlags(s.flags) ? 32u : 0u) | (hair ? 64u : 0u) |
-                     ((bounce + 1u) << 8);
+                     (skin ? 128u : 0u) | ((bounce + 1u) << 8);
    ptSave(pix, 5, float4(s.P, asfloat(bits)));
-   ptSave(pix, 6, float4(ptPackDir(s.N), ptPackDir(hair ? s.T : s.Ng), ptPackDir(V), ptPack2(s.roughness, s.metalness)));
+   ptSave(pix, 6, float4(ptPackDir(s.N), ptPackDir(hair ? s.T : s.Ng), ptPackDir(V),
+                         ptPack2(s.roughness, skin ? s.sss : s.metalness)));
    ptSave(pix, 7, float4(ptPack4h(thr, own.r), ptPack2(own.g, own.b), ptPack4b(s.baseColor, s.ao)));
 }
 #if PT_STAGE == 2
@@ -2269,6 +2273,12 @@ void main(uint3 id : SV_DispatchThreadID)
       s.flags = RT_MAT_HAIR;
       s.T = s.Ng;
       s.Ng = s.N;
+   }
+   if (bits & 128u)
+   {
+      s.flags = RT_MAT_SKIN;
+      s.sss = s.metalness;
+      s.metalness = 0.0;
    }
    s.alpha = 1.0;
    s.valid = true;

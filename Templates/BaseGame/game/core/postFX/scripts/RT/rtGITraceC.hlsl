@@ -196,7 +196,7 @@ void main(uint3 id : SV_DispatchThreadID)
    }
 
    float3 light = 0;
-   if (dot(sunColor, sunColor) > 0.0 && dot(surf.N, sunDir) > 0.0)
+   if (dot(sunColor, sunColor) > 0.0 && dot(surf.N, sunDir) > rtLitReach(surf))
    {
       const float shadow = sunVisible(surf.P + surf.Ng * 0.02) ? 1.0 : 0.0;
       light += rtDirectLight(surf, V, sunDir, sunColor, 1.0, shadow);

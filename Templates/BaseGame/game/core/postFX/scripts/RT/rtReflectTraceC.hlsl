@@ -138,7 +138,7 @@ float3 shadeHit(RTSurface s, float3 rayDir)
    }
 
    float3 light = 0;
-   if (dot(sunColor, sunColor) > 0.0 && dot(s.N, sunDir) > 0.0)
+   if (dot(sunColor, sunColor) > 0.0 && dot(s.N, sunDir) > rtLitReach(s))
    {
       const float shadow = sunVisible(s.P + s.Ng * 0.02) ? 1.0 : 0.0;
       light += rtDirectLight(s, V, sunDir, sunColor, 1.0, shadow);

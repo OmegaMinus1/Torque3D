@@ -59,6 +59,7 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_DOUBLE_SIDED 256   // the material is drawn from both sides (Material doubleSided)
 #define RT_MAT_HAIR 512           // hair strands (RT_KIND_CURVE)
 #define RT_MAT_PRECIP 1024        // falling rain and snow: passes by its vertices' fade (rtPrecipPasses)
+#define RT_MAT_SKIN 2048          // skin (Material subSurfaceScatter): lit as the deferred evaluateSkinBRDF
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16
@@ -138,6 +139,8 @@ struct RTMaterial
    float3 emissive;      // light it gives off, linear (emissiveColor * emissiveStrength)
    float normalStrength; // scales the normal map's tangent-space slope
    float aoStrength;     // 0 ignores the ORM map's occlusion, 1 applies it fully
+   float skinScatter;    // RT_MAT_SKIN: how far light scatters under it
+   uint skinMapTex;      // RT_MAT_SKIN: its subSurfaceMap (r times skinScatter)
 };
 
 RTMaterial rtDefaultMaterial()
@@ -158,6 +161,8 @@ RTMaterial rtDefaultMaterial()
    m.emissive = 0;
    m.normalStrength = 1.0;
    m.aoStrength = 1.0;
+   m.skinScatter = 0.0;
+   m.skinMapTex = RT_NO_TEXTURE;
    return m;
 }
 
@@ -171,7 +176,7 @@ RTMaterial rtLoadMaterial(uint index)
    const uint4 r2 = vk::RawBufferLoad<uint4>(a + 32, 16);
    const uint4 r3 = vk::RawBufferLoad<uint4>(a + 48, 16);
    const float4 r4 = vk::RawBufferLoad<float4>(a + 64, 16);
-   const float r5 = vk::RawBufferLoad<float>(a + 80, 16);
+   const uint4 r5 = vk::RawBufferLoad<uint4>(a + 80, 16);
    RTMaterial m;
    m.baseColor = r0;
    m.roughness = asfloat(r1.x);
@@ -187,7 +192,9 @@ RTMaterial rtLoadMaterial(uint index)
    m.maskSize = r3.w;
    m.emissive = r4.xyz;
    m.normalStrength = r4.w;
-   m.aoStrength = r5;
+   m.aoStrength = asfloat(r5.x);
+   m.skinScatter = asfloat(r5.y);
+   m.skinMapTex = r5.z;
    return m;
 }
 
@@ -218,6 +225,7 @@ struct RTSurface
    float3 emission;       ///< Light it gives off, as the deferred glow features add it.
    float3 T;              ///< Hair (RT_MAT_HAIR): the fibre's direction, world; 0 for other surfaces.
    float fibreOffset;     ///< Hair: the hit's distance from the fibre's axis over its radius there (rtHairViewNormal).
+   float sss;             ///< Skin (RT_MAT_SKIN): its scattering amount, 0-1, as the G-buffer's matinfo.a holds it.
    uint flags;
    bool valid;
 };
@@ -683,6 +691,7 @@ RTSurface rtGetSurface(RTHitInput hit)
    s.emission = 0;
    s.T = 0;
    s.fibreOffset = 1.0;
+   s.sss = 0.0;
    s.flags = 0;
    if (rtTablesValid == 0 || hit.instanceIndex >= (uint)rtInstanceCount)
       return s;
@@ -797,6 +806,16 @@ RTSurface rtGetSurface(RTHitInput hit)
       s.roughness = (mat.flags & RT_MAT_INVERT_ROUGHNESS) ? 1.0 - orm.g : orm.g;
       s.metalness = orm.b;
    }
+   // Skin, as the deferred SkinScatter feature writes it: its amount (times
+   // its map's r) in place of metalness.
+   if (mat.flags & RT_MAT_SKIN)
+   {
+      float sss = mat.skinScatter;
+      if (mat.skinMapTex != RT_NO_TEXTURE)
+         sss *= rtSample(mat.skinMapTex, uv, hit.coneWidth, uvPerMetre).r;
+      s.sss = saturate(sss);
+      s.metalness = 0.0;
+   }
 #ifndef RT_HAIR_BSDF
    // Hair keeps its azimuthal roughness where others keep metalness, for
    // the path tracer's hair BSDF (it defines RT_HAIR_BSDF). Shaders without
@@ -870,10 +889,22 @@ float3 rtToLinear(float3 c)
    return pow(abs(c), 2.2);
 }
 
+/// How far past its terminator a surface takes direct light (N.L above
+/// this): skin's wrapped diffuse and the light through its thin parts reach
+/// round the far side; others none.
+float rtLitReach(RTSurface s)
+{
+   return (s.flags & RT_MAT_SKIN) ? -0.9 : 0.0;
+}
+
+float3 rtSkinLight(RTSurface s, float3 V, float3 L, float3 lightColor, float brightness, float shadow);
+
 /// Direct light from a directional light toward @a L (unit), with
 /// visibility @a shadow, as the deferred sun shader computes it.
 float3 rtDirectLight(RTSurface s, float3 V, float3 L, float3 lightColor, float brightness, float shadow)
 {
+   if (s.flags & RT_MAT_SKIN)
+      return rtSkinLight(s, V, L, lightColor, brightness, shadow);
    const float roughness = s.roughness * 0.92 + 0.04;
    const float a = roughness * roughness;
    const float3 albedo = max(rtToLinear(s.baseColor), 0.04);
@@ -894,6 +925,41 @@ float3 rtDirectLight(RTSurface s, float3 V, float3 L, float3 lightColor, float b
    const float3 diffuse = s.baseColor * s.ao * (RT_PI * 0.5);
    const float3 kD = (1.0 - F) * (1.0 - s.metalness);
    return (kD * diffuse + specular) * lightColor * (NdotL * shadow * brightness);
+}
+
+/// Direct light on skin, as the deferred evaluateSkinBRDF (lighting.hlsl):
+/// the lit side as other surfaces, then Green's wrapped diffuse (light that
+/// travels furthest under skin, a soft reddened edge, wider where it scatters
+/// more) under a softened shadow, and the light through thin parts lit from
+/// behind (an ear's rim, a nostril's wing).
+float3 rtSkinLight(RTSurface s, float3 V, float3 L, float3 lightColor, float brightness, float shadow)
+{
+   const float roughness = s.roughness * 0.92 + 0.04;
+   const float a = roughness * roughness;
+   const float3 f0 = 0.04;
+   const float3 H = normalize(V + L);
+   const float NdotLraw = dot(s.N, L);
+   const float NdotL = saturate(NdotLraw);
+   const float NdotV = clamp(dot(s.N, V), 0.0009765625, 0.9990234375);
+   const float NdotH = saturate(dot(s.N, H));
+   const float HdotV = saturate(dot(H, V));
+
+   const float3 F = rtF_Schlick(f0, HdotV);
+   const float3 specular = rtD_GGX(NdotH, a) * rtV_SmithGGXCorrelated(NdotV, NdotL, a) * F;
+   const float3 diffuse = (1.0 - F) * s.baseColor * s.ao * (RT_PI * 0.5);
+   float3 light = (diffuse + specular) * (NdotL * shadow);
+
+   const float3 profile = float3(1.0, 0.45, 0.25);
+   const float3 w = profile * (0.15 + 0.35 * s.sss);
+   const float3 wrapped = saturate((NdotLraw + w) / ((1.0 + w) * (1.0 + w)));
+   light += diffuse * max(wrapped - NdotL, 0.0) * sqrt(saturate(shadow));
+
+   const float3 Lt = normalize(L + s.N * 0.25);
+   const float VdotLt = saturate(dot(V, -Lt));
+   const float thin = s.sss * s.sss * 0.25;
+   const float graze = saturate(1.0 - abs(NdotLraw + 0.3) / 0.6);
+   light += s.baseColor * profile * (thin * pow(VdotLt, 6.0) * graze);
+   return light * lightColor * brightness;
 }
 
 /// Ambient light, as the probe pass gives it with only the skylight:

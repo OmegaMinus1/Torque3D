@@ -258,7 +258,9 @@ public:
       F32 emissive[3];     ///< Light it gives off, linear: emissiveColor * emissiveStrength.
       F32 normalStrength;  ///< Scales the normal map's tangent-space slope.
       F32 aoStrength;      ///< 0 ignores the ORM map's occlusion, 1 applies it fully.
-      U32 pad[3];
+      F32 skinScatter;     ///< MatSkin: how far light scatters under it, 0-1 (Material subSurfaceScatter).
+      U32 skinMapTex;      ///< MatSkin: its subSurfaceMap (r times skinScatter), U32_MAX for none.
+      U32 pad[1];
    };
    enum MaterialFlags
    {
@@ -278,6 +280,7 @@ public:
       /// Falling rain or snow (Precipitation): a candidate passes with the chance of its opacity, the
       /// vertices' fade (rtScene.hlsl rtAlphaTestPasses).
       MatPrecip = BIT(10),
+      MatSkin = BIT(11),           ///< Skin (subSurfaceScatter): lit as the deferred evaluateSkinBRDF.
    };
 
    struct HitTables

@@ -30,7 +30,7 @@
 #include "rtScene.hlsl"
 
 Texture2D deferredTex : register(t0);
-Texture2D matInfoTex : register(t1);    // material info: its flag 2 marks hair
+Texture2D matInfoTex : register(t1);    // material info: its flag 2 marks hair, 4 skin
 // The scene is two structures (RTSceneManager): the static part, rebuilt only
 // when the camera has gone far or something in it changed, and the part
 // rebuilt every frame (characters, animated shapes, terrain). Rays trace both.
@@ -187,7 +187,11 @@ void main(uint3 id : SV_DispatchThreadID)
    // Hair: its normal points out of the tuft, so its far side faces away
    // from the sun but is lit through the strands (lighting.hlsl wraps the
    // light round it): traced whichever way it faces.
-   const bool hair = (uint(round(matInfoTex.Load(int3(tp, 0)).r * 255.0)) & 2u) != 0;
+   const uint matFlags = uint(round(matInfoTex.Load(int3(tp, 0)).r * 255.0));
+   const bool hair = (matFlags & 2u) != 0;
+   // Skin (flag 4): lighting.hlsl wraps the light past its terminator, under
+   // a softened shadow, so it is traced there too.
+   const float litReach = (matFlags & 4u) != 0 ? -0.9 : 0.0;
 
    float visibility = 1.0;
    if (shadowRays > 0)
@@ -207,7 +211,7 @@ void main(uint3 id : SV_DispatchThreadID)
          }
          visibility /= shadowRays;
       }
-      else if (dot(normal, sunDir) > 0.0)
+      else if (dot(normal, sunDir) > litReach)
       {
          float3 t, b;
          basis(sunDir, t, b);
