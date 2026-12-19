@@ -271,6 +271,7 @@ void TSLastDetail::update( bool forceUpdate )
    // Create the material instance.
    FeatureSet features = MATMGR->getDefaultFeatures();
    features.addFeature( MFT_ImposterVert );
+   features.addFeature( MFT_Seasonal );   // (the season's colours on what is green, as the shapes take them)
    mMatInstance = mMaterial->createMatInstance();
    if ( !mMatInstance->init( features, &mImposterVertDecl ) )
    {

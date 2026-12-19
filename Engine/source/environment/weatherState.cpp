@@ -373,6 +373,15 @@ F32 WeatherState::getSeasonSunTilt() const
    return 23.44f * ( 1.0f - mCos( ( s - 1.0f ) * M_HALFPI_F ) ) * 0.5f;
 }
 
+// Summer is the level as it is: spring fresher, autumn gold and red, winter brown and grey, each fading into the next
+Point4F WeatherState::getSeasonTint() const
+{
+   const F32 s = mClampF( mSeason, 0.0f, 3.0f );
+   const Point4F w( mClampF( 1.0f - s, 0.0f, 1.0f ), mClampF( 1.0f - mFabs( s - 2.0f ), 0.0f, 1.0f ),
+                    mClampF( s - 2.0f, 0.0f, 1.0f ), 0.0f );
+   return Point4F( w.x, w.y, w.z, ( w.x + w.y + w.z ) > 0.0f ? 1.0f : 0.0f );
+}
+
 // SnowLine: from over the terrain's top (none) down past its bottom (all) as the snow lying rises
 Point2F WeatherState::getSnowCover() const
 {

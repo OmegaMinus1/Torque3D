@@ -101,6 +101,9 @@ public:
    F32 getSnowLying() const { return mSnowLying; }
    /// Snow lying: x how much (0 .. 1), y the snow line (world z, m). Client: from the terrains' heights.
    Point2F getSnowCover() const;
+   /// The season's colours on what is green (MFT_SeasonTint, the ray tracer's rtSeason): x spring, y autumn,
+   /// z winter, each 0 .. 1 (summer is none of them), w 1 outside summer.
+   Point4F getSeasonTint() const;
 
    /// The client's WeatherState, if the level has one (for the other weather objects to read).
    static WeatherState* getClient() { return smClient; }

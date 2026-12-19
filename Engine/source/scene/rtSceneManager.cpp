@@ -3139,6 +3139,12 @@ U32 RTSceneManager::_addMaterial(BaseMatInstance* matInst)
                 (mat->mGlow[0] ? MatGlow : 0) | (mat->isDoubleSided() ? MatDoubleSided : 0) |
                 // As the raster bins it: translucent with blend op None draws as an opaque cut-out (foliage).
                 (mat->isTranslucent() ? MatTranslucent : 0);
+      // The weather on it, as the deferred pass picks it (ProcessedDeferredMaterial)
+      const FeatureSet& requested = matInst->getRequestedFeatures();
+      if (mat->takesSeason(requested) && Con::getBoolVariable("$pref::Weather::seasonColours", true))
+         m.flags |= MatSeasonal;
+      if (mat->takesSnow(0, requested) && Con::getBoolVariable("$pref::Weather::snowCover", true))
+         m.flags |= MatSnow;
    }
    // The textures the material renders with, once it has been processed.
    if (MatInstance* inst = dynamic_cast<MatInstance*>(matInst))
@@ -3416,6 +3422,9 @@ bool RTSceneManager::setHitTableConsts(GFXShader* shader, GFXShaderConstBuffer* 
    const Point2F cover = ws ? ws->getSnowCover() : Point2F::Zero;
    consts->setSafe(shader->getShaderConstHandle("$rtWeather"),
                    Point4F(MATMGR->getDampnessClamped(), ws ? ws->getWetness() : 0.0f, cover.x, cover.y));
+   // The season's colours (vegetation's and the terrain's green), unless they're off
+   consts->setSafe(shader->getShaderConstHandle("$rtSeason"),
+                   ws && Con::getBoolVariable("$pref::Weather::seasonColours", true) ? ws->getSeasonTint() : Point4F::Zero);
    return valid;
 }
 

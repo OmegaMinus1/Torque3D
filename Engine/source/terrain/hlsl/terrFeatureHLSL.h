@@ -215,6 +215,22 @@ public:
 
 /// Snow lying on the terrain (WeatherState's snowLying): over a ragged snow line, on ground facing up enough;
 /// after the wet ground, on the G-buffer's colour, roughness and normal
+/// The season's colours on the green of the ground (MFT_TerrainSeason): grass layers as the vegetation over
+/// them (weatherMaterial's seasonTint), rock, sand and dirt as they are.
+class TerrainSeasonFeatHLSL : public TerrainFeatHLSL
+{
+protected:
+   ShaderIncludeDependency mSeasonDep;
+
+public:
+   TerrainSeasonFeatHLSL();
+
+   void processPix( Vector<ShaderComponent*> &componentList,
+                    const MaterialFeatureData &fd ) override;
+
+   String getName() override { return "Terrain Season"; }
+};
+
 class TerrainSnowFeatHLSL : public TerrainFeatHLSL
 {
 protected:

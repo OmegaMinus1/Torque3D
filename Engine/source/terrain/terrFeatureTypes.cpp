@@ -34,6 +34,7 @@ ImplementFeatureType( MFT_TerrainMacroMap, MFG_Texture, 104.0f, false );
 ImplementFeatureType( MFT_TerrainLightMap, MFG_Texture, 105.0f, false );
 ImplementFeatureType( MFT_TerrainSideProject, MFG_Texture, 106.0f, false );
 ImplementFeatureType( MFT_TerrainHeightBlend, MFG_PreLighting, 200.0f, false );
+ImplementFeatureType( MFT_TerrainSeason, MFG_PreLighting, 200.5f, false );
 ImplementFeatureType( MFT_TerrainWetness, MFG_PreLighting, 201.0f, false );
 ImplementFeatureType( MFT_TerrainSnow, MFG_PreLighting, 202.0f, false );
 //Deferred Shading
