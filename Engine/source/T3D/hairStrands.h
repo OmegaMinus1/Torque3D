@@ -140,12 +140,19 @@ public:
    /// $pref::HairStrands::gpuSkinning: skinned strands move in a compute
    /// shader (hairSkinC.hlsl) where the device reaches buffers by address.
    static bool smGpuSkinning;
+   /// $pref::HairStrands::windRate: the wind moves hair this many times a
+   /// second at most (each a new pose: a skin, a refit); 0, every frame.
+   static F32 smWindRate;
    /// Skinned on the GPU: the device addresses of this pose's ribbon
    /// corners (float3, four a point, as getRibbonIndices() index them) and
    /// points (float4: position, radius), skinned first if they aren't yet.
    /// False where the strands are skinned on the CPU (or not at all): their
    /// curves hold the points then.
    bool getGpuSkin(U64& ribbons, U64& points);
+
+   /// The ray traced views took the hair this frame (the wind keeps moving
+   /// hair that some view still shows).
+   void markSeen() { mWindSeenMs = Platform::getVirtualMilliseconds(); }
 
    const LinearColorF& getHairColor() const { return mHairColor; }
    F32 getRoughness() const { return mRoughness; }
@@ -170,6 +177,29 @@ protected:
    void _skin(TSShapeInstance* shape, SceneObject* mount);
    void _fillLineVerts(GFXVertexHair* v);
    void _updateBox();
+
+   /// Wind: the level's (ParticleEmitter::mWindVelocity), smoothed, bends
+   /// the strands toward it, more toward the tips (roots stay), with a
+   /// flutter of each strand's own. Each step of it is a new pose.
+   void _applyWind(F32 timeDelta);
+   /// Each point's share of the wind (its way along its strand, squared,
+   /// times the strand's length) and its strand's flutter phase, from the
+   /// strands as they stand at rest in @a points.
+   void _windWeights(const Vector<Point3F>& points);
+   /// Unskinned strands where the GPU skins: bound to one still bone, so
+   /// the compute shader moves them in the wind (not the CPU, a frame).
+   bool _bindRigid();
+   bool mGpuRigid;               ///< The GPU binding is _bindRigid's.
+   U32 mRigidVersion;            ///< The strands' version it was tried for.
+   /// The strands' points without the wind (the wind moves mCurves.points).
+   const Vector<Point3F>& _restingPoints();
+   /// A point's move by the wind: @a a toward it, @a b across it.
+   static Point3F windOffset(const Point3F& a, const Point3F& b, F32 time, F32 weight, F32 phase)
+   {
+      const F32 gust = 1.0f + 0.25f * mSin(1.7f * time + phase) + 0.12f * mSin(4.3f * time + 2.7f * phase);
+      const F32 flutter = mSin(5.1f * time + 1.3f * phase);
+      return (a * gust + b * flutter) * weight;
+   }
    void _updateMaterial();
    void _buildLines();
 
@@ -192,6 +222,21 @@ protected:
    bool mRasterLines;            ///< The raster draws one-pixel lines, not the ribbons.
    bool mRasterLod;              ///< Far ribbons: fewer strands, each covering more (in the vertex shader).
    bool mLineLod;                ///< mRasterLod as the vertex buffer was filled.
+   F32 mWindScale;               ///< How far the level's wind moves the strands (0: not at all).
+
+   // Wind.
+   Vector<F32> mWindWeight;      ///< Each point's share of the wind (0 at roots).
+   Vector<F32> mWindPhase;       ///< Each point's strand's flutter phase.
+   F32 mWindMaxWeight;
+   Vector<Point3F> mWindBase;    ///< The points before the wind: as made, or as last skinned on the CPU.
+   U32 mWindVersion;             ///< The strands' version mWindBase/mWindWeight are of (unskinned).
+   Box3F mWindBaseBox;           ///< The box before the wind.
+   Point3F mWindSmoothed;        ///< The level's wind, eased (world, m/s).
+   F32 mWindTime;
+   F32 mWindSinceStep;           ///< Seconds since the wind last moved them.
+   bool mWindOn;                 ///< The wind moved the points last step.
+   U32 mWindSeenMs;              ///< Last drawn or traced (virtual ms).
+   Point4F mGpuWindA, mGpuWindB; ///< Skinned on the GPU: the wind's a (and time), b (and 1 when on).
 
    void _updateRibbons();
    Vector<Point3F> mRibbonPositions;

@@ -475,6 +475,10 @@ private:
    U8 mShapeMask = 0;
    /// Records @a obj's motion since last frame for the object index just added.
    void _addObjectMotion(SceneObject* obj);
+   /// The object just added changed shape in place (hair the wind or its
+   /// skin moved): it counts as moving, so the path tracer keeps a short
+   /// history near it, as near objects that move.
+   bool mObjectPosed = false;
    /// @a materialBase is the shape's first slot, from _addShapeMaterials.
    void _addShapeInstance(const MatrixF& objToWorld, TSShapeInstance* shape, U32 materialBase, U32 objectIndex,
                           bool far = false);
@@ -517,6 +521,7 @@ private:
       U32 refits = 0;           ///< Skinned hair: refits since its last build.
       U64 vertexAddress = 0;    ///< Skinned hair: this frame's points (frame storage).
       U32 vertexFrame = U32_MAX; ///< The frame they were sent in.
+      U32 motionPose = 0;       ///< Hair: the pose last frame's motion saw.
    };
 
    RoadEntry mDecals;            ///< version: of the decals gathered

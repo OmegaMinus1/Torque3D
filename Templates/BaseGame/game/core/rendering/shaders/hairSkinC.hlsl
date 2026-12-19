@@ -30,8 +30,9 @@
 // hairInput, at byte offsets:
 //   0                  64 bytes a point: float4 (rest position, radius),
 //                      then its four ribbon corners at rest (float3 each)
-//   hairLayout.y       per point: its strand (uint), its way along it (float,
-//                      0 at the root, 1 at the tip)
+//   hairLayout.y       16 bytes a point: its strand (uint), its way along it
+//                      (float, 0 at the root, 1 at the tip), its share of
+//                      the wind and its strand's flutter phase (floats)
 //   hairLayout.z       per strand: uint4 bones, float4 weights (0: unused),
 //                      then the tip's (weights all 0: the root's all along)
 // hairBones: per bone the three rows of its matrix (48 bytes), rest to pose,
@@ -51,6 +52,18 @@ uniform uint2 hairOutput;
 uniform uint2 hairRaster;
 uniform int4 hairLayout;   // points, strand index offset, strand offset (bytes), raster vertices a point
 uniform float3 hairCenter;
+// The wind (HairStrands::windOffset): toward it (xyz) and the time (w);
+// across it (xyz) and 1 when it blows (w). Added after the bones.
+uniform float4 hairWindA;
+uniform float4 hairWindB;
+
+float3 windOffset(float weight, float phase)
+{
+   const float time = hairWindA.w;
+   const float gust = 1.0 + 0.25 * sin(1.7 * time + phase) + 0.12 * sin(4.3 * time + 2.7 * phase);
+   const float flutter = sin(5.1 * time + 1.3 * phase);
+   return (hairWindA.xyz * gust + hairWindB.xyz * flutter) * weight;
+}
 
 uint64_t addr(uint2 a) { return uint64_t(a.y) << 32 | a.x; }
 uint ldu(uint64_t a) { return vk::RawBufferLoad<uint>(a, 4); }
@@ -69,9 +82,10 @@ void main(uint3 id : SV_DispatchThreadID)
       return;
 
    const uint64_t input = addr(hairInput);
-   const uint64_t at = input + (uint)hairLayout.y + uint64_t(i) * 8;
+   const uint64_t at = input + (uint)hairLayout.y + uint64_t(i) * 16;
    const uint strand = ldu(at);
    const float t = ld(at + 4);
+   const float3 wind = hairWindB.w > 0.0 ? windOffset(ld(at + 8), ld(at + 12)) : float3(0, 0, 0);
    const uint64_t rec = input + (uint)hairLayout.z + uint64_t(strand) * 64;
    const float4 tipWeight = ld4(rec + 48);
    const bool tip = any(tipWeight > 0.0);
@@ -102,7 +116,7 @@ void main(uint3 id : SV_DispatchThreadID)
 
    const uint64_t prec = input + uint64_t(i) * 64;
    const float4 rest = ld4(prec);
-   const float3 pos = float3(dot(r0, float4(rest.xyz, 1.0)), dot(r1, float4(rest.xyz, 1.0)), dot(r2, float4(rest.xyz, 1.0)));
+   const float3 pos = float3(dot(r0, float4(rest.xyz, 1.0)), dot(r1, float4(rest.xyz, 1.0)), dot(r2, float4(rest.xyz, 1.0))) + wind;
 
    const uint64_t output = addr(hairOutput);
    const uint64_t pointOut = output + uint64_t(points) * 48 + uint64_t(i) * 16;
@@ -117,7 +131,7 @@ void main(uint3 id : SV_DispatchThreadID)
    for (uint c = 0; c < 4; c++)
    {
       const float4 corner = float4(ld3(prec + 16 + c * 12), 1.0);
-      corners[c] = float3(dot(r0, corner), dot(r1, corner), dot(r2, corner));
+      corners[c] = float3(dot(r0, corner), dot(r1, corner), dot(r2, corner)) + wind;
       st3(output + (uint64_t(i) * 4 + c) * 12, corners[c]);
    }
    if (!raster)

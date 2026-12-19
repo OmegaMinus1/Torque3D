@@ -43,11 +43,14 @@
 #include "materials/shaderData.h"
 #include "console/simBase.h"
 #include "platform/profiler.h"
+#include "T3D/fx/particleEmitter.h"
+#include "sim/netConnection.h"
 #include <algorithm>
 
 IMPLEMENT_CO_NETOBJECT_V1(HairStrands);
 
 bool HairStrands::smGpuSkinning = true;
+F32 HairStrands::smWindRate = 30.0f;
 
 GFXImplementVertexFormat( GFXVertexHair )
 {
@@ -98,6 +101,19 @@ HairStrands::HairStrands()
    mRasterLines = false;
    mRasterLod = true;
    mLineLod = true;
+   mWindScale = 1.0f;
+   mGpuRigid = false;
+   mRigidVersion = U32_MAX;
+   mWindMaxWeight = 0.0f;
+   mWindVersion = U32_MAX;
+   mWindBaseBox = Box3F::Invalid;
+   mWindSmoothed.zero();
+   mWindTime = 0.0f;
+   mWindSinceStep = 0.0f;
+   mWindOn = false;
+   mWindSeenMs = 0;
+   mGpuWindA.set(0.0f, 0.0f, 0.0f, 0.0f);
+   mGpuWindB.set(0.0f, 0.0f, 0.0f, 0.0f);
    mRibbonVersion = U32_MAX;
    mRibbonPose = U32_MAX;
    mLineRibbons = false;
@@ -125,6 +141,10 @@ void HairStrands::initPersistFields()
    Con::addVariable("$pref::HairStrands::gpuSkinning", TypeBool, &smGpuSkinning,
                     "Skinned hair moves in a compute shader where the device reaches buffers by address (Vulkan); "
                     "off, or elsewhere, on the CPU. Takes effect as hair next binds to its shape.\n"
+                    "@ingroup Rendering");
+   Con::addVariable("$pref::HairStrands::windRate", TypeF32, &smWindRate,
+                    "The most times a second the wind moves hair (each a new pose for the raster and the ray traced "
+                    "views); 0, every frame. Its sway is slow: 30 (the default) looks the same for less work.\n"
                     "@ingroup Rendering");
    addGroup("Strands");
    addField("strandCount", TypeS32, Offset(mStrandCount, HairStrands), "Strands on the ball.");
@@ -156,6 +176,12 @@ void HairStrands::initPersistFields()
             "blend from the root's bones to the tip's along it, so strands that reach across a joint bend with "
             "it. Off, each strand moves as one, by its root's bones.");
    endGroup("Attach");
+   addGroup("Wind");
+   addField("windScale", TypeF32, Offset(mWindScale, HairStrands),
+            "How far the level's wind (its global ForestWindEmitter, as particles and trees take it) moves the "
+            "strands: 1 about a quarter of a strand's length at the tip in a strong wind, with a flutter of "
+            "each strand's own; roots stay put. 0: the wind leaves them be.");
+   endGroup("Wind");
    addGroup("Look");
    addField("hairColor", TypeColorF, Offset(mHairColor, HairStrands), "Colour of the strands.");
    addField("rasterLines", TypeBool, Offset(mRasterLines, HairStrands),
@@ -249,6 +275,7 @@ U32 HairStrands::packUpdate(NetConnection* conn, U32 mask, BitStream* stream)
       stream->write(mHairColor.blue);
       stream->write(mRoughness);
       stream->write(mAzimuthalRoughness);
+      stream->write(mWindScale);
    }
    return retMask;
 }
@@ -290,6 +317,9 @@ void HairStrands::unpackUpdate(NetConnection* conn, BitStream* stream)
       stream->read(&mHairColor.blue);
       stream->read(&mRoughness);
       stream->read(&mAzimuthalRoughness);
+      // Demos recorded before hair took the wind have none.
+      if (!conn->demoLacks("HairWind"))
+         stream->read(&mWindScale);
       mDirty = true;
       _updateBox();
       if (isProperlyAdded())
@@ -316,12 +346,14 @@ void HairStrands::_updateBox()
          box.maxExtents += Point3F(r, r, r);
       }
       mObjBox = box;
+      mWindBaseBox = box;
       resetWorldBox();
       resetRenderWorldBox();
       return;
    }
    const F32 r = getMax(mBallRadius, 0.0f) + getMax(mLength, 0.0f) + getMax(mRootRadius, mTipRadius);
    mObjBox.set(Point3F(-r, -r, -r), Point3F(r, r, r));
+   mWindBaseBox = mObjBox;
    resetWorldBox();
    resetRenderWorldBox();
 }
@@ -575,8 +607,13 @@ void HairStrands::advanceTime(F32 timeDelta)
 {
    // Once a frame, before the ray traced scene gathers (and the shapes
    // pose again as they draw): the pose its skinned shapes take too.
-   if (!isClientObject() || !isMounted())
+   if (!isClientObject())
       return;
+   if (!isMounted())
+   {
+      _applyWind(timeDelta);
+      return;
+   }
    SceneObject* mount = getObjectMount();
    TSShapeInstance* shape = NULL;
    if (ShapeBase* sb = dynamic_cast<ShapeBase*>(mount))
@@ -587,6 +624,7 @@ void HairStrands::advanceTime(F32 timeDelta)
       _skin(shape, mount);
    else
       _followMount();
+   _applyWind(timeDelta);
 }
 
 bool HairStrands::_bindSkin(TSShapeInstance* si)
@@ -663,10 +701,16 @@ bool HairStrands::_bindSkin(TSShapeInstance* si)
       restVerts[v] = total > 0.0f ? sum / total : src;
    }
 
-   // The strands in the shape's space, at rest.
+   // The strands in the shape's space, at rest (without the wind).
+   const Vector<Point3F>& resting = _restingPoints();
    mRestPoints.setSize(curves.points.size());
    for (U32 i = 0; i < curves.points.size(); i++)
-      mMount.xfm.mulP(curves.points[i], &mRestPoints[i]);
+      mMount.xfm.mulP(resting[i], &mRestPoints[i]);
+   // The wind's share of each, by its way along its strand there.
+   _windWeights(mRestPoints);
+   mWindBase.clear();
+   mWindVersion = U32_MAX;
+   mGpuRigid = false;
 
    // Strands: runs of segments whose points follow on.
    for (U32 i = 0; i < curves.segments.size(); i++)
@@ -922,6 +966,7 @@ void HairStrands::_skin(TSShapeInstance* si, SceneObject* mount)
       if (mCurves.pose == 0)
          mCurves.pose = 1;
       mObjBox = box;
+      mWindBaseBox = box;
       Parent::setTransform(world);
       setRenderTransform(world);
       return;
@@ -964,6 +1009,10 @@ void HairStrands::_skin(TSShapeInstance* si, SceneObject* mount)
    box.minExtents -= Point3F(r, r, r);
    box.maxExtents += Point3F(r, r, r);
    mObjBox = box;
+   mWindBaseBox = box;
+   // The wind moves them from here.
+   if (mWindScale > 0.0f)
+      mWindBase = out;
    Parent::setTransform(world);
    setRenderTransform(world);
 }
@@ -1016,6 +1065,248 @@ const HairStrands::Curves& HairStrands::getCurves()
    if (mDirty)
       _generate();
    return mCurves;
+}
+
+const Vector<Point3F>& HairStrands::_restingPoints()
+{
+   // Unskinned strands the wind has moved: as they were made.
+   if (mWindVersion == mCurves.version && mWindBase.size() == mCurves.points.size())
+      return mWindBase;
+   return mCurves.points;
+}
+
+void HairStrands::_windWeights(const Vector<Point3F>& points)
+{
+   mWindWeight.setSize(points.size());
+   mWindPhase.setSize(points.size());
+   if (!points.empty())
+   {
+      dMemset(mWindWeight.address(), 0, mWindWeight.memSize());
+      dMemset(mWindPhase.address(), 0, mWindPhase.memSize());
+   }
+   mWindMaxWeight = 0.0f;
+   const Vector<U32>& seg = mCurves.segments;
+   U32 strand = 0;
+   for (U32 i = 0; i < seg.size();)
+   {
+      // A strand: a run of segments whose points follow on.
+      U32 j = i;
+      while (j + 1 < seg.size() && seg[j + 1] == seg[j] + 1)
+         j++;
+      const U32 first = seg[i], last = seg[j] + 1;
+      i = j + 1;
+      if (last >= points.size())
+         break;
+      F32 length = 0.0f;
+      for (U32 k = first + 1; k <= last; k++)
+      {
+         length += (points[k] - points[k - 1]).len();
+         mWindWeight[k] = length;
+      }
+      // Bent more toward the tip: the way along, squared, times the length
+      // (a tip moves as far as its strand is long, times the wind's a).
+      const F32 phase = mFmod(0.5f + strand * 0.6180339887f, 1.0f) * M_2PI_F;
+      for (U32 k = first; k <= last; k++)
+      {
+         const F32 t = length > 0.0f ? mWindWeight[k] / length : 0.0f;
+         mWindWeight[k] = t * t * length;
+         mWindPhase[k] = phase;
+         mWindMaxWeight = getMax(mWindMaxWeight, mWindWeight[k]);
+      }
+      strand++;
+   }
+}
+
+bool HairStrands::_bindRigid()
+{
+   mRigidVersion = mCurves.version;
+   mGpuSkin = mGpuRigid = false;
+   const Vector<Point3F>& resting = _restingPoints();
+   if (resting.empty() || mCurves.radii.size() != resting.size() || mCurves.segments.empty())
+      return false;
+   mRestPoints = resting;
+
+   // One bone that stays put; every strand all of it.
+   mSkinBones.clear();
+   SkinBone bone;
+   bone.node = -1;
+   bone.invBind.identity();
+   mSkinBones.push_back(bone);
+   mStrandSkin.clear();
+   for (U32 i = 0; i < mCurves.segments.size(); i++)
+   {
+      if (i == 0 || mCurves.segments[i] != mCurves.segments[i - 1] + 1)
+      {
+         StrandSkin st;
+         dMemset(&st, 0, sizeof(st));
+         st.first = mCurves.segments[i];
+         st.count = 1;
+         st.bones = 1;
+         st.weight[0] = 1.0f;
+         mStrandSkin.push_back(st);
+      }
+      mStrandSkin.last().count++;
+   }
+   mPointT.setSize(mRestPoints.size());
+   dMemset(mPointT.address(), 0, mPointT.memSize());
+   _windWeights(mRestPoints);
+
+   Curves rest;
+   rest.points = mRestPoints;
+   rest.radii = mCurves.radii;
+   rest.segments = mCurves.segments;
+   Vector<Point3F> corners;
+   Vector<U32> indices;
+   buildRibbons(rest, corners, indices);
+   if (!_initGpuSkin(corners))
+   {
+      mStrandSkin.clear();
+      return false;
+   }
+   mGpuSkin = mGpuRigid = true;
+   static const F32 identity[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+   mGpuBones.setSize(12);
+   dMemcpy(mGpuBones.address(), identity, sizeof(identity));
+   mGpuCenter = mWindBaseBox.isValidBox() ? mWindBaseBox.getCenter() : mGpuRestBox.getCenter();
+   mSkinShape = NULL;
+   mLastBones.clear();
+   Con::printf("HairStrands %d: %u strands move in the wind on the GPU", getId(), mStrandSkin.size());
+   return true;
+}
+
+void HairStrands::_applyWind(F32 timeDelta)
+{
+   const Curves& curves = getCurves();
+   if (curves.segments.empty() || curves.points.empty())
+      return;
+   const bool skinned = mSkinned && isMounted() && !mStrandSkin.empty() && !mGpuRigid;
+
+   // The level's wind, eased over half a second: its gusts step a tick at a
+   // time, and the strands sway smoothly.
+   const F32 dt = mClampF(timeDelta, 0.0f, 0.25f);
+   mWindSmoothed += (ParticleEmitter::mWindVelocity - mWindSmoothed) * (1.0f - mExp(-dt / 0.5f));
+   mWindTime += dt;
+   const F32 speed = mWindSmoothed.len();
+   const bool on = mWindScale > 0.0f && speed > 0.01f;
+   if (!on && !mWindOn)
+      return;
+   // No sooner than windRate allows (the first step, and the last, at once).
+   mWindSinceStep += dt;
+   if (on && mWindOn && smWindRate > 0.0f && mWindSinceStep < 1.0f / smWindRate)
+      return;
+   mWindSinceStep = 0.0f;
+   // Out of every view (raster and traced) for a second: held as it is,
+   // which saves the moves and the structure's refits.
+   if (on && mWindOn && Platform::getVirtualMilliseconds() - mWindSeenMs > 1000)
+      return;
+
+   // The points without the wind, and each one's share of it.
+   if (!skinned)
+   {
+      if (mWindVersion != curves.version || mWindBase.size() != curves.points.size())
+      {
+         mWindVersion = curves.version;
+         mWindBase = curves.points;
+         _windWeights(mWindBase);
+      }
+   }
+   else if (!mGpuSkin && mWindBase.size() != curves.points.size())
+   {
+      // Skinned on the CPU, without the posed points kept yet: skin again.
+      mLastBones.clear();
+      return;
+   }
+   // Unskinned on a device that skins on the GPU: there too.
+   bool gpu = skinned && mGpuSkin;
+   if (!skinned)
+   {
+      if (mGpuSkin && (!mGpuRigid || mRigidVersion != curves.version))
+      {
+         // A binding of before (the shape's, or older strands').
+         mGpuSkin = mGpuRigid = false;
+         mStrandSkin.clear();
+         mLineVerts = NULL;
+      }
+      if (!mGpuSkin && on && !mSkinned && mRigidVersion != curves.version && _gpuSkinUsable())
+         _bindRigid();
+      gpu = mGpuSkin;
+   }
+   if (mWindWeight.size() != curves.points.size())
+      return;
+
+   // Toward the wind (a) and across it (b), in the points' space: the
+   // object's, or for skinned strands the mount's (its scale in them).
+   Point3F a(0.0f, 0.0f, 0.0f), b(0.0f, 0.0f, 0.0f);
+   if (on)
+   {
+      // About a quarter of a strand's length at the tip in a strong wind.
+      const F32 k = mWindScale * 0.3f * (1.0f - mExp(-speed / 8.0f));
+      MatrixF toLocal = getRenderTransform();
+      toLocal.inverse();
+      Point3F dir = mWindSmoothed / speed;
+      Point3F up(0.0f, 0.0f, 1.0f);
+      toLocal.mulV(dir);
+      toLocal.mulV(up);
+      F32 scale = 1.0f;
+      if (skinned)
+      {
+         const Point3F sc = getObjectMount()->getScale();
+         scale = (sc.x + sc.y + sc.z) / 3.0f;
+      }
+      a = dir * (k * scale);
+      b = mCross(dir, up) * (0.35f * k * scale);
+   }
+   mWindOn = on;
+
+   if (gpu)
+   {
+      // The compute shader moves them as it skins them.
+      mGpuWindA.set(a.x, a.y, a.z, mWindTime);
+      mGpuWindB.set(b.x, b.y, b.z, on ? 1.0f : 0.0f);
+   }
+   else
+   {
+      Vector<Point3F>& out = mCurves.points;
+      const Point3F* base = mWindBase.address();
+      const F32* weight = mWindWeight.address();
+      const F32* phase = mWindPhase.address();
+      const F32 time = mWindTime;
+      parallelFor(0, (S32)out.size() - 1, [&](S32 from, S32 to)
+      {
+         if (!on)
+         {
+            dMemcpy(&out[from], &base[from], (to - from + 1) * sizeof(Point3F));
+            return;
+         }
+         // A strand's points share its phase: its move a unit of weight,
+         // once a strand.
+         F32 lastPhase = -1.0f;
+         Point3F unit(0.0f, 0.0f, 0.0f);
+         for (S32 i = from; i <= to; i++)
+         {
+            if (phase[i] != lastPhase)
+            {
+               lastPhase = phase[i];
+               unit = windOffset(a, b, time, 1.0f, lastPhase);
+            }
+            out[i] = base[i] + unit * weight[i];
+         }
+      }, 4096);
+   }
+   mCurves.pose++;
+   if (mCurves.pose == 0)
+      mCurves.pose = 1;
+
+   // The box, as far as the wind can reach.
+   if (mWindBaseBox.isValidBox())
+   {
+      const F32 pad = (a.len() * 1.37f + b.len()) * mWindMaxWeight;
+      mObjBox = mWindBaseBox;
+      mObjBox.minExtents -= Point3F(pad, pad, pad);
+      mObjBox.maxExtents += Point3F(pad, pad, pad);
+      resetWorldBox();
+      resetRenderWorldBox();
+   }
 }
 
 void HairStrands::_updateMaterial()
@@ -1155,7 +1446,7 @@ bool HairStrands::_initGpuSkin(const Vector<Point3F>& corners)
       return false;
 
    mGpuStrandIndexOffset = points * 64;
-   mGpuStrandOffset = (mGpuStrandIndexOffset + points * 8 + 15) & ~15u;
+   mGpuStrandOffset = (mGpuStrandIndexOffset + points * 16 + 15) & ~15u;
    Vector<U8> data;
    data.setSize(mGpuStrandOffset + mStrandSkin.size() * 64);
    dMemset(data.address(), 0, data.size());
@@ -1185,8 +1476,12 @@ bool HairStrands::_initGpuSkin(const Vector<Point3F>& corners)
          mGpuBoneShare[st.bone[k]] += st.weight[k] / mStrandSkin.size();
       for (U32 i = st.first; i < st.first + st.count && i < points; i++)
       {
-         strandOf[i * 2] = s;
-         dMemcpy(&strandOf[i * 2 + 1], &mPointT[i], sizeof(F32));
+         strandOf[i * 4] = s;
+         dMemcpy(&strandOf[i * 4 + 1], &mPointT[i], sizeof(F32));
+         const F32 windWeight = i < mWindWeight.size() ? mWindWeight[i] : 0.0f;
+         const F32 windPhase = i < mWindPhase.size() ? mWindPhase[i] : 0.0f;
+         dMemcpy(&strandOf[i * 4 + 2], &windWeight, sizeof(F32));
+         dMemcpy(&strandOf[i * 4 + 3], &windPhase, sizeof(F32));
       }
       // Root bones and weights, then the tip's (weights 0: none). The
       // root's weights are scaled down along the strand in the shader.
@@ -1269,6 +1564,8 @@ bool HairStrands::_dispatchSkin()
    mGpuConsts->setSafe(shader->getShaderConstHandle("$hairLayout"),
                        Point4I(points, mGpuStrandIndexOffset, mGpuStrandOffset, mLineRibbons ? 4 : 1));
    mGpuConsts->setSafe(shader->getShaderConstHandle("$hairCenter"), mGpuCenter);
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairWindA"), mGpuWindA);
+   mGpuConsts->setSafe(shader->getShaderConstHandle("$hairWindB"), mGpuWindB);
    GFX->setShaderConstBuffer(mGpuConsts);
    GFX->dispatch((points + 63) / 64, 1, 1);
    // For the structure builds, the rays and the draws.
@@ -1569,6 +1866,7 @@ void HairStrands::_fillLineVerts(GFXVertexHair* v)
 
 void HairStrands::prepRenderImage(SceneRenderState* state)
 {
+   markSeen();
    if (isMounted() && (!mSkinned || mStrandSkin.empty()))
       _followMount();
    const Curves& curves = getCurves();

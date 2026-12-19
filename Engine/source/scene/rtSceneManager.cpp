@@ -530,6 +530,7 @@ void RTSceneManager::_update(SceneManager* scene, const SceneRenderState* state)
       const U32 before = mInstances.size();
       const U32 objectIndex = mInstanceObjects.size();
       mObjectGeometryBox = Box3F::Invalid;
+      mObjectPosed = false;
 
       bool viewModel = false;
       if (TSStatic* ts = dynamic_cast<TSStatic*>(obj))
@@ -722,6 +723,10 @@ void RTSceneManager::_addObjectMotion(SceneObject* obj)
       for (U32 i = 0; i < 12 && !movedVisibly; i++)
          movedVisibly = mFabs(a[i] - b[i]) > ((i & 3) == 3 ? 1e-3f : 1e-4f);
    }
+   // Changed shape in place: moving, by no motion of its own.
+   if (mObjectPosed && !moved)
+      moved = movedVisibly = true;
+   mObjectPosed = false;
    mObjectTransforms.insert(obj->getId(), objToWorld);
    const F32* m = motion;
    const U32 objectIndex = mObjectMotion.size() / 12;
@@ -2587,9 +2592,12 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    const bool asCurves = smHairCurves && GFX->getRayTracingCaps().curves;
    RoadEntry& entry = mHair[hair->getId()];
    entry.lastSeenFrame = mFrame;
+   hair->markSeen();
    const HairStrands::Curves& full = hair->getCurves();
    if (full.segments.empty())
       return;
+   mObjectPosed = full.pose != 0 && entry.motionPose != full.pose;
+   entry.motionPose = full.pose;
    // Skinned strands move every frame: their structure is refit to the new
    // points (rebuilt now and then), and the points go up again for shading;
    // skinned on the GPU, both are read where its compute shader wrote them
@@ -2598,7 +2606,9 @@ void RTSceneManager::_addHair(HairStrands* hair, U32 objectIndex)
    U64 gpuRibbons = 0, gpuPoints = 0;
    const bool gpu = deforming && hair->getGpuSkin(gpuRibbons, gpuPoints);
    const U32 step = asCurves || gpu ? 1 : (U32)mClamp(smHairRibbonStep, 1, 8);
-   const U32 version = (full.version * 2 + (asCurves ? 1 : 0)) * 8 + (step - 1);
+   // Strands that start to move (the wind) need a structure that refits:
+   // built again as deforming.
+   const U32 version = ((full.version * 2 + (asCurves ? 1 : 0)) * 8 + (step - 1)) * 2 + (deforming ? 1 : 0);
    const bool hitData = _wantsHitData();
    const bool build = entry.version != version || !entry.blas;
    if (build && !_canBuild())

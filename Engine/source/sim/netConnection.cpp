@@ -1019,6 +1019,7 @@ bool NetConnection::startDemoRecord(const char *fileName)
 const char* NetConnection::smNetFormatChanges[] =
 {
    "TSStaticSequences",   // 12-13: TSStatic sends its sequence, ShapeBase its threads' transitions (timelines)
+   "HairWind",            // 12-18: HairStrands sends windScale
    NULL
 };
 
