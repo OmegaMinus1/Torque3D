@@ -51,6 +51,8 @@
 //                   strand's most opaque further on (1: evenly; higher keeps more of the strand solid)
 //   --lengthJitter F  each strand ends up to this share of its length short of the card's edge (0.15)
 //   --opacityScale S  the transparency is scaled by S (1)
+//   --tipFade F     strands see-through as they thin: opacity times 1 - F (distance along)^1.5, so roots stay
+//                   whole and a tip keeps 1 - F of what it had (0.4)
 //   --seed N        seed of the random placement (1)
 //   --root R        which end of the texture is the root: alpha (where its hair is solid; the default), joint
 //                   (the end nearer the attach joint, which takes the tips for roots in hair hanging below a
@@ -114,7 +116,7 @@ namespace
    struct Options
    {
       double density = 5.0, accept = 0.5, cut = 0.1, opaqueAt = 96.0 / 255.0, step = 4.0, thickness = 0.18, depth = 1.5;
-      double opacityScale = 1.0, alphaRamp = 1.0, lengthJitter = 0.15;
+      double opacityScale = 1.0, alphaRamp = 1.0, lengthJitter = 0.15, tipFade = 0.4;
       unsigned seed = 1;
       std::string root = "alpha";   ///< Which end is the root: alpha, joint, lo or hi.
    };
@@ -135,7 +137,7 @@ int main(int argc, char** argv)
       std::fprintf(stderr, "usage: hairCards rig.ma meshName joint out.hair --texture colour.png [--opacity op.png] "
                            "[--density N] [--accept A] [--cut A] [--opaqueAt A] [--alphaRamp P] [--step mm] [--thickness mm] "
                            "[--depth mm] [--lengthJitter F] "
-                           "[--opacityScale S] [--seed N] [--root alpha|joint|lo|hi]\n");
+                           "[--opacityScale S] [--tipFade F] [--seed N] [--root alpha|joint|lo|hi]\n");
       return 2;
    }
    const std::string maPath = argv[1], meshName = argv[2], jointName = argv[3], outPath = argv[4];
@@ -157,6 +159,7 @@ int main(int argc, char** argv)
       else if (k == "--thickness") opt.thickness = std::atof(v);
       else if (k == "--depth") opt.depth = std::atof(v);
       else if (k == "--opacityScale") opt.opacityScale = std::atof(v);
+      else if (k == "--tipFade") opt.tipFade = std::atof(v);
       else if (k == "--seed") opt.seed = (unsigned)std::atoi(v);
       else if (k == "--root") opt.root = v;
       else { std::fprintf(stderr, "unknown option %s\n", k.c_str()); return 2; }
@@ -521,7 +524,9 @@ int main(int argc, char** argv)
             // held opacity would end, and the tips fade as the texture paints them.
             const double along = last > 0 ? (double)k / last : 1.0;
             const double a = held[k] + (alpha[k] - held[k]) * std::pow(along, opt.alphaRamp);
-            const double opacity = std::clamp((a - opt.cut) / std::max(opt.opaqueAt - opt.cut, 1e-6), 0.0, 1.0);
+            // Thinner toward the tip (half the root's diameter there), each strand lets more through.
+            const double thin = 1.0 - std::clamp(opt.tipFade, 0.0, 1.0) * std::pow(along, 1.5);
+            const double opacity = std::clamp((a - opt.cut) / std::max(opt.opaqueAt - opt.cut, 1e-6), 0.0, 1.0) * thin;
             out.transparency.push_back((float)std::clamp((1.0 - opacity) * opt.opacityScale, 0.0, 1.0));
          }
          strands.push_back(std::move(out));
