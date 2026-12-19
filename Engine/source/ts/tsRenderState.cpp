@@ -36,7 +36,8 @@ TSRenderState::TSRenderState()
       mLightQuery( NULL ),
       mAccuTex( NULL ),
       mNodeTransforms( NULL ),
-      mNodeTransformCount( 0 )
+      mNodeTransformCount( 0 ),
+      mWeatherCoat( 0.0f, 0.0f, 0.0f, 0.0f )
 {
 }
 
@@ -53,6 +54,7 @@ TSRenderState::TSRenderState( const TSRenderState &state )
       mAccuTex( state.mAccuTex ),
       mNodeTransforms( state.mNodeTransforms ),
       mNodeTransformCount( state.mNodeTransformCount ),
+      mWeatherCoat( state.mWeatherCoat ),
 	  mCustomShaderData( state.mCustomShaderData )
 {
 }

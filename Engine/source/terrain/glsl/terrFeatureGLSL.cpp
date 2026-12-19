@@ -49,6 +49,7 @@ namespace
       FEATUREMGR->registerFeature( MFT_TerrainLightMap, new TerrainLightMapFeatGLSL );
       FEATUREMGR->registerFeature( MFT_TerrainSideProject, new NamedFeatureGLSL( "Terrain Side Projection" ) );
       FEATUREMGR->registerFeature(MFT_TerrainHeightBlend, new TerrainHeightMapBlendGLSL);
+      FEATUREMGR->registerFeature( MFT_TerrainSeason, new TerrainSeasonFeatGLSL );
       FEATUREMGR->registerFeature( MFT_TerrainWetness, new TerrainWetnessFeatGLSL );
       FEATUREMGR->registerFeature( MFT_TerrainSnow, new TerrainSnowFeatGLSL );
       FEATUREMGR->registerFeature( MFT_TerrainORMMap, new TerrainORMMapFeatGLSL );
@@ -1595,4 +1596,32 @@ void TerrainSnowFeatGLSL::processPix( Vector<ShaderComponent*> &componentList,
       viewToTangent, wetUp, snowData ) );
    meta->addStatement( new GenOp( "      @.rgb = snowAlbedo;\r\n      @.b = snowRough;\r\n      @ = snowN;\r\n   }\r\n", outColor, orm, gbNormal ) );
    output = meta;
+}
+
+//-----------------------------------------------------------------------------
+
+TerrainSeasonFeatGLSL::TerrainSeasonFeatGLSL()
+   : mSeasonDep( ShaderGen::smCommonShaderPath + String( "/gl/weatherMaterial.glsl" ) )
+{
+   addDependency( &mSeasonDep );
+}
+
+void TerrainSeasonFeatGLSL::processPix( Vector<ShaderComponent*> &componentList,
+                                     const MaterialFeatureData &fd )
+{
+   Var *outColor = (Var*)LangElement::find( getOutputTargetVarName( RenderTarget1 ) );
+   Var *texCoord = (Var*)LangElement::find( "texCoord" );
+   if ( !fd.features[MFT_isDeferred] || !outColor || !texCoord )
+   {
+      output = NULL;
+      return;
+   }
+
+   // x spring, y autumn, z winter, w on (the grass only goes gold, never red); where on the ground, as the snow has it: zw the terrain's corner (x, y),
+   // and its size
+   Var *season = _getUniformVar( "seasonColours", "vec4", cspPass );
+   Var *snowData = _getUniformVar( "snowData", "vec4", cspPass );
+   Var *snowSize = _getUniformVar( "snowSize", "float", cspPass );
+   output = new GenOp( "   @.rgb = seasonTint( @.rgb, @, vec3( @.xy * @ + @.zw, 0.0 ), 0.0 );\r\n",
+      outColor, outColor, season, texCoord, snowSize, snowData );
 }

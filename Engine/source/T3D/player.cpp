@@ -2002,7 +2002,7 @@ bool Player::onNewDataBlock( GameBaseData *dptr, bool reload )
          {
             mShapeFPInstance[i] = new TSShapeInstance(shapeFP, isClientObject());
 
-            mShapeFPInstance[i]->cloneMaterialList();
+            mShapeFPInstance[i]->cloneMaterialList(getWeatherCoatFeatures(mDataBlock));
 
             // Ambient animation
             if (mShapeFPAmbientThread[i])

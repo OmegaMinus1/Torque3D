@@ -94,6 +94,9 @@ WeatherState::WeatherState()
    mFindTicks = 0;
    mSounds = true;
    mSoundVolume = 1.0f;
+   mCoatShapes = true;
+   mCoatSnowTime = 60.0f;
+   mCoatMeltTime = 480.0f;
    mSoundsMade = false;
    mSoundClock = 0.0f;
    for ( U32 i = 0; i < SoundCount; i++ )
@@ -137,6 +140,21 @@ void WeatherState::initPersistFields()
          "Seconds to dry from soaked under cloud or at night; about a quarter of that in clear sunshine." );
 
    endGroup( "Weather" );
+
+   addGroup( "Shapes" );
+
+      addField( "coatShapes", TypeBool, Offset( mCoatShapes, WeatherState ),
+         "Shapes (players, their weapons, vehicles) get wet in the rain and snowy in the snow, each on its own: "
+         "nothing under cover (a roof over it), drying after (wetTime, dryTime), and melting when the snow stops. "
+         "They keep out of the level's dampness. A shape's datablock can leave itself out (weatherCoat).\n"
+         "Looks only: nothing in play changes." );
+      addFieldV( "coatSnowTime", TypeRangedF32, Offset( mCoatSnowTime, WeatherState ), &CommonValidators::PositiveFloat,
+         "Seconds of full snowfall for the snow to cover a shape's top." );
+      addFieldV( "coatMeltTime", TypeRangedF32, Offset( mCoatMeltTime, WeatherState ), &CommonValidators::PositiveFloat,
+         "Seconds for snow on a shape to go once it stops snowing, in winter (a quarter of that when it is warm, "
+         "quicker in rain)." );
+
+   endGroup( "Shapes" );
 
    addGroup( "Season" );
 
@@ -273,6 +291,9 @@ U32 WeatherState::packUpdate( NetConnection *conn, U32 mask, BitStream *stream )
       stream->writeFlag( mDriveDampness );
       stream->writeFlag( mSounds );
       stream->write( mSoundVolume );
+      stream->writeFlag( mCoatShapes );
+      stream->write( mCoatSnowTime );
+      stream->write( mCoatMeltTime );
    }
 
    return retMask;
@@ -299,6 +320,9 @@ void WeatherState::unpackUpdate( NetConnection *conn, BitStream *stream )
       const bool damp = stream->readFlag();
       mSounds = stream->readFlag();
       stream->read( &mSoundVolume );
+      mCoatShapes = stream->readFlag();
+      stream->read( &mCoatSnowTime );
+      stream->read( &mCoatMeltTime );
 
       // A drive turned off gives its object back as the level set it
       if ( ( mDriveSky && !sky ) || ( mDriveClouds && !clouds ) || ( mDriveFog && !fog ) || ( mDriveDampness && !damp ) )
@@ -371,6 +395,15 @@ F32 WeatherState::getSeasonSunTilt() const
 {
    const F32 s = mClampF( mSeason, 0.0f, 3.0f );
    return 23.44f * ( 1.0f - mCos( ( s - 1.0f ) * M_HALFPI_F ) ) * 0.5f;
+}
+
+// Summer is the level as it is: spring fresher, autumn gold and red, winter brown and grey, each fading into the next
+Point4F WeatherState::getSeasonTint() const
+{
+   const F32 s = mClampF( mSeason, 0.0f, 3.0f );
+   const Point4F w( mClampF( 1.0f - s, 0.0f, 1.0f ), mClampF( 1.0f - mFabs( s - 2.0f ), 0.0f, 1.0f ),
+                    mClampF( s - 2.0f, 0.0f, 1.0f ), 0.0f );
+   return Point4F( w.x, w.y, w.z, ( w.x + w.y + w.z ) > 0.0f ? 1.0f : 0.0f );
 }
 
 // SnowLine: from over the terrain's top (none) down past its bottom (all) as the snow lying rises
@@ -538,16 +571,52 @@ void WeatherState::_wetTick( F32 dt )
    if ( r >= mWetNow )
       mWetNow += ( r - mWetNow ) * ( 1.0f - mExp( -dt / getMax( mWetTime, 0.01f ) ) );
    else
-   {
-      // The wind (the level's global wind, as ForestWindEmitter sets it; 0 .. 1 at 4.5 m/s) a little more
-      const F32 sun = ( 1.0f - mNight ) * ( 1.0f - getOvercast() );
-      const F32 wind = ParticleEmitter::mWindVelocity.len() / 4.5f;
-      const F32 rate = ( 1.0f + 3.0f * sun + 0.1f * wind ) / getMax( mDryTime, 0.01f );
-      mWetNow = getMax( r, mWetNow - rate * dt );
-   }
+      mWetNow = getMax( r, mWetNow - getDryRate() * dt );
 
    if ( mWetNow < 0.002f )
       mWetNow = 0.0f;
+}
+
+F32 WeatherState::getDryRate() const
+{
+   // The wind (the level's global wind, as ForestWindEmitter sets it; 0 .. 1 at 4.5 m/s) a little more
+   const F32 sun = ( 1.0f - mNight ) * ( 1.0f - getOvercast() );
+   const F32 wind = ParticleEmitter::mWindVelocity.len() / 4.5f;
+   return ( 1.0f + 3.0f * sun + 0.1f * wind ) / getMax( mDryTime, 0.01f );
+}
+
+bool WeatherState::isCovered( const Point3F &pos, F32 height, F32 *coverZ )
+{
+   // What keeps the rain off: buildings, rocks and other static shapes, the terrain (a cliff or overhang above),
+   // and vehicles (sitting in one)
+   static const U32 coverMask = StaticObjectType | StaticShapeObjectType | InteriorLikeObjectType |
+                                TerrainObjectType | TerrainLikeObjectType | VehicleObjectType;
+   // A surface met from under it (the terrain over a ray that starts under the ground, a floor below) faces up:
+   // the ray goes on from just past it
+   const Point3F end = pos + Point3F( 0.0f, 0.0f, height );
+   Point3F from = pos;
+   for ( U32 i = 0; i < 4; i++ )
+   {
+      RayInfo ri;
+      if ( !gClientContainer.castRay( from, end, coverMask, &ri ) )
+         return false;
+      if ( ri.normal.z <= 0.1f )
+      {
+         if ( coverZ )
+            *coverZ = ri.point.z;
+         return true;
+      }
+      from.z = ri.point.z + 0.02f;
+      if ( from.z >= end.z )
+         return false;
+   }
+   return false;
+}
+
+DefineEngineFunction( weatherIsCovered, bool, ( Point3F pos, F32 height ), ( 60.0f ),
+   "Whether something over this point keeps the rain and snow off it (an upward ray, the client's scene).\n" )
+{
+   return WeatherState::isCovered( pos, height );
 }
 
 void WeatherState::_findObjects()

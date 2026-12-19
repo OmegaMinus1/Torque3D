@@ -27,6 +27,7 @@
 #include "console/engineAPI.h"
 #include "math/mathTypes.h"
 #include "materials/materialManager.h"
+#include "materials/materialFeatureTypes.h"
 #include "sceneData.h"
 #include "gfx/sim/cubemapData.h"
 #include "gfx/gfxCubemap.h"
@@ -207,6 +208,8 @@ Material::Material()
 
    mDoubleSided = false;
    mHairShading = false;
+   mSeasonal = false;
+   mSnowCover = true;
 
    mTranslucent = false;
    mTranslucentBlendOp = PreMul;
@@ -482,6 +485,13 @@ void Material::initPersistFields()
          "side of the surface.");
       addField("castShadows", TypeBool, Offset(mCastShadows, Material),
          "If set to false the lighting system will not cast shadows from this material.");
+
+      addField("seasonal", TypeBool, Offset(mSeasonal, Material),
+         "Takes the season's colours (WeatherState season) on what is green in it, as grass, ground cover and forest "
+         "items do anyway: fresh in spring, gold and red in autumn, brown and grey in winter.");
+      addField("snowCover", TypeBool, Offset(mSnowCover, Material),
+         "Snow lying (WeatherState snowLying) settles on its upward faces. Never on translucent, glowing or emissive "
+         "materials.");
 
       addField("planarReflection", TypeBool, Offset(mPlanarReflection, Material), "@internal Stored but not used by the engine.");
 
@@ -1028,4 +1038,22 @@ DefineEngineMethod(Material, getGlowMapAsset, const char*, (S32 index), , "Get t
 DefineEngineMethod(Material, setGlowMap, void, (const char* assetId, S32 index), , "Set the GlowMap asset id for the given stage.")
 {
    object->setGlowMap(StringTable->insert(assetId), index);
+}
+
+//-----------------------------------------------------------------------------
+// The weather on materials (WeatherState): the deferred features and the ray tracer's material flags ask these
+
+bool Material::takesSeason( const FeatureSet &requested ) const
+{
+   return mSeasonal || requested.hasFeature( MFT_Seasonal );
+}
+
+bool Material::takesSnow( U32 stage, const FeatureSet &requested ) const
+{
+   if ( !mSnowCover || isTranslucent() || mHairShading || stage >= MAX_STAGES )
+      return false;
+   if ( mGlow[stage] || hasEmissiveColor( stage ) || mGlowMapAssetRef[stage].notNull() || mSubSurfaceScatter[stage] > 0.0f )
+      return false;
+   return !requested.hasFeature( MFT_SkyBox ) && !requested.hasFeature( MFT_isBackground ) &&
+          !requested.hasFeature( MFT_ParticleNormal ) && !requested.hasFeature( MFT_ImposterVert );
 }

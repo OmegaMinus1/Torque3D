@@ -387,6 +387,9 @@ struct MeshRenderInst : public RenderInst
    GFXTextureObject *accuTex;
    GFXTextureObject *cubemap;
 
+   /// The weather on the shape (TSRenderState::mWeatherCoat), zero for none.
+   Point4F weatherCoat;
+
    /// @name Hardware Skinning
    /// {
    MatrixF *mNodeTransforms;

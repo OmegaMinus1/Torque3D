@@ -49,6 +49,7 @@
 
 #include "gui/controls/guiTreeViewCtrl.h"
 #include "ts/tsShape.h"
+#include "environment/weatherState.h"
 
 ///
 /// ShaderConstHandles
@@ -95,6 +96,8 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
    mOneOverFarplane = shader->getShaderConstHandle(ShaderGenVars::oneOverFarplane);
    mAccumTimeSC = shader->getShaderConstHandle(ShaderGenVars::accumTime);
    mDampnessSC = shader->getShaderConstHandle(ShaderGenVars::dampness);
+   mSeasonTintSC = shader->getShaderConstHandle("$seasonColours");
+   mSnowCoverSC = shader->getShaderConstHandle("$snowCover");
    mMinnaertConstantSC = shader->getShaderConstHandle(ShaderGenVars::minnaertConstant);
    mSubSurfaceParamsSC = shader->getShaderConstHandle(ShaderGenVars::subSurfaceParams);
    mDiffuseAtlasParamsSC = shader->getShaderConstHandle(ShaderGenVars::diffuseAtlasParams);
@@ -134,6 +137,7 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
 
    // Deferred Shading
    mMatInfoFlagsSC = shader->getShaderConstHandle(ShaderGenVars::matInfoFlags);
+   mWeatherCoatSC = shader->getShaderConstHandle("$weatherCoat");
 }
 
 ///
@@ -1141,6 +1145,14 @@ void ProcessedShaderMaterial::_setShaderConstants(SceneRenderState * state, cons
    shaderConsts->setSafe( handles->mAccumTimeSC, MATMGR->getTotalTime() );
 
    shaderConsts->setSafe(handles->mDampnessSC, MATMGR->getDampnessClamped());
+   // The weather on materials (MFT_SeasonTint, MFT_SnowCover): nothing without a WeatherState
+   if (handles->mSeasonTintSC->isValid() || handles->mSnowCoverSC->isValid())
+   {
+      const WeatherState* ws = WeatherState::getClient();
+      shaderConsts->setSafe(handles->mSeasonTintSC, ws ? ws->getSeasonTint() : Point4F::Zero);
+      const Point2F cover = ws ? ws->getSnowCover() : Point2F::Zero;
+      shaderConsts->setSafe(handles->mSnowCoverSC, Point4F(cover.x, cover.y, 0.0f, 0.0f));
+   }
    const bool isCapturing = state->isCapturing();
    shaderConsts->setSafe(handles->mIsCapturingSC, (S32)isCapturing);
    if (isCapturing)
@@ -1415,6 +1427,7 @@ void ProcessedShaderMaterial::setSceneInfo(SceneRenderState * state, const Scene
       shaderConsts->setSafe(handles->mCubeMipsSC, (F32)getBinLog2(PROBEMGR->getProbeTexSize()));
 
    shaderConsts->setSafe(handles->mVisiblitySC, sgData.visibility);
+   shaderConsts->setSafe(handles->mWeatherCoatSC, sgData.weatherCoat);
 
    shaderConsts->setSafe(handles->mEyePosWorldSC, eyePosWorld);   
 

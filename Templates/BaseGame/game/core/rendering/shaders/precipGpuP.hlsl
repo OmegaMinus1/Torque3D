@@ -21,6 +21,7 @@
 //-----------------------------------------------------------------------------
 
 // GPU rain and snow (Precipitation's gpuDrops): the streak's colour, the sky's horizon lit by the ambient.
+// A streak's soft at its edges and both ends, brightest just behind the drop; a flake's a soft round dot.
 
 #include "shaderModel.hlsl"
 
@@ -32,9 +33,16 @@ struct Conn
 {
    float4 hpos  : TORQUE_POSITION;
    float  a     : TEXCOORD0;
+   float2 uv    : TEXCOORD1;
 };
 
 float4 main( Conn IN ) : TORQUE_TARGET0
 {
-   return float4( min( skyColor * 1.1 + ambient * ( 0.3 + 0.9 * snow ), 1.0 ), min( IN.a * 0.32, 0.85 ) );
+   float across = 1 - abs( IN.uv.x * 2 - 1 );
+   float streakShape = saturate( across * 1.6 ) * smoothstep( 0, 0.12, IN.uv.y ) * ( 1 - smoothstep( 0.35, 1, IN.uv.y ) );
+   float flakeShape = 1 - smoothstep( 0.35, 1, length( IN.uv * 2 - 1 ) );
+   float shape = lerp( streakShape, flakeShape, snow );
+   float3 rain = skyColor * 1.1 + ambient * 0.3;
+   float3 flake = skyColor * 1.1 + ambient * 1.2;
+   return float4( min( lerp( rain, flake, snow ), 1.0 ), min( IN.a * shape * lerp( 1.0, 0.32, snow ), 0.85 ) );
 }

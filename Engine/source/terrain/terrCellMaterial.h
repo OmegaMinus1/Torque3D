@@ -129,6 +129,7 @@ protected:
    GFXShaderConstHandle *mWetXConst;
    GFXShaderConstHandle *mSnowDataConst;
    GFXShaderConstHandle *mSnowSizeConst;
+   GFXShaderConstHandle *mSeasonTintConst;   ///< The season's colours (MFT_TerrainSeason)
 
    TerrainBlock *mTerrain;
 

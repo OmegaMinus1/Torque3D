@@ -211,6 +211,7 @@ void TSMesh::innerRender( TSMaterialList *materials, const TSRenderState &rdata,
    coreRI->materialHint = rdata.getMaterialHint();
 
    coreRI->mCustomShaderData = rdata.getCustomShaderBinding();
+   coreRI->weatherCoat = rdata.getWeatherCoat();
 
    coreRI->visibility = meshVisibility;  
    coreRI->cubemap = rdata.getCubemap();

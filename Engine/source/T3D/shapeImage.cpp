@@ -2332,7 +2332,7 @@ void ShapeBase::setImage(  U32 imageSlot,
       {
          if (image.shapeInstance[i])
          {
-            image.shapeInstance[i]->cloneMaterialList();
+            image.shapeInstance[i]->cloneMaterialList(getWeatherCoatFeatures(mDataBlock));
             String newSkin = skinNameHandle.getString();
             image.shapeInstance[i]->reSkin(newSkin, image.appliedSkinName);
             image.appliedSkinName = newSkin;

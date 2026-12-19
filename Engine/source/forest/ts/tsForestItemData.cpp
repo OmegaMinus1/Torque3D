@@ -22,6 +22,7 @@
 
 #include "platform/platform.h"
 #include "forest/ts/tsForestItemData.h"
+#include "materials/materialFeatureTypes.h"
 
 #include "forest/ts/tsForestCellBatch.h"
 #include "core/resourceManager.h"
@@ -150,17 +151,13 @@ TSShapeInstance* TSForestItemData::_getShapeInstance() const
       // So we can make OpCode collision calls.
       mShapeInstance->prepCollision();
 
-      // Get the material features adding the wind effect if
-      // we have a positive wind scale and have vertex color 
-      // data which is used for the weighting.
+      // Our own cloned material list: forest items take the season's colours (MFT_Seasonal), and the wind effect
+      // if we have a positive wind scale and have vertex color data which is used for the weighting.
       FeatureSet features = MATMGR->getDefaultFeatures();
+      features.addFeature( MFT_Seasonal );
       if ( mWindScale > 0.0f && mShape->getVertexFormat()->hasColor() )
-      {
-         // We create our own cloned material list to
-         // enable the wind effects.
          features.addFeature( MFT_WindEffect );
-         mShapeInstance->cloneMaterialList( &features );
-      }
+      mShapeInstance->cloneMaterialList( &features );
    }
 
    return mShapeInstance;

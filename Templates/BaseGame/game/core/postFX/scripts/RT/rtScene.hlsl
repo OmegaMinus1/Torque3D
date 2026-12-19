@@ -28,6 +28,8 @@
 //    RT_SAMPLER   the SamplerState used for material textures (default s0)
 // It gets the uniforms below, which RTSceneManager::setHitTableConsts sets.
 
+#include "../../../rendering/shaders/weatherCoat.hlsl"
+
 uniform uint2 rtInstances;
 uniform uint2 rtMaterialSlots;
 uniform uint2 rtMaterials;
@@ -39,6 +41,8 @@ uniform int rtTablesValid;
 // by (lighting.hlsl's dampen), y how wet the ground is (the terrain's puddles), z how much snow lies on the terrain
 // and w its snow line (world z, m).
 uniform float4 rtWeather;
+// The season's colours (WeatherState getSeasonTint): x spring, y autumn, z winter, w 1 outside summer.
+uniform float4 rtSeason;
 
 // The device's bindless table of every texture.
 Texture2D rtTextures[] : register(t0, space2);
@@ -60,6 +64,8 @@ SamplerState rtMaterialSampler : register(s0);
 #define RT_MAT_HAIR 512           // hair strands (RT_KIND_CURVE)
 #define RT_MAT_PRECIP 1024        // falling rain and snow: passes by its vertices' fade (rtPrecipPasses)
 #define RT_MAT_SKIN 2048          // skin (Material subSurfaceScatter): lit as the deferred evaluateSkinBRDF
+#define RT_MAT_SEASONAL 4096      // takes the season's colours on its green (the raster's MFT_SeasonTint)
+#define RT_MAT_SNOW 8192          // snow lying settles on what faces up (the raster's MFT_SnowCover)
 #define RT_MAT_GLOW 4
 #define RT_MAT_TRANSLUCENT 8
 #define RT_MAT_NORMAL_BC3 16
@@ -105,6 +111,7 @@ struct RTInstance
    uint kind;
    uint split;      // a mesh's second (opaque) geometry's first triangle, 0 for one geometry
    float2 uvScale;
+   float4 coat;     // a shape's weather (ShapeBase): x wet, y snow, w 1 if it has a coat (weatherCoat.hlsl)
 };
 
 RTInstance rtLoadInstance(uint index)
@@ -115,7 +122,11 @@ RTInstance rtLoadInstance(uint index)
    RTInstance inst;
    inst.triangles = rtAddress(r0.xy);
    inst.vertices = rtAddress(r0.zw);
-   inst.materialBase = r1.x;
+   // RTSceneManager::packCoat: the slot's low 22 bits, then 5 bits wet + 1 (0: no coat) and 5 bits snow
+   inst.materialBase = r1.x & 0x3FFFFFu;
+   const uint wetCode = (r1.x >> 22) & 31u;
+   inst.coat = float4(wetCode > 0u ? float(wetCode - 1u) / 30.0 : 0.0, float((r1.x >> 27) & 31u) / 31.0, 0.0,
+                      wetCode > 0u ? 1.0 : 0.0);
    inst.kind = r1.y & 0xFFu;
    inst.split = r1.y >> 8;
    inst.uvScale = asfloat(r1.zw);
@@ -611,8 +622,11 @@ float3 rtTerrainDetail(uint64_t detail, float2 uv, float3 position, float coneWi
    return sum;
 }
 
-// The raster's weather on a surface (WeatherState): lighting.hlsl's dampen on every surface, and on the terrain
-// terrain/wetGround.hlsl's puddles (without rain's rings) and terrain/snowCover.hlsl's snow. Same numbers.
+// The raster's weather on a surface (WeatherState): weatherMaterial.hlsl's season colours (MFT_SeasonTint,
+// MFT_TerrainSeason) and snow on what faces up (MFT_SnowCover), lighting.hlsl's dampen on every surface, and on the
+// terrain terrain/wetGround.hlsl's puddles (without rain's rings) and terrain/snowCover.hlsl's snow. Same numbers.
+#include "core/rendering/shaders/weatherMaterial.hlsl"
+
 float rtWetHash(float k, float salt)
 {
    float3 p = frac(float3(k * 0.1031, k * 0.1030 + salt, k * 0.0973 + salt * 0.37));
@@ -631,11 +645,35 @@ float rtWetNoise1(float2 p)
    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
-void rtWeatherSurface(inout RTSurface s)
+void rtWeatherSurface(inout RTSurface s, float4 coat, float3 objectPos)
 {
    // Rain and snow falling are the weather already
    if (s.flags & RT_MAT_PRECIP)
       return;
+   // A shape with its own weather (ShapeBase's coat), as the raster's MFT_WeatherCoat draws it; the drops
+   // stand still (no clock: the path tracer's frames add up). The level's dampness leaves it alone.
+   if (coat.w > 0.0)
+   {
+      float4 albedo = float4(s.baseColor, 1.0);
+      float4 info = float4(((s.flags & RT_MAT_HAIR) != 0 ? 2.0 : 0.0) / 255.0, s.ao, s.roughness, s.metalness);
+      applyWeatherCoat(albedo, info, float4(coat.xy, 0.0, 1.0), float4(objectPos, s.P.z), s.Ng.z);
+      s.baseColor = albedo.rgb;
+      s.roughness = info.b;
+      s.metalness = info.a;
+      return;
+   }
+   // The season's colours on what is green (baseColor is gamma, as the G-buffer's albedo); grass only goes gold
+   if (rtSeason.w > 0.0 && (s.flags & (RT_MAT_SEASONAL | RT_MAT_TERRAIN)) != 0)
+      s.baseColor = seasonTint(s.baseColor, rtSeason, s.P, (s.flags & (RT_MAT_TERRAIN | RT_MAT_GROUND_COVER)) != 0 ? 0.0 : 1.0);
+   // Snow lying on what faces up (the terrain has its own, below)
+   if (rtWeather.z > 0.0 && (s.flags & (RT_MAT_SNOW | RT_MAT_TERRAIN)) == RT_MAT_SNOW)
+   {
+      const float lie = materialSnow(float4(s.P, s.Ng.z), float4(rtWeather.zw, 0.0, 0.0));
+      s.baseColor = lerp(s.baseColor, float3(0.86, 0.88, 0.92), lie);
+      s.roughness = lerp(s.roughness, 0.55, lie);
+      s.metalness = lerp(s.metalness, 0.0, lie);
+      s.N = normalize(lerp(s.N, s.Ng, lie * 0.8));
+   }
    // Damp: darker, smoother, never rougher
    const float damp = rtWeather.x;
    if (damp > 0.0)
@@ -853,7 +891,7 @@ RTSurface rtGetSurface(RTHitInput hit)
          s.N = normalize(mapped);
    }
    s.flags = mat.flags;
-   rtWeatherSurface(s);
+   rtWeatherSurface(s, inst.coat, mul(hit.worldToObject, float4(hit.position, 1.0)));
    s.valid = true;
    return s;
 }

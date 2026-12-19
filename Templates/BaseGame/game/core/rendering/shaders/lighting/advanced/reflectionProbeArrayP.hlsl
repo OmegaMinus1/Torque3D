@@ -315,6 +315,9 @@ float4 main(PFXVertToPix IN) : SV_TARGET
    float2 envBRDF = TORQUE_TEX2DLOD(BRDFTexture, float4(surface.NdotV, surface.roughness,0,0)).rg;
    float3 diffuse = irradiance * lerp(surface.baseColor.rgb, float3(0.04f,0.04f,0.04f), surface.metalness); 
    float3 specularCol = (specular * surface.f0 * envBRDF.x + envBRDF.y)*surface.metalness; 
+   // A shape's wet coat: its water film reflects as water does, on non-metal too (the RT reflection in
+   // specular when it is traced)
+   specularCol += specular * (0.04 * envBRDF.x + envBRDF.y) * (1.0 - surface.metalness) * weatherCoatWetness(surface.matFlag);
 
    float horizonOcclusion = 1.3;
    float horizon = saturate( 1 + horizonOcclusion * dot(surface.R, surface.N));

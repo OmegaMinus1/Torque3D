@@ -83,6 +83,8 @@ public:
    GFXShaderConstHandle* mOneOverFarplane;
    GFXShaderConstHandle* mAccumTimeSC;
    GFXShaderConstHandle* mDampnessSC;
+   GFXShaderConstHandle* mSeasonTintSC;  ///< The season's colours (MFT_SeasonTint)
+   GFXShaderConstHandle* mSnowCoverSC;   ///< Snow lying (MFT_SnowCover)
    GFXShaderConstHandle* mMinnaertConstantSC;
    GFXShaderConstHandle* mSubSurfaceParamsSC;
    GFXShaderConstHandle* mDiffuseAtlasParamsSC;
@@ -104,6 +106,7 @@ public:
 
    // Deferred Shading : Material Info Flags
    GFXShaderConstHandle* mMatInfoFlagsSC;
+   GFXShaderConstHandle* mWeatherCoatSC;
 
    GFXShaderConstHandle* mTexHandlesSC[Material::MAX_TEX_PER_PASS];
    GFXShaderConstHandle* mRTParamsSC[GFX_TEXTURE_STAGE_COUNT];

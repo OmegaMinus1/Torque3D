@@ -25,6 +25,7 @@
 #include "shaderGen/shaderGen.h"
 #include "shaderGen/HLSL/shaderGenHLSL.h"
 #include "shaderGen/HLSL/shaderFeatureHLSL.h"
+#include "shaderGen/HLSL/weatherFeatureHLSL.h"
 #include "shaderGen/featureMgr.h"
 #include "shaderGen/HLSL/bumpHLSL.h"
 #include "shaderGen/HLSL/depthHLSL.h"
@@ -100,6 +101,8 @@ void _initShaderGenHLSL( ShaderGen *shaderGen )
    FEATUREMGR->registerFeature( MFT_UseInstancing, new NamedFeatureHLSL( "Hardware Instancing" ) );
 
    FEATUREMGR->registerFeature( MFT_Foliage, new FoliageFeatureHLSL );
+   FEATUREMGR->registerFeature( MFT_SeasonTint, new SeasonTintHLSL );
+   FEATUREMGR->registerFeature( MFT_SnowCover, new SnowCoverHLSL );
 
    FEATUREMGR->registerFeature( MFT_ParticleNormal, new ParticleNormalFeatureHLSL );
 
@@ -116,6 +119,7 @@ void _initShaderGenHLSL( ShaderGen *shaderGen )
    FEATUREMGR->registerFeature( MFT_HairTangent, new HairTangentHLSL);
    FEATUREMGR->registerFeature( MFT_SkinScatter, new SkinScatterHLSL);
    FEATUREMGR->registerFeature( MFT_SkinScatterMap, new NamedFeatureHLSL( "Skin Scatter Map" ) );
+   FEATUREMGR->registerFeature( MFT_WeatherCoat, new WeatherCoatHLSL );
    FEATUREMGR->registerFeature( MFT_isBackground, new NamedFeatureHLSL("Background Object"));
    FEATUREMGR->registerFeature( MFT_SkyBox,  new NamedFeatureHLSL( "skybox" ) );
    FEATUREMGR->registerFeature( MFT_HardwareSkinning, new HardwareSkinningFeatureHLSL );
