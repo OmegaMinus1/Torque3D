@@ -434,6 +434,10 @@ void TerrainBlock::setFile(const Resource<TerrainFile>& terr)
       mCell->preloadMaterials();
 
       mZoningDirty = true;
+      // Once only: a block given its file again (its asset, then onAdd) would be on the signal
+      // twice, and onRemove takes one off, leaving the deleted block to be called by the next
+      // level's zoning (a crash or a corrupt heap after leaving a level, then loading one).
+      SceneZoneSpaceManager::getZoningChangedSignal().remove(this, &TerrainBlock::_onZoningChanged);
       SceneZoneSpaceManager::getZoningChangedSignal().notify(this, &TerrainBlock::_onZoningChanged);
    }
    else
