@@ -3121,13 +3121,17 @@ void ShapeBase::_updateWeatherCoat( F32 dt )
    const F32 rain = ws->getRainAmount() * mCoatOpen;
    const F32 fall = ws->getSnowfallAmount() * mCoatOpen;
    const F32 cold = ws->getSnowCold();
+   // Snow builds up on a shape only in a moderate to heavy fall: none below 0.3, today's full rate from 0.7
+   // (smoothstep; the seasons' WeatherState snow settle uses the same). A light fall neither adds nor melts it.
+   const F32 settle = mClampF( ( fall - 0.3f ) / 0.4f, 0.0f, 1.0f );
+   const F32 s3 = settle * settle * ( 3.0f - 2.0f * settle );
 
    // Wet: a light rain soaks it too, given time; drying as the ground does
    const F32 wetTo = mClampF( rain * 1.6f, 0.0f, 1.0f );
    if ( !mCoatSet )
    {
       mCoatWet = wetTo;
-      mCoatSnow = fall > 0.05f ? mClampF( fall, 0.0f, 1.0f ) : 0.0f;
+      mCoatSnow = fall > 0.05f ? mClampF( fall * s3, 0.0f, 1.0f ) : 0.0f;
       mCoatSet = true;
    }
    else if ( wetTo >= mCoatWet )
@@ -3137,7 +3141,7 @@ void ShapeBase::_updateWeatherCoat( F32 dt )
 
    // Snow: settling while it falls, melting after (quicker when it's warm, and in rain), wetting as it goes
    if ( fall > 0.01f )
-      mCoatSnow = getMin( 1.0f, mCoatSnow + dt * fall / getMax( ws->getCoatSnowTime(), 0.01f ) );
+      mCoatSnow = getMin( 1.0f, mCoatSnow + dt * fall * s3 / getMax( ws->getCoatSnowTime(), 0.01f ) );
    else if ( mCoatSnow > 0.0f )
    {
       const F32 rate = ( 1.0f + 3.0f * ( 1.0f - cold ) + 6.0f * rain ) / getMax( ws->getCoatMeltTime(), 0.01f );
