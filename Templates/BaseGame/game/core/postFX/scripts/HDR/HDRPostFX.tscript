@@ -414,9 +414,11 @@ function HDRPostFX::setShaderConsts( %this )
    %bloom.setShaderConst("$threshold", $PostFX::HDRPostFX::threshold);
    %bloom-->upFX.setShaderConst("$filterRadius", $PostFX::HDRPostFX::radius);
 
+   // The bloom's last pass scales by strength + 1 (bloomStrengthP), so off is -1: 0 would still add
+   // #hdrbloomUp, which the skipped chain no longer updates (the last frame before bloom went off).
    %strength = $PostFX::HDRPostFX::intensity;
    if (!$PostFX::HDRPostFX::enableBloom || !$pref::PostFX::EnableHDRBloom)
-      %strength = 0.0;
+      %strength = -1.0;
    
    %bloomFinal = %this->hdrbloom_end;
    %bloomFinal.setShaderConst("$strength", %strength);
