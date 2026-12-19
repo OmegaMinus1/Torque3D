@@ -582,12 +582,32 @@ bool WeatherState::isCovered( const Point3F &pos, F32 height, F32 *coverZ )
    // and vehicles (sitting in one)
    static const U32 coverMask = StaticObjectType | StaticShapeObjectType | InteriorLikeObjectType |
                                 TerrainObjectType | TerrainLikeObjectType | VehicleObjectType;
-   RayInfo ri;
-   if ( !gClientContainer.castRay( pos, pos + Point3F( 0.0f, 0.0f, height ), coverMask, &ri ) )
-      return false;
-   if ( coverZ )
-      *coverZ = ri.point.z;
-   return true;
+   // A surface met from under it (the terrain over a ray that starts under the ground, a floor below) faces up:
+   // the ray goes on from just past it
+   const Point3F end = pos + Point3F( 0.0f, 0.0f, height );
+   Point3F from = pos;
+   for ( U32 i = 0; i < 4; i++ )
+   {
+      RayInfo ri;
+      if ( !gClientContainer.castRay( from, end, coverMask, &ri ) )
+         return false;
+      if ( ri.normal.z <= 0.1f )
+      {
+         if ( coverZ )
+            *coverZ = ri.point.z;
+         return true;
+      }
+      from.z = ri.point.z + 0.02f;
+      if ( from.z >= end.z )
+         return false;
+   }
+   return false;
+}
+
+DefineEngineFunction( weatherIsCovered, bool, ( Point3F pos, F32 height ), ( 60.0f ),
+   "Whether something over this point keeps the rain and snow off it (an upward ray, the client's scene).\n" )
+{
+   return WeatherState::isCovered( pos, height );
 }
 
 void WeatherState::_findObjects()

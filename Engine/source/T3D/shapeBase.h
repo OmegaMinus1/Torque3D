@@ -1822,6 +1822,7 @@ public:
    bool isFirstPerson() const;
 
    /// The weather on this shape: x wet, y snow, z seconds (the drops' clock), w 1 if it has a coat.
+   F32 getWeatherCoatOpen() const { return mCoatOpen; }
    Point4F getWeatherCoat() const { return Point4F( mCoatWet, mCoatSnow, mCoatClock, mCoatOn ? 1.0f : 0.0f ); }
    void setWeatherCoat( F32 wet, F32 snow ) { mCoatWet = mClampF( wet, 0.0f, 1.0f ); mCoatSnow = mClampF( snow, 0.0f, 1.0f ); mCoatSet = true; }
    /// The features a shape's material list is cloned with: the default and the weather coat (NULL: the

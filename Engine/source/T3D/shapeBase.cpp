@@ -3109,7 +3109,9 @@ void ShapeBase::_updateWeatherCoat( F32 dt )
       mCoatRayLeft = ( didRenderLastRender() && mLastRenderDistance < 50.0f ) || isFirstPerson() ? 0.25f : 2.0f;
       const Box3F &box = getWorldBox();
       const Point3F top( box.getCenter().x, box.getCenter().y, box.maxExtents.z + 0.05f );
-      mCoatSky = !WeatherState::isCovered( top );
+      // And a second a hand's width off: a ray straight down a mesh's edge (a roof centred over the shape,
+      // its two triangles meeting there) can pass between its faces
+      mCoatSky = !WeatherState::isCovered( top ) && !WeatherState::isCovered( top + Point3F( 0.11f, 0.07f, 0.0f ) );
    }
    const F32 open = mCoatSky ? 1.0f : 0.0f;
    mCoatOpen += ( open - mCoatOpen ) * ( 1.0f - mExp( -dt / 0.4f ) );
@@ -5971,6 +5973,12 @@ DefineEngineMethod( ShapeBase, getWeatherCoat, Point4F, (), ,
    "(a WeatherState with coatShapes, and the datablock's weatherCoat).\n" )
 {
    return object->getWeatherCoat();
+}
+
+DefineEngineMethod( ShapeBase, getWeatherCoatOpen, F32, (), ,
+   "How open to the sky this shape is (client side): 0 under cover .. 1 in the open, eased over a moment.\n" )
+{
+   return object->getWeatherCoatOpen();
 }
 
 DefineEngineMethod( ShapeBase, setWeatherCoat, void, ( F32 wet, F32 snow ), ,
