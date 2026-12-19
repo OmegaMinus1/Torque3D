@@ -429,8 +429,9 @@ void AmbientLife::_pickFish( const Point3F &eye )
       const F32 r = 12.0f + gRandGen.randF() * 48.0f;
       const F32 x = eye.x + mCos( a ) * r, y = eye.y + mSin( a ) * r;
       F32 water, ground;
+      // (the ground from above: a water block may reach under a beach, the sand over its surface)
       if ( _hitDown( x, y, eye.z + 500.0f, WaterObjectType, &water ) &&
-           ( !_hitDown( x, y, water + 0.01f, TerrainObjectType | StaticShapeObjectType, &ground ) || ground < water - 1.5f ) )
+           ( !_hitDown( x, y, eye.z + 500.0f, TerrainObjectType | StaticShapeObjectType, &ground ) || ground < water - 1.5f ) )
       {
          a += M_HALFPI_F + ( gRandGen.randF() - 0.5f ) * 1.2f + ( gRandGen.randF() < 0.5f ? 0.0f : M_PI_F );
          mFishAt[i].set( x, y, water, now );
