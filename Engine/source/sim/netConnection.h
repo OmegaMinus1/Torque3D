@@ -1059,6 +1059,10 @@ public:
    /// packUpdate changes adds one, and reads what it added only where
    /// demoLacks() says the demo has it, so older demos still play.
    static const char* smNetFormatChanges[];
+   /// How many of smNetFormatChanges a demo without a class table has.
+   static const U32 smPreTableFormatChanges;
+   /// The net classes a demo without a class table predates, by default.
+   static const char* smPreTableLacksClasses[];
    /// Playing a demo recorded before the change @a name (smNetFormatChanges).
    bool demoLacks(const char* name) const;
 

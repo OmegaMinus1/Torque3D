@@ -1024,6 +1024,23 @@ const char* NetConnection::smNetFormatChanges[] =
    NULL
 };
 
+// A demo without a class table (recorded before 12-18, when demos started
+// carrying one) has the first smPreTableFormatChanges of the changes above;
+// every one after them is newer than it.
+const U32 NetConnection::smPreTableFormatChanges = 1;
+
+// The net classes a demo without a class table predates, unless
+// $NetConnection::demoPredates says otherwise: HairStrands and WeatherState,
+// which came just before class tables (12-17 and 12-18; the movie maker's takes
+// are older), and every net class added since. A new net class joins this list.
+const char* NetConnection::smPreTableLacksClasses[] =
+{
+   "HairStrands",
+   "WeatherState",
+   "AmbientLife",
+   NULL
+};
+
 bool NetConnection::demoLacks(const char* name) const
 {
    if (!mDemoReadStream)
@@ -1080,6 +1097,17 @@ void NetConnection::readDemoClassTable(bool hasTable)
       // its build didn't (their ids shift every class named after them) and
       // the format changes (smNetFormatChanges) it predates.
       const char* predates = Con::getVariable("$NetConnection::demoPredates");
+      // Unset, it predates what came after class tables (and the classes just before).
+      String byDefault;
+      if (!predates || !predates[0])
+      {
+         for (U32 i = 0; smPreTableLacksClasses[i]; i++)
+            byDefault += String(byDefault.isEmpty() ? "" : " ") + smPreTableLacksClasses[i];
+         for (U32 i = 0; smNetFormatChanges[i]; i++)
+            if (i >= smPreTableFormatChanges)
+               byDefault += String(" ") + smNetFormatChanges[i];
+         predates = byDefault.c_str();
+      }
       for (U32 type = 0; type < NetClassTypesCount; type++)
          AbstractClassRep::getNetClassNames(group, type, theirs[type]);
       if (predates && predates[0])
