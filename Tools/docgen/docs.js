@@ -1,5 +1,5 @@
 // Torque3D script reference: the search box, its keyboard shortcut (/), and ?embed / ?theme=dark for use inside an editor panel.
-// Adapted from the BASV docs script (same author).
+// Adapted from the author's earlier docs script.
 (function () {
   'use strict';
   var params = new URLSearchParams(location.search);

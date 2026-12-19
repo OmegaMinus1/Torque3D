@@ -127,7 +127,7 @@ float3 TO_Filmic(float3 x)
 
 // AgX-style tone map, after Troy Sobotka's AgX design: the primaries are inset toward the
 // achromatic axis, log2-encoded from 11 stops below middle grey to 6.25 above, put through an
-// S-curve and outset again. The constants are BasicV's own (its runtime/tonemap/agx_design.py);
+// S-curve and outset again. The constants are the author's own, from an earlier engine's AgX design script;
 // the white point isn't used: the curve's range is fixed in stops.
 float AgXSigmoidHalf(float t, float b)
 {

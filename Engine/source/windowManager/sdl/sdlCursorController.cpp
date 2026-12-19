@@ -57,7 +57,7 @@ static struct { U32 id; SDL_SystemCursor resourceID; SDL_Cursor *cursor;} sgCurs
 //-----------------------------------------------------------------------------
 // The startup cursor: the Torque3D logo, three 3D T's, spinning.
 //
-// Like an animated cursor in BasicV, each frame is its own SDL color cursor,
+// Like an animated cursor in the author's earlier engine, each frame is its own SDL color cursor,
 // and the frame shown follows the time since the animation started.
 //
 // The frames come from the logo the main menu shows ($Core::startupCursorImage,

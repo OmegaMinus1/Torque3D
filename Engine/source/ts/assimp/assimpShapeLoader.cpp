@@ -205,7 +205,7 @@ void debugSceneMetaData(const aiScene* scene) {
 }
 
 //-----------------------------------------------------------------------------
-// Repairs to what a file gives (ported from BasicV's loader)
+// Repairs to what a file gives (ported from the author's own earlier loader)
 
 namespace
 {
