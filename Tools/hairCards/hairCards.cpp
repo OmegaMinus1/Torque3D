@@ -23,8 +23,9 @@
 // hairCards: grows strands (a .hair file, for HairStrands) from a character's hair cards in a Maya ASCII file.
 //
 // Each card (a connected piece of the hair mesh) has a UV island on the hair texture, its length along u or v.
-// Strands run along the island's length from its root end (the end the cards that clearly reach away from the
-// attach joint start at, the same for every card, as one texture has one way up) to the other, placed across its
+// Strands run along the island's length from its root end (the end where the texture's painted hair is solid, as it
+// thins toward the tips: the same for every card, as one texture has one way up; --root overrides) to the other,
+// each written root first, as the .hair format has them, placed across its
 // width where the texture's alpha says hair is painted, each point put on the card through the triangle its UV
 // falls in. Each point takes the texture's colour (alpha-weighted, linear) and its opacity from the alpha (opaque
 // from --opaqueAt up, as the cards' alpha test shows them, fading to none at --cut, the root as opaque as the
@@ -51,6 +52,9 @@
 //   --lengthJitter F  each strand ends up to this share of its length short of the card's edge (0.15)
 //   --opacityScale S  the transparency is scaled by S (1)
 //   --seed N        seed of the random placement (1)
+//   --root R        which end of the texture is the root: alpha (where its hair is solid; the default), joint
+//                   (the end nearer the attach joint, which takes the tips for roots in hair hanging below a
+//                   neck joint), lo or hi (low or high u/v)
 
 #include "ts/maya/mayaAscii.h"
 
@@ -112,6 +116,7 @@ namespace
       double density = 5.0, accept = 0.5, cut = 0.1, opaqueAt = 96.0 / 255.0, step = 4.0, thickness = 0.18, depth = 1.5;
       double opacityScale = 1.0, alphaRamp = 1.0, lengthJitter = 0.15;
       unsigned seed = 1;
+      std::string root = "alpha";   ///< Which end is the root: alpha, joint, lo or hi.
    };
 
    struct UnionFind
@@ -130,7 +135,7 @@ int main(int argc, char** argv)
       std::fprintf(stderr, "usage: hairCards rig.ma meshName joint out.hair --texture colour.png [--opacity op.png] "
                            "[--density N] [--accept A] [--cut A] [--opaqueAt A] [--alphaRamp P] [--step mm] [--thickness mm] "
                            "[--depth mm] [--lengthJitter F] "
-                           "[--opacityScale S] [--seed N]\n");
+                           "[--opacityScale S] [--seed N] [--root alpha|joint|lo|hi]\n");
       return 2;
    }
    const std::string maPath = argv[1], meshName = argv[2], jointName = argv[3], outPath = argv[4];
@@ -153,6 +158,7 @@ int main(int argc, char** argv)
       else if (k == "--depth") opt.depth = std::atof(v);
       else if (k == "--opacityScale") opt.opacityScale = std::atof(v);
       else if (k == "--seed") opt.seed = (unsigned)std::atoi(v);
+      else if (k == "--root") opt.root = v;
       else { std::fprintf(stderr, "unknown option %s\n", k.c_str()); return 2; }
    }
    if (texPath.empty())
@@ -325,15 +331,30 @@ int main(int argc, char** argv)
    size_t cardsAlongU = 0, rootAtMin = 0, skippedCards = 0, tried = 0, misses = 0;
    double totalWidth = 0;
 
-   // Which end of the texture is the root: the cards whose ends lie clearly at different distances from the
-   // joint vote (a card lying across the head can't tell), and every card follows the vote.
+   // Which end of the texture is the root: where its painted hair is solid (summed over the islands' ends);
+   // failing that, the end the cards whose ends lie clearly at different distances from the joint have nearer
+   // it (a card lying across the head can't tell). Every card follows it.
    bool rootLoAll = false;
-   double voteLo = 0, voteHi = 0;
+   double voteLo = 0, voteHi = 0, alphaLo = 0, alphaHi = 0;
    for (int pass = 0; pass < 2; pass++)
    for (const std::vector<int>& ct : cardTris)
    {
       if (pass == 1 && &ct == cardTris.data())
-         rootLoAll = voteLo > voteHi;
+      {
+         // The root is the end where the painted hair is solid; it thins
+         // toward the tip. Only when the texture can't tell (no alpha, or
+         // both ends alike), the end nearer the joint (which fails for hair
+         // hanging below a neck joint: its tips are nearer).
+         const bool alphaTells = alphaImg && std::fabs(alphaLo - alphaHi) > 0.05 * std::max(alphaLo, alphaHi);
+         if (opt.root == "lo" || opt.root == "hi")
+            rootLoAll = opt.root == "lo";
+         else if (opt.root == "alpha" && alphaTells)
+            rootLoAll = alphaLo > alphaHi;
+         else
+            rootLoAll = voteLo > voteHi;
+         std::printf("root end: %s (alpha near the low end %.3f, the high end %.3f; joint vote %.0f low, %.0f high; --root %s)\n",
+                     rootLoAll ? "low" : "high", alphaLo, alphaHi, voteLo, voteHi, opt.root.c_str());
+      }
       // The island's box and how far a unit of u and of v goes on the card (area-weighted).
       double umin = 1e30, umax = -1e30, vmin = 1e30, vmax = -1e30, dU = 0, dV = 0, area = 0;
       for (int t : ct)
@@ -373,7 +394,7 @@ int main(int argc, char** argv)
       const double widthUnits = (alongU ? dV : dU) * (cmax - cmin);
       totalWidth += pass ? widthUnits : 0.0;
 
-      // The root: the end nearer the joint.
+      // The ends' distances from the joint (the fallback vote).
       V3 sumLo, sumHi;
       int nLo = 0, nHi = 0;
       for (int t : ct)
@@ -390,6 +411,19 @@ int main(int argc, char** argv)
          const double w = std::fabs(dLo - dHi) / std::max(lenUnits, 1e-9);
          if (w > 0.25)
             (dLo < dHi ? voteLo : voteHi) += 1.0;
+         // The texture's alpha in the island's first and last tenth of its
+         // length (from 2% in), across its middle, weighted by the card's width.
+         double rgb[3];
+         for (int e = 0; e < 2; e++)
+            for (int i = 0; i < 5; i++)
+               for (int j = 0; j < 5; j++)
+               {
+                  const double l = e == 0 ? 0.02 + 0.02 * i : 0.98 - 0.02 * i;
+                  const double c = 0.2 + 0.15 * j;
+                  const double ll = lmin + (lmax - lmin) * l, cc = cmin + (cmax - cmin) * c;
+                  const double a = sample(alongU ? ll : cc, alongU ? cc : ll, 1, rgb) * widthUnits / 25.0;
+                  (e == 0 ? alphaLo : alphaHi) += a;
+               }
          continue;
       }
       const bool rootLo = rootLoAll;
@@ -473,9 +507,8 @@ int main(int argc, char** argv)
          if (last - first < 1)
             continue;
          Strand out;
-         // The texture fades its strands out toward the scalp, to blend the cards into it; a strand is whole
-         // there, so from the root on it is as opaque as it gets further along (the most opaque point between
-         // it and the tip), and only the tip fades.
+         // A painted strand has gaps along it; the strand itself has none, so from the root on it is as opaque
+         // as it gets further along (the most opaque point between it and the tip), and only the tip fades.
          std::vector<double> held(alpha.size());
          double most = 0;
          for (size_t k = last + 1; k-- > first;)
@@ -575,7 +608,7 @@ int main(int argc, char** argv)
    const double np = points ? (double)points : 1.0;
    std::printf("mesh %s: %zu triangles, %zu cards (%zu skipped), %zu along u; card width %.0f mm in all\n",
                meshName.c_str(), tris.size(), cardTris.size(), skippedCards, cardsAlongU, totalWidth / mm);
-   std::printf("roots at the texture's %s end (cards voting %.0f low, %.0f high; %zu cards' low end is the nearer)\n",
+   std::printf("roots at the texture's %s end (joint vote %.0f low, %.0f high; %zu cards' low end is the nearer the joint)\n",
                rootLoAll ? "low" : "high", voteLo, voteHi, rootAtMin);
    std::printf("joint %s (%s), at %.1f %.1f %.1f (file units), its scale %.3f %.3f %.3f left out\n", jointName.c_str(),
                fromSkin ? "the skin's inverse bind" : "its world matrix", jointPos.x, jointPos.y, jointPos.z,
