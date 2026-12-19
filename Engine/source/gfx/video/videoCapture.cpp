@@ -225,10 +225,11 @@ void VideoCapture::end()
    if (!mIsRecording)
       return;
 
-   // The sound to the last picture's end: as long as the video.
+   // The sound to the last picture's end, as many frames as the video holds.
    if (mAudioOn)
    {
-      mixAudioTo((F32)mBitmapsPushed, true);
+      const S32 videoFrames = mEncoder ? mEncoder->finishFrames() : -1;
+      mixAudioTo((F32)(videoFrames >= 0 ? (U32)videoFrames : mBitmapsPushed), true);
       if (mWav)
       {
          const F32 peak = MovieAudio::getPeak();

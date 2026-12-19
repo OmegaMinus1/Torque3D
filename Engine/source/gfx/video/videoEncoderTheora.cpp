@@ -80,6 +80,7 @@ static void initLookupTables()
 class VideoEncoderTheora : public VideoEncoder, public Thread
 {
    U32 mCurrentFrame;
+   bool mFramesFinished; // the encoding thread is done (finishFrames)
    
    ogg_stream_state to; // take physical pages, weld into a logical stream of packets   
    th_enc_ctx      *td; // Theora encoder context
@@ -293,7 +294,7 @@ class VideoEncoderTheora : public VideoEncoder, public Thread
    
 public:
    VideoEncoderTheora() :
-      mCurrentFrame(0), td(NULL), mLastFrame(NULL), mHasAudio(false), mLastVideoTime(0.0), mLastAudioTime(0.0)
+      mCurrentFrame(0), mFramesFinished(false), td(NULL), mLastFrame(NULL), mHasAudio(false), mLastVideoTime(0.0), mLastAudioTime(0.0)
    {
       dMemset(&vo, 0, sizeof(vo));
       dMemset(&vi, 0, sizeof(vi));
@@ -323,6 +324,7 @@ public:
    {
       mPath += ".ogv";
       mCurrentFrame = 0;
+      mFramesFinished = false;
       mHasAudio = mAudioRate > 0;
       mLastVideoTime = mLastAudioTime = 0.0;
             
@@ -522,15 +524,27 @@ public:
    }
 
    /// Finishes the encoding and closes the video
-   bool end() override
-   {  
-      //Let's wait the thread stop doing whatever it needs to do
-      stop();
-      join();
+   /// Encodes the frames still queued and the stream's end (the last frame again), and says how
+   /// many frames the video holds, for the sound to match.
+   S32 finishFrames() override
+   {
+      if (!mFramesFinished)
+      {
+         //Let's wait the thread stop doing whatever it needs to do
+         stop();
+         join();
 
 #ifdef THEORA_ENCODER_SINGLE_THREAD
-      while (process(true));
+         while (process(true));
 #endif
+         mFramesFinished = true;
+      }
+      return (S32)mCurrentFrame;
+   }
+
+   bool end() override
+   {  
+      finishFrames();
             
       // The rest of the sound, its end, and every page out in time order
       if (mHasAudio)

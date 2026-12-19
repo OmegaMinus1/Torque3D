@@ -303,6 +303,10 @@ public:
    /// also gets a WAV at getAudioPath().
    virtual void setAudio( U32 rate ) { mAudioRate = rate; }
    virtual void pushAudio( const F32* samples, U32 frames ) {}
+   /// Finishes the pictures before the sound is (end() comes after) and returns how many frames
+   /// the video holds, or -1 if it's the frames pushed. Theora encodes on a thread of its own and
+   /// adds the last frame again to mark the stream's end: the sound is mixed to match.
+   virtual S32 finishFrames() { return -1; }
    /// Where the WAV goes, once begin() has set the path: beside the movie, <movie>.wav.
    virtual String getAudioPath() { return mPath + ".wav"; }
 
