@@ -1,9 +1,10 @@
 # Movie maker: sound in the movie (spec)
 
-Status (2026-12-18): steps 1 to 4 done and tested on Vulkan (Linux): the loopback device, the movie
-clock, the mix on each captured frame, the WAV beside the movie and Vorbis inside the `.ogv`. Step 5:
-the sync test passes on Vulkan (below, "Results"); take003 on D3D12 (Windows) and Metal (M5) is still
-to do, and so are tests 4 and 5.
+Status (2026-12-18): steps 1 to 5 done on Linux (Vulkan, OpenGL) and macOS (Metal, M5): the
+loopback device, the movie clock, the mix on each captured frame, the WAV beside the movie, Vorbis
+inside the `.ogv`, and the sync test within a frame (0.0 ms) on Vulkan, OpenGL and Metal, raster and
+path traced. take003 rendered with sound on Vulkan and, path traced, on the M5 ("Results"). The movie maker now always renders path traced (16 samples a pixel unless asked otherwise) and gives the game's settings back at the end. Still to do: D3D12 (the
+Windows session: the sync test and take003), and tests 4 and 5.
 
 ## Today
 
@@ -114,16 +115,28 @@ moves the whole track if a constant shift is measured.
 encoder, not in a step of its own. A sound starts at whatever sample the loopback device has
 mixed to when the sim plays it, so the track's timing is set by how far ahead of the pictures
 the device is mixed, not by padding the output (padding moves only the first sound). The device
-is mixed `1 + getLatencyFrames()` frames ahead of the pictures, the extra held back, so a sound
-lands on the first frame that shows what made it:
+is mixed 1 frame ahead of the pictures (`1 + getLatencyFrames()`, the extra held back), because a
+sound the sim starts during a step comes in at the step's start, the frame before the one that
+shows it. `VideoFrameGrabber::getLatencyFrames()` is 0 for every grabber: OpenGL and Metal read the
+back buffer at once, and Vulkan and D3D12, which copy it at the present after a capture and hand it
+over at the next one, have no picture for the first capture, so every later picture still lands
+at its own frame.
 
-* 1 frame because a sound the sim starts during a step comes in at the step's start, the frame
-  before the one that shows it;
-* plus the frame grabber's lag: Vulkan and D3D12 copy the back buffer at present and hand it over
-  at the next capture (1); GL and Metal read it back at once (0).
+Two things make that hold the same on every backend, raster or path traced:
+
+* The canvas asks for a frame before it draws, so the back buffer holds an earlier loop's picture.
+  A path traced frame is held for its samples and drawn again meanwhile; a raster frame is not, and
+  was read as drawn before its step. So the first loop after each step only draws
+  (`VideoCapture::capture()`, `mStepDrawn`): every frame is read as drawn at its own time.
+* Each capture is the next frame, one per step of game time. Frames used to be placed by the
+  virtual clock, and `getMsPerFrame()` rounds 33.333 ms to steps of 33, 34 and 33 ms, so one frame
+  in three repeated the one before and the sound was 0 or 1 frame off depending on the run. Placing
+  by the clock is kept only for replaying a journal.
 
 `$pref::MovieMaker::audioOffsetMs` adds to that (negative: earlier). At the end the device is
-mixed out to the last picture, so the track is exactly as long as the video.
+mixed out to the last picture, so the track is exactly as long as the video: the encoder finishes
+its pictures first and says how many frames the video holds (`VideoEncoder::finishFrames()`; Theora
+encodes on its own thread and adds the last frame again to mark the stream's end).
 
 **Later, if needed:** split each step's mix at the sim's tick boundaries (32 ms), so
 sounds start within a tick instead of within a frame.
@@ -220,22 +233,54 @@ number of stream waits.
 5. **Fallbacks:** `-nosound` or the null provider render silently with one warning;
    F8 mid-render keeps the frames and the sound so far, closed properly.
 
-## Results (2026-12-18, Vulkan, RTX 5060, Linux)
+## Results (2026-12-18)
 
-The sync take: Pacific, path traced, 30 fps, 10 s; a full-screen white flash and a 1 kHz click
-(`sfxPlayOnce`) in the same call every 0.9 s, ten times (0.9 s is not a whole number of frames).
+The sync take: Pacific, 30 fps, 10 s; a full-screen white flash and a 1 kHz click (`sfxPlayOnce`)
+in the same call every 0.9 s, ten times (0.9 s is not a whole number of frames). Each click onset is
+compared with its flash frame's time; raster and path traced (2 samples a frame), PNG and Theora
+(decoded by ffmpeg).
 
-| Run | Flash frames vs click onsets | Track length |
-| --- | --- | --- |
-| PNG, 2 samples a frame | all 10 on the same sample (0.0 ms) | 9.967 s = the 299 frames |
-| PNG, 16 samples a frame | all 10 at 0.0 ms; WAV byte-identical to the 2-sample one | 9.967 s |
-| THEORA, 2 samples, decoded by ffmpeg | all 10 at 0.0 ms | Theora 10.0 s, Vorbis 9.967 s |
+| Backend | Runs | Flash frames vs click onsets | Track length |
+| --- | --- | --- | --- |
+| Vulkan, RTX 5060, Linux | raster PNG, path traced PNG twice, raster THEORA | all 10 at 0.0 ms in every run | PNG: WAV = the 299 frames, 9.967 s; THEORA: Theora = Vorbis = WAV, 10.000 s |
+| OpenGL, RTX 5060, Linux | raster PNG three times, raster THEORA | all 10 at 0.0 ms in every run | PNG: 10.000 s; THEORA: Theora = Vorbis = WAV, 10.033 s |
+| Metal, M5, macOS | raster PNG, path traced PNG twice, path traced THEORA | all 10 at 0.0 ms in every run | PNG: WAV = the frames (300, 299, 297); THEORA: Theora = Vorbis = WAV, 10.033 s |
 
-The `.ogv` holds Theora and Vorbis (48 kHz stereo); ffprobe and ffmpeg read it without warnings.
-Before the device was mixed ahead the sound came 66.7 ms (2 frames) early. 0 Vulkan validation
-errors in every run.
+Before the fixes the sound was 0 or 1 frame (33 ms) off from run to run (frames placed by the
+virtual clock, see "As built"), and raster a frame earlier than path traced. 2 and 16 samples a
+frame gave byte-identical WAVs. 0 Vulkan validation errors in every run.
 
-Not done yet: take003 on D3D12 and Metal, the WAVs compared across them; tests 4 and 5.
+**take003** (the published take, `$NetConnection::demoPredates "HairStrands WeatherState
+AmbientLife"`, 24 fps THEORA; Vulkan with ray traced lighting, made before every movie was path traced; the M5
+path traced at 16 samples):
+
+| Backend | Size | Lengths | Rendered in |
+| --- | --- | --- | --- |
+| Vulkan, RTX 5060, Linux | 1856x1056 | Theora = Vorbis = WAV = 166.417 s (3994 frames) | 2 min 57 s |
+| Metal, M5, macOS, path traced 16 samples | 1600x912 | Theora = Vorbis = WAV = 166.458 s (3994 frames drawn, 3995 in the Theora stream) | 138 min 21 s (2.08 s a frame) |
+
+Vorbis 48 kHz stereo, peak -10.6 dB. The M5 WAV (31,960,044 bytes) is one frame (2000 samples) longer than the Vulkan one (31,952,044) at the end, the Theora stream's repeated last frame; the two sound tracks line up from the first sample (best match at an offset of 0). The weapon
+switches at 93.1 s and 97.5 s sound on the frame the new weapon appears (within one frame). ffmpeg
+converts the `.ogv` to mp4 with one warning, "keyframe not correctly marked", which the Theora
+movies made before the sound also give.
+
+**F8 mid-render** (part of test 5): the frames and the sound so far are kept and closed (the WAV as long as the
+frames), and the game's settings come back. Leaving the level after it crashed now and then ("double free or
+corruption"): a terrain block stayed on the zoning signal after it was deleted (fixed in `terrData.cpp`); 8 runs
+out of 8 clean since, with glibc's malloc checks.
+
+Not done yet: D3D12 (the sync test and take003, in the Windows session); test 4, and test 5's `-nosound` and
+null provider fallbacks.
+
+Left as they are:
+
+* ffmpeg's "keyframe not correctly marked" converting the `.ogv`: the Theora movies made before the sound give it
+  too. Its granule positions are right (keyframes every 64 frames, shift 6, frames 1 to the last in order).
+* Theora encodes on its own thread and adds the last frame again to mark the stream's end; encoding it once
+  instead crashed at the end of take003 twice in three runs (before the terrain fix, so perhaps not its fault).
+  The sound is mixed to the frame count the encoder reports, whichever it is.
+* A replay can start a few frames apart from run to run on this branch (5 frames in one test); the fix that
+  starts every replay on the same tick is on another branch.
 
 ## Order of work
 
