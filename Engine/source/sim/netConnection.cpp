@@ -933,8 +933,16 @@ Net::Error NetConnection::sendPacket(BitStream *stream)
       // local-connection short-circuit above stays plaintext (same process, no
       // wire). Handshake/info packets go out before mCryptoReady, so they are
       // never wrapped.
-      if(mCryptoReady && !encryptPacket(*stream))
-         return Net::NoError;   // could not wrap (over budget): drop, don't leak
+      if(mCryptoReady)
+      {
+         // Seal into a buffer of our own: the sealed datagram is larger than
+         // the packet, and pings and acks are built in 16-byte stack buffers.
+         U8 sealed[Net::MaxPacketDataSize];
+         const U32 sealedSize = encryptPacket(*stream, sealed, sizeof(sealed));
+         if(sealedSize == 0)
+            return Net::NoError;   // could not wrap (over budget): drop, don't leak
+         return Net::sendto(getNetAddress(), sealed, sealedSize);
+      }
 #endif
       return Net::sendto(getNetAddress(), stream->getBuffer(), stream->getPosition());
    }
@@ -1350,19 +1358,12 @@ void NetConnection::handleStartupError(const char *errorString)
 }
 
 #ifdef TORQUE_ANTICHEAT
-bool NetConnection::encryptPacket(BitStream &io)
+U32 NetConnection::encryptPacket(BitStream &in, U8 *out, U32 outCap)
 {
    // The session owns the direction, counter, keys and padding policy; here we
-   // only adapt the BitStream buffer to the seal() byte interface.
-   U8 out[Net::MaxPacketDataSize];
-   const U32 total = mCrypto->seal(io.getBuffer(), io.getPosition(),
-                                   out, (U32)Net::MaxPacketDataSize);
-   if(total == 0)
-      return false;   // over the MTU budget, or AEAD failure: don't leak
-
-   memcpy(io.getBuffer(), out, total);
-   io.setPosition(total);
-   return true;
+   // only adapt the BitStream to the seal() byte interface. The result goes to
+   // @a out, never back into @a in, whose buffer may be smaller than it.
+   return mCrypto->seal(in.getBuffer(), in.getPosition(), out, outCap);   // 0: over budget or AEAD failure
 }
 
 bool NetConnection::decryptPacket(BitStream &io)

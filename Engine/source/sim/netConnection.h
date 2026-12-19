@@ -491,11 +491,12 @@ protected:
    bool                mCryptoReady;                         ///< keys agreed; wrap/unwrap data packets
    U32                 mCryptoDropCount;                     ///< data packets dropped on a crypto failure
 
-   /// Wrap an outgoing established DATA packet in place: @a io holds the plain
-   /// [notify header + payload]; on return it holds the on-wire datagram. The
-   /// first byte keeps bit0 = 1 so processPacketReceiveEvent still routes it.
-   /// @return false if the packet cannot be wrapped (e.g. would exceed the MTU).
-   bool encryptPacket(BitStream &io);
+   /// Wrap an outgoing established packet: @a in holds the plain [notify header
+   /// + payload]; the on-wire datagram goes to @a out (never back into @a in,
+   /// whose buffer may be smaller). Its first byte keeps bit0 = 1 so
+   /// processPacketReceiveEvent still routes it.
+   /// @return the datagram's size, or 0 if it cannot be wrapped (e.g. over the MTU).
+   U32 encryptPacket(BitStream &in, U8 *out, U32 outCap);
 
    /// Unwrap an incoming established DATA packet in place: @a io holds the
    /// on-wire datagram; on return it holds the plaintext [notify header +
