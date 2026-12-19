@@ -320,9 +320,13 @@ void WeatherState::unpackUpdate( NetConnection *conn, BitStream *stream )
       const bool damp = stream->readFlag();
       mSounds = stream->readFlag();
       stream->read( &mSoundVolume );
-      mCoatShapes = stream->readFlag();
-      stream->read( &mCoatSnowTime );
-      stream->read( &mCoatMeltTime );
+      // Not in a take recorded before the coat (NetConnection::smNetFormatChanges): the defaults stay.
+      if ( !conn->demoLacks( "WeatherCoat" ) )
+      {
+         mCoatShapes = stream->readFlag();
+         stream->read( &mCoatSnowTime );
+         stream->read( &mCoatMeltTime );
+      }
 
       // A drive turned off gives its object back as the level set it
       if ( ( mDriveSky && !sky ) || ( mDriveClouds && !clouds ) || ( mDriveFog && !fog ) || ( mDriveDampness && !damp ) )

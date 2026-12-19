@@ -926,7 +926,11 @@ void ShapeBaseData::unpackData(BitStream* stream)
 
    isInvincible = stream->readFlag();
    renderWhenDestroyed = stream->readFlag();
-   weatherCoat = stream->readFlag();
+   // A take recorded before the coat (NetConnection::smNetFormatChanges) has no flag here: its shapes
+   // keep the default. The take playing is the connection to the server.
+   NetConnection* demo = NetConnection::getConnectionToServer();
+   if (!demo || !demo->demoLacks("WeatherCoat"))
+      weatherCoat = stream->readFlag();
 
    if( stream->readFlag() )
    {
