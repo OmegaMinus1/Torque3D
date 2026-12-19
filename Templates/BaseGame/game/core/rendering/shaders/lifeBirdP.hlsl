@@ -20,7 +20,8 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-// AmbientLife's birds: dark against the sky, a little of the ambient on them, in the scene's fog (BirdFrag)
+// AmbientLife's birds: dark against the sky, a little of the ambient on them, in half the scene's fog, so a far
+// flock still shows dark (BirdFrag)
 
 #include "shaderModel.hlsl"
 #include "ambientLife.hlsl"
@@ -40,5 +41,5 @@ struct Conn
 float4 main( Conn IN ) : TORQUE_TARGET0
 {
    float3 c = birdColor.rgb + ambient.rgb * 0.15;
-   return float4( lifeFog( c, eyePos, IN.world, fogData, fogColor ), 1 );
+   return float4( lerp( c, lifeFog( c, eyePos, IN.world, fogData, fogColor ), 0.5 ), 1 );
 }

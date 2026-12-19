@@ -41,12 +41,13 @@ class BaseMatInstance;
 
 /// Small life round the camera, all drawn from vertex IDs (no models):
 ///  - birds: flocks circling over the ground by day, each in its own cell of a 3 x 3 round the camera's, so they
-///    stay put as the camera moves and there are always some about; gliding and flapping in bursts; fewer as it
-///    clouds over, none in rain or at night (WeatherState's weather and the sun's height)
+///    stay put as the camera moves and there are always some about; each flock over the ground (or the sea) under
+///    its own middle; gliding and flapping in bursts; never smaller on screen than a few pixels, so a far flock
+///    still shows; fewer as it clouds over, none in rain or at night (WeatherState's weather and the sun's height)
 ///  - fireflies: on warm nights, each on its own spot of ground in 10 m cells fixed in the world round the camera's
 ///    (placed again only when the camera goes into another cell), drifting a little, bobbing and blinking
-///  - fish: now and then one jumps out of deep water near the camera and falls back, a ring spreading where it went
-///    out and where it went back in
+///  - fish: every few seconds one jumps out of deep water near the camera, mostly where it is looking, and falls
+///    back, a splash and a ring spreading where it went out and where it went back in
 ///
 /// One per level, render only (nothing on the server but the fields). All of it draws in the translucent bin, after
 /// the solid scene's fog (which goes by the G-buffer's depth, where none of this is) and the path-traced picture.
@@ -85,6 +86,10 @@ public:
    F32 getFirefliesShow() const;
    /// How many fish have jumped so far (this client).
    U32 getFishJumps() const { return mFishJumps; }
+   /// How many of those jumped in front of the camera (within 40 degrees of where it looked).
+   U32 getFishSeen() const { return mFishSeen; }
+   /// Where the last fish jumped (on the water), and when (the life clock, s); w 0 if none has.
+   Point4F getLastFish() const;
 
 protected:
 
@@ -93,7 +98,8 @@ protected:
    void _renderFish( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );
    void _renderGlow( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat );
    void _placeFireflies( const Point3F &eye );
-   void _pickFish( const Point3F &eye );
+   void _pickFish( const Point3F &eye, const Point3F &look );
+   void _placeFlocks( const Point3F &eye );
    void _setFishConsts( SceneRenderState *state, U32 i, F32 mode );
    F32 _groundUnder( const Point3F &p );
    bool _zeroVB( U32 verts );
@@ -124,6 +130,13 @@ protected:
    GFXShaderConstHandle *mBirdAmbientSC;
    GFXShaderConstHandle *mBirdFogDataSC;
    GFXShaderConstHandle *mBirdFogColorSC;
+   GFXShaderConstHandle *mBirdFlocksSC;
+   GFXShaderConstHandle *mBirdSizeSC;
+   Point4F mFlocks[9];            ///< Each cell's flock: its middle, w its number (-1e6: none now)
+   F32 mFlockGround[9];           ///< The ground (or the water) under each cell's flock, for the cells round mFlockCX, CY
+   S32 mFlockCX, mFlockCY;
+   F32 mFlockCell;
+   bool mFlockGroundMade;
    GFXStateBlockRef mSolidSB;
    GFXStateBlockRef mAddSB;       ///< Fireflies: added on, no depth written
    GFXStateBlockRef mBlendSB;     ///< The rings: blended, no depth written
@@ -149,11 +162,14 @@ protected:
    GFXShaderConstHandle *mFishTintSC;
    GFXShaderConstHandle *mFishFogDataSC;
    GFXShaderConstHandle *mFishFogColorSC;
+   GFXShaderConstHandle *mFishSizeSC;
    enum { FishMost = 4 };
    Point4F mFishAt[FishMost];     ///< Where (the water's level) and when (lifeClock) each jumped; w 0: none
    Point2F mFishWay[FishMost];
    F32 mFishNext;
    U32 mFishJumps;                ///< How many so far (getFishJumps)
+   U32 mFishSeen;                 ///< How many of those in front of the camera (getFishSeen)
+   S32 mFishLast;                 ///< The slot of the last (getLastFish); -1 none
 
    GFXVertexBufferHandle<GFXVertexP> mZeroVB;   ///< Bound for the backends that want a buffer; the shaders read only the vertex ID
    bool mShadersTried;

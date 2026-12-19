@@ -38,5 +38,5 @@ out float4 OUT_col;
 void main()
 {
    float3 c = birdColor.rgb + ambient.rgb * 0.15;
-   OUT_col = float4( lifeFog( c, eyePos, world, fogData, fogColor ), 1.0 );
+   OUT_col = float4( lerp( c, lifeFog( c, eyePos, world, fogData, fogColor ), 0.5 ), 1.0 );
 }

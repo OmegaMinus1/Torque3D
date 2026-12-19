@@ -20,13 +20,14 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-// AmbientLife's fish (silver, lit by the ambient and the sun, in the scene's fog: FishFrag) and its rings (a thin
-// bright circle, blended: RingFrag)
+// AmbientLife's fish (dark steel blue, lit by the ambient and the sun, in the scene's fog: FishFrag; nothing of it under the
+// water), its rings (a bright circle, blended: RingFrag) and its splash (round white drops, blended)
 
 #include "shaderModel.hlsl"
 #include "ambientLife.hlsl"
 
 uniform float3 eyePos;
+uniform float4 fishAt;
 uniform float4 fishWay;
 uniform float4 tint;
 uniform float3 fogData;
@@ -41,9 +42,14 @@ struct Conn
 
 float4 main( Conn IN ) : TORQUE_TARGET0
 {
+   float3 c = lifeFog( tint.rgb, eyePos, IN.world, fogData, fogColor );
    if ( fishWay.z < 0.5 )
-      return float4( lifeFog( tint.rgb, eyePos, IN.world, fogData, fogColor ), 1.0 );
+   {
+      clip( IN.world.z - fishAt.z + 0.02 );
+      return float4( c, 1.0 );
+   }
    float r = length( IN.uv.xy );
-   float a = IN.uv.z * smoothstep( 0.7, 0.85, r ) * ( 1.0 - smoothstep( 0.88, 1.0, r ) );
-   return float4( lifeFog( tint.rgb, eyePos, IN.world, fogData, fogColor ), a );
+   if ( fishWay.z < 2.5 )
+      return float4( c, IN.uv.z * smoothstep( 0.62, 0.8, r ) * ( 1.0 - smoothstep( 0.86, 1.0, r ) ) );
+   return float4( c, IN.uv.z * ( 1.0 - smoothstep( 0.55, 1.0, r ) ) );
 }

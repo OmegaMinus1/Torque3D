@@ -20,12 +20,13 @@
 // IN THE SOFTWARE.
 //-----------------------------------------------------------------------------
 
-// AmbientLife's fish and its rings: the GL copy of lifeFishP.hlsl.
+// AmbientLife's fish, its rings and its splash: the GL copy of lifeFishP.hlsl.
 
 #include "hlslCompat.glsl"
 #include "ambientLife.glsl"
 
 uniform float3 eyePos;
+uniform float4 fishAt;
 uniform float4 fishWay;
 uniform float4 tint;
 uniform float3 fogData;
@@ -41,9 +42,14 @@ void main()
    float3 c = lifeFog( tint.rgb, eyePos, world, fogData, fogColor );
    if ( fishWay.z < 0.5 )
    {
+      if ( world.z < fishAt.z - 0.02 )
+         discard;
       OUT_col = float4( c, 1.0 );
       return;
    }
    float r = length( ringUV.xy );
-   OUT_col = float4( c, ringUV.z * smoothstep( 0.7, 0.85, r ) * ( 1.0 - smoothstep( 0.88, 1.0, r ) ) );
+   if ( fishWay.z < 2.5 )
+      OUT_col = float4( c, ringUV.z * smoothstep( 0.62, 0.8, r ) * ( 1.0 - smoothstep( 0.86, 1.0, r ) ) );
+   else
+      OUT_col = float4( c, ringUV.z * ( 1.0 - smoothstep( 0.55, 1.0, r ) ) );
 }
