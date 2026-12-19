@@ -40,12 +40,18 @@ singleton PostEffect( VividColorPostFX )
    texture[0] = "$backBuffer";
 };
 
-function VividColorPostFX::preProcess( %this )
+// Off on Metal (macOS does it) and at vividColor 0. A skipped PostEffect never gets its preProcess call, so a skip
+// set there could never be cleared: turned off once (or started off), the pass stayed off. Kept here instead.
+function VividColorPostFX::watchPref( %this )
 {
    %this.skip = getDisplayDeviceType() $= "Metal" || $pref::Video::vividColor <= 0;
+   cancel( %this.watchSchedule );   // (one watch, if this file runs again)
+   %this.watchSchedule = %this.schedule( 250, "watchPref" );
 }
 
 function VividColorPostFX::setShaderConsts( %this )
 {
    %this.setShaderConst( "$vividColor", mClamp( $pref::Video::vividColor, 0, 1 ) );
 }
+
+VividColorPostFX.watchPref();
