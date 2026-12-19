@@ -1758,6 +1758,20 @@ void GameConnection::preloadNextDataBlock(bool hadNewFiles)
          if(mErrorBuffer.isEmpty())
             setLastError("Invalid packet. (object preload)");
 
+         if(!isLocalConnection())
+         {
+            // A remote client. Nothing lists missing files any more (the
+            // resource manager's missing-file list is gone), so asking for a
+            // download finished at once and tried this datablock again, over
+            // and over, until the client ran out of stack. Report it and go on
+            // to the next datablock, as loading from the datablock cache does.
+            Con::errorf("GameConnection: %s %d did not load: %s", object->getClassName(), object->getId(), mErrorBuffer.c_str());
+            mErrorBuffer = String();
+            mFilesWereDownloaded = false;
+            mDataBlockLoadList.pop_front();
+            continue;
+         }
+
          // if there were new files, make sure the error message
          // is the one from the last time we tried to add this object
          if(hadNewFiles)
@@ -1767,24 +1781,7 @@ void GameConnection::preloadNextDataBlock(bool hadNewFiles)
             return;
          }
 
-         // object failed to load, let's see if it had any missing files
-         if(isLocalConnection() /*|| !gResourceManager->getMissingFileList(mMissingFileList)*/)
-         {
-            // no missing files, must be an error
-            // connection will automagically delete the ghost always list
-            // when this error is reported.
-//             gResourceManager->setMissingFileLogging(false);
-            return;
-         }
-
-         // ok, copy the error buffer out to a scratch pad for now
-         mLastFileErrorBuffer = mErrorBuffer;
-         //mErrorBuffer = String();
-
-         // request the missing files...
-         mNumDownloadedFiles = 0;
-         sendNextFileDownloadRequest();
-         break;
+         return;
       }
       mFilesWereDownloaded = false;
 //       gResourceManager->setMissingFileLogging(false);
