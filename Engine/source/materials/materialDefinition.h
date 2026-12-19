@@ -413,7 +413,7 @@ public:
    /// Whether the season tints it: vegetation asks (MFT_Seasonal in the requested features), or #mSeasonal.
    bool takesSeason( const FeatureSet &requested ) const;
    /// Whether snow lying settles on it: #mSnowCover, and not translucent (glass), glowing or emissive, not hair or
-   /// skin, not the sky, a background, particles or imposters.
+   /// skin, not the sky, a background, particles or imposters, nor a shape with a weather coat of its own.
    bool takesSnow( U32 stage, const FeatureSet &requested ) const;
 
    String mCubemapName;

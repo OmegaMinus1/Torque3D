@@ -1054,6 +1054,8 @@ bool Material::takesSnow( U32 stage, const FeatureSet &requested ) const
       return false;
    if ( mGlow[stage] || hasEmissiveColor( stage ) || mGlowMapAssetRef[stage].notNull() || mSubSurfaceScatter[stage] > 0.0f )
       return false;
+   // (Not on a shape with a weather coat of its own: its coat holds the snow on it, as it falls and melts)
    return !requested.hasFeature( MFT_SkyBox ) && !requested.hasFeature( MFT_isBackground ) &&
-          !requested.hasFeature( MFT_ParticleNormal ) && !requested.hasFeature( MFT_ImposterVert );
+          !requested.hasFeature( MFT_ParticleNormal ) && !requested.hasFeature( MFT_ImposterVert ) &&
+          !requested.hasFeature( MFT_WeatherCoat );
 }
