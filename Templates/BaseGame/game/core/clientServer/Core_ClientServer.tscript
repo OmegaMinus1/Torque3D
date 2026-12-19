@@ -88,6 +88,15 @@ function Core_ClientServer::onCreate( %this )
    
    $Game::firstTimeServerRun = true;
 
+   // The map-load events are set up before the server starts: a dedicated
+   // server loads its level inside initDedicated(), and with no listener yet
+   // the load never reached stage 3, so no client could ever join.
+   %this.GetEventManager().registerEvent("mapLoadComplete");
+   %this.GetEventManager().registerEvent("mapLoadFail");
+   %this.listener = new ScriptMsgListener() {class = Core_ClientServerListener;}; 
+   %this.GetEventManager().subscribe( %this.listener, "mapLoadComplete" ); 
+   %this.GetEventManager().subscribe( %this.listener, "mapLoadFail" ); 
+
    // Start up in either client, or dedicated server mode
    if ($Server::Dedicated)
    {
@@ -97,11 +106,6 @@ function Core_ClientServer::onCreate( %this )
    {
       initClient();
    }
-   %this.GetEventManager().registerEvent("mapLoadComplete");
-   %this.GetEventManager().registerEvent("mapLoadFail");
-   %this.listener = new ScriptMsgListener() {class = Core_ClientServerListener;}; 
-   %this.GetEventManager().subscribe( %this.listener, "mapLoadComplete" ); 
-   %this.GetEventManager().subscribe( %this.listener, "mapLoadFail" ); 
 }
 
 function Core_ClientServer::onDestroy( %this )
