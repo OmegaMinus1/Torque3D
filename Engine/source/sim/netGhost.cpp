@@ -1288,6 +1288,10 @@ void NetConnection::ghostReadStartBlock(BitStream *stream)
          mLocalGhosts[i]->unpackUpdate(this, stream);
          if(!mLocalGhosts[i]->registerObject())
          {
+            // Say which: most often the demo's classes don't match this build's (see
+            // $NetConnection::demoPredates), and every ghost after it reads wrongly.
+            Con::errorf("NetConnection: demo playback: ghost %d (%s) didn't register; the demo's classes may not match this build's.",
+                        i, mLocalGhosts[i]->getClassName());
             if(mErrorBuffer.isEmpty())
                setLastError("Invalid packet. (failed to register ghost from demo block)");
             return;

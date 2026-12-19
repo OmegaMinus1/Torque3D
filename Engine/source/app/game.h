@@ -31,6 +31,9 @@
 /// This function will only have an effect when executed on the client.
 bool clientProcess(U32 timeDelta);
 
+/// The client's next tick comes a whole tick from now (see ProcessList::restartTickClock).
+void clientRestartTickClock();
+
 /// Processes the next cycle on the server.  This function will only have an effect when executed on the server.
 bool serverProcess(U32 timeDelta);
 

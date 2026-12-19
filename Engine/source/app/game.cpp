@@ -247,6 +247,13 @@ ConsoleFunctionGroupEnd(Platform);
 
 //-----------------------------------------------------------------------------
 
+void clientRestartTickClock()
+{
+#ifndef TORQUE_TGB_ONLY
+   ClientProcessList::get()->restartTickClock();
+#endif
+}
+
 bool clientProcess(U32 timeDelta)
 {
 #ifdef TORQUE_AFX_ENABLED

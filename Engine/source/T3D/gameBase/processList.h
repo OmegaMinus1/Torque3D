@@ -159,6 +159,8 @@ public:
    F32 getLastDelta() { return mLastDelta; }
    F32 getLastInterpDelta() { return mLastDelta / F32(TickMs); }
    U32 getTotalTicks() { return mTotalTicks; }
+   /// The next tick comes a whole tick from now, whatever part of one has gone by.
+   void restartTickClock() { mLastTime = mLastTick; }
    void dumpToConsole();
 
    PreTickSignal& preTickSignal() { return mPreTick; }

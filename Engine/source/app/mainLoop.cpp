@@ -161,7 +161,22 @@ void processTimeEvent(S32 elapsedTime)
    PROFILE_START(SimAdvanceTime);
    Sim::advanceTime(timeDelta);
    PROFILE_END();
-   
+
+   // A capture begun by this step's events (the movie maker starts a take's playback and the
+   // capture in one scheduled call) starts the client on the movie's clock: this step's time is
+   // the clock's, the rest of a frame that may have taken 200 ms or 1 ms, and its ticks would
+   // open the movie that much further into the take on one machine than on another. So the
+   // client doesn't take it, and its next tick comes a whole tick on: a take's movie then starts
+   // at the same tick of the take, and its frames fall on the same ticks, on every machine.
+   static bool sCapturing = false;
+   const bool capturing = VIDCAP->isRecording() && !Journal::IsPlaying();
+   if (capturing && !sCapturing)
+   {
+      timeDelta = 0;
+      clientRestartTickClock();
+   }
+   sCapturing = capturing;
+
    PROFILE_START(ClientProcess);
    tickPass = clientProcess(timeDelta);
    // Used to indicate if client was just ticked.
