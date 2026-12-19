@@ -123,6 +123,7 @@ AmbientLife::AmbientLife()
    mBirdFogDataSC = NULL;
    mBirdFogColorSC = NULL;
    mShadersTried = false;
+   mBirdsInGlow = mFishInGlow = false;
    mGround = 0.0f;
 
    mNetFlags.set( Ghostable | ScopeAlways );
@@ -464,16 +465,17 @@ void AmbientLife::prepRenderImage( SceneRenderState *state )
    if ( flies )
       _placeFireflies( eye );
 
-   if ( fishUp )
-   {
-      ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
-      ri->renderDelegate.bind( this, &AmbientLife::_renderFish );
-      ri->type = RenderPassManager::RIT_Object;
-      ri->defaultKey = 0;
-      ri->defaultKey2 = 0;
-      state->getRenderPass()->addInst( ri );
-   }
-   if ( rings || ( flies && mFlyCount ) )
+   const bool birds = mBirds && getBirdsShow() > 0.02f;
+   if ( birds )
+      mGround = _groundUnder( state->getCameraPosition() );
+
+   // All of it draws after the solid scene, in the translucent bin: the fog post effect fogs the solid scene from the
+   // G-buffer's depth, which has none of this (under a bird it reads the sky), so drawn with the solid scene the fog
+   // painted the birds and the fish over; and the path-traced picture is put over the solid scene just before that
+   // bin. They fog themselves (lifeFog).
+   mBirdsInGlow = birds;
+   mFishInGlow = fishUp;
+   if ( rings || ( flies && mFlyCount ) || birds || fishUp )
    {
       ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
       ri->renderDelegate.bind( this, &AmbientLife::_renderGlow );
@@ -481,17 +483,6 @@ void AmbientLife::prepRenderImage( SceneRenderState *state )
       ri->translucentSort = true;
       ri->sortDistSq = 0.0f;
       ri->defaultKey = 1;   // (the translucent bin wants one)
-      ri->defaultKey2 = 0;
-      state->getRenderPass()->addInst( ri );
-   }
-
-   if ( mBirds && getBirdsShow() > 0.02f )
-   {
-      mGround = _groundUnder( state->getCameraPosition() );
-      ObjectRenderInst *ri = state->getRenderPass()->allocInst<ObjectRenderInst>();
-      ri->renderDelegate.bind( this, &AmbientLife::_renderBirds );
-      ri->type = RenderPassManager::RIT_Object;
-      ri->defaultKey = 0;
       ri->defaultKey2 = 0;
       state->getRenderPass()->addInst( ri );
    }
@@ -608,13 +599,18 @@ void AmbientLife::_renderFish( ObjectRenderInst *ri, SceneRenderState *state, Ba
    }
 }
 
-// What glows or is see-through, after the solid scene: the fish's rings, blended; the fireflies, added on
+// All of it, after the solid scene (and its fog, and the path-traced picture): first the birds and the fish, solid;
+// then the fish's rings, blended; the fireflies, added on
 void AmbientLife::_renderGlow( ObjectRenderInst *ri, SceneRenderState *state, BaseMatInstance *overrideMat )
 {
    if ( overrideMat )
       return;
    if ( !mShadersTried )
       _initShaders();
+   if ( mBirdsInGlow )
+      _renderBirds( ri, state, NULL );
+   if ( mFishInGlow )
+      _renderFish( ri, state, NULL );
 
    MatrixF viewProj( GFX->getProjectionMatrix() );
    viewProj.mul( GFX->getViewMatrix() );

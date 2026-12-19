@@ -48,7 +48,8 @@ class BaseMatInstance;
 ///  - fish: now and then one jumps out of deep water near the camera and falls back, a ring spreading where it went
 ///    out and where it went back in
 ///
-/// One per level, render only (nothing on the server but the fields). Not in the path-traced view.
+/// One per level, render only (nothing on the server but the fields). All of it draws in the translucent bin, after
+/// the solid scene's fog (which goes by the G-buffer's depth, where none of this is) and the path-traced picture.
 class AmbientLife : public SceneObject
 {
    typedef SceneObject Parent;
@@ -156,6 +157,8 @@ protected:
 
    GFXVertexBufferHandle<GFXVertexP> mZeroVB;   ///< Bound for the backends that want a buffer; the shaders read only the vertex ID
    bool mShadersTried;
+   bool mBirdsInGlow;        ///< This frame _renderGlow draws the birds, and a fish in the air
+   bool mFishInGlow;
    F32 mGround;              ///< Under the camera, this frame
 };
 
