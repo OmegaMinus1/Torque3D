@@ -92,8 +92,10 @@ protected:
    /// Releases internal textures
    virtual void releaseTextures() {};
 
-   /// Captures a frame's picture comes out after (Vulkan and D3D12 copy the back buffer at present
-   /// and hand it over at the next capture: 1). The sound is delayed to match.
+   /// Frames a picture comes out after the frame it was captured for; the sound is delayed to match.
+   /// 0 for every grabber so far: GL and Metal read the back buffer at once, and Vulkan and D3D12,
+   /// which copy it at the present after a capture and hand it over at the next one, have no picture
+   /// for the first capture, so every picture after it still lands at its own frame.
    virtual U32 getLatencyFrames() const { return 0; }
 
 public:

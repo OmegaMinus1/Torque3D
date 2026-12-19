@@ -178,9 +178,6 @@ protected:
       mLast = NULL;
    }
 
-   /// The copy made at a present is handed over at the next capture: a frame late.
-   U32 getLatencyFrames() const override { return 1; }
-
 public:
    GFXVulkanFrameGrabber() : mLast(NULL) {}
    ~GFXVulkanFrameGrabber() { delete mLast; }

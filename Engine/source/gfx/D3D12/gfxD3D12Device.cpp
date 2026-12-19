@@ -600,9 +600,6 @@ protected:
       mLast = NULL;
    }
 
-   /// The copy made at a present is handed over at the next capture: a frame late.
-   U32 getLatencyFrames() const override { return 1; }
-
 public:
    GFXD3D12FrameGrabber() : mLast(NULL) {}
    ~GFXD3D12FrameGrabber() { delete mLast; }
