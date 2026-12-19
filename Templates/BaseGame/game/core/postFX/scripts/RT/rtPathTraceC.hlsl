@@ -1390,6 +1390,12 @@ PTPath ptCamera(uint2 id, uint pix, uint smp)
       const bool groundOnly = rasterDepth <= PT_VIEW_REACH && !ptNearShape(camEye, d, tMin, reach);
       if (groundOnly)
       {
+         // The shutter's earlier eye, behind this one as the player walks, can see the
+         // weapon where this one sees past it: those samples painted a dark copy of the
+         // weapon on the ground beside it. They start from this frame's eye, which sees
+         // the ground here.
+         if (ptNearShape(o, d, tMin, reach))
+            o = camEye;
       }
       else if (rasterDepth > PT_VIEW_REACH)
       {
