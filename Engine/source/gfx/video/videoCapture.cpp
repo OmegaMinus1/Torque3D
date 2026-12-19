@@ -67,6 +67,7 @@ VideoCapture::VideoCapture() :
    mResolution(0,0),
    mWaitingForCanvas(false),
    mFrameTaken(false),
+   mStepDrawn(false),
    mHoldStart(0),
    mAudioOn(false),
    mBitmapsPushed(0),
@@ -166,6 +167,7 @@ void VideoCapture::begin( GuiCanvas* canvas )
    mIsRecording = true;
    mNextFramePosition = 0.0f;
    mFrameTaken = false;
+   mStepDrawn = false;
    mHoldStart = 0;
    getFrameAdvanceSignal().trigger();
 }
@@ -196,6 +198,7 @@ S32 VideoCapture::stepTime()
    if (!mFrameTaken)
       return 0;
    mFrameTaken = false;
+   mStepDrawn = false;
    getFrameAdvanceSignal().trigger();
    const S32 ms = getMsPerFrame();
    // The sound's clock steps with the game's (its mix is taken as the next frame is captured).
@@ -252,6 +255,16 @@ void VideoCapture::end()
 
 void VideoCapture::capture()
 {   
+   // The canvas asks before it draws, so the back buffer holds what the last loop drew. After a step
+   // that is the time before it, unless the frame was held (a path traced frame waiting for its
+   // samples is drawn again meanwhile): the first loop after each step only draws, so every frame
+   // is read as drawn at its own time, held or not, and the sound's timing is the same either way.
+   if (!mStepDrawn)
+   {
+      mStepDrawn = true;
+      return;
+   }
+
    // A frame not ready yet (game time holds still meanwhile, see stepTime) isn't captured.
    if (!isFrameReady())
       return;

@@ -161,6 +161,9 @@ private:
    /// The current frame was captured: the next step of game time moves on to the next frame.
    bool mFrameTaken;
 
+   /// The canvas has drawn the frame since game time last stepped (capture waits one loop for it).
+   bool mStepDrawn;
+
    /// Real time (ms) the current frame has been held waiting to be ready, 0 if not held.
    U32 mHoldStart;
 
