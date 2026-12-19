@@ -246,6 +246,8 @@ private:
    Vector<F32> mSignature;    ///< What the average saw; a change restarts it.
    MatrixF mPrevCamera;       ///< Last frame's, for motion blur.
    bool mPrevCameraValid;
+   U32 mMorphSetChangesSeen = 0; ///< TSShapeInstance::smMorphSetChanges when last looked at.
+   U32 mMorphRestartFrames = 0;  ///< Frames still to start over for: a morph set by script.
    bool mWasCapturing = false; ///< A video was being captured last frame (its first frame opens no shutter).
    /// While a video capture holds each frame for its samples: the camera of the frame captured
    /// before, where the shutter opens (the last frame rendered is this one, held).

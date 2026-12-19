@@ -493,6 +493,10 @@ public:
    F32 getMorphControl(S32 control) const { return (control >= 0 && control < mMorphControlSet.size()) ? mMorphControlSet[control] : 0.0f; }
    /// returns the morphs whose weights it set
    Vector<S32> setMorphControl(S32 control, F32 value);
+
+   /// Counts the morph weights changed by setMorphWeight or setMorphControl, in any
+   /// instance (not what sequences key): the path tracer starts over when it moves.
+   static U32 smMorphSetChanges;
    /// @}
 protected:
    void updateTransitionNodeTransforms(TSIntegerSet& transitionNodes);

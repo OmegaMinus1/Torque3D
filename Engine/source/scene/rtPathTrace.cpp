@@ -29,6 +29,7 @@
 #include "scene/rtSceneManager.h"
 #include "scene/rtMotion.h"
 #include "scene/rtGI.h"
+#include "ts/tsShapeInstance.h"
 #include "scene/sceneRenderState.h"
 #include "scene/sceneManager.h"
 #include "environment/waterObject.h"
@@ -799,8 +800,20 @@ void RTPathTrace::_render(const SceneRenderState* state)
    // Its weapon and arms animating in place (the view still) move as other
    // things do: reprojected, the rest of the picture keeping all it has.
    const bool othersMoved = stats.movingOthers > 0 || stats.posedSelf > 0 || (smResetOnAnimation && stats.skinUpdates > 0);
+   // A morph set by script (a face's expression) changes a shape in place: it
+   // has no motion to reproject along, so the average starts over, for two
+   // frames, as the skinned copy in the ray tracing scene follows a frame on.
+   // Morphs a sequence keys are animation, and resetOnAnimation's to decide.
+   if (TSShapeInstance::smMorphSetChanges != mMorphSetChangesSeen)
+   {
+      mMorphSetChangesSeen = TSShapeInstance::smMorphSetChanges;
+      mMorphRestartFrames = 2;
+   }
+   const bool morphSet = mMorphRestartFrames > 0;
+   if (mMorphRestartFrames > 0)
+      mMorphRestartFrames--;
    const bool sceneMoved = stats.movingSelf > 0 || stats.posedSelf > 0 || stats.movingOthers > 0 ||
-                           (smResetOnAnimation && stats.skinUpdates > 0) || stats.pendingBuilds > 0;
+                           (smResetOnAnimation && stats.skinUpdates > 0) || stats.pendingBuilds > 0 || morphSet;
    // The last of the signature: what the scene holds (instances,
    // materials, terrain detail), which changes as the camera moves on
    // (ground cover cells, terrain levels coming and going).
