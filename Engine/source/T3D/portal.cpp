@@ -372,10 +372,22 @@ void Portal::_traverseConnectedZoneSpaces( SceneTraversalState* state )
    // If the viewpoint isn't on the same side of the portal as the source zone,
    // then stepping through the portal would mean we are stepping back towards
    // the viewpoint which doesn't make sense; so, skip the portal.
+   //
+   // Except when the viewpoint stands in the portal's own volume and the traversal
+   // has just left the zone it started in.  Where a zone reaches out past the portal
+   // plane (a cave zone poking out of the mouth), the start zone and the portal both
+   // contain the viewpoint and findZone() returns whichever the container lists
+   // first: from the portal, the traversal hands over to every connected space; from
+   // the zone, it would end here, and everything on the side the viewer is actually
+   // on (outdoors, there) would be culled.  The viewer is in the doorway, so step
+   // through, unclipped as below when close to the portal plane.
 
    const Point3F& viewPos = cameraState.getViewPosition();
    const F32 viewPosDistToPortal = mFabs( getPortalPlane().distToPlane( viewPos ) );
-   if( !mIsZero( viewPosDistToPortal ) && getSideRelativeToPortalPlane( viewPos ) != currentZoneSide )
+   const bool viewPastPortal = !mIsZero( viewPosDistToPortal ) && getSideRelativeToPortalPlane( viewPos ) != currentZoneSide;
+   const bool viewInDoorway = viewPastPortal && state->getTraversalDepth() == 2 &&
+                              getPointZone( viewPos ) != SceneZoneSpaceManager::InvalidZoneId;
+   if( viewPastPortal && !viewInDoorway )
       return;
 
    // Before we go ahead and do the real work, try to find out whether
@@ -445,7 +457,7 @@ void Portal::_traverseConnectedZoneSpaces( SceneTraversalState* state )
    // in that case.
 
    bool haveClipped = false;
-   if( viewPosDistToPortal > ( cameraState.getFrustum().getNearDist() + 0.1f ) )
+   if( !viewInDoorway && viewPosDistToPortal > ( cameraState.getFrustum().getNearDist() + 0.1f ) )
    {
       SceneCullingVolume volume;
       if( !_generateCullingVolume( state, volume ) )
