@@ -135,6 +135,33 @@ public:
       U32& texIndex) override;
 };
 
+/// The weather on a shape of its own (ShapeBase: players, their weapons,
+/// vehicles), from its $weatherCoat: wet (darker, glossier, drops running
+/// down the sides and beads on top) and snow on what faces up, onto the
+/// deferred albedo and material info, with material info flag 16 so the
+/// level's dampness leaves the shape to it. Deferred only; requested by the
+/// shape's material list (TSShapeInstance::cloneMaterialList).
+class WeatherCoatHLSL : public ShaderFeatureHLSL
+{
+protected:
+   ShaderIncludeDependency mDep;
+
+public:
+   WeatherCoatHLSL();
+
+   String getName() override { return "Weather Coat"; }
+
+   void processVert(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   void processPix(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+
+   Resources getResources(const MaterialFeatureData& fd) override;
+};
+
 /// Material::emissiveColor: added to the scene colour target in the deferred
 /// pass (lights add on top of it), or to the colour in forward shading.
 class EmissiveColorHLSL : public ShaderFeatureHLSL

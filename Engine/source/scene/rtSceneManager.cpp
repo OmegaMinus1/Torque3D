@@ -1110,10 +1110,27 @@ void RTSceneManager::_addShape(SceneObject* obj, TSShapeInstance* shape, U32 obj
    _addShapeInstance(objToWorld, shape, _addShapeMaterials(shape), objectIndex, far);
 }
 
+U32 RTSceneManager::packCoat(F32 wet, F32 snow)
+{
+   const U32 w = 1u + (U32)mClampF(wet * 30.0f + 0.5f, 0.0f, 30.0f);
+   const U32 s = (U32)mClampF(snow * 31.0f + 0.5f, 0.0f, 31.0f);
+   return (w | (s << 5)) << CoatShift;
+}
+
 bool RTSceneManager::_addShapeBase(ShapeBase* sb, U32 objectIndex)
 {
    if (!sb->getShapeInstance() || !sb->getShapeInstance()->getShape())
       return false;
+   // The weather on it (and its images), as the raster draws it
+   const Point4F coat = sb->getWeatherCoat();
+   mShapeCoat = coat.w > 0.0f ? packCoat(coat.x, coat.y) : 0;
+   const bool viewModel = _addShapeBaseParts(sb, objectIndex);
+   mShapeCoat = 0;
+   return viewModel;
+}
+
+bool RTSceneManager::_addShapeBaseParts(ShapeBase* sb, U32 objectIndex)
+{
    // The shape being looked out of: drawn in first person only if its
    // datablock says so, its shadow kept if it says that. Shadow only: the
    // path tracer's view and bounce rays leave such instances out.
@@ -3076,6 +3093,8 @@ void RTSceneManager::_pushInstance(const GFXAccelInstance& inst, const HitData* 
       gpu.vertices[1] = (U32)(verts >> 32);
    }
    gpu.materialBase = materialBase;
+   if (mShapeCoat && materialBase <= SlotMask)
+      gpu.materialBase |= mShapeCoat;
    // The second geometry's first triangle, for a mesh split in two.
    gpu.kind = kind | ((hit ? hit->split : 0) << 8);
    Point2F scale = uvScale;

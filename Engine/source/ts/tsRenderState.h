@@ -119,6 +119,10 @@ protected:
    /// Count of matrices in the mNodeTransforms list
    U32 mNodeTransformCount;
 
+   /// The weather on the shape (ShapeBase): x wet, y snow, z seconds, w 1
+   /// when it has a coat. The materials' MFT_WeatherCoat reads it.
+   Point4F mWeatherCoat;
+
    //Custom Shader data
    Vector<CustomShaderBindingData> mCustomShaderData;
 
@@ -177,6 +181,10 @@ public:
    { 
 	   return mCustomShaderData; 
    }
+
+   ///@see mWeatherCoat
+   void setWeatherCoat( const Point4F &coat ) { mWeatherCoat = coat; }
+   const Point4F& getWeatherCoat() const { return mWeatherCoat; }
 
    ///@ see mNodeTransforms, mNodeTransformCount
    void setNodeTransforms(MatrixF *list, U32 count) { mNodeTransforms = list; mNodeTransformCount = count; }

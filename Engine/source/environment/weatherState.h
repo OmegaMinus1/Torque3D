@@ -105,6 +105,17 @@ public:
    /// z winter, each 0 .. 1 (summer is none of them), w 1 outside summer.
    Point4F getSeasonTint() const;
 
+   // Shapes' own weather (ShapeBase's coat: players, their weapons, vehicles)
+   bool getCoatShapes() const { return mCoatShapes; }
+   F32 getWetTime() const { return mWetTime; }
+   F32 getCoatSnowTime() const { return mCoatSnowTime; }
+   F32 getCoatMeltTime() const { return mCoatMeltTime; }
+   /// How quickly wet things dry (per second, of soaked): quicker in sunshine and a little in wind.
+   F32 getDryRate() const;
+   /// Whether anything is over `pos` within `height` m that keeps the rain and snow off (client).
+   /// @a coverZ, if given, gets the cover's underside (world z).
+   static bool isCovered( const Point3F &pos, F32 height = 60.0f, F32 *coverZ = NULL );
+
    /// The client's WeatherState, if the level has one (for the other weather objects to read).
    static WeatherState* getClient() { return smClient; }
    /// The server's.
@@ -136,6 +147,9 @@ protected:
    bool mDriveFog;
    bool mDriveDampness;
    bool mSounds;          ///< Play the weather's sounds (wind, rain, birds, crickets)
+   bool mCoatShapes;      ///< Shapes get wet and snowy (ShapeBase's coat) under the open sky
+   F32 mCoatSnowTime;     ///< Seconds of full snowfall for snow to cover a shape's top
+   F32 mCoatMeltTime;     ///< Seconds for it to go in winter once the snow stops (a quarter of that when it's warm)
    F32 mSoundVolume;
 
    // Runtime

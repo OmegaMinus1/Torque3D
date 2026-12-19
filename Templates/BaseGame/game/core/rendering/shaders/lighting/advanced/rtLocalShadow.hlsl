@@ -61,7 +61,7 @@ bool rtShadowAlphaPasses(uint instanceIndex, uint primitiveIndex, float2 barycen
       return true;
    const uint64_t triangles = rtShadowAddress(r0.xy);
    const uint64_t vertices = rtShadowAddress(r0.zw);
-   const uint materialBase = r1.x;
+   const uint materialBase = r1.x & 0x3FFFFFu;   // (a shape's weather coat above)
    const uint4 tri = vk::RawBufferLoad<uint4>(triangles + uint64_t(primitiveIndex) * 16, 16);
    if (tri.w == 0xFFFFFFFFu || materialBase + tri.w >= (uint)rtSlotCount)
       return true;

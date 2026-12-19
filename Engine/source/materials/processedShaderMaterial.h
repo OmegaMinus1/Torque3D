@@ -106,6 +106,7 @@ public:
 
    // Deferred Shading : Material Info Flags
    GFXShaderConstHandle* mMatInfoFlagsSC;
+   GFXShaderConstHandle* mWeatherCoatSC;
 
    GFXShaderConstHandle* mTexHandlesSC[Material::MAX_TEX_PER_PASS];
    GFXShaderConstHandle* mRTParamsSC[GFX_TEXTURE_STAGE_COUNT];

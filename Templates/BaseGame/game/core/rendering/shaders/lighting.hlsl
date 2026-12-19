@@ -137,6 +137,20 @@ bool ignoreLightingFlag(float matFlag)
    return (uint(round(matFlag * 255.0)) & 8u) != 0;
 }
 
+/// Material info flag 4 (16), a weather coat: the shape keeps its own wetness
+/// and snow (weatherCoat.hlsl), so the level's dampness leaves it alone.
+bool weatherCoatFlag(float matFlag)
+{
+   return (uint(round(matFlag * 255.0)) & 16u) != 0u;
+}
+
+/// How much of a weather coat is a water film, 0 .. 1 (material info bits 5-7), 0 for none.
+float weatherCoatWetness(float matFlag)
+{
+   uint f = uint(round(matFlag * 255.0));
+   return (f & 16u) != 0u ? float((f >> 5) & 7u) / 7.0 : 0.0;
+}
+
 /// The octahedral strand direction the HairTangent shader feature writes.
 float3 hairTangentDecode(float2 e)
 {
@@ -633,7 +647,7 @@ float3 boxProject(float3 wsPosition, float3 wsReflectVec, float4x4 worldToObj, f
 
 void dampen(inout Surface surface, TORQUE_SAMPLER2D(WetnessTexture), float accumTime, float degree)
 {   
-   if (degree<=0.0) return;
+   if (degree<=0.0 || weatherCoatFlag(surface.matFlag)) return;
    float3 n = abs(surface.N);
    float ang = 1.1-(abs(surface.N.z)*sign(surface.N.z));
    

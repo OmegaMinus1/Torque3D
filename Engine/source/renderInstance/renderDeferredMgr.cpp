@@ -690,8 +690,13 @@ void ProcessedDeferredMaterial::_determineFeatures( U32 stageNum,
    // nothing past one test while it's summer with no snow, or the level has no WeatherState.
    if ( mMaterial->takesSeason( features ) && Con::getBoolVariable( "$pref::Weather::seasonColours", true ) )
       newFeatures.addFeature( MFT_SeasonTint );
-   if ( mMaterial->takesSnow( stageNum, features ) && Con::getBoolVariable( "$pref::Weather::snowCover", true ) )
+   // (Not on a shape with a weather coat of its own: its coat holds the snow on it, as it falls and melts.)
+   if ( mMaterial->takesSnow( stageNum, features ) && !features.hasFeature( MFT_WeatherCoat ) &&
+        Con::getBoolVariable( "$pref::Weather::snowCover", true ) )
       newFeatures.addFeature( MFT_SnowCover );
+   // The weather on a shape of its own (asked for by its material list)
+   if ( features.hasFeature( MFT_WeatherCoat ) && FEATUREMGR->getByType( MFT_WeatherCoat ) )
+      newFeatures.addFeature( MFT_WeatherCoat );
 
    for ( U32 i=0; i < fd.features.getCount(); i++ )
    {

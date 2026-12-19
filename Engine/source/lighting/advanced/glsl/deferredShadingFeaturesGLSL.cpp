@@ -30,6 +30,7 @@
 #include "renderInstance/renderDeferredMgr.h"
 #include "materials/processedMaterial.h"
 #include "materials/materialFeatureTypes.h"
+#include "shaderGen/shaderGen.h"
 
 
 //****************************************************************************
@@ -687,4 +688,103 @@ void SkinScatterGLSL::setTexData(Material::StageData& stageDat,
       passData.mSamplerNames[texIndex] = "subSurfaceMap";
       passData.mTexSlot[texIndex++].texObject = tex;
    }
+}
+
+//****************************************************************************
+// Weather coat
+//****************************************************************************
+
+WeatherCoatGLSL::WeatherCoatGLSL()
+   : mDep(ShaderGen::smCommonShaderPath + String("/gl/weatherCoat.glsl"))
+{
+   addDependency(&mDep);
+}
+
+U32 WeatherCoatGLSL::getOutputTargets(const MaterialFeatureData& fd) const
+{
+   return fd.features[MFT_isDeferred] ? (ShaderFeature::RenderTarget1 | ShaderFeature::RenderTarget2) : ShaderFeature::DefaultTarget;
+}
+
+void WeatherCoatGLSL::processVert(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
+{
+   if (!fd.features[MFT_isDeferred])
+      return;
+   MultiLine* meta = new MultiLine;
+   output = meta;
+
+   Var* inPosition = (Var*)LangElement::find("inPosition");
+   if (!inPosition)
+      inPosition = (Var*)LangElement::find("position");
+   Var* inNormal = (Var*)LangElement::find("inNormal");
+   if (!inNormal)
+      inNormal = (Var*)LangElement::find("normal");
+   Var* objTrans = getObjTrans(componentList, fd.features[MFT_UseInstancing], meta);
+
+   // The object space position, and how high it is in the world over the
+   // object's origin (the drops run down that)
+   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+   Var* outCoord = connectComp->getElement(RT_TEXCOORD);
+   outCoord->setName("outWeatherCoord");
+   outCoord->setStructName("OUT");
+   outCoord->setType("vec4");
+   meta->addStatement(new GenOp("   @ = vec4(@.xyz, tMul(@, vec4(@.xyz, 0)).z);\r\n", outCoord, inPosition, objTrans, inPosition));
+
+   // The vertex normal's world z (snow lies on what faces up)
+   Var* outUp = connectComp->getElement(RT_TEXCOORD);
+   outUp->setName("outWeatherUp");
+   outUp->setStructName("OUT");
+   outUp->setType("float");
+   if (inNormal)
+      meta->addStatement(new GenOp("   @ = normalize(tMul(@, vec4(@.xyz, 0)).xyz).z;\r\n", outUp, objTrans, inNormal));
+   else
+      meta->addStatement(new GenOp("   @ = 1.0;\r\n", outUp));
+}
+
+void WeatherCoatGLSL::processPix(Vector<ShaderComponent*> &componentList, const MaterialFeatureData &fd)
+{
+   if (!fd.features[MFT_isDeferred])
+      return;
+   MultiLine* meta = new MultiLine;
+   output = meta;
+
+   ShaderConnector* connectComp = dynamic_cast<ShaderConnector*>(componentList[C_CONNECTOR]);
+   Var* inCoord = connectComp->getElement(RT_TEXCOORD);
+   inCoord->setName("weatherCoord");
+   inCoord->setStructName("IN");
+   inCoord->setType("vec4");
+   Var* inUp = connectComp->getElement(RT_TEXCOORD);
+   inUp->setName("weatherUp");
+   inUp->setStructName("IN");
+   inUp->setType("float");
+
+   Var* albedo = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::RenderTarget1));
+   if (!albedo)
+   {
+      albedo = new Var;
+      albedo->setType("fragout");
+      albedo->setName(getOutputTargetVarName(ShaderFeature::RenderTarget1));
+      albedo->setStructName("OUT");
+   }
+   Var* matInfo = (Var*)LangElement::find(getOutputTargetVarName(ShaderFeature::RenderTarget2));
+   if (!matInfo)
+   {
+      matInfo = new Var;
+      matInfo->setType("fragout");
+      matInfo->setName(getOutputTargetVarName(ShaderFeature::RenderTarget2));
+      matInfo->setStructName("OUT");
+   }
+
+   Var* coat = new Var("weatherCoat", "vec4");
+   coat->uniform = true;
+   coat->constSortPos = cspPotentialPrimitive;
+
+   meta->addStatement(new GenOp("   applyWeatherCoat(@, @, @, @, @);\r\n", albedo, matInfo, coat, inCoord, inUp));
+}
+
+ShaderFeature::Resources WeatherCoatGLSL::getResources(const MaterialFeatureData& fd)
+{
+   Resources res;
+   if (fd.features[MFT_isDeferred])
+      res.numTexReg = 2;
+   return res;
 }

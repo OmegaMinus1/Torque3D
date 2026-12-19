@@ -187,6 +187,7 @@ void TSShapeInstance::buildInstanceData(TSShape * _shape, bool loadMaterials)
    // material list...
    mMaterialList = NULL;
    mOwnMaterialList = false;
+   mMatFeatures = NULL;
    mUseOwnBuffer = false;
    mHasSkinMeshes = false;
    mComputeBufferFailed = false;
@@ -302,6 +303,7 @@ void TSShapeInstance::cloneMaterialList( const FeatureSet *features )
 
    Material::sAllowTextureTargetAssignment = true;
    mMaterialList = new TSMaterialList(mMaterialList);
+   mMatFeatures = features;
    initMaterialList( features );
    Material::sAllowTextureTargetAssignment = false;
 
@@ -310,7 +312,10 @@ void TSShapeInstance::cloneMaterialList( const FeatureSet *features )
 
 void TSShapeInstance::initMaterialList( const FeatureSet *features )
 {
-   // If we don't have features then use the default.
+   // If we don't have features then use the ones the list was cloned with,
+   // or the default.
+   if ( !features && mOwnMaterialList )
+      features = mMatFeatures;
    if ( !features )
       features = &MATMGR->getDefaultFeatures();
 

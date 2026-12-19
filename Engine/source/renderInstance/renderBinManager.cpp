@@ -239,6 +239,7 @@ void RenderBinManager::setupSGData(MeshRenderInst *ri, SceneData &data)
    data.accuTex      = ri->accuTex;
    data.lightmap     = ri->lightmap;
    data.visibility   = ri->visibility;
+   data.weatherCoat  = ri->weatherCoat;
    data.materialHint = ri->materialHint;
    data.customShaderData.clear();
    for (U32 i = 0; i < ri->mCustomShaderData.size(); i++)

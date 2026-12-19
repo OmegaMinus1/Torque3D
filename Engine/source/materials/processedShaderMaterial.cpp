@@ -137,6 +137,7 @@ void ShaderConstHandles::init( GFXShader *shader, CustomMaterial* mat /*=NULL*/)
 
    // Deferred Shading
    mMatInfoFlagsSC = shader->getShaderConstHandle(ShaderGenVars::matInfoFlags);
+   mWeatherCoatSC = shader->getShaderConstHandle("$weatherCoat");
 }
 
 ///
@@ -1426,6 +1427,7 @@ void ProcessedShaderMaterial::setSceneInfo(SceneRenderState * state, const Scene
       shaderConsts->setSafe(handles->mCubeMipsSC, (F32)getBinLog2(PROBEMGR->getProbeTexSize()));
 
    shaderConsts->setSafe(handles->mVisiblitySC, sgData.visibility);
+   shaderConsts->setSafe(handles->mWeatherCoatSC, sgData.weatherCoat);
 
    shaderConsts->setSafe(handles->mEyePosWorldSC, eyePosWorld);   
 

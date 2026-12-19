@@ -124,6 +124,28 @@ private:
                    Var* coverage);
 };
 
+/// The weather on a shape of its own, as WeatherCoatHLSL does.
+class WeatherCoatGLSL : public ShaderFeatureGLSL
+{
+protected:
+   ShaderIncludeDependency mDep;
+
+public:
+   WeatherCoatGLSL();
+
+   String getName() override { return "Weather Coat"; }
+
+   void processVert(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   void processPix(Vector<ShaderComponent*> &componentList,
+      const MaterialFeatureData &fd) override;
+
+   U32 getOutputTargets(const MaterialFeatureData& fd) const override;
+
+   Resources getResources(const MaterialFeatureData& fd) override;
+};
+
 /// Material::mSubSurfaceScatter (skin): the scattering amount, times the
 /// subsurface map's red where there is one, into the material info target's
 /// a, in place of metalness (material info flag 4 tells the lights), as

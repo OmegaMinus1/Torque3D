@@ -161,6 +161,10 @@ DeclareFeatureType( MFT_SeasonTint );
 DeclareFeatureType( MFT_SnowCover );
 /// Asked for by vegetation (GroundCover, forest items, imposters): the material takes MFT_SeasonTint.
 DeclareFeatureType( MFT_Seasonal );
+/// The weather on a shape of its own (wet, snow), from its $weatherCoat, over
+/// the deferred albedo and material info (weatherCoat.hlsl). Requested by
+/// ShapeBase's material lists; deferred only.
+DeclareFeatureType( MFT_WeatherCoat );
 DeclareFeatureType( MFT_OrmMap );
 DeclareFeatureType( MFT_ORMConfigVars );
 

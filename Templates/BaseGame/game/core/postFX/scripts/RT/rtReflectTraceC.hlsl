@@ -181,7 +181,12 @@ bool traceClosest(float3 origin, float3 dir, float tMin, float tMax, float sprea
    ray.TMin = tMin;
    ray.TMax = tMax;
    RTTraceHit h;
-   RT_TRACE_CLOSEST(RAY_FLAG_CULL_BACK_FACING_TRIANGLES, 0xFF, ray, h);
+   // In first person the player's body (and its weapon's standard shape) is in the scene for its shadow only,
+   // and the weapon and arms at the eye for the view only (RTSceneManager::_addShapeBase). A reflection away
+   // from the eye (the water, a window) shows the player as others see it: shadow-only in, eye-only out.
+   // From the weapon itself (within RT_VIEW_NEAR of the eye) all of it, as before.
+   const uint mask = dot(origin - eyePosWorld, origin - eyePosWorld) > RT_VIEW_NEAR * RT_VIEW_NEAR ? 0xF7 : 0xFF;
+   RT_TRACE_CLOSEST(RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, ray, h);
    hit = (RTHitInput)0;
    hitT = tMax;
    if (!h.hit)
@@ -281,9 +286,10 @@ void main(uint3 id : SV_DispatchThreadID)
    const float4 gbuffer = deferredTex.Load(int3(tp, 0));
    const float depth = gbufferDepth(gbuffer);
    const float4 matInfo = matInfoTex.Load(int3(tp, 0));
-   // Only metals show reflections (the probe pass weights the environment
-   // by metalness), and only below the roughness limit.
-   if (isSky(depth) || gbufferMetalness(matInfo) < 0.01 || matInfo.b > maxRoughness)
+   // Only metals and wet weather coats show reflections (the probe pass
+   // weights the environment by metalness, and a coat by its wetness), and
+   // only below the roughness limit.
+   if (isSky(depth) || !gbufferReflects(matInfo) || matInfo.b > maxRoughness)
    {
       outTex[tp] = 0;
       return;

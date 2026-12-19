@@ -208,6 +208,24 @@ class Precipitation : public GameBase
    GFXShaderConstHandle* mGpuSkyColorSC;
    GFXShaderConstHandle* mGpuAmbientSC;
    GFXShaderConstHandle* mGpuStreakSC;
+   GFXShaderConstHandle* mGpuRoofGridSC;
+   GFXShaderConstHandle* mGpuRoofsSC;
+
+   // Under cover no rain falls: a grid round the eye of where the cover is over each cell (an upward ray from
+   // just under the eye), redone as the eye moves on a cell or each second. The GPU drops and the ray traced
+   // ones under a cell's cover are left out.
+   enum { RoofCells = 16 };             ///< A side (so 16 x 16)
+   static const F32 smRoofCell;         ///< m
+   static bool smGpuCover;              ///< $pref::Precipitation::cover
+   F32 mRoofs[RoofCells * RoofCells];   ///< The cover's underside over each cell (world z), -1e9 with none
+   Point2F mRoofCorner;                 ///< The grid's corner (world xy)
+   Point2I mRoofKey;                    ///< The eye's cell
+   S32 mRoofBand;                       ///< The eye's height (m)
+   U32 mRoofTime;                       ///< When it was made (virtual ms)
+   bool mRoofSet;
+   void _updateRoofs( const Point3F &eye );
+   /// Under the cover there (by the grid; false off it or with none).
+   bool _roofHides( const Point3F &p ) const;
    GFXStateBlockRef mGpuSB;
    GFXVertexBufferHandle<GFXVertexP> mGpuVB;   ///< All zeros: only there for the backends that want a buffer bound
    void initGpuShader();
@@ -291,6 +309,7 @@ class Precipitation : public GameBase
 
    Precipitation();
    ~Precipitation();
+   static void consoleInit();
    void inspectPostApply() override;
 
    /// gpuDrops' near streaks (or flakes) where the raster draws them this frame, for the ray traced scene

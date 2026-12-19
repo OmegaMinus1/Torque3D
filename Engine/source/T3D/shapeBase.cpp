@@ -68,6 +68,11 @@
 #include "renderInstance/renderOcclusionMgr.h"
 #include "core/stream/fileStream.h"
 #include "T3D/accumulationVolume.h"
+#include "environment/weatherState.h"
+#include "materials/materialManager.h"
+#include "materials/materialFeatureTypes.h"
+#include "shaderGen/featureMgr.h"
+#include "shaderGen/featureSet.h"
 #include "console/persistenceManager.h"
 #include "AI/AIController.h"
 
@@ -138,6 +143,7 @@ static SimTime sAudioTimeout = 500;
 F32  ShapeBase::sWhiteoutDec = 0.007f;
 F32  ShapeBase::sDamageFlashDec = 0.02f;
 F32  ShapeBase::sFullCorrectionDistance = 0.5f;
+bool ShapeBase::smWeatherCoat = true;
 F32  ShapeBase::sCloakSpeed = 0.5;
 U32  ShapeBase::sLastRenderFrame = 0;
 
@@ -197,6 +203,7 @@ ShapeBaseData::ShapeBaseData()
    useEyePoint( false ),
    isInvincible( false ),
    renderWhenDestroyed( true ),
+   weatherCoat( true ),
    inheritEnergyFromMount( false ),
    mAIControllData(NULL)
 {
@@ -260,6 +267,7 @@ ShapeBaseData::ShapeBaseData(const ShapeBaseData& other, bool temp_clone) : Game
    useEyePoint = other.useEyePoint;
    isInvincible = other.isInvincible;
    renderWhenDestroyed = other.renderWhenDestroyed;
+   weatherCoat = other.weatherCoat;
    inheritEnergyFromMount = other.inheritEnergyFromMount;
    remap_txr_tags = other.remap_txr_tags;
    remap_buffer = other.remap_buffer;
@@ -583,6 +591,13 @@ void ShapeBaseData::initPersistFields()
          "Whether to render the shape when it is in the \"Destroyed\" damage state." );
    endGroup("Particle Effects");
 
+   addGroup( "Weather" );
+      addField( "weatherCoat", TypeBool, Offset(weatherCoat, ShapeBaseData),
+         "With a WeatherState (coatShapes), the shape and its mounted images get wet in the rain and snowy in the "
+         "snow where they are open to the sky, drying and melting after. False leaves the shape to the level's "
+         "dampness, as before. Looks only." );
+   endGroup( "Weather" );
+
    addGroup( "Physics" );   
       addProtectedFieldV("mass", TypeRangedF32, Offset(mass, ShapeBaseData), &_setMass, &defaultProtectedGetFn, &CommonValidators::PositiveFloat, "Shape mass.\nUsed in simulation of moving objects.\n"  );
       addFieldV( "drag", TypeRangedF32, Offset(drag, ShapeBaseData), &CommonValidators::PositiveNonZeroFloat,
@@ -809,6 +824,7 @@ void ShapeBaseData::packData(BitStream* stream)
 
    stream->writeFlag(isInvincible);
    stream->writeFlag(renderWhenDestroyed);
+   stream->writeFlag(weatherCoat);
 
    if( stream->writeFlag( explosion != NULL ) )
    {
@@ -910,6 +926,7 @@ void ShapeBaseData::unpackData(BitStream* stream)
 
    isInvincible = stream->readFlag();
    renderWhenDestroyed = stream->readFlag();
+   weatherCoat = stream->readFlag();
 
    if( stream->readFlag() )
    {
@@ -1007,6 +1024,14 @@ ShapeBase::ShapeBase()
    damageDir( 0.0f, 0.0f, 1.0f ),
    mCloaked( false ),
    mCloakLevel( 0.0f ),
+   mCoatOn( false ),
+   mCoatSet( false ),
+   mCoatSky( true ),
+   mCoatOpen( 1.0f ),
+   mCoatRayLeft( 0.0f ),
+   mCoatWet( 0.0f ),
+   mCoatSnow( 0.0f ),
+   mCoatClock( 0.0f ),
    mFadeOut( true ),
    mFading( false ),
    mFadeVal( 1.0f ),
@@ -1263,7 +1288,7 @@ bool ShapeBase::onNewDataBlock( GameBaseData *dptr, bool reload )
       mMorphs.apply(mShapeInstance);
       if (isClientObject())
       {
-         mShapeInstance->cloneMaterialList();
+         mShapeInstance->cloneMaterialList(getWeatherCoatFeatures(mDataBlock));
 
          // restore the material tags to original form
          if (mDataBlock->txr_tag_remappings.size() > 0)
@@ -1540,6 +1565,7 @@ void ShapeBase::advanceTime(F32 dt)
    // advanced at framerate.
    advanceThreads(dt);
    updateAudioPos();
+   _updateWeatherCoat(dt);
    for (S32 i = 0; i < MaxMountedImages; i++)
       if (mMountedImageList[i].dataBlock)
       {
@@ -2995,6 +3021,7 @@ void ShapeBase::prepBatchRender(SceneRenderState* state, S32 mountedImageIndex )
    if (mCubeReflector && mCubeReflector->isEnabled())
       rdata.setCubemap( mCubeReflector->getCubemap() );
    rdata.setFadeOverride( (1.0f - mCloakLevel) * mFadeVal );
+   rdata.setWeatherCoat( getWeatherCoat() );
 
    // We might have some forward lit materials
    // so pass down a query to gather lights.
@@ -3035,6 +3062,100 @@ void ShapeBase::prepBatchRender(SceneRenderState* state, S32 mountedImageIndex )
       mShapeInstance->animate();
       mShapeInstance->render( rdata );
    }
+}
+
+//----------------------------------------------------------------------------
+// The weather coat
+//----------------------------------------------------------------------------
+
+const FeatureSet* ShapeBase::getWeatherCoatFeatures( const ShapeBaseData *data )
+{
+   if ( !smWeatherCoat || !data || !data->weatherCoat || !MATMGR || !FEATUREMGR->getByType( MFT_WeatherCoat ) )
+      return NULL;
+   // One set for every shape, kept as the default's (the instances hold on to it)
+   static FeatureSet sFeatures;
+   static String sFrom;
+   const FeatureSet &def = MATMGR->getDefaultFeatures();
+   if ( !sFeatures.hasFeature( MFT_WeatherCoat ) || sFrom != def.getDescription() )
+   {
+      sFeatures = def;
+      sFeatures.addFeature( MFT_WeatherCoat );
+      sFrom = def.getDescription();
+   }
+   return &sFeatures;
+}
+
+void ShapeBase::_updateWeatherCoat( F32 dt )
+{
+   WeatherState *ws = WeatherState::getClient();
+   if ( !isClientObject() || !ws || !ws->getCoatShapes() || !mDataBlock || !mDataBlock->weatherCoat )
+   {
+      mCoatOn = false;
+      mCoatSet = false;
+      mCoatWet = mCoatSnow = 0.0f;
+      return;
+   }
+   mCoatOn = true;
+   mCoatClock += dt;
+   if ( mCoatClock > 3600.0f )
+      mCoatClock -= 3600.0f;
+
+   // Open to the sky? An upward ray from just over the shape's top, four times a second while it's seen near
+   // (a vehicle the shape sits in covers it), every two seconds otherwise; eased over a moment so a doorway's
+   // edge doesn't flicker
+   mCoatRayLeft -= dt;
+   if ( mCoatRayLeft <= 0.0f )
+   {
+      mCoatRayLeft = ( didRenderLastRender() && mLastRenderDistance < 50.0f ) || isFirstPerson() ? 0.25f : 2.0f;
+      const Box3F &box = getWorldBox();
+      const Point3F top( box.getCenter().x, box.getCenter().y, box.maxExtents.z + 0.05f );
+      // And a second a hand's width off: a ray straight down a mesh's edge (a roof centred over the shape,
+      // its two triangles meeting there) can pass between its faces
+      mCoatSky = !WeatherState::isCovered( top ) && !WeatherState::isCovered( top + Point3F( 0.11f, 0.07f, 0.0f ) );
+   }
+   const F32 open = mCoatSky ? 1.0f : 0.0f;
+   mCoatOpen += ( open - mCoatOpen ) * ( 1.0f - mExp( -dt / 0.4f ) );
+   if ( !mCoatSet )
+      mCoatOpen = open;
+
+   const F32 rain = ws->getRainAmount() * mCoatOpen;
+   const F32 fall = ws->getSnowfallAmount() * mCoatOpen;
+   const F32 cold = ws->getSnowCold();
+
+   // Wet: a light rain soaks it too, given time; drying as the ground does
+   const F32 wetTo = mClampF( rain * 1.6f, 0.0f, 1.0f );
+   if ( !mCoatSet )
+   {
+      mCoatWet = wetTo;
+      mCoatSnow = fall > 0.05f ? mClampF( fall, 0.0f, 1.0f ) : 0.0f;
+      mCoatSet = true;
+   }
+   else if ( wetTo >= mCoatWet )
+      mCoatWet += ( wetTo - mCoatWet ) * ( 1.0f - mExp( -dt / getMax( ws->getWetTime(), 0.01f ) ) );
+   else
+      mCoatWet = getMax( wetTo, mCoatWet - ws->getDryRate() * dt );
+
+   // Snow: settling while it falls, melting after (quicker when it's warm, and in rain), wetting as it goes
+   if ( fall > 0.01f )
+      mCoatSnow = getMin( 1.0f, mCoatSnow + dt * fall / getMax( ws->getCoatSnowTime(), 0.01f ) );
+   else if ( mCoatSnow > 0.0f )
+   {
+      const F32 rate = ( 1.0f + 3.0f * ( 1.0f - cold ) + 6.0f * rain ) / getMax( ws->getCoatMeltTime(), 0.01f );
+      mCoatSnow = getMax( 0.0f, mCoatSnow - rate * dt );
+      if ( cold < 0.5f )
+         mCoatWet = getMax( mCoatWet, getMin( mCoatSnow * 2.0f, 0.6f ) );
+   }
+
+   // In the water: soaked, and the snow washed off
+   if ( mWaterCoverage > 0.0f )
+   {
+      mCoatWet = getMax( mCoatWet, mClampF( mWaterCoverage * 2.0f, 0.0f, 1.0f ) );
+      mCoatSnow *= 1.0f - mClampF( mWaterCoverage * 2.0f, 0.0f, 1.0f );
+   }
+   if ( mCoatWet < 0.002f )
+      mCoatWet = 0.0f;
+   if ( mCoatSnow < 0.002f )
+      mCoatSnow = 0.0f;
 }
 
 void ShapeBase::renderMountedImage( U32 imageSlot, TSRenderState &rstate, SceneRenderState *state )
@@ -5295,6 +5416,10 @@ void ShapeBase::consoleInit()
       "@see ShapeBase::getWhiteOut"
       "@note Relies on the flash postFx.\n"
       "@ingroup gameObjects\n");
+   Con::addVariable("$pref::Weather::coat", TypeBool, &smWeatherCoat,
+      "Shapes (players, their weapons, vehicles) take the weather themselves: wet in the rain and snowy in the "
+      "snow where open to the sky, drying after (WeatherState coatShapes). Read as a shape loads.\n"
+      "@ingroup gameObjects\n");
    Con::addVariable("SB::FullCorrectionDistance", TypeF32, &sFullCorrectionDistance, 
       "@brief Distance at which a weapon's muzzle vector is fully corrected to match where the player is looking.\n\n"
       "When a weapon image has correctMuzzleVector set and the Player is in 1st person, the muzzle vector from the "
@@ -5841,4 +5966,23 @@ DefineEngineMethod(ShapeBase, setAIController, bool, (S32 controller), , "")
 DefineEngineMethod(ShapeBase, getAIController, AIController*, (), , "")
 {
    return object->getAIController();
+}
+
+DefineEngineMethod( ShapeBase, getWeatherCoat, Point4F, (), ,
+   "The weather on this shape (client side): wet 0 .. 1, snow 0 .. 1, its clock (s), and 1 if it has a coat "
+   "(a WeatherState with coatShapes, and the datablock's weatherCoat).\n" )
+{
+   return object->getWeatherCoat();
+}
+
+DefineEngineMethod( ShapeBase, getWeatherCoatOpen, F32, (), ,
+   "How open to the sky this shape is (client side): 0 under cover .. 1 in the open, eased over a moment.\n" )
+{
+   return object->getWeatherCoatOpen();
+}
+
+DefineEngineMethod( ShapeBase, setWeatherCoat, void, ( F32 wet, F32 snow ), ,
+   "Set how wet (0 .. 1) and how snowy (0 .. 1) this shape is now; the weather carries on from there.\n" )
+{
+   object->setWeatherCoat( wet, snow );
 }

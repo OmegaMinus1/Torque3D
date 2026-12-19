@@ -332,6 +332,15 @@ Precipitation::Precipitation()
    mGpuSkyColorSC = NULL;
    mGpuAmbientSC = NULL;
    mGpuStreakSC = NULL;
+   mGpuRoofGridSC = NULL;
+   mGpuRoofsSC = NULL;
+   mRoofCorner.set( 0.0f, 0.0f );
+   mRoofKey.set( 0, 0 );
+   mRoofBand = 0;
+   mRoofTime = 0;
+   mRoofSet = false;
+   for ( U32 i = 0; i < RoofCells * RoofCells; i++ )
+      mRoofs[i] = -1e9f;
 }
 
 Precipitation::~Precipitation()
@@ -1607,6 +1616,8 @@ void Precipitation::initGpuShader()
    mGpuSkyColorSC = mGpuShader->getShaderConstHandle( "$skyColor" );
    mGpuAmbientSC = mGpuShader->getShaderConstHandle( "$ambient" );
    mGpuStreakSC = mGpuShader->getShaderConstHandle( "$streak" );
+   mGpuRoofGridSC = mGpuShader->getShaderConstHandle( "$roofGrid" );
+   mGpuRoofsSC = mGpuShader->getShaderConstHandle( "$roofs" );
 
    GFXStateBlockDesc desc;
    desc.zWriteEnable = false;
@@ -1675,6 +1686,16 @@ void Precipitation::renderGpu(ObjectRenderInst *ri, SceneRenderState *state, Bas
    const F32 vpHeight = getMax( F32( state->getViewport().extent.y ), 1.0f );
    const F32 pixelAngle = mFabs( frustum.getNearTop() - frustum.getNearBottom() ) / getMax( frustum.getNearDist(), 1e-4f ) / vpHeight;
    mGpuConsts->setSafe( mGpuStreakSC, Point4F( getStreakExposure(), pixelAngle, 0.0f, 0.0f ) );
+   // Under cover: the roof grid (made from the camera of the scene's own view)
+   if ( state->isDiffusePass() )
+      _updateRoofs( state->getCameraPosition() );
+   const bool roofs = smGpuCover && mRoofSet && mGpuRoofsSC && mGpuRoofsSC->isValid();
+   mGpuConsts->setSafe( mGpuRoofGridSC, Point4F( mRoofCorner.x, mRoofCorner.y, smRoofCell, roofs ? F32( RoofCells ) : 0.0f ) );
+   if ( roofs )
+   {
+      AlignedArray<Point4F> cells( RoofCells * RoofCells / 4, sizeof( Point4F ), (U8*)mRoofs, false );
+      mGpuConsts->set( mGpuRoofsSC, cells );
+   }
 
    GFX->setShader( mGpuShader );
    GFX->setStateBlock( mGpuSB );
@@ -1731,6 +1752,52 @@ static F32 precipSmoothstep( F32 a, F32 b, F32 x )
 }
 
 // RainRT: the near box's streaks as precipGpuV.hlsl places them, the first maxDrops of them
+const F32 Precipitation::smRoofCell = 1.5f;
+bool Precipitation::smGpuCover = true;
+
+void Precipitation::consoleInit()
+{
+   Con::addVariable( "$pref::Precipitation::cover", TypeBool, &smGpuCover,
+      "gpuDrops: no rain or snow falls under cover (a roof over the spot), near the eye.\n"
+      "@ingroup FX" );
+}
+
+void Precipitation::_updateRoofs( const Point3F &eye )
+{
+   if ( !smGpuCover )
+      return;
+   const Point2I key( (S32)mFloor( eye.x / smRoofCell ), (S32)mFloor( eye.y / smRoofCell ) );
+   const S32 band = (S32)mFloor( eye.z );
+   const U32 now = Platform::getVirtualMilliseconds();
+   if ( mRoofSet && key == mRoofKey && band == mRoofBand && now - mRoofTime < 1000 )
+      return;
+   PROFILE_SCOPE( Precipitation_updateRoofs );
+   mRoofKey = key;
+   mRoofBand = band;
+   mRoofTime = now;
+   mRoofSet = true;
+   mRoofCorner.set( ( key.x - RoofCells / 2 ) * smRoofCell, ( key.y - RoofCells / 2 ) * smRoofCell );
+   // From a little under the eye: the floor under a roof one stands on, not the ground under the floor
+   for ( U32 j = 0; j < RoofCells; j++ )
+      for ( U32 i = 0; i < RoofCells; i++ )
+      {
+         const Point3F from( mRoofCorner.x + ( i + 0.5f ) * smRoofCell, mRoofCorner.y + ( j + 0.5f ) * smRoofCell, eye.z - 2.5f );
+         F32 z;
+         mRoofs[j * RoofCells + i] = WeatherState::isCovered( from, 60.0f, &z ) ? z : -1e9f;
+      }
+}
+
+bool Precipitation::_roofHides( const Point3F &p ) const
+{
+   if ( !smGpuCover || !mRoofSet )
+      return false;
+   const S32 i = (S32)mFloor( ( p.x - mRoofCorner.x ) / smRoofCell );
+   const S32 j = (S32)mFloor( ( p.y - mRoofCorner.y ) / smRoofCell );
+   if ( i < 0 || j < 0 || i >= RoofCells || j >= RoofCells )
+      return false;
+   return p.z < mRoofs[j * RoofCells + i];
+}
+
 bool Precipitation::getRTDrops(const Point3F& eye, U32 maxDrops, F32 widthScale, Vector<Point3F>& corners,
                                Vector<F32>& opacity, F32& outSnow)
 {
@@ -1800,6 +1867,8 @@ bool Precipitation::getRTDrops(const Point3F& eye, U32 maxDrops, F32 widthScale,
 
       F32 a = ( 1.0f - precipSmoothstep( box * 0.3f, box * 0.5f, d ) ) * precipSmoothstep( fadeIn0, fadeIn1, d );
       a *= 1.0f + getMax( d - 13.0f, 0.0f ) * 0.05f;
+      if ( _roofHides( p ) )   // (under cover, as the raster leaves it out)
+         a = 0.0f;
 
       Point3F *c = corners.address() + id * 8;
       F32 *o = opacity.address() + id * 8;

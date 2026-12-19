@@ -40,6 +40,8 @@ uniform float3 wind;     // m/s
 uniform float4 layer;    // x the box (m), y and z where it fades in (m from the eye), w the first streak's number
 uniform float snow;      // 0 rain .. 1 snow
 uniform float4 streak;   // x the exposure (s), y the angle one pixel spans (radians)
+uniform float4 roofGrid;   // the cover round the eye (Precipitation::_updateRoofs): x, y its corner (m), z a cell (m), w cells a side (0 none)
+uniform float4 roofs[64];  // the cover's underside over each cell (world z), four cells a float4
 
 struct Conn
 {
@@ -70,6 +72,18 @@ Conn main( uint vertexID : SV_VertexID )
    p = ( frac( p / box + 0.5 ) - 0.5 ) * box + eyePos;                  // (wrapped round the camera)
    float d = length( p - eyePos );
 
+   // Under cover none falls (the grid's cell has a roof over the drop)
+   bool covered = false;
+   if ( roofGrid.w > 0 )
+   {
+      float2 cell = floor( ( p.xy - roofGrid.xy ) / roofGrid.z );
+      if ( cell.x >= 0 && cell.y >= 0 && cell.x < roofGrid.w && cell.y < roofGrid.w )
+      {
+         int i = int( cell.y * roofGrid.w + cell.x );
+         covered = p.z < roofs[i >> 2][i & 3];
+      }
+   }
+
    float px = d * streak.y;                                             // (a pixel's size there)
    // Below the eye a streak's mostly seen against the ground: fainter (no white posts standing on it)
    float below = lerp( 0.25, 1, smoothstep( -0.6, 0.3, p.z - eyePos.z ) );
@@ -94,5 +108,10 @@ Conn main( uint vertexID : SV_VertexID )
    o.uv = float2( s, t );
    o.a = ( 1 - smoothstep( box * 0.3, box * 0.5, d ) ) * smoothstep( layer.y, layer.z, d )
        * lerp( cover * below, 2.4 * ( 1 + max( d - 13, 0 ) * 0.05 ), sn );     // (a far flake, a pixel wide: stronger)
+   if ( covered )                                                        // (every corner the same: nothing drawn)
+   {
+      o.hpos = float4( 2, 2, 2, 1 );
+      o.a = 0;
+   }
    return o;
 }
